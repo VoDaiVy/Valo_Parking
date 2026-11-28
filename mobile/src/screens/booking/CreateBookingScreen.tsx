@@ -1,3 +1,4 @@
+import { ParkingMapLegend } from '@/components/booking/ParkingMapLegend';
 import type { BookingCartItem } from '@/utils/bookingCart';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
@@ -498,27 +499,7 @@ function VehicleSelector({
   );
 }
 
-function ParkingLegend() {
-  const { t: translateUi } = useLanguage();
-  const items = [
-    { label: 'Available', color: '#7EE8A2' },
-    { label: 'Occupied', color: '#FF6B6B' },
-    { label: 'VIP', color: '#FFD700' },
-    { label: 'Reserved', color: '#FFA500' },
-    { label: 'Maintenance', color: '#A0A0A0' },
-  ];
-
-  return (
-    <View style={styles.legend}>
-      {items.map((item) => (
-        <View key={item.label} style={styles.legendItem}>
-          <View style={[styles.legendDot, { backgroundColor: item.color }]} />
-          <Text style={styles.legendText}>{translateUi(item.label)}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
+function ParkingLegend() { return <ParkingMapLegend />; }
 
 function ParkingMapSection({
   selectedSlot,

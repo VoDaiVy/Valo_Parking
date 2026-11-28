@@ -1,9 +1,19 @@
+import { AppSheet } from '@/components/common/AppSheet';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  FlatList,
+  RefreshControl,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyState, ErrorState } from '@/components/common';
@@ -34,12 +44,14 @@ const statusTone = (status: string) => {
 };
 
 function MembershipRow({
+  onPress,
   amount,
   email,
   plates,
   status,
   title,
 }: {
+  onPress: () => void;
   amount: string;
   email: string;
   plates: string;
@@ -50,18 +62,26 @@ function MembershipRow({
   const accent = staffToneColor(tone);
 
   return (
-    <AnimatedPressable row>
+    <AnimatedPressable row onPress={onPress}>
       <View style={styles.membershipRow}>
         <View style={[styles.membershipIcon, { backgroundColor: `${accent}14` }]}>
           <Ionicons name="diamond-outline" size={19} color={accent} />
         </View>
         <View style={styles.membershipCopy}>
-          <Text numberOfLines={1} style={styles.membershipTitle}>{title}</Text>
-          <Text numberOfLines={1} style={styles.membershipMeta}>{email}</Text>
-          <Text numberOfLines={1} style={styles.membershipMeta}>{plates}</Text>
+          <Text numberOfLines={1} style={styles.membershipTitle}>
+            {title}
+          </Text>
+          <Text numberOfLines={1} style={styles.membershipMeta}>
+            {email}
+          </Text>
+          <Text numberOfLines={1} style={styles.membershipMeta}>
+            {plates}
+          </Text>
         </View>
         <View style={styles.membershipRight}>
-          <Text numberOfLines={1} style={styles.amountText}>{amount}</Text>
+          <Text numberOfLines={1} style={styles.amountText}>
+            {amount}
+          </Text>
           <StatusBadge label={status} tone={tone} />
         </View>
       </View>
@@ -72,6 +92,7 @@ function MembershipRow({
 export function StaffSubscriptionManagementScreen({ navigation }: Props) {
   const { t: translateUi } = useLanguage();
   const tabBarHeight = useBottomTabBarHeight();
+  const [selected, setSelected] = useState<StaffSubscription | null>(null);
   const [items, setItems] = useState<StaffSubscription[]>([]);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('all');
@@ -89,7 +110,8 @@ export function StaffSubscriptionManagementScreen({ navigation }: Props) {
       ]);
       if (subscriptionsResult.status === 'rejected') throw subscriptionsResult.reason;
       setItems(subscriptionsResult.value.data ?? []);
-      if (statisticsResult.status === 'fulfilled') setStatistics(statisticsResult.value.data ?? null);
+      if (statisticsResult.status === 'fulfilled')
+        setStatistics(statisticsResult.value.data ?? null);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Unable to load subscriptions.');
     } finally {
@@ -102,13 +124,16 @@ export function StaffSubscriptionManagementScreen({ navigation }: Props) {
   }, [load]);
 
   const filtered = useMemo(
-    () => items.filter((item) => {
-      const needle = query.trim().toLowerCase();
-      const matchesSearch = !needle || [item.user?.username, item.user?.email, ...(item.user?.vehicles ?? [])]
-        .filter(Boolean)
-        .some((value) => value?.toLowerCase().includes(needle));
-      return matchesSearch && (filter === 'all' || item.status === filter);
-    }),
+    () =>
+      items.filter((item) => {
+        const needle = query.trim().toLowerCase();
+        const matchesSearch =
+          !needle ||
+          [item.user?.username, item.user?.email, ...(item.user?.vehicles ?? [])]
+            .filter(Boolean)
+            .some((value) => value?.toLowerCase().includes(needle));
+        return matchesSearch && (filter === 'all' || item.status === filter);
+      }),
     [filter, items, query],
   );
 
@@ -123,7 +148,7 @@ export function StaffSubscriptionManagementScreen({ navigation }: Props) {
       <StatusBar barStyle="light-content" />
       <StaffHeader
         eyebrow="Memberships"
-        title={translateUi("VIP memberships")}
+        title={translateUi('VIP memberships')}
         onBack={() => navigation.navigate('ManagementHome')}
         right={<StatusBadge label={`${items.length} total`} />}
       />
@@ -131,9 +156,23 @@ export function StaffSubscriptionManagementScreen({ navigation }: Props) {
       {statistics ? (
         <FadeInView style={styles.summary}>
           <MetricStrip>
-            <OperationalMetric icon="diamond-outline" label={translateUi("Active")} tone="success" value={statistics.summary.active} />
-            <OperationalMetric icon="timer-outline" label={translateUi("Expiring")} tone="warning" value={statistics.summary.expiringWithin7Days} />
-            <OperationalMetric icon="repeat-outline" label={translateUi("Renewal")} value={`${statistics.summary.renewalRate}%`} />
+            <OperationalMetric
+              icon="diamond-outline"
+              label={translateUi('Active')}
+              tone="success"
+              value={statistics.summary.active}
+            />
+            <OperationalMetric
+              icon="timer-outline"
+              label={translateUi('Expiring')}
+              tone="warning"
+              value={statistics.summary.expiringWithin7Days}
+            />
+            <OperationalMetric
+              icon="repeat-outline"
+              label={translateUi('Renewal')}
+              value={`${statistics.summary.renewalRate}%`}
+            />
           </MetricStrip>
         </FadeInView>
       ) : null}
@@ -141,22 +180,34 @@ export function StaffSubscriptionManagementScreen({ navigation }: Props) {
       <FadeInView delay={45} style={styles.search}>
         <Ionicons name="search-outline" size={17} color={COLORS.textMuted} />
         <TextInput
-          accessibilityLabel={translateUi("Search memberships")}
+          accessibilityLabel={translateUi('Search memberships')}
           onChangeText={setQuery}
-          placeholder={translateUi("Customer, email, or license plate")}
+          placeholder={translateUi('Customer, email, or license plate')}
           placeholderTextColor={COLORS.textMuted}
           style={styles.searchInput}
           value={query}
         />
       </FadeInView>
 
-      <ScrollView horizontal style={styles.filterScroll} contentContainerStyle={styles.filters} showsHorizontalScrollIndicator={false}>
+      <ScrollView
+        horizontal
+        style={styles.filterScroll}
+        contentContainerStyle={styles.filters}
+        showsHorizontalScrollIndicator={false}
+      >
         {FILTERS.map((item) => {
           const active = filter === item;
           return (
-            <AnimatedPressable key={item} onPress={() => setFilter(item)} style={[styles.filter, active && styles.filterActive]}>
-              <Text numberOfLines={1} style={[styles.filterText, active && styles.filterTextActive]}>
-                {item.charAt(0).toUpperCase() + item.slice(1)}
+            <AnimatedPressable
+              key={item}
+              onPress={() => setFilter(item)}
+              style={[styles.filter, active && styles.filterActive]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[styles.filterText, active && styles.filterTextActive]}
+              >
+                {translateUi(item.charAt(0).toUpperCase() + item.slice(1))}
               </Text>
             </AnimatedPressable>
           );
@@ -172,10 +223,13 @@ export function StaffSubscriptionManagementScreen({ navigation }: Props) {
           data={filtered}
           keyExtractor={(item) => item._id}
           contentContainerStyle={[styles.list, { paddingBottom: tabBarHeight + SPACING.lg }]}
-          refreshControl={<RefreshControl refreshing={refreshing} tintColor={COLORS.gold} onRefresh={refresh} />}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} tintColor={COLORS.gold} onRefresh={refresh} />
+          }
           renderItem={({ item, index }) => (
             <FadeInView delay={Math.min(index * 28, 180)}>
               <MembershipRow
+                onPress={() => setSelected(item)}
                 amount={formatCurrency(item.amount)}
                 email={item.user?.email || 'No email'}
                 plates={(item.user?.vehicles ?? []).join(', ') || 'No vehicle'}
@@ -184,10 +238,70 @@ export function StaffSubscriptionManagementScreen({ navigation }: Props) {
               />
             </FadeInView>
           )}
-          ListEmptyComponent={<EmptyState icon="diamond-outline" title={translateUi("No memberships found")} message={translateUi("Try a different search or status.")} />}
+          ListEmptyComponent={
+            <EmptyState
+              icon="diamond-outline"
+              title={translateUi('No memberships found')}
+              message={translateUi('Try a different search or status.')}
+            />
+          }
           showsVerticalScrollIndicator={false}
         />
       )}
+      <AppSheet
+        visible={Boolean(selected)}
+        title="Membership details"
+        subtitle={selected?.user?.email}
+        onClose={() => setSelected(null)}
+      >
+        {selected ? (
+          <>
+            <Text style={styles.detailTitle}>
+              {selected.ticketPackage?.name || translateUi('Membership')}
+            </Text>
+            <StatusBadge label={translateUi(selected.status)} tone={statusTone(selected.status)} />
+            <Text style={styles.detailTitle}>{formatCurrency(selected.amount)}</Text>
+            <Text style={styles.detailText}>
+              {translateUi('Payment')}: {translateUi(selected.paymentStatus)}
+            </Text>
+            <Text style={styles.detailText}>
+              {translateUi('Valid from')}: {formatTimestamp(selected.validFrom)}
+            </Text>
+            <Text style={styles.detailText}>
+              {translateUi('Valid until')}: {formatTimestamp(selected.expireAt)}
+            </Text>
+            <Text style={styles.detailTitle}>{translateUi('Reserved spaces')}</Text>
+            {selected.slots?.length ? (
+              selected.slots.map((slot, index) => (
+                <View
+                  key={slot.entitlementId || `${slot.slotCode}-${index}`}
+                  style={styles.detailSlot}
+                >
+                  <Text style={styles.detailTitle}>{slot.slotCode}</Text>
+                  <Text style={styles.detailText}>
+                    {typeof slot.floorId === 'object'
+                      ? slot.floorId?.name || '—'
+                      : slot.floorId || '—'}
+                  </Text>
+                  {slot.purchasedTerms?.name ? (
+                    <Text style={styles.detailText}>{slot.purchasedTerms.name}</Text>
+                  ) : null}
+                  <Text style={styles.detailText}>
+                    {translateUi('Valid until')}: {formatTimestamp(slot.expireAt)}
+                  </Text>
+                  {slot.status ? (
+                    <StatusBadge label={translateUi(slot.status)} tone={statusTone(slot.status)} />
+                  ) : null}
+                </View>
+              ))
+            ) : (
+              <Text style={styles.detailText}>
+                {translateUi('No reserved space details available.')}
+              </Text>
+            )}
+          </>
+        ) : null}
+      </AppSheet>
     </SafeAreaView>
   );
 }
@@ -205,7 +319,15 @@ function SubscriptionSkeleton() {
   );
 }
 
+function formatTimestamp(value?: string) {
+  if (!value || Number.isNaN(new Date(value).getTime())) return '—';
+  return new Date(value).toLocaleString('vi-VN');
+}
+
 const styles = StyleSheet.create({
+  detailTitle: { color: COLORS.textPrimary, fontSize: 18, fontWeight: '700' },
+  detailText: { color: COLORS.textSecondary, fontSize: 14, lineHeight: 22 },
+  detailSlot: { padding: 16, gap: 8, borderRadius: 12, backgroundColor: COLORS.surfaceElevated },
   safe: { backgroundColor: COLORS.background, flex: 1 },
   summary: { paddingHorizontal: SPACING.lg },
   search: {
@@ -223,7 +345,12 @@ const styles = StyleSheet.create({
   },
   searchInput: { color: COLORS.textPrimary, flex: 1, fontSize: FONT_SIZES.sm },
   filterScroll: { flexGrow: 0, flexShrink: 0, minHeight: 68 },
-  filters: { alignItems: 'center', gap: SPACING.sm, paddingHorizontal: SPACING.lg, paddingVertical: 12 },
+  filters: {
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 12,
+  },
   filter: {
     alignItems: 'center',
     borderColor: COLORS.border,

@@ -88,13 +88,12 @@ function HistoryCard({ session, index, onPress, onChooseServices }: { session: H
 
   return (
     <View style={[styles.card, index === 0 && styles.latestCard]}>
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Session details for ${session.licensePlate}`} style={{ gap: SPACING.sm }}>
       <LinearGradient
         colors={session.status === 'completed' ? [COLORS.gold, 'transparent'] : [COLORS.textMuted, 'transparent']}
         start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
         style={styles.cardTopLine}
       />
-
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Session details for ${session.licensePlate}`} style={styles.cardContent}>
       <View style={styles.cardTop}>
         <View style={styles.platePill}>
           <Text style={styles.plateText}>{session.licensePlate}</Text>
@@ -289,32 +288,33 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden', gap: SPACING.sm,
   },
   latestCard: { borderColor: 'rgba(212,175,55,0.5)' },
+  cardContent: { gap: SPACING.md, minWidth: 0, width: '100%' },
   cardTopLine: { position: 'absolute', top: 0, left: 0, right: 0, height: 2 },
   cardTop: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm, justifyContent: 'space-between', alignItems: 'flex-start' },
-  cardTopRight: { alignItems: 'flex-end', gap: 5 },
+  cardTopRight: { alignItems: 'flex-end', gap: 6, flexShrink: 1, maxWidth: '100%', marginLeft: 'auto' },
   latestLabel: { color: COLORS.gold, fontSize: FONT_SIZES.xs, lineHeight: 16, fontWeight: '600', letterSpacing: 0.5 },
-  statusBadge: { alignItems: 'center', borderRadius: RADIUS.round, borderWidth: 1, flexDirection: 'row', gap: 5, paddingHorizontal: 8, paddingVertical: 4 },
+  statusBadge: { alignItems: 'center', alignSelf: 'flex-end', maxWidth: '100%', borderRadius: RADIUS.round, borderWidth: 1, flexDirection: 'row', gap: 5, paddingHorizontal: 8, paddingVertical: 4 },
   statusDot: { borderRadius: 4, height: 7, width: 7 },
-  statusText: { fontSize: FONT_SIZES.xs, lineHeight: 16, fontWeight: '600' },
+  statusText: { fontSize: FONT_SIZES.xs, lineHeight: 18, fontWeight: '600', flexShrink: 1 },
   platePill: {
     backgroundColor: COLORS.surfaceElevated, borderRadius: RADIUS.sm,
     borderWidth: 1, borderColor: COLORS.borderLight,
-    paddingHorizontal: SPACING.sm, paddingVertical: 3,
+    paddingHorizontal: SPACING.sm, paddingVertical: 5, maxWidth: '100%', flexShrink: 1,
   },
-  plateText: { fontSize: FONT_SIZES.md, fontWeight: '700', color: COLORS.textPrimary, letterSpacing: 1 },
-  price: { fontSize: FONT_SIZES.md, lineHeight: 24, fontWeight: '700', color: COLORS.gold, fontVariant: ['tabular-nums'] },
+  plateText: { fontSize: FONT_SIZES.md, lineHeight: 24, fontWeight: '700', color: COLORS.textPrimary, letterSpacing: 1, flexShrink: 1 },
+  price: { fontSize: FONT_SIZES.md, lineHeight: 24, fontWeight: '700', color: COLORS.gold, fontVariant: ['tabular-nums'], textAlign: 'right', flexShrink: 1, maxWidth: '100%' },
   cardMid: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.md },
   cardBot: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm, justifyContent: 'space-between', alignItems: 'center' },
-  infoItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  infoText: { fontSize: FONT_SIZES.xs, color: COLORS.textSecondary },
-  rightRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  infoItem: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%', minWidth: 0 },
+  infoText: { fontSize: FONT_SIZES.xs, lineHeight: 18, color: COLORS.textSecondary, flexShrink: 1 },
+  rightRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: SPACING.sm, maxWidth: '100%', marginLeft: 'auto' },
   durationBadge: {
     backgroundColor: 'rgba(212,175,55,0.1)', borderRadius: RADIUS.round,
     paddingHorizontal: SPACING.sm, paddingVertical: 2,
     borderWidth: 1, borderColor: 'rgba(212,175,55,0.2)',
   },
-  durationText: { fontSize: FONT_SIZES.xs, color: COLORS.gold, fontWeight: '600' },
-  sourceText: { fontSize: FONT_SIZES.xs, color: COLORS.textMuted },
+  durationText: { fontSize: FONT_SIZES.xs, lineHeight: 18, color: COLORS.gold, fontWeight: '600' },
+  sourceText: { fontSize: FONT_SIZES.xs, lineHeight: 18, color: COLORS.textMuted, flexShrink: 1 },
   emptyWrap: { paddingTop: 80, alignItems: 'center', gap: SPACING.md },
   emptyText: { color: COLORS.textMuted, fontSize: FONT_SIZES.sm },
   modalSafe: { backgroundColor: COLORS.background, flex: 1 },

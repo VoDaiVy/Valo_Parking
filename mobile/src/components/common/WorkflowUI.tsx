@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 import { COLORS, CONTROL, MOTION, RADIUS, SPACE, SPACING } from '@/constants/theme';
 import { typography } from '@/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -54,25 +54,27 @@ export function WorkflowButton({
   title,
   onPress,
   disabled = false,
+  loading = false,
 }: {
   title: string;
   onPress: () => void;
   disabled?: boolean;
+  loading?: boolean;
 }) {
   const { t } = useLanguage();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
+      disabled={disabled || loading}
       onPress={onPress}
       style={({ pressed }) => [
         workflowStyles.button,
-        { opacity: disabled ? 0.55 : pressed ? 0.88 : 1 },
-        pressed && !disabled && { transform: [{ scale: MOTION.pressedScale }] },
+        { opacity: disabled || loading ? 0.55 : pressed ? 0.88 : 1 },
+        pressed && !disabled && !loading && { transform: [{ scale: MOTION.pressedScale }] },
       ]}
     >
-      <Text style={workflowStyles.buttonText}>{t(title)}</Text>
+      {loading ? <ActivityIndicator color={COLORS.textInverse} /> : <Text style={workflowStyles.buttonText}>{t(title)}</Text>}
     </Pressable>
   );
 }

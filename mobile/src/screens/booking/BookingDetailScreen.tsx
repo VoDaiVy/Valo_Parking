@@ -3,11 +3,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { format } from 'date-fns';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
-  Modal,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -17,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppSheet } from '@/components/common/AppSheet';
 import { EmptyState, ScreenHeader, SectionTitle } from '@/components/common';
 import {
   BookingActionModal,
@@ -93,6 +93,7 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     extendBooking,
     updateBookingVehicle,
   } = useBooking();
+  const mutationLock = useRef(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [extendModalVisible, setExtendModalVisible] = useState(false);
   const [extendingMinutes, setExtendingMinutes] = useState<number | null>(null);
@@ -173,6 +174,8 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     successMessage: string,
     fallbackError: string,
   ) => {
+    if (mutationLock.current) return;
+    mutationLock.current = true;
     setActionLoading(true);
     try {
       await action();
@@ -180,6 +183,7 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     } catch (error) {
       showFeedback('error', 'Action unavailable', error instanceof Error ? error.message : fallbackError);
     } finally {
+      mutationLock.current = false;
       setActionLoading(false);
     }
   };
@@ -231,7 +235,8 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
   };
 
   const handleCancel = async () => {
-    if (!booking) return;
+    if (!booking || mutationLock.current) return;
+    mutationLock.current = true;
     setActionLoading(true);
     try {
       const response = await bookingService.getCancellationQuote(booking._id);
@@ -254,11 +259,11 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
       });
     } catch (error) {
       showFeedback('error', 'Unable to load refund quote', error instanceof Error ? error.message : 'Please try again.');
-    } finally { setActionLoading(false); }
+    } finally { mutationLock.current = false; setActionLoading(false); }
   };
 
   const handleExtend = async (minutes: number) => {
-    if (!booking) return;
+    if (!booking || mutationLock.current) return;
 
     const currentEnd = new Date(booking.endTime);
     if (Number.isNaN(currentEnd.getTime())) {
@@ -272,6 +277,7 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     }
 
     const newEnd = new Date(currentEnd.getTime() + minutes * 60_000);
+    mutationLock.current = true;
     setExtendingMinutes(minutes);
     setActionLoading(true);
     try {
@@ -293,13 +299,15 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
         error instanceof Error ? error.message : 'Failed to extend the booking',
       );
     } finally {
+      mutationLock.current = false;
       setExtendingMinutes(null);
       setActionLoading(false);
     }
   };
 
   const handleChangeVehicle = async () => {
-    if (!booking || !selectedVehicleId) return;
+    if (!booking || !selectedVehicleId || mutationLock.current) return;
+    mutationLock.current = true;
 
     setActionLoading(true);
     try {
@@ -310,6 +318,7 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
       setVehicleModalVisible(false);
       showFeedback('error', 'Unable to change vehicle', error instanceof Error ? error.message : 'Failed to change the vehicle.');
     } finally {
+      mutationLock.current = false;
       setActionLoading(false);
     }
   };
@@ -538,16 +547,23 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
         ) : null}
       </ScrollView>
 
-      <Modal
-        animationType="fade"
-        transparent
+      <AppSheet
         visible={vehicleModalVisible}
-        onRequestClose={() => setVehicleModalVisible(false)}
+        title="Change vehicle"
+        subtitle="Only approved vehicles can be used for this booking."
+        busy={actionLoading}
+        onClose={() => setVehicleModalVisible(false)}
+        footer={(
+            <TouchableOpacity
+              activeOpacity={0.8}
+              disabled={!selectedVehicleId || actionLoading || vehiclesLoading}
+              style={[styles.vehicleConfirmBtn, (!selectedVehicleId || vehiclesLoading) && styles.vehicleConfirmDisabled]}
+              onPress={() => void handleChangeVehicle()}
+            >
+              {actionLoading ? <ActivityIndicator color={COLORS.textInverse} size="small" /> : <Text style={styles.vehicleConfirmText}>{translateUi("Confirm vehicle")}</Text>}
+            </TouchableOpacity>
+        )}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{translateUi("Change vehicle")}</Text>
-            <Text style={styles.modalSubtitle}>{translateUi("Only approved vehicles can be used for this booking.")}</Text>
             {vehiclesLoading ? (
               <ActivityIndicator color={COLORS.gold} size="large" style={styles.vehicleLoader} />
             ) : (
@@ -558,11 +574,15 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
                   return (
                     <TouchableOpacity
                       key={vehicleId}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected, disabled: actionLoading }}
+                      accessibilityLabel={vehicle.licensePlate}
+                      disabled={actionLoading}
                       activeOpacity={0.8}
                       style={[styles.vehicleOption, selected && styles.vehicleOptionSelected]}
                       onPress={() => setSelectedVehicleId(vehicleId)}
                     >
-                      <View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.vehiclePlate}>{vehicle.licensePlate}</Text>
                         <Text style={styles.vehicleMeta}>{[vehicle.brand, vehicle.model].filter(Boolean).join(' ')}</Text>
                       </View>
@@ -577,42 +597,15 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
                 {!vehicles.length ? <Text style={styles.modalNote}>{translateUi("You do not have any approved vehicles.")}</Text> : null}
               </View>
             )}
-            <TouchableOpacity
-              activeOpacity={0.8}
-              disabled={!selectedVehicleId || actionLoading || vehiclesLoading}
-              style={[styles.vehicleConfirmBtn, (!selectedVehicleId || vehiclesLoading) && styles.vehicleConfirmDisabled]}
-              onPress={() => void handleChangeVehicle()}
-            >
-              {actionLoading ? <ActivityIndicator color={COLORS.textInverse} size="small" /> : <Text style={styles.vehicleConfirmText}>{translateUi("Confirm vehicle")}</Text>}
-            </TouchableOpacity>
-            <TouchableOpacity
-              activeOpacity={0.8}
-              disabled={actionLoading}
-              style={styles.modalCloseBtn}
-              onPress={() => setVehicleModalVisible(false)}
-            >
-              <Text style={styles.modalCloseText}>{translateUi("Close")}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal
-        animationType="fade"
-        transparent
+      </AppSheet>
+      <AppSheet
         visible={extendModalVisible}
-        onRequestClose={() => setExtendModalVisible(false)}
+        title="Extend booking"
+        subtitle="Choose an extension"
+        busy={actionLoading}
+        onClose={() => setExtendModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalIconGlow}>
-              <Ionicons name="time" size={70} color={COLORS.gold} />
-            </View>
-            <Text style={styles.modalTitle}>{translateUi("Extend booking")}</Text>
-            <Text style={styles.modalSubtitle}>
-              {" "}{translateUi("Current end time:")}{" "}{safeFormat(booking.endTime, 'HH:mm dd/MM/yyyy')}
-            </Text>
-            <Text style={styles.modalHint}>{translateUi("Choose an extension")}</Text>
+        <Text style={styles.modalSubtitle}>{translateUi('Current end time:')} {safeFormat(booking.endTime, 'HH:mm dd/MM/yyyy')}</Text>
             <View style={styles.extensionOptions}>
               {EXTENSION_OPTIONS.map((minutes) => {
                 const optionAvailable = canExtendBookingBy(booking, minutes);
@@ -639,7 +632,7 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
                             !optionAvailable && styles.extensionOptionTextDisabled,
                           ]}
                         >
-                          +{minutes < 60 ? `${minutes} min` : `${minutes / 60} hr`}
+                          {translateUi('Add {minutes} minutes', { minutes })}
                         </Text>
                       </>
                     )}
@@ -647,18 +640,8 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
                 );
               })}
             </View>
-            <Text style={styles.modalNote}>{translateUi("Any additional fee will be charged to your wallet after availability is verified.")}</Text>
-            <TouchableOpacity
-              activeOpacity={0.8}
-              disabled={actionLoading}
-              style={styles.modalCloseBtn}
-              onPress={() => setExtendModalVisible(false)}
-            >
-              <Text style={styles.modalCloseText}>{translateUi("Close")}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+        <Text style={styles.modalNote}>{translateUi('Any additional fee will be charged to your wallet after availability is verified.')}</Text>
+      </AppSheet>
 
       <BookingActionModal
         destructive={actionDialog?.destructive}

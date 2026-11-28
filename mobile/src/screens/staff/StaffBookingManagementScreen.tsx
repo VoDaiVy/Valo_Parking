@@ -6,7 +6,6 @@ import { addDays, format, subDays } from 'date-fns';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -20,6 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppSheet } from '@/components/common/AppSheet';
 import { EmptyState, ErrorState } from '@/components/common';
 import { StaffHeader, StatusBadge } from '@/components/staff';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
@@ -311,27 +311,9 @@ export function StaffBookingManagementScreen({ navigation }: Props) {
         />
       )}
 
-      <Modal
-        animationType="slide"
-        transparent
-        visible={Boolean(selected)}
-        onRequestClose={() => setSelected(null)}
-      >
-        <View style={styles.overlay}>
-          <View style={styles.sheet}>
-            <View style={styles.sheetHeader}>
-              <View>
-                <Text style={styles.sheetTitle}>{selected?.licensePlate}</Text>
-                <Text style={styles.sheetSub}>{translateUi("Booking details")}</Text>
-              </View>
-              <TouchableOpacity
-                accessibilityLabel={translateUi("Close booking details")}
-                onPress={() => setSelected(null)}
-                style={styles.close}
-              >
-                <Ionicons name="close" size={22} color={COLORS.textSecondary} />
-              </TouchableOpacity>
-            </View>
+      <AppSheet visible={Boolean(selected)} onClose={() => setSelected(null)}
+        title={selected?.licensePlate || translateUi('Booking details')}
+        subtitle={translateUi('Booking details')}>
             <Detail
               label={translateUi("Customer")}
               value={selected?.userId?.fullName || selected?.userId?.email || 'Guest'}
@@ -353,9 +335,7 @@ export function StaffBookingManagementScreen({ navigation }: Props) {
               value={`${selected?.paymentMethod || 'Wallet'} / ${formatCurrency(selected?.prepaidAmount ?? 0)}`}
             />
             <Detail label={translateUi("Status")} value={selected?.status || '--'} />
-          </View>
-        </View>
-      </Modal>
+      </AppSheet>
     </SafeAreaView>
   );
 }

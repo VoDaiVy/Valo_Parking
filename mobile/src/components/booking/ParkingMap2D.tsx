@@ -6,6 +6,7 @@ import { LayoutChangeEvent, Pressable, StyleSheet, Text, useWindowDimensions, Vi
 import { COLORS, SPACING } from '@/constants/theme';
 import type { AvailableSlot, ParkingFloor } from '@/types/booking.types';
 import type { SubscriptionSlotSelection } from '@/types/subscription.types';
+import { PARKING_MAP_COLORS } from './ParkingMapLegend';
 import {
   isParkingSlotSelectable,
   isVipParkingSlotLayoutName,
@@ -69,14 +70,7 @@ interface ParkingMap2DProps {
   onInspectSlot?: (slot: ParkingSlotInspection) => void;
 }
 
-const SLOT_STATUS_COLOR: Record<string, string> = {
-  available: '#7EE8A2',
-  occupied: '#FF6B6B',
-  booked: COLORS.staffBlue,
-  reserved: '#FFD700', // Gold
-  held: '#FFA500', // Orange
-  maintenance: '#A0A0A0',
-};
+const SLOT_STATUS_COLOR: Record<string, string> = PARKING_MAP_COLORS;
 
 export const ParkingMap2D = ({
   floor,
@@ -435,7 +429,7 @@ export const ParkingMap2D = ({
             top: mapTop,
             width: mapWidth,
             height: mapHeight,
-            backgroundColor: interactionMode === 'monitor' ? '#F2F4F7' : COLORS.surface,
+            backgroundColor: COLORS.surface,
             transform: [{ scale }],
           }
         ]}

@@ -4,12 +4,12 @@ import * as THREE from 'three';
 import {
   useGLTF,
   OrbitControls,
-  Environment,
   ContactShadows,
   Html,
   Bounds,
   useBounds,
 } from '@react-three/drei';
+import SceneEnvironment from './SceneEnvironment';
 
 // Target max dimension (meters) every model is normalized to.
 // Changing this one constant zooms all models in/out uniformly.
@@ -204,7 +204,7 @@ const CarViewer = forwardRef(function CarViewer({ modelUrl, carColor = '#ffffff'
             far={1.5}
           />
         </Suspense>
-        <Environment preset="city" />
+        <SceneEnvironment />
 
         {/* Controls */}
         <OrbitControls
