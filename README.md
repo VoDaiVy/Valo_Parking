@@ -1,1 +1,115 @@
-[![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/IrxV1Red)
+# VALOParking — Smart Vehicle Automated Location Organizer
+
+Thank you for reviewing the **VALOParking** project. Below is a clean, step-by-step guide to restore the database, run the system **locally**, and run it in **deployed / hybrid mode** (Cloud Web & API + Local AI Service via ngrok + IoT Dual-Gate Hardware).
+
+---
+
+## 1. Project Structure
+
+| Module | Stack | Purpose | Default Port / Target |
+| :--- | :--- | :--- | :---: |
+| `backend/` | Node.js, Express v5, Mongoose, Socket.IO | Core REST API, Auth/RBAC, Wallet/PayOS, AI Copilot, IoT Auth | `5001` |
+| `frontend/` | React, Vite, Three.js | Web Portals (Customer, Staff, Admin, 2D/3D Map, Kiosk In/Out) | `5173` |
+| `mobile/` | React Native, Expo | Cross-platform Customer & Staff Mobile App | Expo |
+| `ai_service/` | Python, FastAPI, YOLOv8, EasyOCR, OpenCV | ALPR, 27-Slot Segmentation, Registration OCR, Serial Bridge | `8000` |
+| `firmware/` | ESP32 (Arduino C++) | Dual-Gate Barrier Servos, IR Anti-Smash Sensors, Dual I2C LCD | Hardware |
+
+---
+
+## 2. Running Locally (All-in-One on Local Machine)
+
+### Prerequisites
+- **Node.js** `v20+` (`v22 LTS` recommended) & **npm**
+- **Python** `3.10+`
+- **MongoDB** (Local or MongoDB Atlas) & **MongoDB Database Tools** (`mongorestore`)
+
+### Step 1: Restore Database (`Database.zip`)
+Extract `Database.zip`, then restore the `valo_parking` database:
+```bash
+# Local MongoDB
+mongorestore --uri="mongodb://127.0.0.1:27017/valo_parking" Database/valo_parking
+
+# Or MongoDB Atlas
+mongorestore --uri="mongodb+srv://<user>:<password>@<cluster>/valo_parking" Database/valo_parking
+```
+
+### Step 2: Configure Environment Files
+- `backend/.env` $\leftarrow$ copy from `backend/.env.example` and fill in `MONGODB_URI`, `JWT_SECRET`, `PAYOS_*`, `CLOUDINARY_*`, `GEMINI_API_KEY`, `IOT_BRIDGE_SECRET`.
+- `frontend/.env` $\leftarrow$ create with:
+  ```env
+  VITE_API_URL=http://localhost:5001/api
+  ```
+- `mobile/.env` $\leftarrow$ copy from `mobile/.env.example` and set `http://<LAN_IP>:5001/api`.
+
+### Step 3: Start Services
+Open separate terminals for each service:
+
+1. **Backend API (`:5001`)**
+   ```bash
+   cd backend && npm install && npm run dev
+   ```
+2. **AI Vision Service (`:8000`)** *(trained weights `best.pt` & `parking_slots_yolo.pt` are included)*
+   ```bash
+   cd ai_service
+   python3 -m venv venv && source venv/bin/activate
+   pip install -r requirements.txt
+   uvicorn main:app --host 0.0.0.0 --port 8000
+   ```
+3. **Frontend Web App (`:5173`)**
+   ```bash
+   cd frontend && npm install && npm run dev
+   ```
+   > Open `http://localhost:5173` (Kiosk Entry/Exit: `/kiosk` and `/kiosk-out`).
+4. **Mobile App (Optional)**
+   ```bash
+   cd mobile && npm install && npx expo start
+   ```
+
+---
+
+## 3. Production Deployment (Cloud + Local AI via ngrok + IoT Bridge)
+
+Because the **AI Vision service** and **ESP32 Barrier Hardware** connect directly to physical USB cameras and serial ports, production runs in a **Hybrid Cloud + Local Station** setup:
+
+### Step 1: Cloud Services
+1. **Database (MongoDB Atlas):** Restore `Database/valo_parking` via `mongorestore` and whitelist your server IPs.
+2. **Backend (Render Web Service):**
+   - Root Directory: `backend` · Build: `npm install` · Start: `npm start`
+   - Configure all environment variables from `backend/.env.example`.
+3. **Frontend (Vercel):**
+   - Root Directory: `frontend` · Build: `npm run build` · Output: `dist` (SPA routing configured in `frontend/vercel.json`)
+   - Set `VITE_API_URL` to your deployed Render Backend URL (`https://<your-backend>.onrender.com/api`).
+4. **Mobile (Expo EAS, Optional):** Configured via `mobile/eas.json` (`eas build --platform all`).
+
+### Step 2: Expose Local AI Service via `ngrok`
+*(Alternatively, containerize `ai_service/Dockerfile` if running without physical station cameras.)*
+1. Start the AI Vision service locally on port `8000`:
+   ```bash
+   cd ai_service
+   source venv/bin/activate
+   uvicorn main:app --host 0.0.0.0 --port 8000
+   ```
+2. Expose port `8000` using **ngrok**:
+   ```bash
+   ngrok http 8000
+   ```
+3. Copy the generated HTTPS URL (e.g., `https://xxxx.ngrok-free.app`) and set it as `AI_SERVICE_URL` in your **Render Backend** environment variables, then redeploy/restart Backend.
+
+### Step 3: Connect IoT Dual-Gate Hardware (`firmware/` + Serial Bridge)
+1. Open `firmware/ValoParking_ESP32_Gate/ValoParking_ESP32_Gate.ino` in **Arduino IDE v2.x** and flash it to your ESP32 board.
+2. Connect the ESP32 to the Kiosk/Station PC via USB.
+3. Set `CLOUD_BACKEND_URL` (your Render Backend URL) and `IOT_BRIDGE_TOKEN` / `IOT_BRIDGE_SECRET` (matching Backend), then run the Hybrid Serial Bridge:
+   ```bash
+   cd ai_service
+   source venv/bin/activate
+   python iot_barrier_bridge.py
+   ```
+   > The bridge automatically discovers the ESP32 USB port (`115200` baud) and synchronizes gate open/close/hold events with both Cloud Render and Localhost.
+
+---
+
+## 4. Automated Tests
+
+```bash
+cd backend && npm test
+```
