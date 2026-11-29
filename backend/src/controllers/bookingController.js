@@ -2171,20 +2171,39 @@ exports.getActiveHolds = async (req, res, next) => {
   try {
     const BookingHold = require('../models/BookingHold');
     const { maskLicensePlate } = require('../utils/publicParkingDto');
+    const isStaffOrAdmin = Boolean(req.user && ['staff', 'admin'].includes(req.user.role));
     const activeHolds = await BookingHold.find({
       status: 'active',
       expiresAt: { $gt: new Date() },
-    }).lean();
+    })
+      .populate('userId', 'username fullName phone email')
+      .lean();
 
     res.status(200).json({
       success: true,
-      data: activeHolds.map(hold => ({
-        holdId: hold._id,
-        floorId: hold.floorId,
-        slotCode: hold.slotCode,
-        maskedPlate: maskLicensePlate(hold.licensePlate),
-        expiresAt: hold.expiresAt,
-      })),
+      data: activeHolds.map((hold) => {
+        const base = {
+          holdId: hold._id,
+          floorId: hold.floorId,
+          slotCode: hold.slotCode,
+          maskedPlate: maskLicensePlate(hold.licensePlate),
+          expiresAt: hold.expiresAt,
+          createdAt: hold.createdAt,
+          startTime: hold.startTime,
+          endTime: hold.endTime,
+          bookingSource: hold.bookingSource || 'WEB_BOOKING',
+        };
+        if (isStaffOrAdmin) {
+          base.licensePlate = hold.licensePlate || '';
+          base.holderName =
+            hold.userId?.fullName ||
+            hold.userId?.username ||
+            (String(hold.bookingSource || '').includes('KIOSK') ? 'Kiosk Driver' : 'Web Customer');
+          base.holderPhone = hold.userId?.phone || '';
+          base.holderEmail = hold.userId?.email || '';
+        }
+        return base;
+      }),
     });
   } catch (error) {
     console.error('Error getActiveHolds:', error);
@@ -2388,7 +2407,8 @@ exports.createBookingHold = async (req, res, next) => {
         startTime: start,
         endTime: end,
         expiresAt: new Date(now.getTime() + holdDurationMs),
-        status: 'active'
+        status: 'active',
+        bookingSource: bookingSource || 'WEB_BOOKING',
       }], { session: holdSession });
       if (replacementHold) {
         const replacementResult = await BookingHold.updateOne(
@@ -2403,7 +2423,7 @@ exports.createBookingHold = async (req, res, next) => {
       return created;
     });
 
-    // Gửi tín hiệu realtime qua Socket.IO để các màn hình Kiosk khác cập nhật ô Hold ngay lập tức
+    // Gửi tín hiệu realtime qua Socket.IO để các màn hình Kiosk & Live Grid cập nhật ô Hold ngay lập tức
     const io = req.app.get('io');
     if (io) {
       io.emit('booking:hold_created', {
@@ -2411,6 +2431,10 @@ exports.createBookingHold = async (req, res, next) => {
         floorId: newHold.floorId,
         slotCode: newHold.slotCode,
         expiresAt: newHold.expiresAt,
+        createdAt: newHold.createdAt,
+        bookingSource: newHold.bookingSource || 'WEB_BOOKING',
+        licensePlate: newHold.licensePlate || '',
+        holderName: req.user?.fullName || req.user?.username || (String(newHold.bookingSource || '').includes('KIOSK') ? 'Kiosk Driver' : 'Web Customer'),
       });
       io.emit('parking:slots_updated');
     }
@@ -2451,31 +2475,34 @@ exports.releaseBookingHold = async (req, res, next) => {
       });
     }
 
-    if (hold.userId) {
-      const isOwner = req.user && sameObjectId(hold.userId, req.user._id);
-      if (!isOwner) {
+    const isStaffOrAdmin = Boolean(req.user && ['staff', 'admin'].includes(req.user.role));
+    if (!isStaffOrAdmin) {
+      if (hold.userId) {
+        const isOwner = req.user && sameObjectId(hold.userId, req.user._id);
+        if (!isOwner) {
+          return res.status(403).json({
+            success: false,
+            message: 'You do not have permission to release this hold',
+          });
+        }
+      } else if (hold.licensePlate) {
+        if (!licensePlate || normalizeLicensePlate(licensePlate) !== normalizeLicensePlate(hold.licensePlate)) {
+          return res.status(403).json({
+            success: false,
+            message: 'Thông tin biển số không khớp với giữ chỗ tạm thời',
+          });
+        }
+      } else if (
+        !floorId ||
+        !slotCode ||
+        !sameObjectId(hold.floorId, floorId) ||
+        normalizeSlotCode(hold.slotCode) !== normalizeSlotCode(slotCode)
+      ) {
         return res.status(403).json({
           success: false,
-          message: 'You do not have permission to release this hold',
+          message: 'Thông tin ô đỗ không khớp với giữ chỗ tạm thời',
         });
       }
-    } else if (hold.licensePlate) {
-      if (!licensePlate || normalizeLicensePlate(licensePlate) !== normalizeLicensePlate(hold.licensePlate)) {
-        return res.status(403).json({
-          success: false,
-          message: 'Thông tin biển số không khớp với giữ chỗ tạm thời',
-        });
-      }
-    } else if (
-      !floorId ||
-      !slotCode ||
-      !sameObjectId(hold.floorId, floorId) ||
-      normalizeSlotCode(hold.slotCode) !== normalizeSlotCode(slotCode)
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: 'Thông tin ô đỗ không khớp với giữ chỗ tạm thời',
-      });
     }
 
     hold.status = 'released';

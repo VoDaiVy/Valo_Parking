@@ -1221,8 +1221,19 @@ If isParkingLotScene is false:
         return bestMatch;
       };
 
+      const isSlotLabelToken = (raw = '') => {
+        const clean = String(raw || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        if (!clean || clean.length < 5) return true;
+        if (/^[A-H][0-9]{1,2}$/.test(clean) || /^([A-H][0-9]{1,2}){2,}$/.test(clean)) return true;
+        return false;
+      };
+
       const normalizedScannedSlots = scannedSlots.map((slot) => {
         if (slot.occupied && slot.plate) {
+          if (isSlotLabelToken(slot.plate)) {
+            console.warn(`[AI Slot Guard] Rejected slot-label/noise token '${slot.plate}' on slot ${slot.slotCode}`);
+            return { ...slot, occupied: false, plate: null, confidence: 0 };
+          }
           const inferred = inferClosestPlate(slot.plate);
           if (inferred) {
             console.log(`[AI Smart Inference] Auto-corrected blurry plate '${slot.plate}' -> '${inferred}'`);

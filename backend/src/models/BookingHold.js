@@ -52,6 +52,11 @@ const bookingHoldSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    bookingSource: {
+      type: String,
+      trim: true,
+      default: 'WEB_BOOKING',
+    },
   },
   { timestamps: true }
 );
