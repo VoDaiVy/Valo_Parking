@@ -417,7 +417,9 @@ const getUnavailableSlotKeys = async (
     ? Slot.find({
       $or: [
         { status: 'occupied' },
-        { 'aiObservation.occupied': true }
+        { 'aiObservation.occupied': true },
+        { 'aiObservation.sessionId': { $ne: null } },
+        { 'aiObservation.violationType': { $in: ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'] } },
       ]
     })
       .select('floorID slotNumber status aiObservation')
@@ -485,8 +487,11 @@ const getUnavailableSlotKeys = async (
       const expectedCheckout = allowExpectedSessionCheckout && parkingSession
         ? expectedSessionCheckout(parkingSession, now)
         : null;
-      if ((slot.status === 'occupied' || slot.aiObservation?.occupied)
-        && (!expectedCheckout || expectedCheckout > start)) {
+      const isSlotActiveOrTransit = slot.status === 'occupied'
+        || slot.aiObservation?.occupied
+        || Boolean(slot.aiObservation?.sessionId)
+        || ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(slot.aiObservation?.violationType);
+      if (isSlotActiveOrTransit && (!expectedCheckout || expectedCheckout > start)) {
         block(buildSlotKey(slot.floorID, slot.slotNumber), 'OCCUPIED');
       }
     });
@@ -2485,10 +2490,8 @@ exports.createBookingHold = async (req, res, next) => {
 
     // Tạo hold mới
     const holdDurationMs = 5 * 60 * 1000; // 5 phút
-    const holdSession = await mongoose.startSession();
     let newHold;
-    try {
-      await holdSession.withTransaction(async () => {
+    await mongoose.connection.transaction(async (holdSession) => {
         await assertPublishedSlot(floorId, slotCode, holdSession);
         await authorizeSlotReservation({ floorId, slotCode, userId: req.user?._id,
           licensePlate: normalizedPlate, at: start, end, purpose: 'booking', session: holdSession });
@@ -2530,8 +2533,19 @@ exports.createBookingHold = async (req, res, next) => {
           }
         }
 
+    });
+
+    // Gửi tín hiệu realtime qua Socket.IO để các màn hình Kiosk khác cập nhật ô Hold ngay lập tức
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('booking:hold_created', {
+        holdId: newHold._id,
+        floorId: newHold.floorId,
+        slotCode: newHold.slotCode,
+        expiresAt: newHold.expiresAt,
       });
-    } finally { await holdSession.endSession(); }
+      io.emit('parking:slots_updated');
+    }
 
     res.status(201).json({
       success: true,
@@ -2598,6 +2612,17 @@ exports.releaseBookingHold = async (req, res, next) => {
 
     hold.status = 'released';
     await hold.save();
+
+    // Gửi tín hiệu giải phóng ô Hold realtime qua Socket.IO
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('booking:hold_released', {
+        holdId: hold._id,
+        floorId: hold.floorId,
+        slotCode: hold.slotCode,
+      });
+      io.emit('parking:slots_updated');
+    }
 
     res.status(200).json({
       success: true,
