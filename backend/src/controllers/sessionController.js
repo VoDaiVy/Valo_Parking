@@ -756,6 +756,15 @@ exports.createKioskSession = async (req, res, next) => {
     // Đề phòng xe check-in trùng
     const existingSession = await Session.findOne({ licensePlate: cleanPlate, status: 'active' });
     if (existingSession) {
+      const abuseDetectionService = require('../services/abuseDetectionService');
+      abuseDetectionService.recordCheckInViolation({
+        type: 'DUPLICATE_CHECKIN_IN_LOT',
+        userId: existingSession.userId || null,
+        licensePlate: cleanPlate,
+        slotCode: existingSession.parkingSlot || null,
+        reason: `Phương tiện ${cleanPlate} cố tình quét mã check-in barrier khi đang có phiên đỗ hoạt động trong bãi!`,
+        app: req.app,
+      }).catch(() => {});
       return res.status(400).json({
         success: false,
         message: 'Phương tiện này đang có lịch sử đỗ xe hoạt động trong bãi.'

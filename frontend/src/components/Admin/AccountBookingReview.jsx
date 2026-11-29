@@ -9,6 +9,7 @@ export default function AccountBookingReview({ userId, onRestriction }) {
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
   const [reason, setReason] = useState('');
+  const [durationDays, setDurationDays] = useState(3);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -32,7 +33,13 @@ export default function AccountBookingReview({ userId, onRestriction }) {
     setSaving(true);
     setActionError('');
     const response = await apiFetch(`/admin/users/${userId}/booking-restriction`, {
-      method: 'PUT', headers: authHeaders(), body: JSON.stringify({ blocked: !restricted, reason }),
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        blocked: !restricted,
+        reason,
+        durationDays: !restricted ? Number(durationDays) : undefined,
+      }),
     });
     setSaving(false);
     if (!response.ok) {
@@ -65,8 +72,16 @@ export default function AccountBookingReview({ userId, onRestriction }) {
                   <div className="rounded-lg bg-white/5 p-2"><dt className="text-xs text-gray-400">Near refund cutoff in history</dt><dd className="font-bold text-white">{activity.totalNearCutoffOrders}</dd></div>
                 </>
               )}
+              {activity.cancelledBookings != null && (
+                <div className="col-span-2 rounded-lg bg-amber-500/10 border border-amber-500/20 p-2.5 text-xs text-amber-200">
+                  <div className="flex justify-between items-center">
+                    <span>Total cancellations (30 days): <strong className="text-amber-300 font-bold">{activity.cancelledBookings}</strong></span>
+                    <span>Today: <strong className="text-amber-300 font-bold">{activity.todayCancelledBookings || 0}</strong></span>
+                  </div>
+                </div>
+              )}
             </dl>
-            <p className="text-xs text-gray-400">Review after {activity.nearCutoffThreshold} orders cancelled within {activity.nearCutoffMinutes} minutes of their 100% parking refund cutoff, or {activity.repeatedThreshold} cancelled orders in {activity.days} days.</p>
+            <p className="text-xs text-gray-400">Review after {activity.nearCutoffThreshold} orders cancelled within {activity.nearCutoffMinutes} minutes of their 100% parking refund cutoff, or {activity.repeatedThreshold} cancellations.</p>
             {!activity.flagged && activity.lastFlaggedAt && (
               <p className="text-xs text-amber-200">Last met the review criteria on {dateTime.format(new Date(activity.lastFlaggedAt))}.</p>
             )}
@@ -81,20 +96,68 @@ export default function AccountBookingReview({ userId, onRestriction }) {
                 </ul>
               </details>
             )}
-            <p className={`text-sm font-semibold ${restricted ? 'text-rose-300' : 'text-gray-300'}`}>New bookings {restricted ? 'restricted' : 'allowed'}</p>
-            {activity.restriction?.reason && <p className="break-words text-xs text-gray-400">Last decision: {activity.restriction.reason}</p>}
-            {!editing ? <button type="button" className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white"
-              onClick={() => setEditing(true)}>{restricted ? 'Restore booking access' : 'Restrict new bookings'}</button> : (
-              <form onSubmit={submit} className="space-y-2">
-                <label className="block text-xs font-semibold text-gray-300">Reason
-                  <textarea className="mt-1 w-full rounded-lg border border-white/15 bg-black/30 p-2 text-sm text-white" rows={2}
-                    value={reason} onChange={event => setReason(event.target.value)} maxLength={500} disabled={saving} required />
+            {restricted ? (
+              <div className="rounded-xl border border-rose-500/50 bg-rose-500/15 p-3 text-rose-200">
+                <p className="text-sm font-bold flex items-center gap-1.5 text-rose-300">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                  Account booking is restricted
+                </p>
+                {activity.restriction?.bannedUntil ? (
+                  <p className="mt-1 text-xs font-semibold text-amber-300 flex items-center gap-1">
+                    ⏰ Temporarily restricted until: {dateTime.format(new Date(activity.restriction.bannedUntil))} (Auto-unlocks)
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-rose-300/80">
+                    🔒 Permanent restriction (until unlocked by Admin)
+                  </p>
+                )}
+                {activity.restriction?.reason && (
+                  <p className="mt-1 text-xs text-rose-300/90 break-words font-medium">
+                    Reason: {activity.restriction.reason}
+                  </p>
+                )}
+                {activity.restriction?.changedAt && (
+                  <p className="mt-0.5 text-[10px] text-rose-400/70 font-mono">
+                    Time: {dateTime.format(new Date(activity.restriction.changedAt))}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-sm font-semibold text-emerald-400 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                Allowed to book normally
+              </p>
+            )}
+            {!editing ? <button type="button" className={`rounded-lg border px-3 py-2 text-sm font-semibold transition-colors ${restricted ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20' : 'border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'}`}
+              onClick={() => setEditing(true)}>{restricted ? 'Restore booking access' : 'Restrict booking access'}</button> : (
+              <form onSubmit={submit} className="space-y-3">
+                {!restricted && (
+                  <label className="block text-xs font-semibold text-gray-300">
+                    Restriction duration
+                    <select
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-black/50 p-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+                      value={durationDays}
+                      onChange={e => setDurationDays(Number(e.target.value))}
+                      disabled={saving}
+                    >
+                      <option value={3}>3 days (Short-term restriction)</option>
+                      <option value={7}>7 days (1-week restriction)</option>
+                      <option value={30}>30 days (1-month restriction)</option>
+                      <option value={0}>Permanent (Until unlocked by Admin)</option>
+                    </select>
+                  </label>
+                )}
+                <label className="block text-xs font-semibold text-gray-300">
+                  {restricted ? 'Unlock reason' : 'Restriction reason'}
+                  <textarea className="mt-1 w-full rounded-lg border border-white/15 bg-black/30 p-2 text-sm text-white focus:border-amber-400 focus:outline-none" rows={2}
+                    value={reason} onChange={event => setReason(event.target.value)} maxLength={500} disabled={saving} required
+                    placeholder={restricted ? 'Enter reason for restoring booking access...' : 'Enter reason for restricting booking...'} />
                 </label>
                 {actionError && <p role="alert" className="text-xs text-rose-300">{actionError}</p>}
                 <div className="flex gap-2">
-                  <button type="button" disabled={saving} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white" onClick={() => { setEditing(false); setReason(''); setActionError(''); }}>Cancel</button>
-                  <button type="submit" disabled={saving || !reason.trim()} className="rounded-lg bg-amber-300 px-3 py-2 text-xs font-bold text-black disabled:opacity-50">
-                    {restricted ? 'Confirm restore' : 'Confirm restriction'}
+                  <button type="button" disabled={saving} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white hover:bg-white/5" onClick={() => { setEditing(false); setReason(''); setActionError(''); }}>Cancel</button>
+                  <button type="submit" disabled={saving || !reason.trim()} className={`rounded-lg px-3 py-2 text-xs font-bold text-black disabled:opacity-50 ${restricted ? 'bg-emerald-400 hover:bg-emerald-300' : 'bg-rose-400 hover:bg-rose-300'}`}>
+                    {restricted ? 'Confirm Unlock' : 'Confirm Restriction'}
                   </button>
                 </div>
               </form>

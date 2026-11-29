@@ -8,6 +8,7 @@ import { logoutUser } from "../services/authService";
 import { clearAuthSession, notifyAuthChange } from "../services/authStorage";
 import logoImg from "../assets/images/logo.png";
 import { useNotifications } from "../hooks/useNotifications";
+import { useViolationBadge } from "../hooks/useViolationBadge";
 import { sendInternalReport } from "../services/notificationService";
 import { formatDistanceToNow } from "date-fns";
 import { enUS } from "date-fns/locale";
@@ -281,6 +282,7 @@ export default function DashboardLayout() {
 
   const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead);
   const role = user?.role;
+  const { sidebarCount: violationSidebarCount, dismissSidebar: dismissViolationSidebar } = useViolationBadge(role);
   useLayoutEffect(() => scopeAdminTypography(document.body, role), [role]);
   useLayoutEffect(() => scopeStaffTypography(document.body, role), [role]);
   const densityClass = getDashboardDensityClass(role);
@@ -438,26 +440,46 @@ export default function DashboardLayout() {
 
         {/* Nav */}
         <nav className="flex-1 py-4 px-2 space-y-0.5 overflow-y-auto overflow-x-hidden">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              aria-label={role === 'staff' ? t(NAV_LABEL_KEYS[item.label] || item.label, { defaultValue: item.label }) : undefined}
-              end={item.to.split("/").length === 2}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold
-                 transition-all duration-150 whitespace-nowrap overflow-hidden group
-                 ${isActive
-                  ? `${theme.activeBg} border`
-                  : `text-gray-500 hover:text-gray-300 hover:bg-white/5 border border-transparent`
-                }`
-              }
-              title={collapsed ? t(NAV_LABEL_KEYS[item.label] || item.label, { defaultValue: item.label }) : undefined}
-            >
-              <span className="shrink-0">{item.icon}</span>
-              {!collapsed && <span className="staff-shell-nav-label truncate">{t(NAV_LABEL_KEYS[item.label] || item.label, { defaultValue: item.label })}</span>}
-            </NavLink>
-          ))}
+          {navItems.map((item) => {
+            const isAccountNav = item.to === "/admin/accounts";
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                onClick={() => {
+                  if (isAccountNav) dismissViolationSidebar();
+                }}
+                aria-label={role === 'staff' ? t(NAV_LABEL_KEYS[item.label] || item.label, { defaultValue: item.label }) : undefined}
+                end={item.to.split("/").length === 2}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold
+                   transition-all duration-150 whitespace-nowrap overflow-hidden group relative
+                   ${isActive
+                    ? `${theme.activeBg} border`
+                    : `text-gray-500 hover:text-gray-300 hover:bg-white/5 border border-transparent`
+                  }`
+                }
+                title={collapsed ? t(NAV_LABEL_KEYS[item.label] || item.label, { defaultValue: item.label }) : undefined}
+              >
+                <span className="shrink-0 relative">
+                  {item.icon}
+                  {collapsed && isAccountNav && violationSidebarCount > 0 && (
+                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)] animate-pulse" />
+                  )}
+                </span>
+                {!collapsed && (
+                  <span className="staff-shell-nav-label truncate flex-1">
+                    {t(NAV_LABEL_KEYS[item.label] || item.label, { defaultValue: item.label })}
+                  </span>
+                )}
+                {!collapsed && isAccountNav && violationSidebarCount > 0 && (
+                  <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-black bg-rose-500 text-white shadow-[0_0_10px_rgba(244,63,94,0.7)] animate-pulse">
+                    {violationSidebarCount > 9 ? '9+' : violationSidebarCount}
+                  </span>
+                )}
+              </NavLink>
+            );
+          })}
         </nav>
 
         {/* Collapse toggle */}

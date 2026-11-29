@@ -92,6 +92,63 @@ exports.interpret = async (req, res) => {
       validationError: true,
       clarification: languageInfo.language === 'en' ? inputError.englishMessage : inputError.message,
     } });
+
+    if (req.user?.bookingRestriction?.blocked === true) {
+      if (req.user.bookingRestriction.bannedUntil && new Date() >= new Date(req.user.bookingRestriction.bannedUntil)) {
+        req.user.bookingRestriction.blocked = false;
+        req.user.bookingRestriction.bannedUntil = null;
+        req.user.bookingRestriction.changedAt = new Date();
+        if (typeof req.user.save === 'function') {
+          await req.user.save().catch(err => console.error('[aiBooking] Error unblocking expired ban:', err.message));
+        }
+        const { notifyUserUnban } = require('../services/userBanNotificationService');
+        notifyUserUnban({
+          userId: req.user._id,
+          reason: 'Hết thời hạn tạm khóa đặt chỗ',
+          unbanType: 'EXPIRED_TEMPORARY_BAN',
+        }).catch(err => console.error('[aiBooking] Unban email/telegram error:', err.message));
+      }
+    }
+
+    if (req.user?.bookingRestriction?.blocked === true) {
+      const earlyAssistantRequest = parseAssistantRequest({
+        prompt: req.body?.prompt,
+        draft: req.body?.draft,
+        today: referenceClock.today,
+        currentTime: referenceClock.currentTime,
+      });
+
+      const allowedIntents = new Set([
+        'CHECK_WALLET_BALANCE',
+        'LIST_MY_VEHICLES',
+        'CHECK_BOOKING_STATUS',
+        'CHECK_UPCOMING_BOOKING',
+        'CHECK_PAYMENT_STATUS',
+        'CHECK_TRANSACTION_HISTORY',
+        'CANCEL_BOOKING',
+        'HELP',
+      ]);
+
+      const isAllowedInquiry = earlyAssistantRequest && allowedIntents.has(earlyAssistantRequest.intent);
+
+      if (!isAllowedInquiry) {
+        const restrictionNotice = languageInfo.language === 'en'
+          ? 'New bookings are restricted for this account. Please contact support.'
+          : 'Tài khoản này đang bị hạn chế tạo lượt đặt chỗ mới. Bạn vui lòng liên hệ hỗ trợ.';
+        return res.json({
+          success: true,
+          data: {
+            intent: 'UNKNOWN',
+            draft: { __language: languageInfo.language, __languageLocked: false },
+            language: languageInfo.language,
+            clarification: restrictionNotice,
+            bookingRestricted: true,
+            error: restrictionNotice,
+          },
+        });
+      }
+    }
+
     const assistantRequest = parseAssistantRequest({
       prompt: req.body?.prompt,
       draft: req.body?.draft,
@@ -128,6 +185,22 @@ exports.interpret = async (req, res) => {
       const previousDraft = req.body?.draft && typeof req.body.draft === 'object'
         ? req.body.draft : {};
       const transition = assistantResult.transition || {};
+      if (req.user?.bookingRestriction?.blocked === true && (transition.intent === 'CREATE_BOOKING' || assistantRequest.intent === 'CREATE_BOOKING')) {
+        const restrictionNotice = languageInfo.language === 'en'
+          ? 'New bookings are restricted for this account. Please contact support.'
+          : 'Tài khoản này đang bị hạn chế tạo lượt đặt chỗ mới. Bạn vui lòng liên hệ hỗ trợ.';
+        return res.json({
+          success: true,
+          data: {
+            intent: 'UNKNOWN',
+            draft: { __language: languageInfo.language, __languageLocked: false },
+            language: languageInfo.language,
+            clarification: restrictionNotice,
+            bookingRestricted: true,
+            error: restrictionNotice,
+          },
+        });
+      }
       const pendingAction = assistantResult.pendingActionDraft
         || assistantResult.pendingAction || null;
       const draft = {
@@ -168,6 +241,31 @@ exports.interpret = async (req, res) => {
     if (result.clarification) result.clarification = await responseMessage(result.clarification);
     result.language = languageInfo.language;
     result.draft = { ...result.draft, __language: languageInfo.language, __languageLocked: false };
+    if (req.user?.bookingRestriction?.blocked === true) {
+      const isBookingAttempt =
+        result.intent === 'CREATE_BOOKING' ||
+        result.intent === 'BOOK_PARKING' ||
+        (result.clarification && result.intent !== 'CANCEL_BOOKING' && result.intent !== 'MODIFY_BOOKING' && !QUERY_INTENTS.has(result.intent)) ||
+        (req.body?.draft?.__intent === 'CREATE_BOOKING' && !QUERY_INTENTS.has(result.intent)) ||
+        (/\b(đặt|giữ|thuê|book|reserve|reservation)\b/i.test(String(req.body?.prompt || '')) && !QUERY_INTENTS.has(result.intent) && result.intent !== 'CANCEL_BOOKING' && result.intent !== 'MODIFY_BOOKING');
+
+      if (isBookingAttempt) {
+        const restrictionNotice = languageInfo.language === 'en'
+          ? 'New bookings are restricted for this account. Please contact support.'
+          : 'Tài khoản này đang bị hạn chế tạo lượt đặt chỗ mới. Bạn vui lòng liên hệ hỗ trợ.';
+        return res.json({
+          success: true,
+          data: {
+            intent: 'UNKNOWN',
+            draft: { __language: languageInfo.language, __languageLocked: false },
+            language: languageInfo.language,
+            clarification: restrictionNotice,
+            bookingRestricted: true,
+            error: restrictionNotice,
+          },
+        });
+      }
+    }
     if (result.unrecognized || result.validationError || result.clarification) return res.json({ success: true, data: result });
     if (QUERY_INTENTS.has(result.intent)) {
       const fallbackRequest = {
