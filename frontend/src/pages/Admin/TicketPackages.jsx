@@ -1,3 +1,5 @@
+import { packageDescription } from '../../utils/ticketPackageDisplay';
+import { MEMBERSHIP_SERVICES_ENABLED } from '../../config/features.js';
 import AnimatedNumber from '../../components/AnimatedNumber';
 import { useEffect, useRef, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -204,7 +206,7 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
   const typeLabel = t(`adminPages.ticketUi.types.${pkg.type}`, { defaultValue: meta.label });
   const unitLabel = t(`adminPages.ticketUi.units.${pkg.type}`, { defaultValue: meta.unit });
   const packageLabel = pkg.name || t('adminPages.ticketUi.untitled');
-  const description = pkg.description || t('adminPages.ticketUi.noDescription');
+  const description = packageDescription(pkg, t);
 
   if (isAdmin) return (
     <tr ref={rowRef} data-package-type={pkg.type} className="admin-package-row" tabIndex={0} aria-label={t('adminPages.ticketUi.viewDetailsFor', { name: packageLabel })} aria-haspopup="dialog" onClick={() => onDetails(pkg)} onKeyDown={(event) => {
@@ -218,7 +220,7 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
           <Icon size={19} className={`shrink-0 ${meta.icon.split(' ').find((token) => token.startsWith('text-'))}`} aria-hidden="true" />
           <div className="min-w-0">
             <p className="truncate font-semibold text-white" title={pkg.name}>{packageLabel}</p>
-            <p className="package-description truncate text-white/40" title={pkg.description}>{description}</p>
+            <p className="package-description truncate text-white/40" title={description}>{description}</p>
             {pkg.type !== 'hourly' && <p className="mt-2 whitespace-normal text-xs text-white/60">
               {t('adminPages.ticketUi.capacityLine', { limit: pkg.stock?.saleLimit ?? pkg.saleLimit ?? t('adminPages.ticketUi.unlimited'), inUse: pkg.stock?.allocatedQuantity ?? '—', holds: pkg.stock?.heldQuantity ?? '—', available: pkg.stock?.remainingQuantity ?? (pkg.saleLimit == null ? t('adminPages.ticketUi.unlimited') : '—')})}
             </p>}
@@ -354,6 +356,7 @@ export default function TicketPackages() {
   const [savingPackage, setSavingPackage] = useState(false);
   const saveInFlight = useRef(false);
   useEffect(() => {
+    if (!MEMBERSHIP_SERVICES_ENABLED) return;
     let active = true;
     apiFetch('/services').then((response) => {
       if (!active) return;
@@ -480,7 +483,7 @@ export default function TicketPackages() {
       setError(t('adminPages.ticketUi.durationInvalid'));
       return;
     }
-    if (new Set(formData.serviceBenefits.map((benefit) => benefit.serviceId)).size !== formData.serviceBenefits.length) {
+    if (MEMBERSHIP_SERVICES_ENABLED && new Set(formData.serviceBenefits.map((benefit) => benefit.serviceId)).size !== formData.serviceBenefits.length) {
       setError(t('adminPages.ticketUi.includedServices'));
       return;
     }
@@ -497,6 +500,10 @@ export default function TicketPackages() {
         displayBenefits: formData.displayBenefitsText.split('\n').map((value) => value.trim()).filter(Boolean),
         serviceBenefits: formData.serviceBenefits.map((benefit) => ({ serviceId: benefit.serviceId, quantityPerSlot: Number(benefit.quantityPerSlot) })),
       };
+      // Omit hidden fields so edits preserve stored service terms and copy.
+      if (!MEMBERSHIP_SERVICES_ENABLED) {
+        for (const key of ['serviceBenefits', 'displayBenefits', 'benefitsVersion']) delete payload[key];
+      }
       // A sold-out package may reopen after a capacity edit. An untouched
       // display toggle must not turn its automatic closure into a manual pause.
       if (editingPackage && !activeChanged) delete payload.isActive;
@@ -820,8 +827,8 @@ export default function TicketPackages() {
                   <div><dt>{t('adminPages.ticketUi.renewalWindow').replace(String(language).startsWith('vi') ? ' (ngày)' : ' (days)', '')}</dt><dd>{detailPackage.isRenewable === false ? t('adminPages.ticketUi.inactive') : t('ticketPackageExtras.days', { count: detailPackage.renewalWindowDays ?? 7 })}</dd></div>
                 </dl>
                 <div className="package-detail-fields">
-                  <div><h3><Gift size={17} aria-hidden="true" />{t('adminPages.ticketUi.benefits')}</h3><div className="package-detail-value">{(detailPackage.benefitsVersion ? detailPackage.displayBenefits || [] : detailPackage.displayBenefits?.length ? detailPackage.displayBenefits : getDefaultBenefitsText(t).split('\n')).join('\n') || '\u2014'}</div></div>
-                  <div><h3><FileText size={17} aria-hidden="true" />{t('adminPages.ticketUi.description')}</h3><div className="package-detail-value">{detailPackage.description || '\u2014'}</div></div>
+                  {MEMBERSHIP_SERVICES_ENABLED && <div><h3><Gift size={17} aria-hidden="true" />{t('adminPages.ticketUi.benefits')}</h3><div className="package-detail-value">{(detailPackage.benefitsVersion ? detailPackage.displayBenefits || [] : detailPackage.displayBenefits?.length ? detailPackage.displayBenefits : getDefaultBenefitsText(t).split('\n')).join('\n') || '\u2014'}</div></div>}
+                  <div><h3><FileText size={17} aria-hidden="true" />{t('adminPages.ticketUi.description')}</h3><div className="package-detail-value">{packageDescription(detailPackage, t)}</div></div>
                   <div><h3><Users size={17} aria-hidden="true" />{t('adminPages.ticketUi.maxSlots')}</h3><div className="package-detail-value package-detail-slots">{detailPackage.maxSlots ?? 3}</div></div>
                 </div>
 
@@ -917,14 +924,15 @@ export default function TicketPackages() {
                   </div>
                 )}
 
-                <label className="block text-xs font-bold text-gray-400">{t('adminPages.ticketUi.benefits')}
+                {MEMBERSHIP_SERVICES_ENABLED && <label className="block text-xs font-bold text-gray-400">{t('adminPages.ticketUi.benefits')}
                   <textarea value={formData.displayBenefitsText} onChange={(event) => setFormData({ ...formData, displayBenefitsText: event.target.value })} className="mt-2 min-h-24 w-full rounded-xl border border-white/10 bg-black p-3 text-sm text-white" />
-                </label>
+                </label>}
 
 
                 <div>
                     <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-gray-400">{t('adminPages.ticketUi.description')}</label>
                   <textarea
+                    aria-label={t('adminPages.ticketUi.description')}
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     className="min-h-[80px] w-full rounded-xl border border-white/10 bg-black px-4 py-3 text-sm font-semibold text-white outline-none transition focus:border-gold focus:ring-1 focus:ring-gold"
@@ -986,7 +994,7 @@ export default function TicketPackages() {
                   </label>
                 </div>
 
-                <fieldset className="package-services">
+                {MEMBERSHIP_SERVICES_ENABLED && <fieldset className="package-services">
                   <legend className="px-2 text-sm font-bold text-white">{t('adminPages.ticketUi.includedServices')}</legend>
                   {benefitServicesError && <p role="alert" className="text-sm text-red-400">{benefitServicesError}</p>}
                   {formData.serviceBenefits.map((benefit, index) => (
@@ -1000,7 +1008,7 @@ export default function TicketPackages() {
                     </div>
                   ))}
                   <button type="button" onClick={() => setFormData({ ...formData, serviceBenefits: [...formData.serviceBenefits, { serviceId: '', quantityPerSlot: 1 }] })} className="min-h-11 text-sm font-bold text-gold">+ {t('adminPages.ticketUi.addService')}</button>
-                </fieldset>
+                </fieldset>}
                     </section>
                   </div>
                 </div>

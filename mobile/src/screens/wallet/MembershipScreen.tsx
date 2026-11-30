@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED, showMembershipCopy } from '@/constants/featureFlags';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -243,27 +244,27 @@ function BenefitsStrip({ membership }: { membership: MembershipStatus }) {
   return (
     <StaggeredView delay={170} style={styles.benefitsBlock}>
       <View style={styles.metricStrip}>
-        <MetricItem
+        {MEMBERSHIP_SERVICES_ENABLED && <><MetricItem
           icon="gift-outline"
           label={translateUi("Complimentary Services")}
           value={membership.freeServiceCount}
         />
-        <View style={styles.metricDivider} />
+        <View style={styles.metricDivider} /></>}
         <MetricItem
           icon="location-outline"
           label={translateUi("Reserved Spaces")}
           value={membership.reservedSlots.length}
         />
       </View>
-      {(membership.benefits ?? []).length > 0 ? (
+      {(membership.benefits ?? []).filter(showMembershipCopy).length > 0 ? (
         <View style={styles.benefitList}>
-          {(membership.benefits ?? []).map((benefit, index) => (
+          {(membership.benefits ?? []).filter(showMembershipCopy).map((benefit, index) => (
             <View key={benefit}>
               <View style={styles.benefitRow}>
                 <Ionicons name="checkmark-circle-outline" size={17} color={COLORS.success} />
                 <Text numberOfLines={2} style={styles.benefitText}>{benefit}</Text>
               </View>
-              {index < (membership.benefits ?? []).length - 1 ? <View style={styles.inlineDivider} /> : null}
+              {index < (membership.benefits ?? []).filter(showMembershipCopy).length - 1 ? <View style={styles.inlineDivider} /> : null}
             </View>
           ))}
         </View>
@@ -848,16 +849,16 @@ export const MembershipScreen = ({ navigation }: Props) => {
           <View style={styles.section}>
             <SectionTitle>{translateUi("Benefits")}</SectionTitle>
             <View style={styles.grid}>
-              <View style={styles.metricCard}>
+              {MEMBERSHIP_SERVICES_ENABLED && <View style={styles.metricCard}>
                 <Text style={styles.metricValue}>{membership.freeServiceCount}</Text>
                 <Text style={styles.metricLabel}>{translateUi("Complimentary services")}</Text>
-              </View>
+              </View>}
               <View style={styles.metricCard}>
                 <Text style={styles.metricValue}>{membership.reservedSlots.length}</Text>
                 <Text style={styles.metricLabel}>{translateUi("Reserved spaces")}</Text>
               </View>
             </View>
-            {(membership.benefits ?? []).map((benefit) => (
+            {(membership.benefits ?? []).filter(showMembershipCopy).map((benefit) => (
               <View key={benefit} style={styles.benefitRow}>
                 <Ionicons name="checkmark-circle-outline" size={18} color={COLORS.success} />
                 <Text style={styles.benefitText}>{benefit}</Text>

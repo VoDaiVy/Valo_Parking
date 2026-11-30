@@ -528,6 +528,8 @@
     "noTickets": "No tickets, no stopping, no windows down."
   },
   "membershipPage": {
+    "parkingDescription": "{{type}} parking package for {{duration}} with reserved parking spaces.",
+    "parkingPeriod": "Parking period: {{duration}}",
     "exploreMore": "Explore more",
     "packageType": "Package type",
     "allPackages": "All packages",
@@ -2086,6 +2088,48 @@
       "no-floor-slots": "Floor {{floor}} has no configured slots for capacity diagnostics.",
       "capacity-warning": "Lot {{floor}} is nearing capacity ({{rate}}%). Consider diverting incoming traffic.",
       "capacity-healthy": "Lot {{floor}} capacity is optimal ({{rate}}%)."
+    }
+  },
+  "bookingFeedback": {
+    "eyebrow": "Your experience",
+    "title": "Booking feedback",
+    "booking": "Booking",
+    "close": "Close feedback",
+    "loading": "Loading feedback…",
+    "loadError": "Could not load feedback.",
+    "ratingRequired": "Choose a rating from 1 to 5 stars.",
+    "alreadyReviewed": "This booking has already been reviewed. Refresh to view it.",
+    "sendError": "Could not send feedback. Your draft is preserved.",
+    "success": "Thank you for sharing",
+    "successDetail": "Your feedback helps us make every visit better.",
+    "stars": "{{count}} / 5 stars",
+    "noComment": "No written comment.",
+    "response": "VALO Parking response",
+    "updated": "Updated",
+    "awaiting": "Thank you for your feedback. Awaiting a response.",
+    "question": "How was your parking experience?",
+    "topicsLabel": "Topics (optional)",
+    "comments": "Your comments (optional)",
+    "placeholder": "What stood out, or what could we improve?",
+    "privacy": "Your username, rating and comment appear on our homepage. Please avoid personal information. Feedback cannot be edited after sending.",
+    "sending": "Sending…",
+    "send": "Send feedback",
+    "ineligible": "Only the owner of a completed booking can submit feedback.",
+    "view": "View feedback",
+    "topics": {
+      "parking": "Parking space",
+      "staff": "Staff",
+      "payment": "Payment",
+      "app": "Application",
+      "other": "Other"
+    },
+    "captions": {
+      "0": "Select a star to share your experience",
+      "1": "Disappointing — we want to do better",
+      "2": "Could be better — tell us what was missing",
+      "3": "It was okay — your thoughts matter",
+      "4": "A good visit — glad you enjoyed it",
+      "5": "An excellent visit — you made our day"
     }
   }
 }

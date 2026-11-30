@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '../../config/features.js';
 import './BookingPage.css';
 import './ParkingHistory.css';
 import { Dialog, DialogPanel, DialogTitle, Listbox, ListboxButton, ListboxOption, ListboxOptions } from '@headlessui/react';
@@ -336,7 +337,7 @@ export default function ParkingHistory() {
                     <span>{t('common.viewDetails')}</span><ChevronRight size={14} aria-hidden="true" />
                   </button>
                   <div className="history-extras">
-                {session.canSelectServices === true && session.type === 'SUBSCRIPTION' && session.status === 'active' && (
+                {MEMBERSHIP_SERVICES_ENABLED && session.canSelectServices === true && session.type === 'SUBSCRIPTION' && session.status === 'active' && (
                   <div className="pt-4 mt-2 border-t border-gray-800/50 flex flex-wrap items-center justify-between gap-3">
                     <span className="text-xs text-gray-400">
                       {t('membershipServiceModal.title')} · {t('membershipServiceModal.pending')}: {session.serviceSummary?.pending || 0} · {t('membershipServiceModal.inProgress')}: {session.serviceSummary?.inProgress || 0}
@@ -374,7 +375,7 @@ export default function ParkingHistory() {
         </>
       )}
 
-      {serviceSession && (
+      {MEMBERSHIP_SERVICES_ENABLED && serviceSession && (
         <MembershipServiceSelectionModal
           key={serviceSession._id}
           session={serviceSession}

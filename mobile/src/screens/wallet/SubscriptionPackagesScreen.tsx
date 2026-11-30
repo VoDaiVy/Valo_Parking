@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED, showMembershipCopy } from '@/constants/featureFlags';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -89,14 +90,14 @@ export const SubscriptionPackagesScreen = ({ navigation }: Props) => {
         {dynamicPricing ? <PriceBadge changePercent={changePercent} priceLabel={item.priceLabel} /> : null}
         {dynamicPricing ? <Text style={styles.basePrice}>{formatCurrency(basePrice)}</Text> : null}
         <Text style={styles.price}>{formatCurrency(dynamicPricing ? adjustedPrice : basePrice)}</Text>
-        {item.description ? <Text style={styles.description}>{item.description}</Text> : null}
-        {(item.benefits ?? []).slice(0, 4).map((benefit) => (
+        {item.description && showMembershipCopy(item.description) ? <Text style={styles.description}>{item.description}</Text> : null}
+        {(item.benefits ?? []).filter(showMembershipCopy).slice(0, 4).map((benefit) => (
           <View key={benefit} style={styles.benefitRow}>
             <Ionicons name="checkmark-circle-outline" size={16} color={COLORS.success} />
             <Text style={styles.benefitText}>{benefit}</Text>
           </View>
         ))}
-        {yearly && !item.benefitsVersion ? (
+        {MEMBERSHIP_SERVICES_ENABLED && yearly && !item.benefitsVersion ? (
           <View style={styles.yearlyNote}>
             <Text style={styles.yearlyNoteText}>{translateUi("Includes 12 complimentary services")}</Text>
           </View>

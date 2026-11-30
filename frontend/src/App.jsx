@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from './config/features.js';
 import { useLayoutEffect } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation, matchPath } from "react-router-dom";
 import { SocketProvider } from "./contexts/SocketProvider";
@@ -228,7 +229,7 @@ export default function App() {
             <Route path="/staff/bookings" element={<BookingManagement />} />
             <Route path="/staff/subscriptions" element={<SubscriptionManagement />} />
             <Route path="/staff/tickets" element={<TicketPackages />} />
-            <Route path="/staff/membership-services" element={<MembershipServices staff />} />
+            <Route path="/staff/membership-services" element={MEMBERSHIP_SERVICES_ENABLED ? <MembershipServices staff /> : <Navigate to="/staff/dashboard" replace />} />
           </Route>
 
           {/* ── Customer section ── */}

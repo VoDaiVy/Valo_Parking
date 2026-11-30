@@ -5,7 +5,7 @@
 .feedback-management .feedback-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:16px !important; }
 .feedback-management .pricing-metric:nth-child(3) .pricing-metric-icon { color:#e8a2a3; background:#512f3460; }
 .feedback-management .pricing-metric:nth-child(4) .pricing-metric-icon { color:#e2bd77; background:#4b3c2460; }
-.feedback-filters { display:grid; grid-template-columns:minmax(180px,1.4fr) minmax(115px,.8fr) minmax(115px,.8fr) minmax(150px,1fr) minmax(310px,2fr); align-items:end; gap:10px; margin-bottom:16px; }
+.feedback-filters { display:grid; grid-template-columns:minmax(180px,1.4fr) minmax(115px,.8fr) minmax(115px,.8fr) minmax(150px,1fr) minmax(360px,2fr); align-items:end; gap:10px; margin-bottom:16px; }
 .feedback-filters > * { min-width:0; }
 .feedback-search { position:relative; display:flex; align-items:center; }
 .feedback-search svg { position:absolute; left:12px; color:#a8b1be; }

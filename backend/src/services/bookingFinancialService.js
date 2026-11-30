@@ -46,16 +46,17 @@ const getBookingFinancialSummaryMap = async (bookings = [], { excludeModificatio
       $match: {
         refSource: 'booking',
         refSourceId: { $in: bookingIds },
-        type: 'REFUND',
+        type: { $in: ['REFUND', 'PAYMENT'] },
         status: 'COMPLETED',
       },
     },
     {
       $group: {
         _id: '$refSourceId',
-        amount: { $sum: '$amount' },
+        amount: { $sum: { $cond: [{ $eq: ['$type', 'REFUND'] }, '$amount', 0] } },
+        paymentCount: { $sum: { $cond: [{ $eq: ['$type', 'PAYMENT'] }, 1, 0] } },
         modificationRefund: { $sum: { $cond: [
-          { $regexMatch: { input: { $ifNull: ['$idempotencyKey', ''] }, regex: ':modification:' } }, '$amount', 0,
+          { $and: [{ $eq: ['$type', 'REFUND'] }, { $regexMatch: { input: { $ifNull: ['$idempotencyKey', ''] }, regex: ':modification:' } }] }, '$amount', 0,
         ] } },
       },
     },
@@ -65,7 +66,11 @@ const getBookingFinancialSummaryMap = async (bookings = [], { excludeModificatio
     const refunds = refundByBookingId.get(String(booking._id));
     const allRefunds = Number(refunds?.amount) || 0;
     const modificationRefund = excludeModificationRefunds ? Number(refunds?.modificationRefund) || 0 : 0;
-    const financial = calculateBookingFinancialSummary(booking, allRefunds - modificationRefund);
+    const unpaid = booking.status === 'PENDING' || (booking.status === 'CANCELLED'
+      && !booking.paidAt && !booking.paymentBreakdownSnapshot?.source
+      && !refunds?.paymentCount && !allRefunds
+      && !(booking.refundSettlements || []).some(row => ['credited', 'debited'].includes(row.payoutStatus)));
+    const financial = calculateBookingFinancialSummary(unpaid ? { ...booking, prepaidAmount: 0 } : booking, allRefunds - modificationRefund);
     if (excludeModificationRefunds) financial.reportedRefundPaid = allRefunds || financial.refundPaid;
     return [String(booking._id), financial];
   }));

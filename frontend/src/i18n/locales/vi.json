@@ -527,6 +527,8 @@
     "noTickets": "Không vé giấy, không dừng xe, không cần hạ kính."
   },
   "membershipPage": {
+    "parkingDescription": "Gói đỗ xe {{type}} trong {{duration}} với chỗ đỗ dành riêng.",
+    "parkingPeriod": "Thời hạn đỗ xe: {{duration}}",
     "exploreMore": "Khám phá thêm",
     "packageType": "Loại gói",
     "allPackages": "Tất cả gói",
@@ -2087,6 +2089,48 @@
       "no-floor-slots": "Tầng {{floor}} chưa có chỗ đỗ được cấu hình để đánh giá sức chứa.",
       "capacity-warning": "Bãi {{floor}} gần đầy ({{rate}}%). Cân nhắc hướng dẫn xe đến khu vực khác.",
       "capacity-healthy": "Sức chứa bãi {{floor}} đang ở mức phù hợp ({{rate}}%)."
+    }
+  },
+  "bookingFeedback": {
+    "eyebrow": "Trải nghiệm của bạn",
+    "title": "Đánh giá lượt đỗ xe",
+    "booking": "Lượt đặt chỗ",
+    "close": "Đóng đánh giá",
+    "loading": "Đang tải đánh giá…",
+    "loadError": "Không thể tải đánh giá.",
+    "ratingRequired": "Vui lòng chọn từ 1 đến 5 sao.",
+    "alreadyReviewed": "Lượt đặt chỗ này đã được đánh giá. Vui lòng tải lại để xem.",
+    "sendError": "Không thể gửi đánh giá. Nội dung nháp của bạn được giữ lại.",
+    "success": "Cảm ơn bạn đã chia sẻ",
+    "successDetail": "Ý kiến của bạn giúp chúng tôi cải thiện mỗi lần ghé thăm.",
+    "stars": "{{count}} / 5 sao",
+    "noComment": "Không có nhận xét.",
+    "response": "Phản hồi từ VALO Parking",
+    "updated": "Cập nhật",
+    "awaiting": "Cảm ơn bạn đã đánh giá. Đang chờ phản hồi.",
+    "question": "Trải nghiệm đỗ xe của bạn thế nào?",
+    "topicsLabel": "Chủ đề (không bắt buộc)",
+    "comments": "Nhận xét của bạn (không bắt buộc)",
+    "placeholder": "Điều gì nổi bật hoặc cần được cải thiện?",
+    "privacy": "Tên người dùng, số sao và nhận xét của bạn sẽ hiển thị trên trang chủ. Vui lòng tránh cung cấp thông tin cá nhân. Không thể chỉnh sửa đánh giá sau khi gửi.",
+    "sending": "Đang gửi…",
+    "send": "Gửi đánh giá",
+    "ineligible": "Chỉ chủ sở hữu lượt đặt chỗ đã hoàn tất mới có thể gửi đánh giá.",
+    "view": "Xem đánh giá",
+    "topics": {
+      "parking": "Chỗ đỗ xe",
+      "staff": "Nhân viên",
+      "payment": "Thanh toán",
+      "app": "Ứng dụng",
+      "other": "Khác"
+    },
+    "captions": {
+      "0": "Chọn số sao để chia sẻ trải nghiệm",
+      "1": "Chưa hài lòng — chúng tôi muốn làm tốt hơn",
+      "2": "Cần cải thiện — hãy chia sẻ điều còn thiếu",
+      "3": "Tạm ổn — ý kiến của bạn rất hữu ích",
+      "4": "Hài lòng — rất vui vì bạn đã có trải nghiệm tốt",
+      "5": "Tuyệt vời — cảm ơn bạn đã tin tưởng"
     }
   }
 }

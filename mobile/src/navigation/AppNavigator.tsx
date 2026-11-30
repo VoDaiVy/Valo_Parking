@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   LinkingOptions,
@@ -83,7 +84,7 @@ export const AppNavigator = () => {
       initialState={initialState}
       linking={isStaff ? { prefixes: ['valo://'], config: { screens: {
         Dashboard: 'staff', LiveGrid: 'staff/parking', Sessions: 'staff/sessions',
-        Manage: { path: 'staff/manage', screens: { ManagementHome: '', Bookings: 'bookings', BookingScanner: 'scan', Inbox: 'inbox', ParkingOperations: 'operations', MembershipServices: 'membership-services', StaffAssistant: 'assistant' } },
+        Manage: { path: 'staff/manage', screens: { ManagementHome: '', Bookings: 'bookings', BookingScanner: 'scan', Inbox: 'inbox', ParkingOperations: 'operations', ...(MEMBERSHIP_SERVICES_ENABLED ? { MembershipServices: 'membership-services' } : {}), StaffAssistant: 'assistant' } },
       } } } : customerLinking}
       onStateChange={(state) => {
         if (state) {

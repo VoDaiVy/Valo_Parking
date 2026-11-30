@@ -60,9 +60,11 @@ function integerParam(value, fallback, max) {
   return parsed;
 }
 function vietnamDate(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail('Dates must use YYYY-MM-DD.');
-  const date = new Date(`${value}T00:00:00+07:00`);
-  if (!Number.isFinite(date.getTime()) || new Date(date.getTime() + 7 * 3600000).toISOString().slice(0, 10) !== value) fail('Invalid date.');
+  // Preserve date-only clients; datetime filters explicitly use Vietnam time.
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}\+07:00)?$/.test(value)) fail('Dates must use YYYY-MM-DD or YYYY-MM-DDTHH:mm+07:00.');
+  const wallTime = value.length === 10 ? `${value}T00:00` : value.slice(0, 16);
+  const date = new Date(`${wallTime}:00+07:00`);
+  if (!Number.isFinite(date.getTime()) || new Date(date.getTime() + 7 * 3600000).toISOString().slice(0, 16) !== wallTime) fail('Invalid date.');
   return date;
 }
 async function buildFilter(query = {}) {

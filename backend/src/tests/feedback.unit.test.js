@@ -85,3 +85,16 @@ test('public feedback returns a complete zero distribution when empty', async t 
   assert.equal(result.averageRating, null);
   assert.deepEqual(result.distribution, { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 });
 });
+
+
+test('feedback datetime bounds preserve Vietnam minutes and exclusive end', async () => {
+  const { buildFilter } = require('../services/feedbackService');
+  const { createdAt } = await buildFilter({ from: '2026-11-30T08:45+07:00', to: '2026-11-30T13:20+07:00' });
+  assert.equal(createdAt.$gte.toISOString(), '2026-11-30T01:45:00.000Z');
+  assert.equal(createdAt.$lt.toISOString(), '2026-11-30T06:20:00.000Z');
+  assert.equal(createdAt.$lte, undefined);
+  assert.equal((await buildFilter({ from: '2026-11-30' })).createdAt.$gte.toISOString(), '2026-11-29T17:00:00.000Z');
+  for (const from of ['2026-02-30T08:45+07:00', '2026-11-30T24:00+07:00', '2026-11-30T08:60+07:00', '2026-11-30T08:45']) await assert.rejects(buildFilter({ from }));
+  await assert.rejects(buildFilter({ from: '2026-11-30T08:45+07:00', to: '2026-11-30T08:45+07:00' }), /exclusive/);
+  await assert.rejects(buildFilter({ from: '2026-11-30T13:20+07:00', to: '2026-11-30T08:45+07:00' }), /exclusive/);
+});

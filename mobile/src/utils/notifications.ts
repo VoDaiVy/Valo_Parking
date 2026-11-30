@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import { format, formatDistanceToNow } from 'date-fns';
 import { enGB, vi } from 'date-fns/locale';
 
@@ -96,6 +97,7 @@ const getMarketplaceTransferId = (metadata: Record<string, unknown>) => {
 export const getNotificationNavigationTarget = (item: UserNotification) => {
   const metadata = item.metadata || {};
   if (isMembershipServiceNotification(item)) {
+    if (!MEMBERSHIP_SERVICES_ENABLED) return { tab: 'WalletTab', screen: 'Membership' } satisfies NotificationNavigationTarget;
     return { tab: 'WalletTab', screen: 'MembershipServices', params: getMembershipServiceNotificationParams(item) } satisfies NotificationNavigationTarget;
   }
   if (typeof metadata.deepLink === 'string' && /^(?:valo:\/\/|\/)(?:customer\/)?rewards\/?(?:[?#].*)?$/.test(metadata.deepLink.trim())) {

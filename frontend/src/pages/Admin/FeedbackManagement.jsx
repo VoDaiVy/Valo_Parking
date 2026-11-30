@@ -2,7 +2,7 @@ import './pricingManagement.css';
 import './voucherManagement.css';
 import './feedbackManagement.css';
 import AdminSelect from '../../components/Admin/AdminSelect';
-import AdminDateTimePicker from '../../components/Admin/AdminDateTimePicker';
+import FeedbackDateTimePicker from './FeedbackDateTimePicker';
 import AdminBackgroundOverlay from '../../components/Admin/AdminBackgroundOverlay';
 import { MessageSquare, Star, TriangleAlert, Clock3, RotateCcw, Search, X } from 'lucide-react';
 import { getPaginationPages } from '../Staff/sessionPagination.js';
@@ -63,9 +63,10 @@ export default function FeedbackManagement() {
         setError("");
       }
     });
+    const requestFilters = { ...filters, from: filters.from ? `${filters.from}+07:00` : "", to: filters.to ? `${filters.to}+07:00` : "" };
     Promise.all([
-      getAdminFeedbacks({ ...filters, page, limit: 5 }),
-      getFeedbackStats(filters),
+      getAdminFeedbacks({ ...requestFilters, page, limit: 5 }),
+      getFeedbackStats(requestFilters),
     ]).then(([items, counts]) => {
       if (!active) return;
       if (items.ok && counts.ok) {
@@ -189,9 +190,9 @@ export default function FeedbackManagement() {
           ['status', t('adminFeedback.responseStatus'), [{ value: '', label: t('adminFeedback.allResponses') }, { value: 'UNREPLIED', label: t('adminFeedback.awaitingResponse') }, { value: 'REPLIED', label: t('adminFeedback.responded') }]],
         ].map(([key, label, options]) => <AdminSelect key={key} value={draftFilters[key]} onChange={value => updateFilter(key, value)} options={options} ariaLabel={label} icon={null} buttonClassName="pricing-adjustment-button" menuClassName="pricing-adjustment-menu" menuAnchor="bottom start" />)}
         <div className="feedback-date-range">
-          {['from', 'to'].map(key => <div key={key}><div className="feedback-date-heading"><p className="feedback-date-label">{key === 'from' ? t('adminFeedback.fromDate') : t('adminFeedback.toDateExclusive')}</p>{draftFilters[key] && <button type="button" className="feedback-clear-date" aria-label={`${t('adminFeedback.reset')}: ${key === 'from' ? t('adminFeedback.fromDate') : t('adminFeedback.toDateExclusive')}`} onClick={() => updateFilter(key, '')}><X size={12} aria-hidden="true" /></button>}</div><AdminDateTimePicker mode="date" language={language}
+          {['from', 'to'].map(key => <div key={key}><div className="feedback-date-heading"><p className="feedback-date-label">{key === 'from' ? t('adminFeedback.fromDate') : t('adminFeedback.toDateExclusive')}</p>{draftFilters[key] && <button type="button" className="feedback-clear-date" aria-label={`${t('adminFeedback.reset')}: ${key === 'from' ? t('adminFeedback.fromDate') : t('adminFeedback.toDateExclusive')}`} onClick={() => updateFilter(key, '')}><X size={12} aria-hidden="true" /></button>}</div><FeedbackDateTimePicker language={language}
             label={key === 'from' ? t('adminFeedback.fromDate') : t('adminFeedback.toDateExclusive')}
-            value={draftFilters[key]} onChange={value => updateFilter(key, value.slice(0, 10))} /></div>)}
+            value={draftFilters[key]} onChange={value => updateFilter(key, value)} /></div>)}
         </div>
       </div>
       {error && (

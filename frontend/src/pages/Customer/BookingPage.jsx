@@ -16,6 +16,7 @@ import {
   Loader2,
   QrCode,
   RotateCcw,
+  Star,
   RefreshCw,
   Search,
   ChevronLeft,
@@ -543,7 +544,7 @@ export default function BookingPage() {
 
                   <div className="booking-actions min-w-0">
                     <div className="booking-action-buttons">
-                      {(booking.canSubmitFeedback || booking.feedbackSummary) && <button type="button" onClick={() => setFeedbackBooking(booking)} className="rounded-xl border border-yellow-300/30 bg-yellow-300/10 px-3 py-2 text-xs font-bold text-yellow-200">{booking.feedbackSummary ? `View feedback · ${booking.feedbackSummary.rating}/5 ★` : t('myBookings.rateYourExperience')}</button>}
+                      {(booking.canSubmitFeedback || booking.feedbackSummary) && <button type="button" onClick={() => setFeedbackBooking(booking)} className="booking-feedback-action"><Star size={15} aria-hidden="true" fill={booking.feedbackSummary ? 'currentColor' : 'none'} /><span>{booking.feedbackSummary ? t('bookingFeedback.view') : t('myBookings.rateYourExperience')}{booking.feedbackSummary && Number.isInteger(booking.feedbackSummary.rating) && booking.feedbackSummary.rating >= 1 && booking.feedbackSummary.rating <= 5 ? ` \u00b7 ${booking.feedbackSummary.rating}/5` : ''}</span></button>}
                       {['PAID', 'ACTIVE', 'PAUSED'].includes(getBookingStatus(booking)) && (
                         <button
                           type="button"
