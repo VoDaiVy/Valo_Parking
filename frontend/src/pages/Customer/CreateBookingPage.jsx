@@ -1,4 +1,8 @@
+import TelegramReceiptModal from '../../components/TelegramReceiptModal';
+import BookingSuccessModal from '../../components/Customer/BookingSuccessModal';
+import { bookingConfirmationSummary } from '../../utils/bookingConfirmation';
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   AlertCircle,
   Calendar,
@@ -14,15 +18,22 @@ import {
   MapPin,
   Plus,
   Sparkles,
+  Ticket,
   Trash2,
   Wallet,
 } from 'lucide-react';
 import ParkingMapViewer from '../../components/ParkingMapViewer';
+import AIBusynessForecast from '../../components/AIBusynessForecast';
+import VipPackageModal from '../../components/Customer/VipPackageModal';
+
+import AiBookingPanel from '../../components/Customer/AiBookingPanel';
+
+
 
 import PolicyAcceptancePrompt from '../../components/policies/PolicyAcceptancePrompt';
 import { extractMissingPolicies, isPolicyAcceptanceRequired } from '../../utils/policyErrors';
-import { getPolicyAcceptanceStatus } from '../../services/policyService';
 import { getServices } from '../../services/extraServiceApi';
+import { isValidLicensePlate } from '../../utils/licensePlate';
 import { getMyVehicles } from '../../services/vehicleService';
 import { getWalletInfo } from '../../services/walletService';
 import { apiFetch } from '../../services/api';
@@ -43,8 +54,16 @@ import {
   reconcileBookingCart,
   writeBookingCart,
 } from '../../utils/bookingCartStorage';
+import { findRequestedService } from '../../utils/bookingNavigation';
+import { getVipBookingSelection } from '../../utils/vipBookingPolicy';
+import { getMyVouchers } from '../../services/loyaltyService';
+import {
+  BOOKING_TIME_STEP_MINUTES,
+  MIN_BOOKING_DURATION_MINUTES,
+  roundUpToBookingStep,
+} from '../../utils/bookingTimePolicy';
 
-const formatMoney = (value = 0) => `${Number(value || 0).toLocaleString('vi-VN')} VND`;
+const formatMoney = (value = 0) => `${Number(value || 0).toLocaleString('en-US')} VND`;
 
 const toDateTimeLocal = (date) => {
   const pad = (value) => String(value).padStart(2, '0');
@@ -66,7 +85,7 @@ const getLocalTimeString = () => {
 
 const getMinEndTimeStr = (startStr) => {
   let [h, m] = startStr.split(':').map(Number);
-  m += 30;
+  m += MIN_BOOKING_DURATION_MINUTES;
   if (m >= 60) {
     h += 1;
     m -= 60;
@@ -76,19 +95,11 @@ const getMinEndTimeStr = (startStr) => {
 };
 
 const getInitialTimeRange = () => {
-  const start = new Date();
-  
-  // Round up to the next 15-minute block (example: 9:07 -> 9:15)
-  const minutes = start.getMinutes();
-  const remainder = minutes % 15;
-  const addMinutes = remainder === 0 ? 0 : 15 - remainder;
-  
-  start.setMinutes(minutes + addMinutes);
-  start.setSeconds(0, 0);
+  const start = roundUpToBookingStep(new Date(), { strictlyFuture: true });
 
   // Default checkout is 30 minutes after check-in
   const end = new Date(start);
-  end.setMinutes(end.getMinutes() + 30);
+  end.setMinutes(end.getMinutes() + MIN_BOOKING_DURATION_MINUTES);
 
   return {
     startTime: toDateTimeLocal(start),
@@ -97,7 +108,7 @@ const getInitialTimeRange = () => {
 };
 
 const formatDateTime = (value) =>
-  new Date(value).toLocaleString('vi-VN', {
+  new Date(value).toLocaleString('en-US', {
     dateStyle: 'short',
     timeStyle: 'short',
   });
@@ -116,7 +127,7 @@ const toItemErrorMap = (itemErrors = []) =>
 
 const TIME_OPTIONS = [];
 for (let h = 0; h < 24; h++) {
-  for (let m = 0; m < 60; m += 15) {
+  for (let m = 0; m < 60; m += BOOKING_TIME_STEP_MINUTES) {
     TIME_OPTIONS.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
   }
 }
@@ -128,6 +139,30 @@ const parseLocalDate = (value) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+const formatVietnamesePlate = (plate) => {
+  if (!plate) return null;
+  const clean = plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let province, series, numbers;
+  if (clean.length === 9) {
+    if (/^\d{2}[A-Z]\d\d{5}$/.test(clean)) { province = clean.slice(0, 2); series = clean.slice(2, 4); numbers = clean.slice(4); }
+    else if (/^\d{2}[A-Z]{2}\d{5}$/.test(clean)) { province = clean.slice(0, 2); series = clean.slice(2, 4); numbers = clean.slice(4); }
+  } else if (clean.length === 8) {
+    if (/^\d{2}[A-Z]\d{5}$/.test(clean)) { province = clean.slice(0, 2); series = clean.slice(2, 3); numbers = clean.slice(3); }
+    else if (/^\d{2}[A-Z]\d\d{4}$/.test(clean)) { province = clean.slice(0, 2); series = clean.slice(2, 4); numbers = clean.slice(4); }
+    else if (/^\d{2}[A-Z]{2}\d{4}$/.test(clean)) { province = clean.slice(0, 2); series = clean.slice(2, 4); numbers = clean.slice(4); }
+  } else if (clean.length === 7) {
+    if (/^\d{2}[A-Z]\d{4}$/.test(clean)) { province = clean.slice(0, 2); series = clean.slice(2, 3); numbers = clean.slice(3); }
+  }
+  if (province && series && numbers) {
+    let formattedNumbers = numbers;
+    if (numbers.length === 5) { formattedNumbers = `${numbers.slice(0, 3)}.${numbers.slice(3)}`; }
+    const isMotorbike = /\d/.test(series);
+    if (isMotorbike) return `${province}-${series} ${formattedNumbers}`;
+    else return `${province}${series} - ${formattedNumbers}`;
+  }
+  return null;
+};
+
 const formatLocalDateValue = (date) => {
   const pad = (value) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -136,7 +171,7 @@ const formatLocalDateValue = (date) => {
 const formatDateButtonLabel = (value) => {
   const date = parseLocalDate(value);
   return date
-    ? date.toLocaleDateString('vi-VN', {
+    ? date.toLocaleDateString('en-US', {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',
@@ -300,7 +335,7 @@ const CustomDatePicker = ({ value, minDate, onChange }) => {
                   key={formatLocalDateValue(date)}
                   type="button"
                   disabled={isDisabled}
-                  aria-label={date.toLocaleDateString('vi-VN')}
+                  aria-label={date.toLocaleDateString('en-US')}
                   aria-pressed={isSelected}
                   onClick={() => selectDate(date)}
                   className={`mx-auto flex h-9 w-9 items-center justify-center rounded-xl text-xs font-bold transition ${
@@ -513,7 +548,152 @@ const CustomVehiclePicker = ({ value, vehicles, onChange }) => {
   );
 };
 
+const getVoucherBenefitLabel = (voucher) => {
+  const benefit = voucher?.benefitSnapshot || {};
+  if (benefit.type === 'FIXED_DISCOUNT') return `${formatMoney(benefit.discountAmount)} off - minimum ${formatMoney(benefit.minimumAmount)}`;
+  if (benefit.type === 'PERCENT_DISCOUNT') {
+    return `${Number(benefit.discountPercent || 0)}% off this booking`;
+  }
+  if (benefit.type === 'FREE_SERVICE') {
+    return `Free ${benefit.serviceId?.name || 'included service'}`;
+  }
+  return benefit.description || 'Voucher reward';
+};
+
+const getVoucherExpiryLabel = (voucher) => {
+  const expiresAt = new Date(voucher?.expiresAt);
+  if (Number.isNaN(expiresAt.getTime())) return 'No expiry date';
+  return `Expires ${expiresAt.toLocaleDateString('en-US')}`;
+};
+
+const CustomVoucherPicker = ({ value, vouchers, onChange }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const dropdownRef = useRef(null);
+  const selectedVoucher = vouchers.find((voucher) => voucher._id === value);
+
+  useEffect(() => {
+    const handlePointerDown = (event) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) setIsOpen(false);
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setIsOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const selectVoucher = (voucherId) => {
+    onChange(voucherId);
+    setIsOpen(false);
+  };
+
+  return (
+    <div className="relative" ref={dropdownRef}>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-haspopup="listbox"
+        onClick={() => setIsOpen((current) => !current)}
+        className={`group flex min-h-12 w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left outline-none transition duration-200 active:scale-[0.995] ${
+          selectedVoucher
+            ? 'border-emerald-200 bg-emerald-50/70 shadow-[0_8px_24px_rgba(5,150,105,0.08)] hover:border-emerald-300'
+            : 'border-gray-200 bg-white hover:border-gold/60 hover:bg-amber-50/30'
+        } focus:border-gold focus:ring-2 focus:ring-gold/20`}
+      >
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${selectedVoucher ? 'bg-emerald-600 text-white' : 'bg-amber-50 text-amber-600'}`}>
+          <Ticket size={16} strokeWidth={2.2} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-extrabold text-gray-900">
+            {selectedVoucher?.benefitSnapshot?.name || 'No voucher'}
+          </span>
+          <span className="mt-0.5 block truncate text-[11px] font-medium text-gray-500">
+            {selectedVoucher
+              ? `${getVoucherBenefitLabel(selectedVoucher)} · ${getVoucherExpiryLabel(selectedVoucher)}`
+              : vouchers.length > 0 ? `${vouchers.length} voucher${vouchers.length === 1 ? '' : 's'} available` : 'No available rewards'}
+          </span>
+        </span>
+        {selectedVoucher && (
+          <span className="hidden rounded-md bg-emerald-100 px-2 py-1 text-[10px] font-black uppercase tracking-wide text-emerald-700 sm:inline-flex">
+            Applied
+          </span>
+        )}
+        <ChevronDown size={16} className={`shrink-0 text-gray-400 transition-transform duration-200 ${isOpen ? 'rotate-180 text-gold' : 'group-hover:text-gray-600'}`} />
+      </button>
+
+      {isOpen && (
+        <div role="listbox" className="time-scrollbar absolute left-0 right-0 top-full z-50 mt-2 max-h-80 overflow-y-auto rounded-2xl border border-gray-100 bg-white p-2 shadow-[0_24px_60px_rgba(31,41,55,0.18)]">
+          <div className="flex items-center justify-between px-2 pb-2 pt-1">
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-[0.16em] text-gray-400">Choose a reward</p>
+              <p className="mt-0.5 text-[11px] font-medium text-gray-500">One voucher per booking</p>
+            </div>
+            <span className="rounded-md bg-amber-50 px-2 py-1 text-[10px] font-extrabold tabular-nums text-amber-700">{vouchers.length} available</span>
+          </div>
+
+          <button
+            type="button"
+            role="option"
+            aria-selected={!value}
+            onClick={() => selectVoucher('')}
+            className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition duration-150 active:scale-[0.99] ${!value ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'}`}
+          >
+            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${!value ? 'bg-white/10 text-white' : 'bg-gray-100 text-gray-500'}`}><Ticket size={15} /></span>
+            <span className="min-w-0 flex-1"><span className="block text-sm font-bold">No voucher</span><span className={`block text-[11px] ${!value ? 'text-white/55' : 'text-gray-400'}`}>Continue without a reward</span></span>
+            {!value && <Check size={16} className="shrink-0 text-gold" strokeWidth={3} />}
+          </button>
+
+          {vouchers.length > 0 && <div className="my-2 h-px bg-gray-100" />}
+          {vouchers.map((voucher) => {
+            const isSelected = value === voucher._id;
+            return (
+              <button
+                key={voucher._id}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                onClick={() => selectVoucher(voucher._id)}
+                className={`mb-1 flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition duration-150 last:mb-0 active:scale-[0.99] ${
+                  isSelected
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                    : 'border-transparent text-gray-700 hover:border-amber-100 hover:bg-amber-50/60'
+                }`}
+              >
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${isSelected ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-700'}`}><Ticket size={17} strokeWidth={2.2} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2"><span className="truncate text-sm font-black text-gray-900">{voucher.benefitSnapshot?.name || 'Voucher'}</span>{isSelected && <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-emerald-700">Selected</span>}</span>
+                  <span className="mt-1 block truncate text-[11px] font-semibold text-emerald-700">{getVoucherBenefitLabel(voucher)}</span>
+                  <span className="mt-0.5 block text-[10px] font-medium tabular-nums text-gray-400">{getVoucherExpiryLabel(voucher)}</span>
+                </span>
+                {isSelected && <Check size={17} className="shrink-0 text-emerald-600" strokeWidth={3} />}
+              </button>
+            );
+          })}
+
+          {vouchers.length === 0 && (
+            <div className="px-4 py-6 text-center"><p className="text-sm font-bold text-gray-700">No vouchers available</p><p className="mt-1 text-xs text-gray-400">Rewards are issued automatically after eligible spending or sent by VALO.</p></div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export default function CreateBookingPage() {
+  const [bookingMode, setBookingMode] = useState('manual');
+  const location = useLocation();
+  const requestedServiceId = useMemo(
+    () => new URLSearchParams(location.search).get('serviceId') || '',
+    [location.search],
+  );
+  const handledRequestedServiceId = useRef('');
+  const slotsRequestIdRef = useRef(0);
+  const quoteRequestIdRef = useRef(0);
+  const checkoutIdempotencyKeyRef = useRef(createClientItemId());
   const [initialRange] = useState(() => getInitialTimeRange());
   const [startDate, setStartDate] = useState(() => initialRange.startTime.split('T')[0]);
   const [startTimeStr, setStartTimeStr] = useState(() => initialRange.startTime.split('T')[1]);
@@ -522,6 +702,56 @@ export default function CreateBookingPage() {
 
   const startTime = `${startDate}T${startTimeStr}`;
   const endTime = `${endDate}T${endTimeStr}`;
+  const forecastHourSelection = useMemo(() => {
+    if (!startDate || !endDate || startDate !== endDate) {
+      return {
+        allowed: false,
+        reason: 'Hour selection is available only when start and end are on the same day.',
+      };
+    }
+
+    const start = new Date(startTime);
+    const end = new Date(endTime);
+    const now = new Date();
+    const horizonEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+      return { allowed: false, reason: 'Choose a valid end time after the start time.' };
+    }
+    if (end <= now) {
+      return {
+        allowed: false,
+        reason: 'This booking range has already ended. Choose a future end time to select from the chart.',
+      };
+    }
+    if (start > horizonEnd || end > horizonEnd) {
+      return {
+        allowed: false,
+        reason: 'Both start and end must be within the next 24 hours to select an hour from this chart.',
+      };
+    }
+    return { allowed: true, reason: '' };
+  }, [endDate, endTime, startDate, startTime]);
+  const isForecastHourSelectable = useCallback((hour) => {
+    if (!forecastHourSelection.allowed) return false;
+    const candidateStart = new Date(`${startDate}T${String(hour).padStart(2, '0')}:00`);
+    const currentEnd = new Date(endTime);
+    const minimumEnd = new Date(candidateStart.getTime() + MIN_BOOKING_DURATION_MINUTES * 60 * 1000);
+    const candidateEnd = currentEnd >= minimumEnd ? currentEnd : minimumEnd;
+    const now = new Date();
+    const horizonEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const candidateEndDate = `${candidateEnd.getFullYear()}-${String(candidateEnd.getMonth() + 1).padStart(2, '0')}-${String(candidateEnd.getDate()).padStart(2, '0')}`;
+    return candidateStart >= now
+      && candidateStart <= horizonEnd
+      && candidateEnd <= horizonEnd
+      && candidateEndDate === startDate;
+  }, [endTime, forecastHourSelection.allowed, startDate]);
+  const isForecastEndHourSelectable = useCallback((hour) => {
+    if (!forecastHourSelection.allowed) return false;
+    const candidateEnd = new Date(`${startDate}T${String(hour).padStart(2, '0')}:00`);
+    const now = new Date();
+    const horizonEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    return candidateEnd > now && candidateEnd <= horizonEnd;
+  }, [forecastHourSelection.allowed, startDate]);
 
   const [vehicles, setVehicles] = useState([]);
   const [vehicleId, setVehicleId] = useState('');
@@ -529,6 +759,8 @@ export default function CreateBookingPage() {
   const [profile, setProfile] = useState(null);
   const [services, setServices] = useState([]);
   const [selectedServices, setSelectedServices] = useState([]);
+  const [vouchers, setVouchers] = useState([]);
+  const [selectedVoucherId, setSelectedVoucherId] = useState('');
   const [wallet, setWallet] = useState(null);
   const [slots, setSlots] = useState([]);
   const [selectedSlotKey, setSelectedSlotKey] = useState('');
@@ -549,8 +781,11 @@ export default function CreateBookingPage() {
   const [topUpSuccess, setTopUpSuccess] = useState(false);
 
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [telegramBookingId, setTelegramBookingId] = useState(null);
+  const [showCheckoutConfirm, setShowCheckoutConfirm] = useState(false);
+  const [showVipModal, setShowVipModal] = useState(false);
   const [bookingInfo, setBookingInfo] = useState(null);
-  const [successRedirectCountdown, setSuccessRedirectCountdown] = useState(4);
+  const [successRedirectCountdown, setSuccessRedirectCountdown] = useState(10);
 
   const [showGlobalPolicyModal, setShowGlobalPolicyModal] = useState(false);
   const [missingPolicies, setMissingPolicies] = useState([]);
@@ -581,7 +816,8 @@ export default function CreateBookingPage() {
   }, [currentFloorId]);
 
   useEffect(() => {
-    fetchDbSlots();
+    const timerId = window.setTimeout(fetchDbSlots, 0);
+    return () => window.clearTimeout(timerId);
   }, [fetchDbSlots]);
 
   const fetchActiveHoldsData = async () => {
@@ -635,15 +871,48 @@ export default function CreateBookingPage() {
   };
 
   useEffect(() => {
-    fetchActiveSessions();
-    fetchActiveHoldsData();
-    const intervalId = setInterval(() => {
+    const initialTimer = window.setTimeout(() => {
       fetchActiveSessions();
+      fetchActiveHoldsData();
+    }, 0);
+    const intervalId = window.setInterval(() => {
       fetchActiveHoldsData();
       fetchDbSlots();
     }, 30000); // 30s
-    return () => clearInterval(intervalId);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
   }, [fetchDbSlots]);
+
+  const handleManualPlateChange = (event) => {
+    const raw = event.target.value.toUpperCase();
+    const clean = raw.replace(/[^A-Z0-9]/g, '');
+    let formatted = formatVietnamesePlate(clean);
+    
+    if (!formatted) {
+       if (clean.length >= 3) {
+          const seriesMatch = clean.substring(2).match(/^[A-Z][A-Z0-9]?/);
+          if (seriesMatch) {
+             const series = seriesMatch[0];
+             const numbers = clean.substring(2 + series.length);
+             if (numbers.length > 0) {
+               formatted = `${clean.substring(0, 2)}${series}-${numbers}`;
+               if (numbers.length > 3) {
+                 formatted = `${clean.substring(0, 2)}${series}-${numbers.substring(0,3)}.${numbers.substring(3)}`;
+               }
+             } else {
+               formatted = clean;
+             }
+          } else {
+             formatted = clean;
+          }
+       } else {
+          formatted = clean;
+       }
+    }
+    setManualPlate(formatted);
+  };
 
   const handleStartChange = (newDate, newTime) => {
     setStartDate(newDate);
@@ -654,7 +923,7 @@ export default function CreateBookingPage() {
       const currentEndObj = new Date(`${endDate}T${endTimeStr}`);
       
       const minEndObj = new Date(newStartObj);
-      minEndObj.setMinutes(minEndObj.getMinutes() + 30);
+      minEndObj.setMinutes(minEndObj.getMinutes() + MIN_BOOKING_DURATION_MINUTES);
       
       // If the current end time is earlier than the minimum end time (30 minutes later), adjust automatically
       if (currentEndObj < minEndObj) {
@@ -671,7 +940,7 @@ export default function CreateBookingPage() {
       const newEndObj = new Date(`${newDate}T${newTime}`);
       
       const minEndObj = new Date(startObj);
-      minEndObj.setMinutes(minEndObj.getMinutes() + 30);
+      minEndObj.setMinutes(minEndObj.getMinutes() + MIN_BOOKING_DURATION_MINUTES);
       
       if (newEndObj < minEndObj) {
         const minEndStr = toDateTimeLocal(minEndObj);
@@ -694,56 +963,64 @@ export default function CreateBookingPage() {
 
   const todayDateStr = getLocalDateString();
   const currentTimeStr = getLocalTimeString();
+  const earliestStart = roundUpToBookingStep(new Date(), { strictlyFuture: true });
+  const earliestStartDate = toDateTimeLocal(earliestStart).split('T')[0];
+  const earliestStartTime = toDateTimeLocal(earliestStart).split('T')[1];
 
   const startMinTime = startDate === todayDateStr 
-    ? currentTimeStr 
+    ? (earliestStartDate === todayDateStr ? earliestStartTime : '24:00')
     : (startDate < todayDateStr ? '24:00' : null);
 
   const endMinTime = endDate === startDate 
     ? getMinEndTimeStr(startTimeStr) 
     : (endDate < startDate ? '24:00' : (endDate === todayDateStr ? currentTimeStr : (endDate < todayDateStr ? '24:00' : null)));
 
+  const selectedVoucher = vouchers.find((voucher) => voucher._id === selectedVoucherId);
+  const selectableVouchers = useMemo(
+    () => vouchers.filter((voucher) => !cartItems.some((item) => (
+      item.clientItemId !== editingClientItemId && item.voucherId === voucher._id
+    ))),
+    [cartItems, editingClientItemId, vouchers]
+  );
+  const freeServiceId = selectedVoucher?.benefitSnapshot?.type === 'FREE_SERVICE'
+    ? String(selectedVoucher.benefitSnapshot?.serviceId?._id || selectedVoucher.benefitSnapshot?.serviceId || '')
+    : '';
+  const effectiveSelectedServices = useMemo(() => {
+    if (!freeServiceId || selectedServices.includes(freeServiceId)) return selectedServices;
+    return [...selectedServices, freeServiceId];
+  }, [freeServiceId, selectedServices]);
+  const grossServiceTotal = useMemo(
+    () => services
+      .filter((service) => effectiveSelectedServices.includes(service._id))
+      .reduce((total, service) => total + Number(service.price || 0), 0),
+    [effectiveSelectedServices, services]
+  );
   const serviceTotal = useMemo(
     () =>
       services
-        .filter((service) => selectedServices.includes(service._id))
+        .filter((service) => (
+          effectiveSelectedServices.includes(service._id) && String(service._id) !== freeServiceId
+        ))
         .reduce((total, service) => total + Number(service.price || 0), 0),
-    [services, selectedServices]
+    [effectiveSelectedServices, freeServiceId, services]
   );
 
   const selectedSlot = slots.find((slot) => `${slot.floorId}:${slot.slotCode}` === selectedSlotKey);
   const selectedVehicle = vehicles.find((vehicle) => vehicle._id === vehicleId);
-  const activeMembershipType = useMemo(() => {
-    const membership = profile?.membership;
-    if (!membership?.isVip || !membership?.expireAt) return null;
-    const expireAt = new Date(membership.expireAt);
-    if (Number.isNaN(expireAt.getTime()) || expireAt <= new Date()) return null;
-    return ['monthly', 'yearly'].includes(membership.packageType) ? membership.packageType : null;
-  }, [profile?.membership]);
-  const selectedDbSlot = selectedSlot
-    ? dbSlots.find((slot) => slot.slotNumber === selectedSlot.slotCode)
-    : null;
-  const selectedSlotReservedFor = selectedDbSlot?.reservedFor?._id || selectedDbSlot?.reservedFor || null;
-  const currentLicensePlate = vehicleId ? selectedVehicle?.licensePlate : manualPlate.trim();
-  const isRegisteredPlate = vehicles.some(
-    v => v.licensePlate.toUpperCase() === currentLicensePlate?.toUpperCase()
-  );
-
-  const selectedSlotIsOwnVipSlot = Boolean(
-    activeMembershipType &&
-    isRegisteredPlate &&
-    selectedSlot &&
-    selectedSlotReservedFor &&
-    String(selectedSlotReservedFor) === String(profile?.id)
-  );
-
-  const selectedRegisteredVehicleBlockedByVip = Boolean(
-    activeMembershipType &&
-    isRegisteredPlate &&
-    selectedSlot &&
-    selectedDbSlot &&
-    !selectedSlotIsOwnVipSlot
-  );
+  const {
+    activeMembershipType,
+    isRegisteredPlate,
+    selectedSlotIsOwnVipSlot,
+    selectedRegisteredVehicleBlockedByVip,
+  } = getVipBookingSelection({
+    membership: profile?.membership,
+    vehicles,
+    selectedVehicle,
+    manualPlate,
+    selectedSlot,
+    startTime,
+    endTime,
+  });
   const pricePreview = useMemo(
     () => calculateBookingPrice(startTime, endTime, { 
       waiveOpeningFee: selectedSlotIsOwnVipSlot,
@@ -751,8 +1028,14 @@ export default function CreateBookingPage() {
     }),
     [endTime, selectedSlotIsOwnVipSlot, startTime, pricingConfig]
   );
+  const baseParkingTotal = selectedSlotIsOwnVipSlot ? 0 : pricePreview.totalAmount;
   const parkingTotal = selectedSlotIsOwnVipSlot ? 0 : pricePreview.totalAmount;
-  const grandTotal = parkingTotal + serviceTotal;
+  const baseGrandTotal = parkingTotal + serviceTotal;
+  const meetsVoucherMinimum = !selectedVoucher || parkingTotal + grossServiceTotal >= Number(selectedVoucher.benefitSnapshot.minimumAmount || 0);
+  const grandTotal = !meetsVoucherMinimum ? parkingTotal + grossServiceTotal : selectedVoucher?.benefitSnapshot?.type === 'PERCENT_DISCOUNT'
+    ? Math.floor(baseGrandTotal * (1 - Number(selectedVoucher.benefitSnapshot.discountPercent || 0) / 100))
+    : selectedVoucher?.benefitSnapshot?.type === 'FIXED_DISCOUNT' && baseGrandTotal >= Number(selectedVoucher.benefitSnapshot.minimumAmount || 0)
+      ? Math.max(0, baseGrandTotal - Number(selectedVoucher.benefitSnapshot.discountAmount)) : baseGrandTotal;
   const walletBalance = Number(wallet?.balance || 0);
   const walletShortfall = Math.max(grandTotal - walletBalance, 0);
   const hasEnoughWallet = walletShortfall <= 0;
@@ -766,13 +1049,20 @@ export default function CreateBookingPage() {
       startTime: item.startTime,
       endTime: item.endTime,
       serviceIds: item.serviceIds,
+      voucherId: item.voucherId || undefined,
     })),
     [cartItems]
   );
   const cartGrandTotal = Number(
     cartQuote?.grandTotal ?? cartItems.reduce((total, item) => total + Number(item.totalAmount || 0), 0)
   );
+  const cartBaseGrandTotal = cartItems.reduce(
+    (total, item) => total + Number(item.baseTotalAmount ?? item.totalAmount ?? 0),
+    0
+  );
+  const cartHasVoucher = cartItems.some((item) => Boolean(item.voucherId));
   const cartWalletShortfall = Math.max(cartGrandTotal - walletBalance, 0);
+  const hasCartErrors = Object.keys(cartItemErrors).length > 0;
   const hasActiveCheckoutHold = false;
 
   const loadData = () => {
@@ -785,7 +1075,8 @@ export default function CreateBookingPage() {
       getServices().then(res => res.ok ? res.data?.data : []).catch(() => []),
       fetch(`${import.meta.env.VITE_API_BASE_URL}/parking-floors`).then(res => res.json().catch(() => ({}))),
       fetch(`${import.meta.env.VITE_API_BASE_URL}/pricing-config`).then(res => res.json().catch(() => ({}))),
-    ]).then(([walletData, vehiclesData, profileData, servicesData, floorsData, pricingData]) => {
+      getMyVouchers('available').then(res => res.ok ? res.data?.data : []).catch(() => []),
+    ]).then(([walletData, vehiclesData, profileData, servicesData, floorsData, pricingData, voucherData]) => {
       if (walletData) setWallet(walletData);
       if (profileData) setProfile(profileData);
       if (vehiclesData) {
@@ -801,6 +1092,7 @@ export default function CreateBookingPage() {
       if (pricingData && pricingData.success) {
         setPricingConfig(pricingData.data);
       }
+      setVouchers((voucherData || []).filter((voucher) => !voucher.bookingId));
     }).finally(() => {
       setLoading(false);
     });
@@ -814,6 +1106,36 @@ export default function CreateBookingPage() {
 
     return () => clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (
+      loading ||
+      !requestedServiceId ||
+      handledRequestedServiceId.current === requestedServiceId
+    ) {
+      return;
+    }
+
+    handledRequestedServiceId.current = requestedServiceId;
+    const requestedService = findRequestedService(services, requestedServiceId);
+    const timer = window.setTimeout(() => {
+      if (!requestedService) {
+        setSuccess('');
+        setError('The selected service is no longer available. Please choose another active service.');
+        return;
+      }
+
+      setSelectedServices((current) =>
+        current.includes(requestedService._id)
+          ? current
+          : [...current, requestedService._id]
+      );
+      setError('');
+      setSuccess(''); // Explicitly clear instead of showing message
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [loading, requestedServiceId, services]);
 
   useEffect(() => {
     const refreshLiveMap = () => {
@@ -868,10 +1190,10 @@ export default function CreateBookingPage() {
   }, [showTopUpModal, topUpData?.orderCode]);
 
   useEffect(() => {
-    if (!showSuccessModal || !bookingInfo) return undefined;
+    if (!showSuccessModal || !bookingInfo || telegramBookingId) return undefined;
 
     const resetTimer = setTimeout(() => {
-      setSuccessRedirectCountdown(4);
+      setSuccessRedirectCountdown(10);
     }, 0);
 
     const countdownTimer = setInterval(() => {
@@ -888,16 +1210,17 @@ export default function CreateBookingPage() {
       setShowSuccessModal(false);
       setBookingInfo(null);
       window.location.href = '/customer/booking';
-    }, 4000);
+    }, 10000);
 
     return () => {
       clearTimeout(resetTimer);
       clearInterval(countdownTimer);
       clearTimeout(redirectTimer);
     };
-  }, [showSuccessModal, bookingInfo]);
+  }, [showSuccessModal, bookingInfo, telegramBookingId]);
 
   const handleFindSlots = async () => {
+    const requestId = ++slotsRequestIdRef.current;
     setCheckingSlots(true);
     setError('');
     setSuccess('');
@@ -908,6 +1231,8 @@ export default function CreateBookingPage() {
         startTime: new Date(startTime).toISOString(),
         endTime: new Date(endTime).toISOString(),
       });
+
+      if (requestId !== slotsRequestIdRef.current) return;
 
       if (!res.ok) {
         if (isPolicyAcceptanceRequired(res.data)) {
@@ -932,17 +1257,24 @@ export default function CreateBookingPage() {
         }
       }
     } catch (err) {
+      if (requestId !== slotsRequestIdRef.current) return;
       console.error('Error finding slots:', err);
       setError(`Network error while checking slots: ${err.message}`);
       setSelectedSlotKey('');
     } finally {
-      setCheckingSlots(false);
+      if (requestId === slotsRequestIdRef.current) {
+        setCheckingSlots(false);
+      }
     }
   };
 
 
   const handleAddOrUpdateCartItem = async () => {
     setError('');
+    if (!meetsVoucherMinimum) {
+      setError(`This voucher requires a booking of at least ${formatMoney(selectedVoucher.benefitSnapshot.minimumAmount)}.`);
+      return;
+    }
     setSuccess('');
 
     const startObj = new Date(startTime);
@@ -954,8 +1286,8 @@ export default function CreateBookingPage() {
       return;
     }
 
-    if ((endObj.getTime() - startObj.getTime()) / 60000 < 30) {
-      setError('Minimum booking duration is 30 minutes.');
+    if ((endObj.getTime() - startObj.getTime()) / 60000 < MIN_BOOKING_DURATION_MINUTES) {
+      setError(`Minimum booking duration is ${MIN_BOOKING_DURATION_MINUTES} minutes.`);
       return;
     }
 
@@ -964,25 +1296,34 @@ export default function CreateBookingPage() {
       return;
     }
 
+    const rawManualPlate = manualPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const formattedManualPlate = formatVietnamesePlate(rawManualPlate) || manualPlate.trim().toUpperCase();
+
     if (!vehicleId) {
-      if (!manualPlate.trim()) {
+      if (!rawManualPlate) {
         setError('Please select a vehicle or enter a license plate.');
         return;
       }
-      const plateRegex = /^[A-Za-z0-9]{4,12}$/;
-      if (!plateRegex.test(manualPlate.trim())) {
-        setError('License plate must be 4-12 alphanumeric characters.');
+      if (!isValidLicensePlate(rawManualPlate)) {
+        setError('Invalid Vietnamese license plate format. Please check again.');
         return;
       }
     }
 
     if (selectedRegisteredVehicleBlockedByVip) {
-      setError('This vehicle is already covered by your active VIP membership. Please use your assigned VIP slot instead of booking another slot.');
+      setError('Your VIP pass only covers assigned slots during its valid period. Choose an assigned slot within the pass dates or renew your pass.');
       return;
     }
 
     if (!editingClientItemId && cartItems.length >= 5) {
       setError('You can add up to 5 vehicles in one checkout.');
+      return;
+    }
+
+    if (selectedVoucherId && cartItems.some((item) => (
+      item.clientItemId !== editingClientItemId && item.voucherId === selectedVoucherId
+    ))) {
+      setError('This voucher is already assigned to another booking item.');
       return;
     }
 
@@ -994,8 +1335,9 @@ export default function CreateBookingPage() {
       const itemEnd = new Date(item.endTime);
       
       if (hasOverlap(startObj, endObj, itemStart, itemEnd)) {
+        const itemPlateClean = item.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
         const isSameVehicle = (vehicleId && item.vehicleId === vehicleId) || 
-                              (!vehicleId && manualPlate.trim() === item.licensePlate);
+                              (!vehicleId && rawManualPlate === itemPlateClean);
         if (isSameVehicle) {
           setError(`This vehicle is already in the booking list for an overlapping time.`);
           return true;
@@ -1013,45 +1355,49 @@ export default function CreateBookingPage() {
 
     setSubmitting(true);
     try {
-      if (editingClientItemId) {
-        const oldItem = cartItems.find(i => i.clientItemId === editingClientItemId);
-        if (oldItem && oldItem.holdId) {
-          await releaseBookingHold(oldItem.holdId).catch(() => {});
-        }
-      }
+      const oldItem = editingClientItemId
+        ? cartItems.find((item) => item.clientItemId === editingClientItemId)
+        : null;
 
       const holdRes = await createBookingHold({
         floorId: selectedSlot.floorId,
         slotCode: selectedSlot.slotCode,
-        licensePlate: vehicleId ? selectedVehicle?.licensePlate : manualPlate.trim(),
+        licensePlate: vehicleId ? selectedVehicle?.licensePlate : rawManualPlate,
         startTime: startObj.toISOString(),
         endTime: endObj.toISOString(),
+        replaceHoldId: oldItem?.holdId || undefined,
       });
 
       if (!holdRes.ok) {
-        setError(holdRes.data?.message || 'Không thể giữ chỗ cho ô đỗ này. Có thể ai đó đã nhanh tay hơn!');
+        setError(holdRes.data?.message || 'Cannot hold this slot. Someone else might have taken it!');
         return;
       }
 
     const nextItem = {
       clientItemId: editingClientItemId || createClientItemId(),
       vehicleId: vehicleId || '',
-      licensePlate: vehicleId ? selectedVehicle?.licensePlate : manualPlate.trim(),
+      licensePlate: vehicleId ? selectedVehicle?.licensePlate : rawManualPlate,
       vehicleLabel: vehicleId
         ? `${selectedVehicle?.licensePlate || 'Vehicle'} - ${selectedVehicle?.brand || 'Vehicle'} ${selectedVehicle?.model || ''}`.trim()
-        : manualPlate.trim(),
+        : formattedManualPlate,
       floorId: selectedSlot.floorId,
       floorName: selectedSlot.floorName,
       slotCode: selectedSlot.slotCode,
       startTime: startObj.toISOString(),
       endTime: endObj.toISOString(),
-      serviceIds: selectedServices,
+      serviceIds: effectiveSelectedServices,
       serviceNames: services
-        .filter((service) => selectedServices.includes(service._id))
+        .filter((service) => effectiveSelectedServices.includes(service._id))
         .map((service) => service.name),
+      voucherId: selectedVoucherId || '',
+      voucherName: selectedVoucher?.benefitSnapshot?.name || '',
       parkingAmount: parkingTotal,
       serviceAmount: serviceTotal,
       totalAmount: grandTotal,
+      baseTotalAmount: baseParkingTotal + grossServiceTotal,
+      dynamicMultiplier: 1,
+      priceLabel: pricePreview.appliedPolicies?.map((policy) => policy.name).join(', ') || null,
+      busynessScore: null,
       pricingDetails: pricePreview,
       holdId: holdRes.data?.data?._id,
       holdExpiresAt: holdRes.data?.data?.expiresAt,
@@ -1067,8 +1413,10 @@ export default function CreateBookingPage() {
     setCartItemErrors({});
     setEditingClientItemId(null);
     setSuccess(editingClientItemId ? 'Booking item updated.' : 'Booking item added to the list.');
+    fetchActiveHoldsData();
 
     setSelectedServices([]);
+    setSelectedVoucherId('');
     handleFindSlots();
     } finally {
       setSubmitting(false);
@@ -1087,6 +1435,7 @@ export default function CreateBookingPage() {
     setVehicleId(item.vehicleId || '');
     setManualPlate(item.vehicleId ? '' : item.licensePlate);
     setSelectedServices(item.serviceIds || []);
+    setSelectedVoucherId(item.voucherId || '');
     setSelectedSlotKey(`${item.floorId}:${item.slotCode}`);
     setSuccess('');
     setError('');
@@ -1097,6 +1446,7 @@ export default function CreateBookingPage() {
     if (itemToRemove && itemToRemove.holdId) {
       await releaseBookingHold(itemToRemove.holdId).catch(() => {});
       handleFindSlots();
+      fetchActiveHoldsData();
     }
     setCartItems((current) => current.filter((item) => item.clientItemId !== clientItemId));
     setCartItemErrors((current) => {
@@ -1110,7 +1460,11 @@ export default function CreateBookingPage() {
   };
 
   const startTopUpForShortfall = async (shortfall) => {
-    const amountToTopUp = Math.ceil(Number(shortfall));
+    let amountToTopUp = Math.ceil(Number(shortfall));
+    if (amountToTopUp > 0 && amountToTopUp < 2000) {
+      amountToTopUp = 2000;
+    }
+    
     if (!Number.isFinite(amountToTopUp) || amountToTopUp <= 0) {
       setError('Could not determine the remaining amount required for this booking.');
       return;
@@ -1124,8 +1478,13 @@ export default function CreateBookingPage() {
       if (topUpRes.ok) {
         setTopUpData(topUpRes.data?.data);
         setShowTopUpModal(true);
+      } else if (isPolicyAcceptanceRequired(topUpRes.data)) {
+        setMissingPolicies(extractMissingPolicies(topUpRes.data));
+        setPendingPolicyAction(() => () => startTopUpForShortfall(shortfall));
+        setShowGlobalPolicyModal(true);
       } else {
-        setError('Insufficient balance and failed to generate top-up QR.');
+        const msg = topUpRes.data?.message || 'Insufficient balance and failed to generate top-up QR.';
+        setError(msg);
       }
     } catch {
       setError('Insufficient balance. Network error while generating top-up QR.');
@@ -1162,7 +1521,7 @@ export default function CreateBookingPage() {
     const now = new Date();
     
     if (startObj < now) return;
-    if ((endObj - startObj) / 60000 < 30) return;
+    if ((endObj - startObj) / 60000 < MIN_BOOKING_DURATION_MINUTES) return;
     
     const timer = setTimeout(() => {
       handleFindSlots();
@@ -1174,6 +1533,7 @@ export default function CreateBookingPage() {
 
   useEffect(() => {
     if (cartItems.length === 0) {
+      quoteRequestIdRef.current += 1;
       const timer = setTimeout(() => {
         setCartQuote(null);
         setCartItemErrors({});
@@ -1181,9 +1541,23 @@ export default function CreateBookingPage() {
       return () => clearTimeout(timer);
     }
 
+    const requestId = ++quoteRequestIdRef.current;
     const timer = setTimeout(async () => {
       try {
         const res = await quoteBulkBooking({ items: cartApiItems });
+        if (requestId !== quoteRequestIdRef.current) return;
+
+        if (!res.ok) {
+          setCartQuote(null);
+          const quoteMessage = res.data?.message || 'Could not refresh the booking quote.';
+          const nextErrors = toItemErrorMap(res.data?.data?.itemErrors || []);
+          setCartItemErrors(Object.keys(nextErrors).length > 0
+            ? nextErrors
+            : { __quote: { message: quoteMessage } });
+          setError(quoteMessage);
+          return;
+        }
+
         const data = res.data?.data || {};
         if (data.items || data.grandTotal !== undefined) {
           setCartQuote({
@@ -1193,13 +1567,23 @@ export default function CreateBookingPage() {
             items: data.items,
           });
         }
-        setCartItemErrors(res.ok ? {} : toItemErrorMap(data.itemErrors || []));
+        setCartItemErrors(toItemErrorMap(data.itemErrors || []));
       } catch (err) {
+        if (requestId !== quoteRequestIdRef.current) return;
         console.error('Bulk quote failed', err);
+        setCartQuote(null);
+        const quoteMessage = 'Network error while refreshing the booking quote.';
+        setCartItemErrors({ __quote: { message: quoteMessage } });
+        setError(quoteMessage);
       }
     }, 250);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (quoteRequestIdRef.current === requestId) {
+        quoteRequestIdRef.current += 1;
+      }
+    };
   }, [cartApiItems, cartItems.length]);
 
 
@@ -1216,7 +1600,7 @@ export default function CreateBookingPage() {
       setError('Fix highlighted booking items before checkout.');
       return;
     }
-    executeCheckoutCart();
+    setShowCheckoutConfirm(true);
   };
 
   const executeCheckoutCart = async () => {
@@ -1252,7 +1636,7 @@ export default function CreateBookingPage() {
       }));
 
       const res = await createBulkBooking({
-        idempotencyKey: createClientItemId(),
+        idempotencyKey: checkoutIdempotencyKeyRef.current,
         items: checkoutItems,
       });
 
@@ -1285,8 +1669,10 @@ export default function CreateBookingPage() {
       setBookingInfo(res.data?.data);
       setShowSuccessModal(true);
 
-      setSuccess(`Booking order created. Wallet charged ${formatMoney(res.data?.data?.grandTotal || cartGrandTotal)}.`);
+      const confirmedTotal = bookingConfirmationSummary(res.data?.data).total;
+      setSuccess(confirmedTotal === null ? 'Booking order created.' : `Booking order created. Wallet charged ${formatMoney(confirmedTotal)}.`);
       setCartItems([]);
+      checkoutIdempotencyKeyRef.current = createClientItemId();
       setCartQuote(null);
       setCartItemErrors({});
       setSelectedServices([]);
@@ -1302,20 +1688,6 @@ export default function CreateBookingPage() {
   useEffect(() => {
     latestActions.current.handleCreateBooking = executeCheckoutCart;
   });
-
-  const successBookingCards = bookingInfo?.bookings || (
-    bookingInfo?._id
-      ? [{
-          bookingId: bookingInfo._id,
-          qrCode: bookingInfo.qrCode || null,
-          slotCode: bookingInfo.slotCode,
-          licensePlate: bookingInfo.licensePlate,
-          startTime: bookingInfo.startTime,
-          endTime: bookingInfo.endTime,
-          totalAmount: bookingInfo.finalAmount,
-        }]
-      : []
-  );
 
   if (loading) {
     return (
@@ -1367,6 +1739,11 @@ export default function CreateBookingPage() {
           </div>
         </div>
 
+        <div className="mb-5 inline-flex w-full max-w-md rounded-2xl border border-gray-200 bg-white p-1.5 shadow-sm" role="tablist" aria-label="Booking mode">
+          <button type="button" role="tab" aria-selected={bookingMode === 'manual'} onClick={() => setBookingMode('manual')} className={`flex-1 rounded-xl px-4 py-3 text-sm font-black transition ${bookingMode === 'manual' ? 'bg-gray-900 text-white shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}>Choose a space</button>
+          <button type="button" role="tab" aria-selected={bookingMode === 'ai'} onClick={() => setBookingMode('ai')} className={`flex-1 rounded-xl px-4 py-3 text-sm font-black transition ${bookingMode === 'ai' ? 'bg-gradient-to-r from-yellow-400 to-amber-300 text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}>AI Parking Assistant</button>
+        </div>
+
         {(error || success) && (
           <div className={`mb-6 rounded-2xl border px-4 py-3 flex items-start gap-3 ${error
               ? 'bg-rose-50 border-rose-200 text-rose-600'
@@ -1377,7 +1754,17 @@ export default function CreateBookingPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 flex-1 lg:min-h-0">
+        {bookingMode === 'ai' ? <AiBookingPanel
+          vehicles={vehicles}
+          onVehiclesChanged={loadData}
+          onSwitchToManual={() => setBookingMode('manual')}
+          mapFloors={floors}
+          mapFloorId={currentFloorId}
+          onMapFloorSelect={setCurrentFloorId}
+          mapActiveSessions={activeSessions}
+          mapDbSlots={dbSlots}
+          mapActiveHolds={activeHolds}
+        /> : <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 flex-1 lg:min-h-0">
           <section className="xl:col-span-4 flex flex-col gap-4 xl:overflow-y-auto time-scrollbar xl:pr-2 pb-4 h-full">
             <div className="rounded-3xl bg-white border border-gray-200 p-4 shadow-sm shrink-0">
               <h2 className="text-lg font-black mb-3 text-gray-900">Booking Details</h2>
@@ -1417,7 +1804,26 @@ export default function CreateBookingPage() {
                 </div>
               </div>
 
+              {/* AI Occupancy & Peak Times Forecast is positioned on the right below the slots map */}
               <div className="mt-4">
+              {durationHours > 168 && (
+                <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <Sparkles size={16} className="text-amber-600 shrink-0" />
+                    <span>
+                      <strong>Tip:</strong> This is a long-stay booking ({Math.floor(durationHours / 24)} days {durationHours % 24} hours). Review the available <strong>VIP monthly packages</strong> for their current rates, benefits, and conditions.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowVipModal(true)}
+                    className="inline-flex items-center justify-center whitespace-nowrap rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-black text-white hover:bg-amber-600 transition shadow-sm self-start sm:self-auto"
+                  >
+                    View VIP Packages
+                  </button>
+                </div>
+              )}
+
                 <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold">Vehicle</span>
                 {vehicles.length > 0 ? (
                   <CustomVehiclePicker
@@ -1428,22 +1834,22 @@ export default function CreateBookingPage() {
                 ) : (
                   <input
                     value={manualPlate}
-                    onChange={(event) => setManualPlate(event.target.value)}
+                    onChange={handleManualPlateChange}
                     placeholder="License plate"
-                    className="mt-1 w-full rounded-xl bg-gray-50 border border-gray-200 px-3 py-2.5 text-sm font-semibold text-gray-800 outline-none focus:border-gold focus:ring-1 focus:ring-gold transition"
+                    className="mt-1 w-full rounded-xl bg-gray-50 border border-gray-200 px-3 py-2.5 text-sm font-semibold text-gray-800 outline-none focus:border-gold focus:ring-1 focus:ring-gold transition uppercase font-mono tracking-wider"
                   />
                 )}
 
                 {vehicleId === '' && vehicles.length > 0 && (
                   <input
                     value={manualPlate}
-                    onChange={(event) => setManualPlate(event.target.value)}
+                    onChange={handleManualPlateChange}
                     placeholder="License plate"
-                    className="mt-2 w-full rounded-xl bg-gray-50 border border-gray-200 px-3 py-2.5 text-sm font-semibold text-gray-800 outline-none focus:border-gold focus:ring-1 focus:ring-gold transition"
+                    className="mt-2 w-full rounded-xl bg-gray-50 border border-gray-200 px-3 py-2.5 text-sm font-semibold text-gray-800 outline-none focus:border-gold focus:ring-1 focus:ring-gold transition uppercase font-mono tracking-wider"
                   />
                 )}
 
-                {activeMembershipType && selectedVehicle && selectedSlot && (
+                {activeMembershipType && isRegisteredPlate && selectedSlot && (
                   <div className={`mt-3 rounded-xl border px-3 py-2.5 text-xs font-semibold ${
                     selectedSlotIsOwnVipSlot
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -1451,7 +1857,7 @@ export default function CreateBookingPage() {
                   }`}>
                     {selectedSlotIsOwnVipSlot
                       ? 'This is your assigned VIP slot, so this registered vehicle can use it while your membership is active.'
-                      : 'This registered vehicle is covered by an active VIP membership. Please use your assigned VIP slot instead of booking another slot.'}
+                      : 'Your VIP pass only covers assigned slots during its valid period. Choose an assigned slot within the pass dates or renew your pass.'}
                   </div>
                 )}
               </div>
@@ -1471,35 +1877,68 @@ export default function CreateBookingPage() {
                       <button
                         key={service._id}
                         type="button"
-                        onClick={() => toggleService(service._id)}
+                        onClick={() => {
+                          if (String(service._id) !== freeServiceId) toggleService(service._id);
+                        }}
                         className={`w-full rounded-xl border px-3 py-2 text-left transition flex items-center justify-between ${
-                          selectedServices.includes(service._id)
+                          effectiveSelectedServices.includes(service._id)
                             ? 'bg-gold/10 border-gold shadow-sm'
                             : 'bg-white border-gray-200 hover:border-gray-300 hover:bg-gray-50'
                         }`}
                       >
                         <div className="flex items-center gap-3">
                           <div className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
-                            selectedServices.includes(service._id) ? 'bg-gold border-gold text-white' : 'border-gray-300 bg-white'
+                            effectiveSelectedServices.includes(service._id) ? 'bg-gold border-gold text-white' : 'border-gray-300 bg-white'
                           }`}>
-                            {selectedServices.includes(service._id) && <Check size={12} strokeWidth={4} />}
+                            {effectiveSelectedServices.includes(service._id) && <Check size={12} strokeWidth={4} />}
                           </div>
                           <div>
                             <div className="font-bold text-[13px] text-gray-900 leading-tight">{service.name}</div>
                             <div className="text-[10px] font-medium text-gray-400 leading-tight">{service.timeCost || 30} mins</div>
                           </div>
                         </div>
-                        <div className="text-[13px] font-black text-gray-900">{formatMoney(service.price)}</div>
+                        {String(service._id) === freeServiceId ? (
+                          <div className="text-right">
+                            <div className="text-[10px] font-bold text-gray-400 line-through">{formatMoney(service.price)}</div>
+                            <div className="text-[13px] font-black text-emerald-600">0 VND</div>
+                          </div>
+                        ) : (
+                          <div className="text-[13px] font-black text-gray-900">{formatMoney(service.price)}</div>
+                        )}
                       </button>
                     ))
                   )}
                 </div>
               </div>
 
+              <div className="mt-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-gray-400">Voucher</span>
+                  {selectedVoucher && <span className={`text-xs font-black ${meetsVoucherMinimum ? 'text-emerald-600' : 'text-red-600'}`}>{meetsVoucherMinimum ? 'Applied' : 'Minimum not met'}</span>}
+                </div>
+                <CustomVoucherPicker
+                  value={selectedVoucherId}
+                  vouchers={selectableVouchers}
+                  onChange={setSelectedVoucherId}
+                />
+                {selectedVoucher && (
+                  <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+                    {!meetsVoucherMinimum ? `Minimum booking: ${formatMoney(selectedVoucher.benefitSnapshot.minimumAmount)}` : selectedVoucher.benefitSnapshot?.type === 'PERCENT_DISCOUNT'
+                      ? `Discount ${selectedVoucher.benefitSnapshot.discountPercent}%: -${formatMoney(baseGrandTotal - grandTotal)}`
+                      : selectedVoucher.benefitSnapshot?.type === 'FIXED_DISCOUNT' ? `Discount: -${formatMoney(baseGrandTotal - grandTotal)} (minimum ${formatMoney(selectedVoucher.benefitSnapshot.minimumAmount)})` : `Free service: ${selectedVoucher.benefitSnapshot?.serviceId?.name || 'included service'}`}
+                  </p>
+                )}
+              </div>
+
               <div className="mt-4 rounded-2xl border border-gray-100 bg-gray-50 p-3 space-y-2 shadow-inner">
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-gray-500 font-medium flex items-center gap-2"><Clock size={15} /> Duration</span>
-                  <span className="font-bold text-gray-900">{pricePreview.durationMinutes || 0} mins ({pricePreview.paidHours || 0} billable h)</span>
+                  <span className="text-right font-bold text-gray-900">
+                    {pricePreview.durationMinutes || 0} mins ({pricePreview.paidHours || 0} billable h)
+                    {pricePreview.durationMinutes > 0 && pricePreview.durationMinutes < 60 && (
+                      <span className="mt-0.5 block text-[10px] font-semibold text-amber-600">Discounts apply from 60 minutes</span>
+                    )}
+                  </span>
                 </div>
 
                 <div className="flex items-center justify-between text-sm">
@@ -1520,14 +1959,19 @@ export default function CreateBookingPage() {
                   <span className={`font-bold ${hasEnoughWallet ? 'text-emerald-600' : 'text-rose-600'}`}>{formatMoney(walletBalance)}</span>
                 </div>
                 <div className="pt-3 border-t border-gray-200 flex items-center justify-between">
-                  <span className="font-black text-gray-900">Wallet charge</span>
-                  <span className="text-xl font-black text-gold">{formatMoney(grandTotal)}</span>
+                  <span className="flex items-center gap-2 font-black text-gray-900">
+                    Wallet charge
+                    {pricePreview.appliedPolicies?.length > 0 && (
+                      <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-black text-amber-700">
+                        {pricePreview.appliedPolicies.map((policy) => policy.name).join(', ')}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-right">
+                    <span className="text-xl font-black text-gold">{formatMoney(grandTotal)}</span>
+                  </span>
                 </div>
-                {!hasEnoughWallet && (
-                  <div className="rounded-xl border border-rose-100 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-600">
-                    Top up {formatMoney(walletShortfall)} before this slot can be held.
-                  </div>
-                )}
+
                 {selectedSlot && hasEnoughWallet && (
                   <div className="rounded-xl border border-cyan-100 bg-cyan-50 px-3 py-2 text-xs font-bold flex items-center gap-2 text-cyan-700">
                     <Lock size={14} />
@@ -1570,6 +2014,8 @@ export default function CreateBookingPage() {
                     const itemError = cartItemErrors[item.clientItemId];
                     const quotedItem = cartQuote?.items?.find((quoteItem) => quoteItem.clientItemId === item.clientItemId);
                     const itemTotal = quotedItem?.totalAmount ?? item.totalAmount;
+                    const itemVoucherDiscount = Number(quotedItem?.voucherDiscount || 0);
+                    const baseItemTotal = Number(item.baseTotalAmount ?? item.totalAmount ?? 0);
 
                     return (
                       <div
@@ -1616,12 +2062,18 @@ export default function CreateBookingPage() {
                             Services: {item.serviceNames.join(', ')}
                           </div>
                         )}
+                        {item.voucherName && (
+                          <div className="mt-2 text-xs font-bold text-emerald-600">Voucher: {item.voucherName}</div>
+                        )}
 
                         <div className="mt-3 flex items-center justify-between">
                           <span className={`text-xs font-black ${itemError ? 'text-rose-600' : 'text-emerald-600'}`}>
                             {itemError ? itemError.message : 'Ready'}
                           </span>
-                          <span className="text-sm font-black text-gray-900">{formatMoney(itemTotal)}</span>
+                          <span className="flex flex-col items-end gap-1 text-sm font-black text-gray-900">
+                            {itemVoucherDiscount > 0 && <span className="text-[11px] text-gray-400 line-through">{formatMoney(baseItemTotal)}</span>}
+                            <span>{formatMoney(itemTotal)}</span>
+                          </span>
                         </div>
                       </div>
                     );
@@ -1638,7 +2090,12 @@ export default function CreateBookingPage() {
                     </div>
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-gray-500 font-semibold">Cart total</span>
-                      <span className="font-black text-gold text-lg">{formatMoney(cartGrandTotal)}</span>
+                      <span className="text-right">
+                        {cartHasVoucher && cartBaseGrandTotal !== cartGrandTotal && (
+                          <span className="block text-xs font-bold text-gray-400 line-through">{formatMoney(cartBaseGrandTotal)}</span>
+                        )}
+                        <span className="font-black text-gold text-lg">{formatMoney(cartGrandTotal)}</span>
+                      </span>
                     </div>
                     {cartWalletShortfall > 0 && (
                       <div className="rounded-xl border border-rose-100 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-600">
@@ -1650,7 +2107,7 @@ export default function CreateBookingPage() {
                   <button
                     type="button"
                     onClick={handleBookingClick}
-                    disabled={submitting || topUpLoading  || cartItems.length === 0}
+                    disabled={submitting || topUpLoading || cartItems.length === 0 || hasCartErrors}
                     className="w-full rounded-2xl bg-gray-900 hover:bg-black disabled:opacity-50 text-white px-4 py-4 font-black transition flex items-center justify-center gap-2 shadow-sm active:scale-[0.98]"
                   >
                     {(submitting || topUpLoading ) ? <Loader2 size={18} className="animate-spin" /> : <CheckCircle2 size={18} />}
@@ -1661,7 +2118,8 @@ export default function CreateBookingPage() {
             </div>
           </section>
 
-          <section className="xl:col-span-8 rounded-3xl bg-white border border-gray-200 p-3 shadow-sm flex flex-col h-[500px] xl:h-[calc(100vh-140px)]">
+          <section className="xl:col-span-8 flex flex-col gap-6">
+            <div className="rounded-3xl bg-white border border-gray-200 p-4 shadow-sm flex flex-col h-[520px]">
             <div className="flex items-center justify-between gap-4 mb-3 px-2 pt-2">
               <div>
                 <h2 className="text-lg font-black text-gray-900">Available Slots Map</h2>
@@ -1762,86 +2220,103 @@ export default function CreateBookingPage() {
                 </div>
               )}
             </div>
+            </div>
+
+            <div className="rounded-3xl bg-white border border-gray-200 p-5 shadow-sm">
+              <AIBusynessForecast
+                selectedDate={startDate}
+                selectedHour={parseInt(startTimeStr?.split(':')[0] || 12, 10)}
+                vehicleType={
+                  vehicles.find((v) => v._id === vehicleId)?.type ||
+                  'car'
+                }
+                floorId={currentFloorId}
+                canSelectHour={forecastHourSelection.allowed}
+                isHourSelectable={isForecastHourSelectable}
+                isEndHourSelectable={isForecastEndHourSelectable}
+                selectionDisabledReason={forecastHourSelection.reason}
+                onSelectHour={(hour, rangePoint = 'start') => {
+                  const nextTimeStr = `${String(hour).padStart(2, '0')}:00`;
+                  if (rangePoint === 'end') handleEndChange(startDate, nextTimeStr);
+                  else handleStartChange(startDate, nextTimeStr);
+                }}
+              />
+            </div>
           </section>
-        </div>
+        </div>}
+
+      <VipPackageModal
+        isOpen={showVipModal}
+        onClose={() => setShowVipModal(false)}
+        onSubscribed={async (vipInfo) => {
+          const vipVehicleId = String(vipInfo.vehicle?._id || '');
+          const vipPlate = String(vipInfo.vehicle?.licensePlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+          const belongsToVipVehicle = (item) => (
+            (vipVehicleId && String(item.vehicleId || '') === vipVehicleId)
+            || (vipPlate && String(item.licensePlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === vipPlate)
+          );
+          const removedItems = cartItems.filter(belongsToVipVehicle);
+
+          setShowVipModal(false);
+          setShowCheckoutConfirm(false);
+          setCartQuote(null);
+          setCartItemErrors({});
+          setEditingClientItemId(null);
+          setCartItems((current) => current.filter((item) => !belongsToVipVehicle(item)));
+          setSelectedServices([]);
+          setSelectedVoucherId('');
+          setSelectedSlotKey('');
+          setError('');
+          setSuccess(`VIP activated for ${vipPlate || 'the selected vehicle'}. Its hourly-booking draft was removed because the dedicated VIP space can be used directly.`);
+          await Promise.all(removedItems
+            .filter((item) => item.holdId)
+            .map((item) => releaseBookingHold(item.holdId).catch(() => null)));
+          await loadData(true);
+        }}
+      />
       </div>
 
-      {/* SUCCESS MODAL */}
-      {showSuccessModal && bookingInfo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-md">
-          <div className="relative bg-white border border-emerald-100 rounded-[32px] p-7 max-w-3xl w-full max-h-[90vh] flex flex-col items-center text-center shadow-[0_30px_90px_rgba(16,185,129,0.18)] overflow-y-auto">
-            <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-emerald-300 via-teal-300 to-cyan-300" />
-            <div className="absolute -top-16 -right-10 w-36 h-36 rounded-full bg-emerald-100/70 blur-2xl" />
-            <div className="absolute -bottom-14 -left-8 w-28 h-28 rounded-full bg-cyan-100/70 blur-2xl" />
-
-            <div className="relative w-16 h-16 rounded-full bg-gradient-to-br from-emerald-100 to-teal-50 flex items-center justify-center text-emerald-500 mb-4 shadow-sm border border-emerald-200/70">
-              <CheckCircle2 size={30} />
+      {showCheckoutConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/65 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-[28px] border border-gray-100 bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-gold/10 text-gold">
+              <Wallet size={22} />
             </div>
-            <div className="relative inline-flex items-center rounded-full bg-emerald-50 border border-emerald-100 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.24em] text-emerald-600 mb-3">
-              Sweet Success
-            </div>
-            <h2 className="text-[32px] leading-none font-black text-gray-900 mb-2">Booking Confirmed</h2>
-            <p className="text-gray-500 font-medium text-sm mb-5 max-w-[260px]">
-              Everything is ready. Each vehicle has its own QR for check-in.
+            <h2 className="text-2xl font-black text-gray-900">Confirm booking payment</h2>
+            <p className="mt-2 text-sm font-medium text-gray-500">
+              Review the final amount before booking {cartItems.length} vehicle{cartItems.length === 1 ? '' : 's'}.
             </p>
-
-            <div className="w-full bg-[#f8fafc] border border-gray-100 rounded-[24px] p-4 text-left space-y-3 mb-5">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-500 font-semibold">Order total</span>
-                <span className="font-black text-gray-900 text-lg">{formatMoney(bookingInfo.grandTotal || bookingInfo.finalAmount || 0)}</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-500 font-semibold">Bookings</span>
-                <span className="font-black text-gray-900">{successBookingCards.length}</span>
-              </div>
-            </div>
-
-            <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
-              {successBookingCards.map((booking, index) => (
-                <div key={booking.bookingId || booking._id || index} className="bg-white border border-gray-100 p-4 rounded-[24px] text-left shadow-sm">
-                  <div className="flex items-center justify-between mb-3">
-                    <div>
-                      <div className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Booking {index + 1}</div>
-                      <div className="font-black text-gray-900">{booking.licensePlate || 'Vehicle'}</div>
-                    </div>
-                    <div className="font-black text-gold">{booking.slotCode}</div>
-                  </div>
-                  <div className="flex justify-center bg-gray-50 border border-gray-100 rounded-2xl p-3 mb-3">
-                    {booking.qrCode ? (
-                      <QRCodeSVG value={String(booking.qrCode)} size={140} />
-                    ) : (
-                      <div className="flex min-h-36 items-center justify-center px-4 text-center text-xs font-bold text-amber-600">
-                        QR check-in is temporarily unavailable. Open My Bookings to reload it.
-                      </div>
-                    )}
-                  </div>
-                  <div className="space-y-2 text-xs">
-                    <div className="flex justify-between gap-3">
-                      <span className="text-gray-500 font-semibold">From</span>
-                      <span className="font-bold text-gray-900 text-right">{formatDateTime(booking.startTime)}</span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="text-gray-500 font-semibold">Until</span>
-                      <span className="font-bold text-gray-900 text-right">{formatDateTime(booking.endTime)}</span>
-                    </div>
-                  </div>
+            <div className="my-5 rounded-2xl border border-gray-100 bg-gray-50 p-4">
+              {cartHasVoucher && cartBaseGrandTotal !== cartGrandTotal && (
+                <div className="mb-1 flex items-center justify-between text-sm text-gray-400">
+                  <span>Base total</span><span className="font-bold line-through">{formatMoney(cartBaseGrandTotal)}</span>
                 </div>
-              ))}
+              )}
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-gray-600">Final wallet charge</span>
+                <span className="text-2xl font-black text-gold">{formatMoney(cartGrandTotal)}</span>
+              </div>
             </div>
-
-            <div className="w-full bg-gradient-to-r from-emerald-50 to-cyan-50 border border-emerald-100 text-emerald-700 font-bold py-3.5 px-4 rounded-[22px] text-sm leading-relaxed">
-              Your booking was successful. Automatically redirecting to My Bookings in{" "}
-              <span className="inline-flex min-w-8 justify-center rounded-full bg-white/80 px-2 py-0.5 text-emerald-600 shadow-sm">
-                {successRedirectCountdown}s
-              </span>
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setShowCheckoutConfirm(false)} className="flex-1 rounded-xl border border-gray-200 px-4 py-3 font-black text-gray-700 hover:bg-gray-50">Cancel</button>
+              <button type="button" onClick={() => { setShowCheckoutConfirm(false); executeCheckoutCart(); }} className="flex-1 rounded-xl bg-gray-900 px-4 py-3 font-black text-white hover:bg-black">Confirm & pay</button>
             </div>
-
-            <p className="mt-3 text-[11px] text-gray-400 font-medium">
-              Booking status will sync automatically when the kiosk updates.
-            </p>
           </div>
         </div>
       )}
+
+      {/* SUCCESS MODAL */}
+      {showSuccessModal && bookingInfo && (
+        <BookingSuccessModal
+          key={bookingInfo.transaction?._id || bookingInfo.bookings?.[0]?.bookingId || bookingInfo._id || 'confirmed'}
+          bookingInfo={bookingInfo}
+          countdown={successRedirectCountdown}
+          telegramBookingId={telegramBookingId}
+          onReceipt={setTelegramBookingId}
+        />
+      )}
+
+      {telegramBookingId && <TelegramReceiptModal key={telegramBookingId} open onClose={() => setTelegramBookingId(null)} bookingId={telegramBookingId} />}
 
       {/* TOP UP MODAL */}
       {showTopUpModal && topUpData && (

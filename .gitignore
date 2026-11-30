@@ -2,3 +2,47 @@
 
 docs/*
 plans/*
+
+node_modules/
+.kiro/
+
+# Excel reports
+Report5_Test_Report_VALOParking.xlsx
+*.xlsx
+
+# macOS system files
+.DS_Store
+*/.DS_Store
+.AppleDouble
+.LSOverride
+.-*
+.Spotlight-V100
+.Trashes
+
+# Python cache & artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Local mobile environment
+/mobile/.env
+
+# Temporary EAS archives and downloaded network tools
+/outputs/eas-*/
+/outputs/network-tools/
+
+# Firebase client config is supplied locally or through an EAS File variable
+/mobile/google-services.json
+
+# Mobile unit tests (keep local only)
+/mobile/**/__tests__/
+/mobile/**/*.test.*
+/mobile/**/*.spec.*

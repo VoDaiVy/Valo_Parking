@@ -4,6 +4,19 @@ const authHeader = () => ({
   Authorization: `Bearer ${localStorage.getItem('accessToken')}`,
 });
 
+export const getMembershipActivity = ({ page = 1, filter = 'all' } = {}) =>
+  apiFetch(`/subscriptions/membership/history?${new URLSearchParams({ page: String(page), limit: '15', filter })}`, { headers: authHeader() });
+
+const detailPath = (kind, id) => kind === 'entitlement'
+  ? `/subscriptions/entitlements/${encodeURIComponent(id)}`
+  : `/subscriptions/${encodeURIComponent(id)}`;
+
+export const getMembershipDetail = (kind, id) =>
+  apiFetch(`${detailPath(kind, id)}/details`, { headers: authHeader() });
+
+export const getMembershipRenewalHistory = (kind, id, page = 1) =>
+  apiFetch(`${detailPath(kind, id)}/renewals?page=${page}&limit=10`, { headers: authHeader() });
+
 export const getTicketPackages = async () => {
   return apiFetch('/ticket-packages/active', {
     method: 'GET',
@@ -11,11 +24,11 @@ export const getTicketPackages = async () => {
   });
 };
 
-export const createSubscriptionPayment = async (packageId, slots) => {
+export const createSubscriptionPayment = async (packageId, slots, adjustedPrice, packageRevision) => {
   return apiFetch('/subscriptions/create-payment', {
     method: 'POST',
     headers: authHeader(),
-    body: JSON.stringify({ packageId, slots }),
+    body: JSON.stringify({ packageId, slots, adjustedPrice, packageRevision }),
   });
 };
 
@@ -27,11 +40,11 @@ export const verifySubscriptionPayment = async (orderCode) => {
   });
 };
 
-export const paySubscriptionWithWallet = async (packageId, slots) => {
+export const paySubscriptionWithWallet = async (packageId, slots, adjustedPrice, packageRevision) => {
   return apiFetch('/subscriptions/pay-with-wallet', {
     method: 'POST',
     headers: authHeader(),
-    body: JSON.stringify({ packageId, slots }),
+    body: JSON.stringify({ packageId, slots, adjustedPrice, packageRevision }),
   });
 };
 
@@ -115,6 +128,41 @@ export const createEntitlementTransfer = async (entitlementId, input) =>
     body: JSON.stringify(input),
   });
 
+export const searchMembershipTransferRecipients = async (search = "", limit = 12) => {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (search.trim()) params.set("q", search.trim());
+  return apiFetch(`/customer/membership-transfer-recipients?${params.toString()}`, {
+    method: "GET",
+    headers: authHeader(),
+  });
+};
+
+export const getMembershipTransferMarketplace = async (filters = {}) => {
+  const query = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      query.set(key, String(value));
+    }
+  });
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  return apiFetch(`/customer/membership-transfer-marketplace${suffix}`, {
+    method: 'GET',
+    headers: authHeader(),
+  });
+};
+
+export const getMembershipTransferListing = async (transferId) =>
+  apiFetch(`/customer/membership-transfer-marketplace/${transferId}`, {
+    method: 'GET',
+    headers: authHeader(),
+  });
+
+export const claimMembershipTransferListing = async (transferId) =>
+  apiFetch(`/customer/membership-transfer-marketplace/${transferId}/claim`, {
+    method: 'POST',
+    headers: authHeader(),
+  });
+
 export const getMyEntitlementTransfers = async () =>
   apiFetch('/customer/membership-entitlement-transfers', {
     method: 'GET',
@@ -132,6 +180,12 @@ export const rejectEntitlementTransfer = async (transferId, reason = '') =>
     method: 'PUT',
     headers: authHeader(),
     body: JSON.stringify({ reason }),
+  });
+
+export const cancelEntitlementTransfer = async (transferId) =>
+  apiFetch(`/customer/membership-entitlement-transfers/${transferId}/cancel`, {
+    method: 'PUT',
+    headers: authHeader(),
   });
 
 export const settleEntitlementTransfer = async (transferId) =>

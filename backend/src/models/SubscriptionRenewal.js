@@ -78,12 +78,15 @@ const subscriptionRenewalSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    notificationPending: { type: Boolean, default: false },
+    notificationProcessedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
 
 subscriptionRenewalSchema.index({ userId: 1, createdAt: -1 });
 subscriptionRenewalSchema.index({ subscriptionId: 1, status: 1, createdAt: -1 });
+subscriptionRenewalSchema.index({ paidAt: 1 });
 subscriptionRenewalSchema.index(
   { subscriptionId: 1 },
   {

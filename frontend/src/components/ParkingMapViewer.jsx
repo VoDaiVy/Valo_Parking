@@ -1,7 +1,7 @@
 import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import { Maximize, Car, Zap, Accessibility, Bike, TreePine, ArrowRight, Navigation, Layers, MonitorSmartphone } from 'lucide-react';
 
-const SlotElement = React.memo(({ el, floorId, style, isOccupied, isSelected, isMaintenance, isReserved, isHeld, session, canViewLicensePlate, onSelectSlot }) => {
+const SlotElement = React.memo(({ el, floorId, style, isOccupied, isSelected, isMaintenance, isReserved, isHeld, isIncompatible, canSelectDespiteLiveState, session, canViewLicensePlate, onSelectSlot, readOnly }) => {
   const hasName = !!el.name && el.name.trim() !== '';
   if (!hasName) return null;
   const slotName = el.name;
@@ -37,11 +37,11 @@ const SlotElement = React.memo(({ el, floorId, style, isOccupied, isSelected, is
     if (canViewLicensePlate && el.subscriptionType === 'yearly') {
       finalBgColor = '#fef08a'; // yellow background
       finalBorderColor = '#a855f7'; // purple border
-      textColor = '#a855f7'; 
+      textColor = '#a855f7';
     } else if (canViewLicensePlate && el.subscriptionType === 'monthly') {
       finalBgColor = '#fef08a'; // yellow background
       finalBorderColor = '#eab308'; // yellow border
-      textColor = '#ca8a04'; 
+      textColor = '#ca8a04';
     } else {
       // Customer sees all VIP as yellow
       finalBgColor = '#fef08a'; // yellow-200
@@ -58,19 +58,23 @@ const SlotElement = React.memo(({ el, floorId, style, isOccupied, isSelected, is
     textColor = '#c2410c'; // orange-700
   }
 
-  const slotStatusLabel = isMaintenance
-    ? `${slotName}: Maintenance`
-    : isSelected
-      ? `${slotName}: Selected`
-      : isReserved
-        ? `${slotName}: VIP Pass${(isOccupied && session?.licensePlate && canViewLicensePlate) ? ` - ${session.licensePlate}` : ''}`
-        : isOccupied
-          ? `${slotName}: Occupied${(session?.licensePlate && canViewLicensePlate) ? ` - ${session.licensePlate}` : ''}`
-          : isHeld
-            ? `${slotName}: Holding`
-            : hasName
-              ? `${slotName}: Available`
-              : 'Unavailable slot';
+  const slotStatusLabel = isIncompatible
+    ? `${slotName}: Not suitable for the selected vehicle`
+    : isMaintenance
+      ? `${slotName}: Maintenance`
+      : isSelected
+        ? `${slotName}: Selected`
+        : isReserved
+          ? `${slotName}: VIP Pass${(isOccupied && session?.licensePlate && canViewLicensePlate) ? ` - ${session.licensePlate}` : ''}`
+          : isOccupied && canSelectDespiteLiveState
+            ? `${slotName}: Currently occupied, available for the selected booking time`
+            : isOccupied
+              ? `${slotName}: Occupied${(session?.licensePlate && canViewLicensePlate) ? ` - ${session.licensePlate}` : ''}`
+              : isHeld
+                ? `${slotName}: Holding`
+                : hasName
+                  ? `${slotName}: Available`
+                  : 'Unavailable slot';
 
   return (
     <div
@@ -83,14 +87,15 @@ const SlotElement = React.memo(({ el, floorId, style, isOccupied, isSelected, is
         borderColor: finalBorderColor,
         backgroundColor: finalBgColor,
         transition: slotTransition,
-        cursor: (isOccupied || isMaintenance || isReserved || isHeld || !hasName) ? 'not-allowed' : 'pointer',
-        opacity: (!hasName) ? 0.3 : 1
+        cursor: readOnly ? 'default' : ((((isOccupied || isHeld) && !canSelectDespiteLiveState) || isMaintenance || isReserved || isIncompatible || !hasName) ? 'not-allowed' : 'pointer'),
+        opacity: (!hasName || isIncompatible) ? 0.3 : 1
       }}
       className={`border-[2px] border-solid rounded-lg shadow-sm flex flex-col items-center justify-center ${isSelected ? 'ring-4 ring-cyan-500/50 shadow-cyan-500/50' : ''}`}
       onClick={(e) => {
         e.stopPropagation();
-        if (!hasName) return;
-        if (!isOccupied && !isMaintenance && !isReserved && !isHeld && onSelectSlot) {
+        if (!hasName || readOnly) return;
+        if ((!isOccupied || canSelectDespiteLiveState) && !isMaintenance && !isReserved
+          && (!isHeld || canSelectDespiteLiveState) && !isIncompatible && onSelectSlot) {
           onSelectSlot({ id: slotName, type: el.type }, floorId);
         }
       }}>
@@ -98,16 +103,16 @@ const SlotElement = React.memo(({ el, floorId, style, isOccupied, isSelected, is
         {hasName ? el.name : ''}
       </span>
       {isOccupied && canViewLicensePlate && (
-         <div className="bg-white border border-gray-400 text-black px-1 py-0.5 mx-1 rounded-[3px] text-[7px] font-black uppercase tracking-tighter shadow-sm mb-0.5 w-[90%] text-center overflow-hidden text-ellipsis whitespace-nowrap" style={{ transform: 'translateZ(3px)' }}>
-           {session.licensePlate}
-         </div>
+        <div className="bg-white border border-gray-400 text-black px-1 py-0.5 mx-1 rounded-[3px] text-[7px] font-black uppercase tracking-tighter shadow-sm mb-0.5 w-[90%] text-center overflow-hidden text-ellipsis whitespace-nowrap" style={{ transform: 'translateZ(3px)' }}>
+          {session.licensePlate}
+        </div>
       )}
       <Icon size={isOccupied && canViewLicensePlate ? 16 : 20} style={{ color: textColor, transform: 'translateZ(5px)' }} />
     </div>
   );
 });
 
-export default function ParkingMapViewer({ floors, currentFloorId, onFloorSelect, activeSessions = [], dbSlots = [], availableSlots = null, activeHolds = [], onSelectSlot, selectedSlotId, is2DMode = false, hideUI = false, theme = 'dark', initialZoom, staticFit = false }) {
+export default function ParkingMapViewer({ floors, currentFloorId, onFloorSelect, activeSessions = [], dbSlots = [], availableSlots = null, activeHolds = [], onSelectSlot, selectedSlotId, vehicleType = '', allowScheduledAvailabilityOverride = false, is2DMode = false, hideUI = false, theme = 'dark', initialZoom, staticFit = false, readOnly = false }) {
   const isLight = theme === 'light';
 
   const [camera, setCamera] = useState(
@@ -134,7 +139,7 @@ export default function ParkingMapViewer({ floors, currentFloorId, onFloorSelect
         const user = JSON.parse(raw);
         return user.role === 'admin' || user.role === 'staff';
       }
-    } catch (e) {
+    } catch {
       return false;
     }
     return false;
@@ -150,7 +155,7 @@ export default function ParkingMapViewer({ floors, currentFloorId, onFloorSelect
   const availableSlotMap = useMemo(() => {
     if (!availableSlots) return null;
     return availableSlots.reduce((acc, curr) => {
-      acc[`${curr.floorId}-${curr.slotCode}`] = true;
+      acc[`${curr.floorId}-${curr.slotCode}`] = curr;
       return acc;
     }, {});
   }, [availableSlots]);
@@ -199,9 +204,10 @@ export default function ParkingMapViewer({ floors, currentFloorId, onFloorSelect
       const containerHeight = containerRef.current.clientHeight;
       if (containerWidth < 50 || containerHeight < 50) return; // Wait for layout
 
-      const padding = 20;
-      const safeWidth = Math.max(10, containerWidth - padding * 2);
-      const safeHeight = Math.max(10, containerHeight - padding * 2);
+      const paddingX = hideUI ? 6 : 24;
+      const paddingY = hideUI ? 6 : 48; // Reserve vertical margin only when floor/legend bars are shown
+      const safeWidth = Math.max(10, containerWidth - paddingX * 2);
+      const safeHeight = Math.max(10, containerHeight - paddingY * 2);
       const scaleX = safeWidth / Math.max(1, mapWidth);
       const scaleY = safeHeight / Math.max(1, mapHeight);
       const targetZoom = Math.max(0.1, Math.min(scaleX, scaleY, 2));
@@ -220,7 +226,7 @@ export default function ParkingMapViewer({ floors, currentFloorId, onFloorSelect
     };
 
     updateCamera();
-    
+
     // Auto update when container resizes
     const observer = new ResizeObserver(() => {
       updateCamera();
@@ -228,7 +234,7 @@ export default function ParkingMapViewer({ floors, currentFloorId, onFloorSelect
     observer.observe(containerRef.current);
 
     return () => observer.disconnect();
-  }, [currentFloorId, floors, is2DMode, staticFit]);
+  }, [currentFloorId, floors, is2DMode, staticFit, hideUI]);
 
   // --- MOUSE CONTROLS ---
   const handleMouseDown = (e) => {
@@ -301,49 +307,65 @@ export default function ParkingMapViewer({ floors, currentFloorId, onFloorSelect
       // SLOT LOGIC
       if (el.type && el.type.startsWith('slot')) {
         const hasName = !!el.name && el.name.trim() !== '';
-        const slotName = hasName ? el.name : el.id;
         const slotCode = hasName ? el.name : el.id;
         const sessionKey = `${floorId}-${slotCode}`;
         const occupiedSession = sessionMap[sessionKey];
-        
-        let isOccupied = !!occupiedSession;
-        
+
         const dbSlot = dbSlotMap[`${floorId}-${slotCode}`];
         const isMaintenance = dbSlot?.status === 'maintenance';
-        
-        let isReserved = !!dbSlot?.subscriptionType;
+
+        const availableSlot = availableSlotMap?.[`${floorId}-${slotCode}`];
+        const canSelectDespiteLiveState = allowScheduledAvailabilityOverride
+          && Boolean(availableSlotMap && availableSlot);
+        const isOccupied = Boolean(occupiedSession) || (
+          !canSelectDespiteLiveState &&
+          (dbSlot?.status === 'occupied' || Boolean(dbSlot?.aiObservation?.occupied))
+        );
+        const isDedicatedToCurrentUser = Boolean(availableSlot?.isDedicatedToCurrentUser);
+        const isReserved = !!dbSlot?.subscriptionType && !isDedicatedToCurrentUser;
+        const slotType = String(el.type || '').toLowerCase();
+        const isCarVehicle = !vehicleType || vehicleType === 'car' || vehicleType === 'electric_car';
+        const isCarSlot = slotType === 'slot' || slotType === 'slot-ev';
+        const isIncompatible = !isDedicatedToCurrentUser && Boolean(vehicleType)
+          && !isOccupied
+          && !(isCarVehicle && isCarSlot);
 
         let isHeld = false;
         if (activeHolds) {
           isHeld = activeHolds.some(h => String(h.floorId) === String(floorId) && String(h.slotCode).toUpperCase() === String(slotCode).toUpperCase());
         }
+        if (!isHeld && dbSlot?.status === 'booked' && !canSelectDespiteLiveState && !isOccupied && !isReserved) {
+          isHeld = true;
+        }
 
         if (availableSlotMap) {
           // If availableSlots logic is active, unavailable means it's not in the map
           if (!availableSlotMap[`${floorId}-${slotCode}`] && !isOccupied && !isHeld && !isMaintenance && !isReserved) {
-            isHeld = true; 
+            isHeld = true;
           }
         }
 
-        const isSelected = Array.isArray(selectedSlotId) 
-          ? selectedSlotId.includes(`${floorId}:${slotCode}`) 
+        const isSelected = Array.isArray(selectedSlotId)
+          ? selectedSlotId.includes(`${floorId}:${slotCode}`)
           : (selectedSlotId === slotCode || selectedSlotId === `${floorId}:${slotCode}`);
 
         return (
           <SlotElement
             key={el.id}
-            el={el}
             floorId={floorId}
             style={style}
             isOccupied={isOccupied}
             isSelected={isSelected}
             isMaintenance={isMaintenance}
             isReserved={isReserved}
+            isIncompatible={isIncompatible}
+            canSelectDespiteLiveState={canSelectDespiteLiveState}
             el={{ ...el, subscriptionType: dbSlot?.subscriptionType }}
             isHeld={isHeld}
             session={occupiedSession}
             canViewLicensePlate={canViewLicensePlate}
             onSelectSlot={handleSelectSlot}
+            readOnly={readOnly}
           />
         );
       }

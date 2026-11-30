@@ -9,8 +9,12 @@ import type { UserProfile } from '@/types/models';
 import { apiClient } from './client';
 
 class ProfileService {
+  getPasswordStatus() {
+    return apiClient.get<APIResponse<{ isGoogleUser: boolean }>>('/profile');
+  }
+
   getProfile() {
-    return apiClient.get<APIResponse<UserProfile>>('/profile');
+    return apiClient.get<APIResponse<{ id: string; profile: UserProfile }>>('/profile');
   }
 
   updateProfile(data: UpdateProfileRequest) {

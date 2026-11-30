@@ -1,5 +1,7 @@
 const jwt = require('jsonwebtoken');
 const notificationService = require('../services/notificationService');
+const { sendPushNotification } = require('../services/expoPushNotificationService');
+const User = require('../models/User');
 
 // Map of userId -> Set of socket IDs
 const onlineUsers = new Map();
@@ -9,11 +11,13 @@ const onlineUsers = new Map();
  * @param {import('socket.io').Server} io
  */
 function setupNotificationSocket(io) {
-  // Auth middleware — verify JWT before allowing connection
+  // Auth middleware — optional JWT verification
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token;
     if (!token) {
-      return next(new Error('Authentication required'));
+      socket.userId = null;
+      socket.userRole = 'guest';
+      return next();
     }
 
     try {
@@ -22,26 +26,40 @@ function setupNotificationSocket(io) {
       socket.userRole = decoded.role;
       next();
     } catch (err) {
-      return next(new Error('Invalid token'));
+      // Allow fallback as guest if token is invalid/expired
+      socket.userId = null;
+      socket.userRole = 'guest';
+      next();
     }
   });
 
   io.on('connection', async (socket) => {
     const userId = socket.userId;
-    console.log(`🔌 Socket connected: ${userId} (${socket.id})`);
+    if (userId) {
+      if (socket.userRole === 'admin') {
+        const currentAdmin = await User.exists({ _id: userId, role: 'admin', status: true }).catch(() => null);
+        if (currentAdmin) socket.join('valo-ai-admins');
+      } else if (socket.userRole === 'staff') {
+        const currentStaff = await User.exists({ _id: userId, role: 'staff', status: true }).catch(() => null);
+        if (currentStaff) socket.join('valo-ai-staffs');
+      }
+      console.log(`🔌 Socket connected: ${userId} (${socket.id})`);
 
-    // Track online user
-    if (!onlineUsers.has(userId)) {
-      onlineUsers.set(userId, new Set());
-    }
-    onlineUsers.get(userId).add(socket.id);
+      // Track online user
+      if (!onlineUsers.has(userId)) {
+        onlineUsers.set(userId, new Set());
+      }
+      onlineUsers.get(userId).add(socket.id);
 
-    // Send initial unread count
-    try {
-      const unreadCount = await notificationService.getUnreadCount(userId, socket.userRole);
-      socket.emit('notification:unreadCount', { count: unreadCount });
-    } catch (err) {
-      console.error('Error fetching unread count on connect:', err.message);
+      // Send initial unread count
+      try {
+        const unreadCount = await notificationService.getUnreadCount(userId, socket.userRole);
+        socket.emit('notification:unreadCount', { count: unreadCount });
+      } catch (err) {
+        console.error('Error fetching unread count on connect:', err.message);
+      }
+    } else {
+      console.log(`🔌 Anonymous / Kiosk Socket connected (${socket.id})`);
     }
 
     // ── Handle: mark single notification as read ──
@@ -152,14 +170,10 @@ async function emitUnreadCountsToUser(io, userId) {
 }
 
 /**
- * Emit an event to all connected admin/staff sockets.
+ * Emit global history events only to verified administrators.
  */
 function emitToAdmins(io, event, data) {
-  for (const socket of io.sockets.sockets.values()) {
-    if (['admin', 'staff'].includes(socket.userRole)) {
-      socket.emit(event, data);
-    }
-  }
+  io.to('valo-ai-admins').emit(event, data);
 }
 
 /**
@@ -169,7 +183,11 @@ async function emitNotification(
   io,
   userId,
   notification,
-  { notifyAdmins = true, updateUnreadCount = true } = {}
+  {
+    notifyAdmins = true,
+    updateUnreadCount = true,
+    includeAudience = true,
+  } = {}
 ) {
   const payload = {
     _id: notification._id,
@@ -179,13 +197,23 @@ async function emitNotification(
     priority: notification.priority,
     metadata: notification.metadata,
     createdAt: notification.createdAt,
-    targetType: notification.targetType,
-    targetRoles: notification.targetRoles,
-    targetUsers: notification.targetUsers,
-    recipientCount: notification.recipientCount,
+    ...(includeAudience
+      ? {
+          targetType: notification.targetType,
+          targetRoles: notification.targetRoles,
+          targetUsers: notification.targetUsers,
+          recipientCount: notification.recipientCount,
+        }
+      : {}),
   };
 
   emitToUser(io, userId, 'notification:new', payload);
+  // Push delivery is independent from Socket.IO so users receive alerts while
+  // the app is backgrounded or fully closed. Failures remain best-effort and
+  // must never block database or in-app notification delivery.
+  sendPushNotification(userId, payload).catch((error) => {
+    console.error('[Push] Notification delivery failed:', error.message);
+  });
   if (notifyAdmins) {
     emitToAdmins(io, 'notification:admin:new', payload);
   }
@@ -220,6 +248,9 @@ function broadcastNotification(io, notification, userIds = []) {
 
   for (const userId of new Set(userIds.map(String))) {
     emitToUser(io, userId, 'notification:new', payload);
+    sendPushNotification(userId, payload).catch((error) => {
+      console.error('[Push] Notification delivery failed:', error.message);
+    });
   }
   emitToAdmins(io, 'notification:admin:new', payload);
 }

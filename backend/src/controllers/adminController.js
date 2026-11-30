@@ -7,6 +7,11 @@ const { processGlb } = require("gltf-pipeline");
 
 const User = require("../models/User");
 const UserDetail = require("../models/UserDetail");
+const {
+  getVehicleApprovalConfig,
+  setVehicleApprovalEnabled,
+} = require('../services/vehicleApprovalConfigService');
+const aiNotificationEvents = require('../services/aiCopilot/notificationEvents');
 
 // Same normalizer as vehicleController – must stay in sync
 const normalizeSlug = (str = "") =>
@@ -55,25 +60,8 @@ const syncVehiclesForModel = async (brand, model, secureUrl) => {
 exports.searchUsers = async (req, res, next) => {
   try {
     const q = req.query.q || "";
-    const User = require("../models/User"); // Import here to avoid circular dependencies if any
-    const escapedQuery = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-    const filter = {
-      status: true,
-      ...(q
-        ? {
-          $or: [
-            { username: { $regex: escapedQuery, $options: "i" } },
-            { email: { $regex: escapedQuery, $options: "i" } },
-          ],
-        }
-        : {}),
-    };
-
-    const users = await User.find(filter)
-      .select("username email role status")
-      .limit(20)
-      .lean();
+    const notificationService = require("../services/notificationService");
+    const { items: users } = await notificationService.searchEligibleRecipients(q, 20);
 
     res.status(200).json({ success: true, data: users });
   } catch (err) {
@@ -306,6 +294,7 @@ exports.syncAllVehicleModels = async (req, res, next) => {
 exports.listUsers = async (req, res, next) => {
   try {
     const users = await User.aggregate([
+      { $project: { password: 0, expoPushTokens: 0 } },
       {
         $lookup: {
           from: "userdetails",
@@ -337,11 +326,52 @@ exports.listUsers = async (req, res, next) => {
  * @route GET /api/admin/vehicles/pending
  * @access Admin only
  */
+exports.getVehicleApprovalSettings = async (req, res, next) => {
+  try {
+    res.status(200).json({ success: true, data: await getVehicleApprovalConfig() });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.updateVehicleApprovalSettings = async (req, res, next) => {
+  try {
+    if (typeof req.body?.enabled !== 'boolean') {
+      return res.status(400).json({ success: false, message: 'enabled must be a boolean' });
+    }
+    if (req.body.enabled && !process.env.GEMINI_API_KEY) {
+      return res.status(409).json({ success: false, message: 'Gemini API key is not configured' });
+    }
+    const data = await setVehicleApprovalEnabled(req.body.enabled, req.user._id);
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 exports.getPendingVehicles = async (req, res, next) => {
   try {
     const vehicles = await Vehicle.find({ status: "pending" })
       .populate("owner", "name email")
       .sort({ createdAt: 1 });
+    res
+      .status(200)
+      .json({ success: true, count: vehicles.length, data: vehicles });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * @desc  List all approved vehicles (with owner info)
+ * @route GET /api/admin/vehicles/approved
+ * @access Admin only
+ */
+exports.getApprovedVehicles = async (req, res, next) => {
+  try {
+    const vehicles = await Vehicle.find({ status: "approved" })
+      .populate("owner", "name email")
+      .sort({ updatedAt: -1, createdAt: -1 });
     res
       .status(200)
       .json({ success: true, count: vehicles.length, data: vehicles });
@@ -396,9 +426,14 @@ exports.approveVehicle = async (req, res, next) => {
         .status(404)
         .json({ success: false, message: "Vehicle not found" });
 
-    vehicle.status = "approved";
+    if (vehicle.status !== 'approved') {
+      vehicle.status = 'approved';
+      vehicle.approvedAt = new Date();
+      vehicle.approvalSource = 'admin';
+    }
     if (req.body.modelUrl !== undefined) vehicle.modelUrl = req.body.modelUrl;
     await vehicle.save();
+    await aiNotificationEvents.resolveVehiclePendingSafely(vehicle, req.user._id);
 
     res
       .status(200)
@@ -472,6 +507,107 @@ exports.updateUser = async (req, res, next) => {
 };
 
 /**
+ * @desc  Hard delete a user and all their associated data (Cascading delete)
+ * @route DELETE /api/admin/users/:id
+ * @access Admin only
+ */
+exports.deleteUser = async (req, res, next) => {
+  try {
+    const userId = req.params.id;
+    const User = require('../models/User');
+    const user = await User.findById(userId);
+    
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+    
+    // Validate we are not deleting ourselves
+    if (String(user._id) === String(req.user._id)) {
+      return res.status(400).json({ success: false, message: "You cannot delete your own admin account." });
+    }
+
+    // Require all models needed for cascading delete
+    const UserDetail = require('../models/UserDetail');
+    const UserToken = require('../models/UserToken');
+    const QrToken = require('../models/QrToken');
+    const Wallet = require('../models/Wallet');
+    const WalletTransaction = require('../models/WalletTransaction');
+    
+    const Vehicle = require('../models/Vehicle');
+    const Booking = require('../models/Booking');
+    const BookingHold = require('../models/BookingHold');
+    const BookingOrder = require('../models/BookingOrder');
+    const BookingTransfer = require('../models/BookingTransfer');
+    const Session = require('../models/Session');
+    
+    const Subscription = require('../models/Subscription');
+    const SubscriptionRenewal = require('../models/SubscriptionRenewal');
+    const MembershipSlotEntitlement = require('../models/MembershipSlotEntitlement');
+    const MembershipEntitlementTransfer = require('../models/MembershipEntitlementTransfer');
+    const MembershipEntitlementRenewal = require('../models/MembershipEntitlementRenewal');
+    const Slot = require('../models/Slot');
+    
+    const Notification = require('../models/Notification');
+    const UserNotification = require('../models/UserNotification');
+    const Contract = require('../models/Contract');
+    const PolicyAcceptance = require('../models/PolicyAcceptance');
+    const Revenue = require('../models/Revenue');
+
+    // 1. Wallets & Transactions
+    await Wallet.deleteOne({ user: userId });
+    await WalletTransaction.deleteMany({ user: userId });
+
+    // 2. Vehicles & Bookings & Sessions
+    await Vehicle.deleteMany({ owner: userId });
+    await Booking.deleteMany({ userId: userId });
+    await BookingHold.deleteMany({ userId: userId });
+    await BookingOrder.deleteMany({ userId: userId });
+    await BookingTransfer.deleteMany({ $or: [{ fromUserId: userId }, { toUserId: userId }] });
+    await Session.updateMany({ userId: userId }, { $set: { userId: null } });
+
+    // 3. Subscriptions & VIP Packages
+    await Subscription.deleteMany({ user: userId });
+    await SubscriptionRenewal.deleteMany({ userId: userId });
+    await MembershipSlotEntitlement.deleteMany({ ownerId: userId });
+    await MembershipEntitlementTransfer.deleteMany({ $or: [{ fromUserId: userId }, { toUserId: userId }] });
+    await MembershipEntitlementRenewal.deleteMany({ userId: userId });
+    
+    // 4. Free up VIP Slots
+    await Slot.updateMany(
+      { reservedFor: userId },
+      { $set: { reservedFor: null, reservedBySubscriptionId: null, reservedByEntitlementId: null } }
+    );
+
+    // 5. Logs, Contracts, Policies
+    await Notification.deleteMany({ userId: userId });
+    await UserNotification.deleteMany({ userId: userId });
+    await Contract.deleteMany({ userId: userId });
+    await PolicyAcceptance.deleteMany({ userId: userId });
+    await Revenue.deleteMany({ userId: userId });
+    
+    // 6. Auth & Tokens
+    await UserDetail.deleteOne({ userId: userId });
+    await UserToken.deleteMany({ userId: userId });
+    await QrToken.deleteMany({ userId: userId });
+
+    // 7. Delete the User
+    await User.findByIdAndDelete(userId);
+
+    const AdminActionLog = require("../models/AdminActionLog");
+    await AdminActionLog.create({
+      action: "Deleted User & Cascaded Data",
+      target: user.username || user.email || String(user._id),
+      type: "delete",
+      adminId: req.user._id
+    });
+
+    res.status(200).json({ success: true, message: "User and all associated data deleted successfully." });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
  * @desc  Reject (delete) a pending vehicle
  * @route DELETE /api/admin/vehicles/:id/reject
  * @access Admin only
@@ -483,6 +619,7 @@ exports.rejectVehicle = async (req, res, next) => {
       return res
         .status(404)
         .json({ success: false, message: "Vehicle not found" });
+    await aiNotificationEvents.clearVehiclePendingSafely(vehicle);
     res
       .status(200)
       .json({ success: true, message: "Vehicle rejected and removed" });
@@ -512,6 +649,11 @@ exports.getPricingConfig = async (req, res, next) => {
       ],
       cap12h: 100000,
       cap24h: 180000,
+      dayNightPricing: {
+        day: { isActive: false, startHour: 6, price: 50000 },
+        night: { isActive: false, startHour: 18, price: 70000 },
+      },
+      pricePolicies: [],
     };
     res.status(200).json({ success: true, data: config || DEFAULT_CONFIG });
   } catch (err) {
@@ -526,59 +668,11 @@ exports.getPricingConfig = async (req, res, next) => {
  */
 exports.updatePricingConfig = async (req, res, next) => {
   try {
-    const { timeBlocks, cap12h, cap24h } = req.body;
-
-    if (!Array.isArray(timeBlocks)) {
-      return res.status(400).json({ success: false, message: 'Invalid time blocks format' });
-    }
-
-    // Validate coverage of 24 hours (no gaps, no overlaps)
-    const hours = new Array(24).fill(false);
-    for (let i = 0; i < timeBlocks.length; i++) {
-      const b = timeBlocks[i];
-      const start = Number(b.startHour);
-      const end = Number(b.endHour);
-
-      if (start === end) {
-        return res.status(400).json({ success: false, message: 'A time block cannot have the same start and end time.' });
-      }
-
-      const markHour = (h) => {
-        if (hours[h]) {
-          throw new Error(`Overlap detected at hour ${h}:00`);
-        }
-        hours[h] = true;
-      };
-
-      try {
-        if (start < end) {
-          for (let h = start; h < end; h++) markHour(h);
-        } else {
-          for (let h = start; h < 24; h++) markHour(h);
-          for (let h = 0; h < end; h++) markHour(h);
-        }
-      } catch (e) {
-        return res.status(400).json({ success: false, message: e.message });
-      }
-    }
-
-    const missingHour = hours.findIndex(h => !h);
-    if (missingHour !== -1) {
-      return res.status(400).json({ success: false, message: `Gap detected in schedule. Time block missing for hour ${missingHour}:00` });
-    }
-
-    // Vô hiệu hóa cấu hình cũ
-    await PricingConfig.updateMany({ isActive: true }, { isActive: false });
-
-    // Tạo cấu hình mới
-    const newConfig = await PricingConfig.create({
-      timeBlocks,
-      cap12h: Number(cap12h),
-      cap24h: Number(cap24h),
-      isActive: true
-    });
-
-    res.status(200).json({ success: true, data: newConfig });
+    const { cleanPayload } = require('../services/aiCopilot/draftService');
+    const { applyPricing } = require('../services/adminCatalogWriteService');
+    const payload = cleanPayload('MODIFY_PRICING', req.body);
+    const config = await applyPricing(payload);
+    res.status(200).json({ success: true, data: config });
   } catch (err) {
     next(err);
   }

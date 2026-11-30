@@ -19,14 +19,24 @@ export const getActiveMapBookings = () => {
   });
 };
 
-export const getAvailableBookingSlots = ({ startTime, endTime }) => {
-  const query = new URLSearchParams({ startTime, endTime }).toString();
+export const getAvailableBookingSlots = ({ startTime, endTime, bookingSource }) => {
+  const query = new URLSearchParams({
+    startTime,
+    endTime,
+    ...(bookingSource ? { bookingSource } : {}),
+  }).toString();
 
   return apiFetch(`/bookings/available-slots?${query}`, {
     method: 'GET',
     headers: authHeader(),
   });
 };
+
+export const getPricingConfig = () =>
+  apiFetch('/bookings/pricing-config', {
+    method: 'GET',
+    headers: authHeader(),
+  });
 
 export const getActiveHolds = () => {
   return apiFetch(`/bookings/active-holds`, {
@@ -35,12 +45,17 @@ export const getActiveHolds = () => {
   });
 };
 
-export const createBooking = (payload) =>
-  apiFetch('/bookings', {
+export const createBooking = (payload) => {
+  const idempotencyKey = payload.idempotencyKey || globalThis.crypto?.randomUUID?.();
+  return apiFetch('/bookings', {
     method: 'POST',
-    headers: authHeader(),
+    headers: {
+      ...authHeader(),
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+    },
     body: JSON.stringify(payload),
   });
+};
 
 export const quoteBooking = (payload) =>
   apiFetch('/bookings/quote', {
@@ -49,10 +64,10 @@ export const quoteBooking = (payload) =>
     body: JSON.stringify(payload),
   });
 
-export const createBookingHold = (payload) =>
+export const createBookingHold = (payload, { anonymous = false } = {}) =>
   apiFetch('/bookings/hold', {
     method: 'POST',
-    headers: authHeader(),
+    headers: anonymous ? {} : authHeader(),
     body: JSON.stringify(payload),
   });
 
@@ -109,6 +124,12 @@ export const getBookingQr = (bookingId) =>
     headers: authHeader(),
   });
 
+export const getBookingCancellationQuote = (bookingId) =>
+  apiFetch(`/bookings/${bookingId}/cancel-quote`, {
+    method: 'GET',
+    headers: authHeader(),
+  });
+
 export const checkInBooking = (bookingId) =>
   apiFetch(`/bookings/${bookingId}/check-in`, {
     method: 'POST',
@@ -136,6 +157,20 @@ export const updateBookingVehicle = (bookingId, payload) =>
 
 export const extendBooking = (bookingId, payload) =>
   apiFetch(`/bookings/${bookingId}/time`, {
+    method: 'PUT',
+    headers: authHeader(),
+    body: JSON.stringify(payload),
+  });
+
+export const quoteBookingTimeModification = (bookingId, payload) =>
+  apiFetch(`/bookings/${bookingId}/ai-time/quote`, {
+    method: 'POST',
+    headers: authHeader(),
+    body: JSON.stringify(payload),
+  });
+
+export const modifyAiBookingTime = (bookingId, payload) =>
+  apiFetch(`/bookings/${bookingId}/ai-time`, {
     method: 'PUT',
     headers: authHeader(),
     body: JSON.stringify(payload),

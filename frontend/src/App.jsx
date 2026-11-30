@@ -13,7 +13,6 @@ import GuestHome from "./pages/Guest/GuestHome";
 import LoginPage from "./pages/Guest/LoginPage";
 import ParkingMap from "./pages/Guest/ParkingMap";
 import ServiceList from "./pages/Guest/ServiceList";
-import ServiceDetail from "./pages/Guest/ServiceDetail";
 import PolicyList from "./pages/Guest/PolicyList";
 import PolicyDetail from "./pages/Guest/PolicyDetail";
 import OAuthCallback from "./pages/OAuthCallback";
@@ -34,6 +33,8 @@ import AccountManagement from "./pages/Admin/AccountManagement";
 import PolicyManagement from "./pages/Admin/PolicyManagement";
 import SubscriptionManagement from "./pages/Admin/SubscriptionManagement";
 import RevenueAnalytics from "./pages/Admin/RevenueAnalytics";
+import VoucherManagement from "./pages/Admin/VoucherManagement";
+import FeedbackManagement from "./pages/Admin/FeedbackManagement";
 
 // Pages – Staff
 import StaffDashboard from "./pages/Staff/Dashboard";
@@ -43,17 +44,20 @@ import StaffAccountManagement from "./pages/Staff/AccountManagement";
 import NotificationManagement from "./pages/Staff/NotificationManagement";
 import LiveGridMonitor from "./pages/Staff/LiveGridMonitor";
 import BookingManagement from "./pages/Staff/BookingManagement";
+import GateControl from "./pages/Staff/GateControl";
 
 // Pages – Customer
 import CustomerProfile from "./pages/Customer/CustomerProfile";
 import Membership from "./pages/Customer/Membership";
-import MembershipTransfers from "./pages/Customer/MembershipTransfers";
+import MembershipServices from './components/membership/MembershipServices';
+import MembershipHub from "./pages/Customer/MembershipHub";
 import MyVehicles from "./pages/Customer/MyVehicles";
 import WalletPage from "./pages/Wallet/WalletPage";
 import ParkingHistory from "./pages/Customer/ParkingHistory";
 import CustomerNotifications from "./pages/Customer/CustomerNotifications";
 import BookingPage from "./pages/Customer/BookingPage";
 import CreateBookingPage from "./pages/Customer/CreateBookingPage";
+import LoyaltyRewards from "./pages/Customer/LoyaltyRewards";
 
 // Misc
 import UnauthorizedPage from "./pages/UnauthorizedPage";
@@ -63,14 +67,34 @@ function RedirectOldWalletRoutes() {
   return <Navigate to={`/customer/wallet${location.search}`} replace />;
 }
 
+function RedirectLegacyMembershipMarketplace() {
+  const location = useLocation();
+  const routeTransferId = location.pathname
+    .match(/^\/customer\/membership-transfer-marketplace\/([^/]+)$/)?.[1];
+  const legacyParams = new URLSearchParams(location.search);
+  const transferId = routeTransferId || legacyParams.get("transferId");
+  const targetParams = new URLSearchParams({ tab: "marketplace" });
+
+  if (transferId) {
+    targetParams.set("transferId", transferId);
+  }
+
+  return (
+    <Navigate
+      to={`/customer/membership-transfers?${targetParams.toString()}`}
+      replace
+    />
+  );
+}
+
 export default function App() {
   return (
     <SocketProvider>
       <BrowserRouter>
         <Routes>
           {/* ── Standalone Kiosk app ── */}
-          <Route path="/kiosk/*" element={<KioskFlow />} />
-          <Route path="/kiosk-out/*" element={<KioskOutFlow />} />
+          <Route path="/kiosk/*" element={<KioskFlow assignedGate="ENTRY_1" basePath="/kiosk" />} />
+          <Route path="/kiosk-out/*" element={<KioskOutFlow assignedGate="EXIT_1" basePath="/kiosk-out" />} />
           {/* Typo Catchers */}
           <Route
             path="/kiost-out/*"
@@ -83,7 +107,6 @@ export default function App() {
             <Route path="/" element={<GuestHome />} />
             <Route path="/parking-map" element={<ParkingMap />} />
             <Route path="/services" element={<ServiceList />} />
-            <Route path="/services/:id" element={<ServiceDetail />} />
             <Route path="/policies" element={<PolicyList />} />
             <Route path="/policies/:slug" element={<PolicyDetail />} />
             <Route path="/policy" element={<Navigate to="/policies" replace />} />
@@ -123,6 +146,7 @@ export default function App() {
             }
           >
             <Route path="/admin/dashboard" element={<AdminDashboard />} />
+            <Route path="/admin/feedbacks" element={<FeedbackManagement />} />
             <Route path="/admin/accounts" element={<AccountManagement />} />
             <Route
               path="/admin/vehicle-models"
@@ -130,11 +154,15 @@ export default function App() {
             />
             <Route path="/admin/services" element={<AdminServiceManager />} />
             <Route path="/admin/policies" element={<PolicyManagement />} />
+            <Route path="/admin/live-grid" element={<Navigate to="/admin/parking-lots" replace />} />
             <Route path="/admin/parking-lots" element={<ParkingLots />} />
+            <Route path="/admin/bookings" element={<BookingManagement />} />
+            <Route path="/admin/sessions" element={<StaffSessionManagement />} />
             <Route path="/admin/pricing" element={<PricingManagement />} />
             <Route path="/admin/tickets" element={<TicketPackages />} />
             <Route path="/admin/subscriptions" element={<SubscriptionManagement />} />
             <Route path="/admin/revenue" element={<RevenueAnalytics />} />
+            <Route path="/admin/vouchers" element={<VoucherManagement />} />
             <Route path="/admin/profile" element={<AdminProfile />} />
             <Route
               path="/admin/notifications"
@@ -176,9 +204,12 @@ export default function App() {
               element={<CustomerNotifications contextRole="staff" />}
             />
             <Route path="/staff/live-grid" element={<LiveGridMonitor />} />
+            <Route path="/staff/gate" element={<GateControl />} />
+            <Route path="/staff/parking-lots" element={<LiveGridMonitor />} />
             <Route path="/staff/bookings" element={<BookingManagement />} />
             <Route path="/staff/subscriptions" element={<SubscriptionManagement />} />
             <Route path="/staff/tickets" element={<TicketPackages />} />
+            <Route path="/staff/membership-services" element={<MembershipServices staff />} />
           </Route>
 
           {/* ── Customer section ── */}
@@ -192,12 +223,29 @@ export default function App() {
             <Route path="/profile" element={<CustomerProfile />} />
             <Route
               path="/customer/membership-transfers"
-              element={<MembershipTransfers />}
+              element={<MembershipHub />}
+            />
+            <Route
+              path="/customer/membership-transfer-marketplace"
+              element={<RedirectLegacyMembershipMarketplace />}
+            />
+            <Route
+              path="/customer/membership-transfer-marketplace/:transferId"
+              element={<RedirectLegacyMembershipMarketplace />}
             />
             <Route path="/customer/vehicles" element={<MyVehicles />} />
             <Route path="/customer/wallet" element={<WalletPage />} />
+            <Route path="/customer/rewards" element={<LoyaltyRewards />} />
             <Route path="/customer/history" element={<ParkingHistory />} />
             <Route path="/customer/booking" element={<BookingPage />} />
+            <Route
+              path="/customer/notification-inbox"
+              element={<CustomerNotifications />}
+            />
+            <Route
+              path="/customer/notifications"
+              element={<CustomerNotifications />}
+            />
             <Route path="/wallet/*" element={<RedirectOldWalletRoutes />} />
           </Route>
 

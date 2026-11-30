@@ -7,6 +7,9 @@ const {
   listVehicleModels,
   syncAllVehicleModels,
   getPendingVehicles,
+  getVehicleApprovalSettings,
+  updateVehicleApprovalSettings,
+  getApprovedVehicles,
   approveVehicle,
   rejectVehicle,
   searchUsers,
@@ -35,9 +38,13 @@ router.get("/users/search", authorize("admin", "staff"), searchUsers);
 
 // The rest require admin role
 router.use(authorize("admin"));
+router.use('/feedbacks', require('./adminFeedbackRoutes'));
 
 // Policies
 router.use("/policies", require("./adminPolicyRoutes"));
+
+// Loyalty voucher catalog
+router.use("/voucher-templates", require("./voucherTemplateRoutes"));
 
 // Vehicle 3D models
 router.get("/vehicles/models", listVehicleModels);
@@ -51,14 +58,21 @@ router.post("/vehicles/sync-models", syncAllVehicleModels);
 
 // Users
 router.get("/users", require("../controllers/adminController").listUsers);
+const bookingReview = require("../controllers/accountBookingReviewController");
+router.get("/users/booking-review", bookingReview.list);
+router.get("/users/:id/booking-review", bookingReview.detail);
+router.put("/users/:id/booking-restriction", bookingReview.setRestriction);
 router.put(
   "/users/:id/status",
   require("../controllers/adminController").updateUserStatus,
 );
 router.put("/users/:id", require("../controllers/adminController").updateUser);
-
+router.delete("/users/:id", require("../controllers/adminController").deleteUser);
 // Vehicle approval
+router.get("/vehicles/approval-settings", getVehicleApprovalSettings);
+router.put("/vehicles/approval-settings", updateVehicleApprovalSettings);
 router.get("/vehicles/pending", getPendingVehicles);
+router.get("/vehicles/approved", getApprovedVehicles);
 router.patch("/vehicles/:id/approve", approveVehicle);
 router.delete("/vehicles/:id/reject", rejectVehicle);
 

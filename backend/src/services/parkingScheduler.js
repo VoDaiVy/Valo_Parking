@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Session = require('../models/Session');
 const Booking = require('../models/Booking');
 const notifTriggers = require('./notificationTriggers');
@@ -5,6 +6,7 @@ const contractService = require('./contractService');
 const bookingRefundService = require('./bookingRefundService');
 const { isEnabled } = require('../utils/featureFlags');
 const { emitToUser } = require('../sockets/notificationSocket');
+const voucherService = require('./voucherService');
 
 const CHECK_INTERVAL_MS = 60 * 1000; // 1 minute
 const CONTRACT_EXPIRATION_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -15,7 +17,6 @@ const BOOKING_END_REMINDER_MINUTES = [5, 15, 30];
 
 let schedulerInterval = null;
 let contractSchedulerInterval = null;
-
 function getUpcomingMilestone(targetTime, now = new Date(), milestones = []) {
   const target = new Date(targetTime);
   const current = new Date(now);
@@ -83,6 +84,17 @@ async function checkBookings(app) {
 
     // 1. Tự động hủy các booking PENDING VietQR quá 15 phút chưa thanh toán
     const fifteenMinsAgo = new Date(now.getTime() - 15 * 60 * 1000);
+    let pendingVoucherBookings = [];
+    try {
+      pendingVoucherBookings = await Booking.find({
+        status: 'PENDING',
+        paymentMethod: 'vietqr',
+        createdAt: { $lt: fifteenMinsAgo },
+        'paymentBreakdownSnapshot.voucherId': { $ne: null },
+      }).select('_id').lean();
+    } catch (error) {
+      console.error('[Loyalty] Could not load stale voucher reservations:', error.message);
+    }
     const pendingCancelResult = await Booking.updateMany(
       {
         status: 'PENDING',
@@ -91,6 +103,9 @@ async function checkBookings(app) {
       },
       { status: 'CANCELLED' }
     );
+    await Promise.all(pendingVoucherBookings.map(({ _id }) => (
+      voucherService.releaseVoucherReservation({ bookingId: _id })
+    )));
     if (pendingCancelResult.modifiedCount > 0) {
       console.log(`[ParkingScheduler] Đã tự động hủy ${pendingCancelResult.modifiedCount} đặt chỗ chờ thanh toán VietQR.`);
     }
@@ -192,6 +207,7 @@ async function checkBookings(app) {
         });
         const booking = result.booking;
 
+
         console.log(`[ParkingScheduler] Đặt chỗ ${booking._id} của xe ${booking.licensePlate} bị hủy hoàn toàn do trễ quá 30 phút.`);
 
         if (booking.userId) {
@@ -289,6 +305,7 @@ async function checkBookings(app) {
         });
         const booking = result.booking;
 
+
         emitBookingChanged(app, booking);
         console.log(`[ParkingScheduler] Booking PAUSED ${booking._id} tự động chuyển sang COMPLETED do hết thời gian chờ quay lại.`);
       } catch (refundErr) {
@@ -371,37 +388,52 @@ async function checkExpiredContracts(app) {
   }
 }
 
+async function checkExpiredMembershipTransfers() {
+  try {
+    const {
+      releaseExpiredTransferLocks,
+    } = require('./membershipEntitlementTransferService');
+    const releasedCount = await releaseExpiredTransferLocks(new Date());
+    if (releasedCount > 0) {
+      console.log(
+        `[ParkingScheduler] Released ${releasedCount} expired membership transfer holds.`
+      );
+    }
+  } catch (err) {
+    console.error(
+      '[ParkingScheduler] Error releasing membership transfer holds:',
+      err.message
+    );
+  }
+}
+
+let membershipCheckRunning = false;
 async function checkVIPSubscriptions(app) {
+  if (membershipCheckRunning) return;
+  membershipCheckRunning = true;
   try {
     const Subscription = require('../models/Subscription');
     const MembershipSlotEntitlement = require('../models/MembershipSlotEntitlement');
     const {
       recomputeUserMembership,
     } = require('./membershipProjectionService');
+    const membershipNotifications = require('./membershipNotifications');
     const now = new Date();
-    const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
     const Slot = require('../models/Slot');
-    const {
-      releaseExpiredTransferLocks,
-    } = require('./membershipEntitlementTransferService');
-    await releaseExpiredTransferLocks(now);
-
     const entitlementSubscriptions = await MembershipSlotEntitlement.distinct(
       'sourceSubscriptionId'
     );
     const expiringEntitlements = await MembershipSlotEntitlement.find({
-      status: 'active',
-      expireAt: { $lte: threeDaysFromNow, $gt: now },
-      expireWarningSentAt: null,
+      status: { $in: ['active', 'transfer_locked'] },
+      expireAt: { $gt: now },
     });
     for (const entitlement of expiringEntitlements) {
-      notifTriggers.notifySystemMessage(app, entitlement.ownerId, {
-        title: 'VIP parking space expiring',
-        body: `Your VIP space ${entitlement.slotCode} expires on ${entitlement.expireAt.toLocaleDateString()}. Renew this space to keep it reserved.`,
-        type: 'SYSTEM',
-      }).catch((err) => console.error('Failed to send VIP entitlement warning:', err));
-      entitlement.expireWarningSentAt = now;
-      await entitlement.save();
+      if (!await membershipNotifications.hasValidExpiryNotification(entitlement) && await membershipNotifications.notifyExpiry(app, entitlement)) {
+        await MembershipSlotEntitlement.updateOne(
+          { _id: entitlement._id, ownerId: entitlement.ownerId, status: 'active', expireAt: entitlement.expireAt },
+          { $set: { expireWarningSentAt: now } }
+        );
+      }
     }
 
     const expiredEntitlements = await MembershipSlotEntitlement.find({
@@ -417,7 +449,7 @@ async function checkVIPSubscriptions(app) {
           status: { $in: ['active', 'transfer_locked'] },
           expireAt: { $lte: now },
         },
-        { $set: { status: 'expired' } },
+        { $set: { status: 'expired', expiryNotificationPending: true } },
         { new: true }
       );
       if (!updated) continue;
@@ -437,11 +469,7 @@ async function checkVIPSubscriptions(app) {
       );
       affectedUsers.add(String(updated.ownerId));
       affectedSubscriptions.add(String(updated.sourceSubscriptionId));
-      notifTriggers.notifySystemMessage(app, updated.ownerId, {
-        title: 'VIP parking space expired',
-        body: `Your VIP space ${updated.slotCode} has expired and was released.`,
-        type: 'SYSTEM',
-      }).catch((err) => console.error('Failed to send VIP entitlement expiry:', err));
+
     }
     for (const userId of affectedUsers) {
       await recomputeUserMembership(userId, { rotateQr: true, now });
@@ -460,27 +488,32 @@ async function checkVIPSubscriptions(app) {
       }
     }
 
-    // 1. Send warning for subscriptions expiring in <= 3 days
+    // Renewal-window catch-up: persisted flags alone do not prove delivery.
     const expiringSubscriptions = await Subscription.find({
       _id: { $nin: entitlementSubscriptions },
       status: 'active',
-      expireAt: { $lte: threeDaysFromNow, $gt: now },
-      expireWarningSent: { $ne: true }
+      expireAt: { $gt: now }
     });
 
     for (const sub of expiringSubscriptions) {
-      if (sub.user) {
-        notifTriggers.notifySystemMessage(app, sub.user, {
-          title: 'Sắp hết hạn VIP Pass / VIP Pass Expiring',
-          body: `Gói đỗ xe tháng của bạn sẽ hết hạn vào ${sub.expireAt.toLocaleDateString()}. Vui lòng gia hạn để giữ vị trí ô đỗ cố định của bạn. / Your monthly pass expires on ${sub.expireAt.toLocaleDateString()}. Please renew to keep your fixed parking slot.`,
-          type: 'SYSTEM'
-        }).catch(err => console.error('Failed to send VIP warning:', err));
+      if (sub.user && !await membershipNotifications.hasValidExpiryNotification(sub, false, 'subscription') && await membershipNotifications.notifyExpiry(app, sub, false, 'subscription')) {
+        await Subscription.updateOne(
+          { _id: sub._id, user: sub.user, status: 'active', expireAt: sub.expireAt },
+          { $set: { expireWarningSent: true } }
+        );
       }
-      sub.expireWarningSent = true;
-      await sub.save();
-      console.log(`[ParkingScheduler] Sent VIP expiration warning for subscription ${sub._id}.`);
+    }
+    for (const entitlement of await MembershipSlotEntitlement.find({ status: 'expired', expiryNotificationPending: true })) {
+      if (await membershipNotifications.notifyExpiry(app, entitlement, true)) {
+        await MembershipSlotEntitlement.updateOne({ _id: entitlement._id, expireAt: entitlement.expireAt }, { $set: { expiryNotificationPending: false } });
+      }
     }
 
+    for (const sub of await Subscription.find({ _id: { $nin: entitlementSubscriptions }, status: 'expired', expiryNotificationPending: true })) {
+      if (await membershipNotifications.notifyExpiry(app, sub, true, 'subscription')) {
+        await Subscription.updateOne({ _id: sub._id, expireAt: sub.expireAt }, { $set: { expiryNotificationPending: false } });
+      }
+    }
     // 2. Mark expired subscriptions
     const expiredSubscriptions = await Subscription.find({
       _id: { $nin: entitlementSubscriptions },
@@ -497,7 +530,7 @@ async function checkVIPSubscriptions(app) {
       const expiringSubscription = useOwnerGuard
         ? await Subscription.findOneAndUpdate(
           { _id: sub._id, status: 'active', expireAt: { $lte: now } },
-          { status: 'expired' },
+          { status: 'expired', expiryNotificationPending: true },
           { new: true }
         )
         : sub;
@@ -507,9 +540,10 @@ async function checkVIPSubscriptions(app) {
       }
       if (!useOwnerGuard) {
         expiringSubscription.status = 'expired';
+        expiringSubscription.expiryNotificationPending = true;
         await expiringSubscription.save();
       }
-      
+
       // Release slots
       for (const slot of expiringSubscription.slots) {
         const slotFilter = {
@@ -542,19 +576,46 @@ async function checkVIPSubscriptions(app) {
           },
         }
       );
-      
+
       if (expiringSubscription.user) {
-        notifTriggers.notifySystemMessage(app, expiringSubscription.user, {
-          title: 'Hết hạn VIP Pass / VIP Pass Expired',
-          body: `Gói đỗ xe tháng của bạn đã hết hạn. Vị trí ô đỗ cố định đã được mở lại cho mọi người. / Your monthly pass has expired. Your fixed parking slot has been released.`,
-          type: 'SYSTEM'
-        }).catch(err => console.error('Failed to send VIP expired:', err));
+        if (await membershipNotifications.notifyExpiry(app, expiringSubscription, true, 'subscription')) {
+          await Subscription.updateOne({ _id: expiringSubscription._id, expireAt: expiringSubscription.expireAt }, { $set: { expiryNotificationPending: false } });
+        }
       }
       console.log(`[ParkingScheduler] Marked subscription ${expiringSubscription._id} as expired and released slots.`);
     }
+    await require('./ticketPackageStockService').refreshAll();
 
   } catch (err) {
     console.error('[ParkingScheduler] Error checking VIP subscriptions:', err.message);
+  } finally { membershipCheckRunning = false; }
+}
+
+async function checkPendingSubscriptions() {
+  try {
+    const Subscription = require('../models/Subscription');
+    const now = new Date();
+
+    // Tự động hủy các subscription PENDING quá 30 phút chưa thanh toán
+    const thirtyMinsAgo = new Date(now.getTime() - 30 * 60 * 1000);
+    const pendingCancelResult = await Subscription.updateMany(
+      {
+        status: 'pending',
+        createdAt: { $lt: thirtyMinsAgo }
+      },
+      {
+        $set: {
+          status: 'cancelled',
+          paymentStatus: 'cancelled'
+        }
+      }
+    );
+    if (pendingCancelResult.modifiedCount > 0) {
+      console.log(`[ParkingScheduler] Đã tự động hủy ${pendingCancelResult.modifiedCount} gói đăng ký (Subscription) chờ thanh toán quá 30 phút.`);
+    }
+    await require('./ticketPackageStockService').refreshAll();
+  } catch (err) {
+    console.error('[ParkingScheduler] Lỗi checkPendingSubscriptions:', err.message);
   }
 }
 
@@ -569,6 +630,8 @@ function startScheduler(app) {
   }
 
   console.log(`⏰ Parking scheduler started (interval: ${CHECK_INTERVAL_MS / 1000}s)`);
+  require('./spendRewardService').tick(app).catch((error) => console.error('[SpendRewards]', error.message));
+  require('./membershipServiceSelectionService').expirePending(app).catch((error) => console.error('[MembershipServices]', error.message));
 
   // Run immediately on start
   checkActiveSessions(app).catch((err) =>
@@ -583,14 +646,35 @@ function startScheduler(app) {
   checkVIPSubscriptions(app).catch((err) =>
     console.error('[ParkingScheduler] Initial VIP subscription check error:', err.message)
   );
+  checkExpiredMembershipTransfers().catch((err) =>
+    console.error('[ParkingScheduler] Initial transfer hold check error:', err.message)
+  );
+  checkPendingSubscriptions().catch((err) =>
+    console.error('[ParkingScheduler] Initial pending subscriptions check error:', err.message)
+  );
+
+  require('./membershipNotifications').retryPending(app).catch((err) => console.error('[MembershipNotifications]', err.message));
 
   // Then run every interval
   schedulerInterval = setInterval(() => {
+    require('./membershipServiceSelectionService').expirePending(app).catch((error) => console.error('[MembershipServices]', error.message));
+    checkVIPSubscriptions(app).catch((err) => console.error('[ParkingScheduler] Membership window check:', err.message));
+    require('./membershipNotifications').retryPending(app).catch((err) => console.error('[MembershipNotifications]', err.message));
+    require('./spendRewardService').tick(app).catch((error) => console.error('[SpendRewards]', error.message));
     checkActiveSessions(app).catch((err) =>
       console.error('[ParkingScheduler] Interval check error:', err.message)
     );
     checkBookings(app).catch((err) =>
       console.error('[ParkingScheduler] Interval checkBookings error:', err.message)
+    );
+    checkExpiredMembershipTransfers().catch((err) =>
+      console.error('[ParkingScheduler] Transfer hold interval error:', err.message)
+    );
+    checkPendingSubscriptions().catch((err) =>
+      console.error('[ParkingScheduler] Pending subscriptions interval error:', err.message)
+    );
+    checkVIPSubscriptions(app).catch((err) =>
+      console.error('[ParkingScheduler] VIP subscription interval error:', err.message)
     );
   }, CHECK_INTERVAL_MS);
 
@@ -598,10 +682,8 @@ function startScheduler(app) {
     checkExpiredContracts(app).catch((err) =>
       console.error('[ParkingScheduler] Contract expiration interval error:', err.message)
     );
-    checkVIPSubscriptions(app).catch((err) =>
-      console.error('[ParkingScheduler] VIP subscription interval error:', err.message)
-    );
   }, CONTRACT_EXPIRATION_INTERVAL_MS);
+
 }
 
 /**
@@ -625,7 +707,9 @@ module.exports = {
   checkActiveSessions,
   checkBookings,
   checkExpiredContracts,
+  checkExpiredMembershipTransfers,
   checkVIPSubscriptions,
+  checkPendingSubscriptions,
   getUpcomingMilestone,
   LOW_BALANCE_THRESHOLD,
 };

@@ -17,6 +17,24 @@ function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+async function searchEligibleRecipients(query = '', limit = 20) {
+  const normalizedQuery = String(query || '').trim();
+  const actualLimit = Math.min(Math.max(Number(limit) || 20, 1), 20);
+  const filter = { status: true };
+  if (normalizedQuery) {
+    const escapedQuery = escapeRegex(normalizedQuery);
+    filter.$or = [
+      { username: { $regex: escapedQuery, $options: 'i' } },
+      { email: { $regex: escapedQuery, $options: 'i' } },
+    ];
+  }
+  const [items, total] = await Promise.all([
+    User.find(filter).select('_id username email role status').limit(actualLimit).lean(),
+    User.countDocuments(filter),
+  ]);
+  return { items, total, query: normalizedQuery, limit: actualLimit };
+}
+
 function normalizeUserIds(userIds) {
   const values = (Array.isArray(userIds) ? userIds : [userIds])
     .filter((value) => value !== undefined && value !== null && value !== '')
@@ -55,17 +73,22 @@ async function resolveRecipients(userIds, { requireActive = false } = {}) {
   return normalizedIds;
 }
 
-async function insertRecipientRecords(notificationId, userIds) {
+async function insertRecipientRecords(notificationId, userIds, session) {
   for (let index = 0; index < userIds.length; index += RECIPIENT_BATCH_SIZE) {
     const batch = userIds.slice(index, index + RECIPIENT_BATCH_SIZE).map((userId) => ({
       userId,
       notificationId,
     }));
-    await UserNotification.insertMany(batch, { ordered: true });
+    await UserNotification.insertMany(batch, { ordered: true, ...(session ? { session } : {}) });
   }
 }
 
-async function createWithRecipients(notificationData, userIds) {
+async function createWithRecipients(notificationData, userIds, session) {
+  if (session) {
+    const [notification] = await Notification.create([{ ...notificationData, recipientCount: userIds.length }], { session });
+    await insertRecipientRecords(notification._id, userIds, session);
+    return notification;
+  }
   const notification = await Notification.create({
     ...notificationData,
     recipientCount: userIds.length,
@@ -87,6 +110,18 @@ async function createWithRecipients(notificationData, userIds) {
 
 // ─── Notification Templates ────────────────────────────────────────────────────
 const NOTIFICATION_TEMPLATES = {
+  MEMBERSHIP_ENTITLEMENT_EXPIRING_SOON: {
+    title: 'Membership space expiring soon', content: '{packageName} - space {slotCode}, {floorName} expires on {expireDate} (Vietnam time). The renewal window is open. View your membership to review renewal eligibility.', type: 'SYSTEM', priority: 'WARNING',
+  },
+  MEMBERSHIP_ENTITLEMENT_EXPIRED: {
+    title: 'Membership space expired', content: '{packageName} - space {slotCode}, {floorName} expired on {expireDate} (Vietnam time).', type: 'SYSTEM', priority: 'WARNING',
+  },
+  MEMBERSHIP_ENTITLEMENT_RENEWAL_SUCCESS: {
+    title: 'Membership renewed successfully', content: '{packageName} - space {slotCode}, {floorName} renewed until {renewedExpireDate}.', type: 'SYSTEM', priority: 'SUCCESS',
+  },
+  SUBSCRIPTION_RENEWAL_SUCCESS: {
+    title: 'Membership renewal successful', content: '{packageName} was renewed. The new expiration is {expireDate}.', type: 'SYSTEM', priority: 'SUCCESS',
+  },
   // ACCOUNT
   REGISTRATION_SUCCESS: {
     title: 'Welcome to VALO Parking!',
@@ -143,6 +178,14 @@ const NOTIFICATION_TEMPLATES = {
     content: 'Your wallet balance is only {balance} VND. Please top up to continue using the service.',
     type: 'WALLET',
     priority: 'WARNING',
+  },
+
+  // LOYALTY
+  LOYALTY_POINTS_EARNED: {
+    title: 'You earned {points} loyalty points',
+    content: 'Your reward balance is now {balance} points. These points are valid for 30 days. Tap to view rewards.',
+    type: 'PROMOTION',
+    priority: 'SUCCESS',
   },
 
   // PAYMENT
@@ -230,15 +273,15 @@ const NOTIFICATION_TEMPLATES = {
   },
   VIP_EXPIRING_SOON: {
     title: 'VIP Pass expiring soon',
-    content: 'Your monthly parking pass expires on {expireDate}. Renew it to keep your reserved parking benefits.',
+    content: '{packageName} - {floorName} expires on {expireDate} (Vietnam time).',
     type: 'SYSTEM',
     priority: 'WARNING',
   },
   VIP_EXPIRED: {
     title: 'VIP Pass expired',
-    content: 'Your monthly parking pass has expired. Its reserved parking slots have been released.',
+    content: '{packageName} - {floorName} expired on {expireDate} (Vietnam time).',
     type: 'SYSTEM',
-    priority: 'ERROR',
+    priority: 'WARNING',
   },
   TRANSFER_REQUEST_CREATED: {
     title: 'Booking transfer request created',
@@ -262,6 +305,24 @@ const NOTIFICATION_TEMPLATES = {
     title: 'Booking transfer completed',
     content: 'Booking transfer request {transferId} has been completed.',
     type: 'BOOKING',
+    priority: 'SUCCESS',
+  },
+  MEMBERSHIP_TRANSFER_LISTED: {
+    title: 'New membership space available',
+    content: 'Membership space {slotCode} is available for {askingPrice} VND.',
+    type: 'SYSTEM',
+    priority: 'INFO',
+  },
+  MEMBERSHIP_TRANSFER_CLAIMED: {
+    title: 'Membership listing claimed',
+    content: 'Your membership space {slotCode} has been claimed by a buyer.',
+    type: 'SYSTEM',
+    priority: 'INFO',
+  },
+  MEMBERSHIP_TRANSFER_COMPLETED: {
+    title: 'Membership transfer completed',
+    content: 'Membership space {slotCode} has been transferred successfully.',
+    type: 'SYSTEM',
     priority: 'SUCCESS',
   },
   CONTRACT_ACTIVATED: {
@@ -400,13 +461,14 @@ async function createForUser(userId, data, createdBy = null, options = {}) {
 // ─── Create notification for multiple users ─────────────────────────────────────
 async function createForUsers(userIds, data, createdBy = null, options = {}) {
   const resolvedUserIds = await resolveRecipients(userIds, options);
+  const includeTargetUsers = options.includeTargetUsers !== false;
   return createWithRecipients({
     title: data.title,
     content: data.content,
     type: data.type || 'SYSTEM',
     priority: data.priority || 'INFO',
     targetType: 'MULTI_USER',
-    targetUsers: resolvedUserIds,
+    targetUsers: includeTargetUsers ? resolvedUserIds : [],
     createdBy,
     metadata: data.metadata || {},
   }, resolvedUserIds);
@@ -472,11 +534,18 @@ async function createForRole(roles, data, createdBy = null) {
 }
 
 // ─── Create auto notification with deduplication ────────────────────────────────
-async function createAutoNotification(eventType, referenceId, userId, templateKey, templateData = {}) {
+async function createAutoNotification(eventType, referenceId, userId, templateKey, templateData = {}, options = {}) {
   const template = NOTIFICATION_TEMPLATES[templateKey];
   if (!template) {
     console.error(`[NotificationService] Template not found: ${templateKey}`);
     return null;
+  }
+
+  if (options.atomicMembership) {
+    return require('./membershipNotificationDeliveryService').deliver(eventType, referenceId, userId, {
+      ...fillTemplate(template, templateData),
+      metadata: { eventType, referenceId, ...templateData },
+    }, options.guard);
   }
 
   // Check dedup
@@ -548,6 +617,48 @@ async function createBroadcastAutoNotification(eventType, referenceId, templateK
   return result;
 }
 
+async function createForUsersAutoNotification(
+  eventType,
+  referenceId,
+  userIds,
+  templateKey,
+  templateData = {}
+) {
+  const template = NOTIFICATION_TEMPLATES[templateKey];
+  if (!template) {
+    console.error(`[NotificationService] Template not found: ${templateKey}`);
+    return null;
+  }
+
+  try {
+    await NotificationEventLog.create({ eventType, referenceId });
+  } catch (err) {
+    if (err.code === 11000) return null;
+    throw err;
+  }
+
+  const filled = fillTemplate(template, templateData);
+  try {
+    const notification = await createForUsers(
+      userIds,
+      {
+        ...filled,
+        metadata: { eventType, referenceId, ...templateData },
+      },
+      null,
+      { requireActive: true, includeTargetUsers: false }
+    );
+    await NotificationEventLog.findOneAndUpdate(
+      { eventType, referenceId },
+      { notificationId: notification._id }
+    );
+    return { notification, userIds: normalizeUserIds(userIds) };
+  } catch (error) {
+    await NotificationEventLog.deleteOne({ eventType, referenceId }).catch(() => {});
+    throw error;
+  }
+}
+
 // ─── Get user notifications (paginated + filtered) ──────────────────────────────
 async function getUserNotifications(userId, filters = {}) {
   const { page = 1, limit = 20, type, isRead, search } = filters;
@@ -596,6 +707,8 @@ async function getUserNotifications(userId, filters = {}) {
     pipeline.push({ $match: { 'notification.type': type } });
   }
 
+  if (filters.priority) pipeline.push({ $match: { 'notification.priority': filters.priority } });
+
   // Search filter
   if (search) {
     const searchRegex = new RegExp(escapeRegex(search), 'i');
@@ -611,8 +724,10 @@ async function getUserNotifications(userId, filters = {}) {
 
   // Count total (before pagination)
   const countPipeline = [...pipeline, { $count: 'total' }];
-  const countResult = await UserNotification.aggregate(countPipeline);
-  const total = countResult.length > 0 ? countResult[0].total : 0;
+  const countResult = await UserNotification.aggregate(filters.withStats
+    ? [...pipeline, { $group: { _id: '$notification.priority', total: { $sum: 1 } } }] : countPipeline);
+  const total = countResult.reduce((sum, row) => sum + row.total, 0);
+  const errors = countResult.filter(row => ['ERROR', 'WARNING'].includes(row._id)).reduce((sum, row) => sum + row.total, 0);
 
   // Paginate
   pipeline.push({ $skip: skip });
@@ -640,6 +755,7 @@ async function getUserNotifications(userId, filters = {}) {
 
   return {
     notifications,
+    ...(filters.withStats ? { stats: { totalSent: total, success: total - errors, errors } } : {}),
     pagination: {
       page: parseInt(page),
       limit: parseInt(limit),
@@ -853,12 +969,15 @@ module.exports = {
   fillTemplate,
   normalizeUserIds,
   resolveRecipients,
+  searchEligibleRecipients,
   createForUser,
+  createWithRecipients,
   createForUsers,
   createForAllUsers,
   createForRole,
   createAutoNotification,
   createBroadcastAutoNotification,
+  createForUsersAutoNotification,
   getUserNotifications,
   getUnreadCount,
   markAsRead,

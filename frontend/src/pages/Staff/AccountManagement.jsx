@@ -1,4 +1,6 @@
-import { useState, useEffect, Fragment } from 'react';
+import { revealCustomer, highlightCustomerRow } from './customerDeepLink.js';
+import { useState, useEffect, useRef, Fragment } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Menu, Transition } from '@headlessui/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -8,6 +10,25 @@ import {
   RefreshCw, Eye, Lock
 } from 'lucide-react';
 import { apiFetch } from '../../services/api';
+import './components/staffManagement.css';
+import './components/staffCustomerManagement.css';
+import {
+  getOperationalViewState,
+  getResponseAvailability,
+} from '../../utils/staffOperationalAvailability';
+import { useLanguage } from '../../i18n/hooks/useLanguage';
+
+// Match CustomerProfile/Navbar field precedence; stored CDN URLs are already absolute.
+function CustomerAvatar({ user, imageClassName, fallbackClassName, children }) {
+  const [failedSource, setFailedSource] = useState(null);
+  const avatar = user?.profile?.avatar || user?.avatar || user?.avatarUrl;
+  const source = typeof avatar === 'string' ? avatar.trim() : '';
+  return source && failedSource !== source
+    ? <img src={source} alt="" className={imageClassName}
+        referrerPolicy="no-referrer" loading="lazy" decoding="async"
+        onError={() => setFailedSource(source)} />
+    : <div className={fallbackClassName}>{children}</div>;
+}
 
 // --- Constants ---------------------------------------------------------------
 const ROLES = {
@@ -67,32 +88,34 @@ function AnimatedCounter({ target, duration = 1200 }) {
 
 // --- Role Badge --------------------------------------------------
 function RoleBadge({ role }) {
+  const { language } = useLanguage();
   const cfg = ROLES[role] || ROLES.customer;
   return (
     <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${cfg.bg} ${cfg.border} ${cfg.text} select-none`}>
       <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
-      {cfg.label}
+      {role === 'customer' ? (language === 'vi' ? 'Khách hàng' : 'Customer') : cfg.label}
     </span>
   );
 }
 
 // --- Status Badge -------------------------------------------------------------
 function StatusBadge({ status }) {
+  const { t } = useLanguage();
   if (status === true || status === 'active')
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />Active
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />{t('staffCustomer.active')}
       </span>
     );
   if (status === 'pending')
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 border border-amber-400/30 text-amber-300">
-        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />Pending
+        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />{t('staffCustomer.pendingVerify')}
       </span>
     );
   return (
     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-red-500/15 border border-red-500/30 text-red-300">
-      <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />Blocked
+      <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />{t('staffCustomer.blockedStatus')}
     </span>
   );
 }
@@ -111,46 +134,29 @@ function SkeletonRow() {
 }
 
 // --- Overview Card ------------------------------------------------------------
-function StatCard({ icon: Icon, label, value, gradient, glow, loading }) {
-  return (
-    <div
-      className="relative rounded-xl p-3 overflow-hidden cursor-default group transition-all duration-300 hover:scale-[1.02]"
-      style={{
-        background: 'rgba(255,255,255,0.03)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        boxShadow: '0 4px 24px rgba(0,0,0,0.3)',
-      }}
-      onMouseEnter={e => { e.currentTarget.style.boxShadow = `0 8px 40px ${glow}, 0 0 0 1px rgba(255,255,255,0.12)`; }}
-      onMouseLeave={e => { e.currentTarget.style.boxShadow = '0 4px 24px rgba(0,0,0,0.3)'; }}
-    >
-      {/* sweep shimmer */}
-      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"
-        style={{ background: 'linear-gradient(105deg, transparent 40%, rgba(255,255,255,0.04) 50%, transparent 60%)' }} />
-      {/* gradient blob */}
-      <div className={`absolute -top-6 -right-6 w-24 h-24 rounded-full bg-gradient-to-br ${gradient} opacity-10 group-hover:opacity-20 transition-opacity duration-300 blur-xl`} />
-
-      <div className="relative flex items-start justify-between">
-        <div>
-          <p className="text-[10px] text-white/40 uppercase tracking-widest font-semibold mb-1">{label}</p>
-          <p className="text-2xl font-bold text-white">
-            {loading ? <span className="inline-block w-12 h-8 rounded bg-white/10 animate-skeleton" /> : <AnimatedCounter target={value} />}
-          </p>
-        </div>
-        <div className={`w-8 h-8 rounded-lg bg-gradient-to-br ${gradient} flex items-center justify-center shadow-md`}>
-          <Icon size={16} className="text-white" />
-        </div>
-      </div>
+function StatCard({ icon: Icon, label, value, loading, unavailable }) {
+  return <article className="g3-metric" aria-label={label}>
+    <div className="g3-metric-icon"><Icon size={19} aria-hidden="true" /></div>
+    <div className="g3-metric-copy">
+      <p className="g3-metric-label">{label}</p>
+      <p className="g3-metric-value">{loading
+        ? <span className="inline-block w-12 h-6 rounded bg-white/10 animate-skeleton" />
+        : unavailable ? '?' : <AnimatedCounter target={value} />}</p>
     </div>
-  );
+  </article>;
 }
 
 export default function AccountManagement() {
+  const { t, language } = useLanguage();
   const authHeader = { Authorization: `Bearer ${localStorage.getItem('accessToken')}` };
 
   // -- State --
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryUserId = searchParams.get('userId');
   const filterRole = 'customer'; // Always customer for Staff
   const [filterStatus, setFilterStatus] = useState('all');
   const [page, setPage] = useState(1);
@@ -161,6 +167,7 @@ export default function AccountManagement() {
   const [blockConfirm, setBlockConfirm] = useState(false);
   const [sortOrder, setSortOrder] = useState('newest');
   const [toast, setToast] = useState(null);
+  const accountState = getOperationalViewState({ loading, error: loadError });
 
   const showToast = (msg, type = "success") => {
     setToast({ msg, type });
@@ -168,32 +175,76 @@ export default function AccountManagement() {
   };
 
   // ── Data ──
+  const customerLocation = useLocation();
+  const linkedCustomerId = useRef(null);
+  const linkedCustomerRow = useRef(null);
+  if (queryUserId) linkedCustomerId.current = queryUserId;
   const fetchUsers = async () => {
+    const generation = ++customerRequest.current;
     try {
       setLoading(true);
+      setLoadError('');
       const res = await apiFetch('/staff/users', { headers: authHeader });
-      if (res.ok && res.data?.success) {
-        // Strict Data Filtering: ONLY fetch and display accounts where role === 'customer'
-        const customersOnly = res.data.data.filter(u => u.role === 'customer');
-        setUsers(customersOnly);
+      if (generation !== customerRequest.current) return;
+      const responseState = getResponseAvailability(res, t('staffCustomer.dataUnavailable'));
+      if (!responseState.isAvailable) {
+        setUsers([]);
+        setPanelUser(null);
+        setLoadError(responseState.error);
+        return;
       }
-    } catch (e) { console.error(e); }
-    finally { setLoading(false); }
+      // Strict Data Filtering: ONLY fetch and display accounts where role === 'customer'
+      const customersOnly = (responseState.data || []).filter(u => u.role === 'customer');
+      setUsers(customersOnly);
+      setPanelUser(previous => previous ? customersOnly.find(user => String(user._id) === String(previous._id)) || null : null);
+    } catch (e) {
+      if (generation !== customerRequest.current) return;
+      console.error(e);
+      setUsers([]);
+      setPanelUser(null);
+      setLoadError(e?.message || t('staffCustomer.dataUnavailable'));
+    }
+    finally { if (generation === customerRequest.current) setLoading(false); }
   };
+  const customerRequest = useRef(0);
+  const customerLoader = useRef(null);
+  useEffect(() => { customerLoader.current = fetchUsers; });
 
   useEffect(() => {
     const timerId = window.setTimeout(() => {
       fetchUsers();
     }, 0);
 
-    return () => window.clearTimeout(timerId);
+    const onChange = ({ detail }) => { if (['UPDATE_USER_STATUS', 'UPDATE_USER_PROFILE'].includes(detail?.type)) customerLoader.current?.(); };
+    window.addEventListener('valo:staff-data-changed', onChange);
+    return () => { customerRequest.current += 1; window.clearTimeout(timerId); window.removeEventListener('valo:staff-data-changed', onChange); };
   }, []);
+
+  useEffect(() => {
+    if (users.length > 0 && queryUserId) {
+      const targetUser = users.find(u => String(u._id) === queryUserId);
+      if (targetUser) {
+        // Use direct state updates instead of openPanel to avoid dependency issues
+        setTimeout(() => {
+          if (targetUser.role === 'customer') {
+            setPanelUser(targetUser);
+            setIsEditing(false);
+            setBlockConfirm(false);
+            setSaveState('idle');
+          }
+          const newParams = new URLSearchParams(searchParams);
+          newParams.delete('userId');
+          setSearchParams(newParams, { replace: true });
+        }, 0);
+      }
+    }
+  }, [users, queryUserId, searchParams, setSearchParams]);
 
   const handleBlockToggle = async (userId, currentStatus) => {
     const userToBlock = users.find(u => u._id === userId);
     // Action Restrictions: Staff cannot block higher or equal roles.
     if (userToBlock && userToBlock.role !== 'customer') {
-      showToast('You do not have permission to block this account.', 'error');
+      showToast(t('staffCustomer.permissionDenied'), 'error');
       return;
     }
 
@@ -205,20 +256,20 @@ export default function AccountManagement() {
       if (res.ok && res.data?.success) {
         setUsers(prev => prev.map(u => u._id === userId ? { ...u, status: newStatus } : u));
         if (panelUser?._id === userId) setPanelUser(p => ({ ...p, status: newStatus }));
-        showToast(newStatus ? 'Account unblocked successfully' : 'Account blocked successfully', 'success');
+        showToast(newStatus ? t('staffCustomer.accountUnblocked') : t('staffCustomer.accountBlocked'), 'success');
       } else {
-        showToast('Failed to update account status', 'error');
+        showToast(t('staffCustomer.statusUpdateFailed'), 'error');
       }
     } catch (e) {
       console.error(e);
-      showToast('An error occurred', 'error');
+      showToast(t('staffCustomer.unexpectedError'), 'error');
     }
   };
 
   const openPanel = (u) => { 
     // Action Restrictions: Staff cannot view details of higher or equal roles.
     if (u.role !== 'customer') {
-      showToast('You do not have permission to view this account.', 'error');
+      showToast(t('staffCustomer.permissionDenied'), 'error');
       return;
     }
     setPanelUser(u); setIsEditing(false); setBlockConfirm(false); setSaveState('idle'); 
@@ -233,7 +284,7 @@ export default function AccountManagement() {
     
     // Action Restrictions: Staff cannot edit higher or equal roles.
     if (userToEdit && userToEdit.role !== 'customer') {
-      showToast('You do not have permission to edit this account.', 'error');
+      showToast(t('staffCustomer.permissionDenied'), 'error');
       return;
     }
 
@@ -260,25 +311,25 @@ export default function AccountManagement() {
     const fn = editForm.fullName?.trim() || '';
 
     if (!fn) {
-      showToast('Full Name is required', 'error');
+      showToast(t('staffCustomer.validationNameRequired'), 'error');
       return;
     }
     
     if (fn.length > 50) {
-      showToast('Name cannot exceed 50 characters', 'error');
+      showToast(t('staffCustomer.validationNameLength'), 'error');
       return;
     }
     
     const nameRegex = /^[\p{L}\s]+$/u;
     if (!nameRegex.test(fn)) {
-      showToast('Name cannot contain numbers or special characters', 'error');
+      showToast(t('staffCustomer.validationNameChars'), 'error');
       return;
     }
 
     if (editForm.phone) {
       const cleanPhone = editForm.phone.replace(/[\s-]/g, '');
       if (!/^(03|05|07|08|09)\d{8}$/.test(cleanPhone)) {
-        showToast('Please enter a valid Vietnamese phone number', 'error');
+        showToast(t('staffCustomer.validationPhone'), 'error');
         return;
       }
     }
@@ -307,7 +358,7 @@ export default function AccountManagement() {
         const upd = res.data.data;
         setUsers(prev => prev.map(u => u._id === upd._id ? upd : u));
         setPanelUser(upd); setIsEditing(false); setSaveState('success');
-        showToast('Account updated successfully', 'success');
+        showToast(t('staffCustomer.updated'), 'success');
         setTimeout(() => setSaveState('idle'), 2000);
         
         // Global state sync in case edited themselves
@@ -321,12 +372,12 @@ export default function AccountManagement() {
         }
       } else {
         setSaveState('error');
-        showToast('Failed to update account', 'error');
+        showToast(t('staffCustomer.saveFailed'), 'error');
         setTimeout(() => setSaveState('idle'), 2500);
       }
     } catch {
       setSaveState('error');
-      showToast('An error occurred', 'error');
+      showToast(t('staffCustomer.unexpectedError'), 'error');
       setTimeout(() => setSaveState('idle'), 2500);
     }
   };
@@ -354,16 +405,20 @@ export default function AccountManagement() {
     return sortOrder === 'newest' ? diff : -diff;
   });
 
+  const linked = revealCustomer(users, filtered, linkedCustomerId.current, PAGE_SIZE);
+  if (linked) filtered = linked.rows;
+  useEffect(() => { if (linked && queryUserId) setPage(linked.page); }, [users, queryUserId]);
+  useEffect(() => { if (!loading && linked) return highlightCustomerRow(linkedCustomerRow.current); }, [loading, page, customerLocation.key, users]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageUsers = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const formatDate = (d) => !d ? 'N/A' : new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const formatDate = (d) => !d ? '—' : new Date(d).toLocaleDateString(language === 'vi' ? 'vi-VN' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   const displayName = (u) => `${u?.profile?.firstName || ''} ${u?.profile?.lastName || ''}`.trim() || u?.username || u?.email || '-';
   const initials = (u) => displayName(u).charAt(0).toUpperCase();
   const avatarGrad = (u) => (ROLES[u?.role] || ROLES.customer).gradient;
 
   return (
-    <div className="flex h-[calc(100vh-70px)] bg-[#080808] text-white relative overflow-hidden">
+    <div className="g3-management-page g3-customer-page flex h-[calc(100vh-70px)] bg-[#080808] text-white relative overflow-hidden">
       <style>{`
         @keyframes skeletonShimmer {
           0% { background-position: -400px 0; }
@@ -417,36 +472,36 @@ export default function AccountManagement() {
       `}</style>
 
       {/* ═══════════════ LEFT: MAIN PANEL ═══════════════ */}
-      <div className={`flex flex-col flex-1 min-w-0 overflow-hidden transition-all duration-300`}>
+      <div className={`g3-management-content g3-customer-main flex flex-col flex-1 min-w-0 overflow-hidden transition-all duration-300`}>
 
         {/* -- Header -- */}
-        <div className="bg-[#080808] px-8 pt-7 pb-6 border-b border-white/[0.06] flex-shrink-0">
-          <div className="flex items-center justify-between">
+        <div className="g3-header bg-[#080808] px-8 pt-7 pb-6 border-b border-white/[0.06] flex-shrink-0">
+          <div className="g3-header-line flex items-center justify-between">
             <div>
-              <h1 className="text-2xl font-bold text-[#ffd555] tracking-tight">Customer Management</h1>
-              <p className="text-sm text-white/40 mt-0.5">Manage customer accounts and access permissions</p>
+              <h1 className="text-2xl font-bold text-[#ffd555] tracking-tight">{t('staffCustomer.title')}</h1>
+              <p className="g3-subtitle text-sm text-white/40 mt-0.5">{t('staffCustomer.subtitle')}</p>
             </div>
-            <button onClick={fetchUsers} className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white/60 hover:text-white hover:bg-white/8 transition-all text-sm">
-              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+            <button onClick={fetchUsers} className="g3-action g3-header-action flex items-center gap-2 px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white/60 hover:text-white hover:bg-white/8 transition-all text-sm">
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('staffCustomer.refresh')}
             </button>
           </div>
 
           {/* -- Stat Cards -- */}
-          <div className="grid grid-cols-4 gap-3 mt-4">
-            <StatCard icon={Users}   label="Total Customers"  value={totalAccounts} gradient="from-cyan-400 to-blue-500"    glow="rgba(6,182,212,0.3)"    loading={loading} />
-            <StatCard icon={UserPlus} label="New This Month"  value={newThisMonth}  gradient="from-violet-400 to-purple-600" glow="rgba(167,139,250,0.3)"  loading={loading} />
-            <StatCard icon={UserX}   label="Blocked Customers" value={blockedCount}  gradient="from-rose-500 to-red-600"     glow="rgba(239,68,68,0.3)"    loading={loading} />
-            <StatCard icon={Clock}   label="Pending Verify"   value={pendingCount}  gradient="from-amber-400 to-orange-500" glow="rgba(251,191,36,0.3)"   loading={loading} />
-          </div>
+          <section aria-label={t('staffCustomer.summary')} className="g3-metrics-strip g3-customer-metrics grid grid-cols-4 gap-3 mt-4">
+            <StatCard icon={Users} label={t('staffCustomer.total')} value={totalAccounts} loading={loading} unavailable={!accountState.isAvailable && !loading} />
+            <StatCard icon={UserPlus} label={t('staffCustomer.newThisMonth')} value={newThisMonth} loading={loading} unavailable={!accountState.isAvailable && !loading} />
+            <StatCard icon={UserX} label={t('staffCustomer.blocked')} value={blockedCount} loading={loading} unavailable={!accountState.isAvailable && !loading} />
+            <StatCard icon={Clock} label={t('staffCustomer.pendingVerify')} value={pendingCount} loading={loading} unavailable={!accountState.isAvailable && !loading} />
+          </section>
         </div>
 
         {/* -- Controls Bar -- */}
-        <div className="flex flex-wrap items-center gap-4 px-8 py-4 flex-shrink-0 bg-[#080808]">
-          <div className="relative flex-1 min-w-[240px] max-w-sm">
+        <div className="g3-toolbar flex flex-wrap items-center gap-4 px-8 py-4 flex-shrink-0 bg-[#080808]">
+          <div className="g3-search relative flex-1 min-w-[240px] max-w-sm">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
             <input
-              value={searchTerm} onChange={e => { setSearchTerm(e.target.value); setPage(1); }}
-              placeholder="Search name, email, phone..."
+              aria-label={t('staffCustomer.searchCustomers')} value={searchTerm} onChange={e => { linkedCustomerId.current = null; setSearchTerm(e.target.value); setPage(1); }}
+              placeholder={t('staffCustomer.search')}
               className="w-full bg-[#111] border border-white/[0.08] rounded-full py-2.5 pl-10 pr-4 text-sm text-white placeholder-white/30 focus:outline-none focus:border-[#ffd555]/50 focus:ring-1 focus:ring-[#ffd555]/30 transition-all shadow-inner"
             />
           </div>
@@ -456,21 +511,21 @@ export default function AccountManagement() {
             
             {/* Status Filter */}
             <Menu as="div" className="relative inline-block text-left z-30">
-              <Menu.Button className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#111] border border-white/[0.08] text-sm text-white/70 hover:border-white/20 hover:text-white hover:bg-white/[0.02] transition-all shadow-sm">
+              <Menu.Button aria-label={t('staffCustomer.filterStatus')} className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#111] border border-white/[0.08] text-sm text-white/70 hover:border-white/20 hover:text-white hover:bg-white/[0.02] transition-all shadow-sm">
                 <Eye size={14} className="text-white/40" />
-                <span className="font-medium">{filterStatus === 'all' ? 'All Status' : filterStatus === 'active' ? 'Active' : 'Blocked'}</span>
+                <span className="font-medium">{filterStatus === 'all' ? t('staffCustomer.allStatus') : filterStatus === 'active' ? t('staffCustomer.active') : t('staffCustomer.blockedStatus')}</span>
                 <ChevronDown size={14} className="text-white/40" />
               </Menu.Button>
               <Transition as={Fragment} enter="transition ease-out duration-200" enterFrom="opacity-0 translate-y-1" enterTo="opacity-100 translate-y-0" leave="transition ease-in duration-150" leaveFrom="opacity-100 translate-y-0" leaveTo="opacity-0 translate-y-1">
                 <Menu.Items className="absolute left-0 mt-2 w-40 origin-top-left rounded-xl bg-[#111] border border-white/10 shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden">
                   <div className="p-1.5">
-                    {[['all','All Status'],['active','Active'],['blocked','Blocked']].map(([v,l]) => (
+                    {[['all','allStatus'],['active','active'],['blocked','blockedStatus']].map(([v,key]) => (
                       <Menu.Item key={v}>
                         {({ active }) => (
-                          <button onClick={() => { setFilterStatus(v); setPage(1); }}
+                          <button onClick={() => { linkedCustomerId.current = null; setFilterStatus(v); setPage(1); }}
                             className={`${active ? 'bg-white/10 text-white' : 'text-white/70'} group flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors`}>
                             {filterStatus === v ? <Check size={14} className="text-[#ffd555]" /> : <div className="w-3.5" />}
-                            {l}
+                            {t(`staffCustomer.${key}`)}
                           </button>
                         )}
                       </Menu.Item>
@@ -482,21 +537,21 @@ export default function AccountManagement() {
 
             {/* Sort Filter */}
             <Menu as="div" className="relative inline-block text-left z-30">
-              <Menu.Button className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#111] border border-white/[0.08] text-sm text-white/70 hover:border-white/20 hover:text-white hover:bg-white/[0.02] transition-all shadow-sm">
+              <Menu.Button aria-label={t('staffCustomer.sortCustomers')} className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#111] border border-white/[0.08] text-sm text-white/70 hover:border-white/20 hover:text-white hover:bg-white/[0.02] transition-all shadow-sm">
                 <Clock size={14} className="text-white/40" />
-                <span className="font-medium"> {sortOrder === 'newest' ? 'Newest' : 'Oldest'}</span>
+                <span className="font-medium"> {sortOrder === 'newest' ? t('staffCustomer.newest') : t('staffCustomer.oldest')}</span>
                 <ChevronDown size={14} className="text-white/40" />
               </Menu.Button>
               <Transition as={Fragment} enter="transition ease-out duration-200" enterFrom="opacity-0 translate-y-1" enterTo="opacity-100 translate-y-0" leave="transition ease-in duration-150" leaveFrom="opacity-100 translate-y-0" leaveTo="opacity-0 translate-y-1">
                 <Menu.Items className="absolute left-0 mt-2 w-40 origin-top-left rounded-xl bg-[#111] border border-white/10 shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden">
                   <div className="p-1.5">
-                    {[['newest','Newest First'],['oldest','Oldest First']].map(([v,l]) => (
+                    {[['newest','newest'],['oldest','oldest']].map(([v,key]) => (
                       <Menu.Item key={v}>
                         {({ active }) => (
-                          <button onClick={() => { setSortOrder(v); setPage(1); }}
+                          <button onClick={() => { linkedCustomerId.current = null; setSortOrder(v); setPage(1); }}
                             className={`${active ? 'bg-white/10 text-white' : 'text-white/70'} group flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors`}>
                             {sortOrder === v ? <Check size={14} className="text-[#ffd555]" /> : <div className="w-3.5" />}
-                            {l}
+                            {t(`staffCustomer.${key}`)}
                           </button>
                         )}
                       </Menu.Item>
@@ -507,63 +562,73 @@ export default function AccountManagement() {
             </Menu>
           </div>
 
-          <div className="ml-auto text-sm font-medium text-white/40 tracking-wide">{filtered.length} of {users.length} accounts</div>
+
         </div>
 
         {/* -- Table -- */}
-        <div className="flex-1 overflow-auto min-h-0">
+        <div className="g3-table-scroll flex-1 overflow-auto min-h-0">
           <table className="w-full min-w-[800px] border-collapse">
             <thead className="sticky top-0 z-20">
               <tr className="bg-[#14120c] border-b border-[#ffd555]/20">
                 <th className="w-6"></th>
-                {['Account','Email','Phone','Role','Status','Joined Date'].map(label => (
-                  <th key={label} className="px-4 py-4 text-left">
-                    <span className="text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">{label}</span>
+                {[['account','account'],['email','email'],['phone','phone'],['role','role'],['status','status'],['joinedDate','joinedDate']].map(([key,labelKey]) => (
+                  <th key={key} className="px-4 py-4 text-left">
+                    <span className="text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">{t(`staffCustomer.${labelKey}`)}</span>
                   </th>
                 ))}
-                <th className="px-4 py-4 text-center text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">Actions</th>
+                <th className="px-4 py-4 text-center text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">{t('staffCustomer.actions')}</th>
               </tr>
             </thead>
             <tbody>
               {loading && Array.from({ length: 6 }).map((_, i) => <SkeletonRow key={i} />)}
-              {!loading && pageUsers.length === 0 && (
+              {!loading && loadError && (
+                <tr><td colSpan="8" className="py-20 text-center">
+                  <div className="flex flex-col items-center gap-3 text-red-300" role="alert">
+                    <AlertTriangle size={36} />
+                    <span className="text-sm font-medium">{t('staffCustomer.dataUnavailable')}</span>
+                    <span className="max-w-md text-xs text-red-200/70">{loadError}</span>
+                  </div>
+                </td></tr>
+              )}
+              {!loading && !loadError && pageUsers.length === 0 && (
                 <tr><td colSpan="8" className="py-20 text-center">
                   <div className="flex flex-col items-center gap-3 text-white/30">
                     <UserX size={36} />
-                    <span className="text-sm">No customers match your filters</span>
+                    <span className="text-sm">{t('staffCustomer.noMatch')}</span>
                   </div>
                 </td></tr>
               )}
               {!loading && pageUsers.map(u => {
                 const isActive = panelUser?._id === u._id;
                 return (
-                  <tr key={u._id} className={`group border-b border-white/[0.04] cursor-pointer hover:bg-white/[0.02] hover:-translate-y-[1px] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_4px_12px_rgba(0,0,0,0.2)] transition-all duration-200 ease-out ${isActive ? 'bg-[#ffd555]/[0.04]' : 'even:bg-white/[0.01]'}`}
+                  <tr key={u._id} ref={String(u._id).toLowerCase() === String(linkedCustomerId.current).toLowerCase() ? linkedCustomerRow : undefined} className={`g3-data-row group border-b border-white/[0.04] cursor-pointer hover:bg-white/[0.02] hover:-translate-y-[1px] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_4px_12px_rgba(0,0,0,0.2)] transition-all duration-200 ease-out ${isActive ? 'bg-[#ffd555]/[0.04]' : 'even:bg-white/[0.01]'}`}
                     onClick={() => openPanel(u)}>
                     <td className="w-4"></td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <div className="relative flex-shrink-0">
-                          {u.profile?.avatar
-                            ? <img src={u.profile.avatar} alt="" className="w-9 h-9 rounded-full object-cover ring-2 ring-white/10" />
-                            : <div className={`w-9 h-9 rounded-full bg-gradient-to-br ${avatarGrad(u)} flex items-center justify-center text-white text-sm font-bold shadow-lg`}>{initials(u)}</div>
-                          }
+                          <CustomerAvatar user={u}
+                            imageClassName="g3-avatar w-9 h-9 rounded-full object-cover ring-2 ring-white/10"
+                            fallbackClassName={`g3-avatar w-9 h-9 rounded-full bg-gradient-to-br ${avatarGrad(u)} flex items-center justify-center text-white text-sm font-bold shadow-lg`}>
+                            {initials(u)}
+                          </CustomerAvatar>
                           <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#080808] ${u.status ? 'bg-emerald-400' : 'bg-gray-600'}`} />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-[13px] font-semibold text-white truncate">{displayName(u)}</p>
+                          <p title={displayName(u)} className="text-[13px] font-semibold text-white truncate">{displayName(u)}</p>
                           <p className="text-[11px] text-white/40 truncate">{u.username || '-'}</p>
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-[13px] text-white/55 max-w-[180px] truncate">{u.email}</td>
+                    <td title={u.email} className="px-4 py-3 text-[13px] text-white/55 max-w-[180px] truncate">{u.email}</td>
                     <td className="px-4 py-3 text-[13px] text-white/55">{u.profile?.phone || '-'}</td>
-                    <td className="px-4 py-3"><RoleBadge role={u.role} /></td>
+                    <td className="px-4 py-3" data-role={u.role}><RoleBadge role={u.role} /></td>
                     <td className="px-4 py-3"><StatusBadge status={u.status} /></td>
                     <td className="px-4 py-3 text-[12px] text-white/35">{formatDate(u.createdAt)}</td>
                     <td className="px-4 py-4" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-center">
                         <button onClick={(e) => { e.stopPropagation(); startEdit(u); }}
-                          title="Edit account" className="w-8 h-8 rounded-xl border border-[#ffd555]/10 bg-[#ffd555]/[0.02] hover:bg-[#ffd555]/10 hover:border-[#ffd555]/30 hover:text-[#ffd555] text-[#ffd555]/70 flex items-center justify-center transition-all duration-200 hover:scale-105">
+                          title={t('staffCustomer.editAccount')} aria-label={t('staffCustomer.editAccount')} className="g3-edit">
                           <Edit3 size={14} />
                         </button>
                       </div>
@@ -576,22 +641,26 @@ export default function AccountManagement() {
         </div>
 
         {/* -- Pagination -- */}
-        <div className="flex items-center justify-between px-8 py-4 border-t border-white/[0.05] bg-[#080808] flex-shrink-0">
-          <span className="text-xs text-white/30">Page {page} of {totalPages} · {filtered.length} results</span>
+        <div className="g3-pagination flex items-center justify-between px-8 py-4 border-t border-white/[0.05] bg-[#080808] flex-shrink-0">
+          <span className="text-xs text-white/30">
+            {accountState.isAvailable
+              ? t('staffCustomer.pageOf', { page, totalPages, results: filtered.length })
+              : t('staffCustomer.pageOf', { page: '—', totalPages: '—', results: '—' })}
+          </span>
           <div className="flex items-center gap-1">
-            <button disabled={page === 1} onClick={() => setPage(p => p - 1)}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium text-white/40 hover:text-white hover:bg-white/6 disabled:opacity-25 disabled:cursor-not-allowed transition-all">&larr; Prev</button>
-            {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
+            <button disabled={!accountState.isAvailable || page === 1} onClick={() => setPage(p => p - 1)}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-white/40 hover:text-white hover:bg-white/6 disabled:opacity-25 disabled:cursor-not-allowed transition-all">&larr; {t('staffCustomer.prev')}</button>
+            {Array.from({ length: accountState.isAvailable ? Math.min(totalPages, 7) : 0 }, (_, i) => {
               const p = i + 1;
               return (
                 <button key={p} onClick={() => setPage(p)}
-                  className={`w-8 h-8 rounded-lg text-xs font-semibold transition-all ${p === page ? 'bg-[#ffd555] text-black shadow-[0_0_12px_rgba(255,213,85,0.4)]' : 'text-white/40 hover:text-white hover:bg-white/6'}`}>
+                  className={`w-8 h-8 rounded-lg text-xs font-semibold transition-all ${p === page ? 'g3-page-active bg-[#ffd555] text-black shadow-[0_0_12px_rgba(255,213,85,0.4)]' : 'text-white/40 hover:text-white hover:bg-white/6'}`}>
                   {p}
                 </button>
               );
             })}
-            <button disabled={page === totalPages} onClick={() => setPage(p => p + 1)}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium text-white/40 hover:text-white hover:bg-white/6 disabled:opacity-25 disabled:cursor-not-allowed transition-all">Next &rarr;</button>
+            <button disabled={!accountState.isAvailable || page === totalPages} onClick={() => setPage(p => p + 1)}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-white/40 hover:text-white hover:bg-white/6 disabled:opacity-25 disabled:cursor-not-allowed transition-all">{t('staffCustomer.next')} &rarr;</button>
           </div>
         </div>
       </div>
@@ -618,7 +687,7 @@ export default function AccountManagement() {
               {/* Panel Header */}
               <div className="flex items-center justify-between px-6 py-5 border-b border-white/[0.05] flex-shrink-0">
                 <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                  {isEditing ? 'Edit Customer' : 'Customer Detail'}
+                  {isEditing ? t('staffCustomer.editCustomer') : t('staffCustomer.detail')}
                 </h3>
                 <button onClick={closePanel} className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 text-white/50 hover:text-white flex items-center justify-center transition-all">
                   <X size={15} />
@@ -632,10 +701,11 @@ export default function AccountManagement() {
                   <div className="flex flex-col items-center text-center">
                     <div className="relative mb-3 group cursor-pointer">
                       <div className={`absolute inset-0 rounded-full bg-gradient-to-br ${avatarGrad(panelUser)} opacity-20 blur-xl scale-125 group-hover:opacity-40 transition-opacity duration-300`} />
-                      {panelUser.profile?.avatar
-                        ? <img src={panelUser.profile.avatar} alt="" className="relative w-20 h-20 rounded-full object-cover ring-4 ring-[#1B2027] shadow-xl" />
-                        : <div className={`relative w-20 h-20 rounded-full bg-gradient-to-br ${avatarGrad(panelUser)} flex items-center justify-center text-white text-3xl font-bold shadow-xl ring-4 ring-[#1B2027]`}>{initials(panelUser)}</div>
-                      }
+                      <CustomerAvatar user={panelUser}
+                        imageClassName="relative w-20 h-20 rounded-full object-cover ring-4 ring-[#1B2027] shadow-xl"
+                        fallbackClassName={`relative w-20 h-20 rounded-full bg-gradient-to-br ${avatarGrad(panelUser)} flex items-center justify-center text-white text-3xl font-bold shadow-xl ring-4 ring-[#1B2027]`}>
+                        {initials(panelUser)}
+                      </CustomerAvatar>
                       <span className={`absolute bottom-1 right-1 w-4 h-4 rounded-full border-[3px] border-[#1B2027] ${panelUser.status ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.5)]' : 'bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.5)]'}`} />
                     </div>
                     <h2 className="text-xl font-bold text-white mb-0.5">{displayName(panelUser)}</h2>
@@ -649,11 +719,11 @@ export default function AccountManagement() {
                   {!isEditing ? (
                     <div className="space-y-4">
                       <div className="bg-[#171B20] rounded-2xl p-4 border border-white/[0.03] space-y-3">
-                        <h4 className="text-xs font-bold uppercase tracking-widest text-[#ffd555]/80 mb-1">Basic Info</h4>
+                        <h4 className="text-xs font-bold uppercase tracking-widest text-[#ffd555]/80 mb-1">{t('staffCustomer.basicInfo')}</h4>
                         {[
-                          { icon: Mail, label: 'Email Address', val: panelUser.email },
-                          { icon: Phone, label: 'Phone Number', val: panelUser.profile?.phone || 'Not provided' },
-                          { icon: Calendar, label: 'Join Date', val: formatDate(panelUser.createdAt) },
+                          { icon: Mail, label: t('staffCustomer.emailAddress'), val: panelUser.email },
+                          { icon: Phone, label: t('staffCustomer.phoneNumber'), val: panelUser.profile?.phone || t('staffCustomer.notProvided') },
+                          { icon: Calendar, label: t('staffCustomer.joinDate'), val: formatDate(panelUser.createdAt) },
                         ].map(({ icon: Ic, label, val }) => (
                           <div key={label} className="flex items-center gap-3 group">
                             <div className="w-8 h-8 rounded-lg bg-white/[0.03] flex items-center justify-center text-white/40 group-hover:bg-[#ffd555]/10 group-hover:text-[#ffd555] transition-colors">
@@ -668,11 +738,11 @@ export default function AccountManagement() {
                       </div>
 
                       <div className="bg-[#171B20] rounded-2xl p-4 border border-white/[0.03]">
-                        <h4 className="text-xs font-bold uppercase tracking-widest text-[#ffd555]/80 mb-3">Account Activity</h4>
+                        <h4 className="text-xs font-bold uppercase tracking-widest text-[#ffd555]/80 mb-3">{t('staffCustomer.activity')}</h4>
                         <div className="relative pl-3 border-l border-white/10 space-y-4">
                           {[
-                            { label: 'Account Created', date: panelUser.createdAt, color: 'text-emerald-400', bg: 'bg-emerald-400/10' },
-                            { label: 'Last Updated', date: panelUser.updatedAt, color: 'text-[#ffd555]', bg: 'bg-[#ffd555]/10' },
+                            { label: t('staffCustomer.accountCreated'), date: panelUser.createdAt, color: 'text-emerald-400', bg: 'bg-emerald-400/10' },
+                            { label: t('staffCustomer.lastUpdated'), date: panelUser.updatedAt, color: 'text-[#ffd555]', bg: 'bg-[#ffd555]/10' },
                           ].map(({ label, date, color, bg }, i) => (
                             <div key={i} className="relative">
                               <div className={`absolute -left-[21px] w-6 h-6 rounded-full border-[3px] border-[#1B2027] flex items-center justify-center ${bg}`}>
@@ -690,31 +760,31 @@ export default function AccountManagement() {
                   ) : (
                     <div className="space-y-4">
                       <div className="space-y-3">
-                        <h4 className="text-xs font-bold uppercase tracking-widest text-[#ffd555]/80 mb-1">Edit Basic Info</h4>
+                        <h4 className="text-xs font-bold uppercase tracking-widest text-[#ffd555]/80 mb-1">{t('staffCustomer.editBasic')}</h4>
                         <div className="grid grid-cols-1 gap-3">
                           <div>
-                            <label className="block text-[10px] font-medium text-white/50 mb-1">Full Name</label>
+                            <label className="block text-[10px] font-medium text-white/50 mb-1">{t('staffCustomer.fullName')}</label>
                             <div className="relative group">
                               <User size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40 group-focus-within:text-[#ffd555] transition-colors" />
-                              <input type="text" value={editForm.fullName || ''} onChange={e => setEditForm(f => ({ ...f, fullName: e.target.value }))} placeholder="e.g. John Doe"
+                              <input type="text" value={editForm.fullName || ''} onChange={e => setEditForm(f => ({ ...f, fullName: e.target.value }))} placeholder={t('staffCustomer.fullNamePlaceholder')}
                                 className="w-full bg-[#171B20] border border-white/[0.05] rounded-xl pl-9 pr-3 py-2.5 text-sm text-white placeholder-white/20 focus:outline-none focus:border-[#ffd555]/50 focus:ring-1 focus:ring-[#ffd555]/30 focus:shadow-[0_0_15px_rgba(255,213,85,0.15)] transition-all" />
                             </div>
                           </div>
                         </div>
                         <div>
-                          <label className="block text-[10px] font-medium text-white/50 mb-1">Phone Number</label>
+                          <label className="block text-[10px] font-medium text-white/50 mb-1">{t('staffCustomer.phoneNumber')}</label>
                           <div className="relative group">
                             <Phone size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40 group-focus-within:text-[#ffd555] transition-colors" />
-                            <input type="text" value={editForm.phone || ''} onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))} placeholder="e.g. 0901234567"
+                            <input type="text" value={editForm.phone || ''} onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))} placeholder={t('staffCustomer.phonePlaceholder')}
                               className="w-full bg-[#171B20] border border-white/[0.05] rounded-xl pl-9 pr-3 py-2.5 text-sm text-white placeholder-white/20 focus:outline-none focus:border-[#ffd555]/50 focus:ring-1 focus:ring-[#ffd555]/30 focus:shadow-[0_0_15px_rgba(255,213,85,0.15)] transition-all" />
                           </div>
                         </div>
                       </div>
 
                       <div className="space-y-3 pt-3 border-t border-white/[0.05]">
-                        <h4 className="text-xs font-bold uppercase tracking-widest text-[#ffd555]/80 mb-1">Role & Access</h4>
+                        <h4 className="text-xs font-bold uppercase tracking-widest text-[#ffd555]/80 mb-1">{t('staffCustomer.roleAccess')}</h4>
                         <div>
-                          <label className="block text-[10px] font-medium text-white/50 mb-1">User Role</label>
+                          <label className="block text-[10px] font-medium text-white/50 mb-1">{t('staffCustomer.userRole')}</label>
                           {/* Frontend Validation: Role dropdown completely removed. Replaced with a hardcoded, uneditable disabled display to prevent privilege escalation. */}
                           <div className="w-full bg-[#171B20]/50 border border-white/[0.05] rounded-xl px-3 py-2.5 flex items-center justify-between text-sm text-white/60 cursor-not-allowed">
                             <div className="flex items-center gap-2">
@@ -723,7 +793,7 @@ export default function AccountManagement() {
                             </div>
                             <Lock size={14} className="text-white/20" />
                           </div>
-                          <p className="text-[10px] text-white/30 mt-1.5 ml-1">Staff can only assign and manage the 'Customer' role.</p>
+                          <p className="text-[10px] text-white/30 mt-1.5 ml-1">{t('staffCustomer.staffRoleHint')}</p>
                         </div>
                       </div>
                     </div>
@@ -735,12 +805,12 @@ export default function AccountManagement() {
               <div className="p-4 border-t border-white/[0.05] bg-[#171B20]/50 backdrop-blur-md flex-shrink-0">
                 {saveState === 'success' && (
                   <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex items-center justify-center gap-2 text-emerald-400 text-sm font-medium mb-3 bg-emerald-400/10 py-1.5 rounded-lg">
-                    <Check size={16} /> Changes saved successfully!
+                    <Check size={16} /> {t('staffCustomer.saved')}
                   </motion.div>
                 )}
                 {saveState === 'error' && (
                   <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex items-center justify-center gap-2 text-rose-400 text-sm font-medium mb-3 bg-rose-500/10 py-1.5 rounded-lg">
-                    <AlertTriangle size={16} /> Failed to save changes.
+                    <AlertTriangle size={16} /> {t('staffCustomer.saveFailed')}
                   </motion.div>
                 )}
 
@@ -750,16 +820,16 @@ export default function AccountManagement() {
                       <>
                         <button onClick={() => { setIsEditing(false); setSaveState('idle'); }}
                           className="flex-1 py-2.5 rounded-xl border border-white/10 text-white/70 text-sm font-medium hover:bg-white/5 hover:text-white transition-all active:scale-95">
-                          Cancel
+                          {t('staffCustomer.cancel')}
                         </button>
                         <button onClick={handleSave} disabled={saveState === 'saving'}
                           className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#ffd555] to-[#f59e0b] text-black text-sm font-bold shadow-[0_0_20px_rgba(255,213,85,0.2)] hover:shadow-[0_0_25px_rgba(255,213,85,0.4)] transition-all active:scale-95 disabled:opacity-60 flex items-center justify-center gap-2 relative overflow-hidden group">
                           {saveState === 'saving' ? (
-                            <><RefreshCw size={16} className="animate-spin" /> Saving...</>
+                            <><RefreshCw size={16} className="animate-spin" /> {t('staffCustomer.saving')}</>
                           ) : (
                             <>
                               <div className="absolute inset-0 bg-white/20 translate-y-full group-hover:translate-y-0 transition-transform duration-300 ease-out" />
-                              <span className="relative z-10 flex items-center gap-2">Save Changes <Check size={16} className="opacity-0 group-hover:opacity-100 transition-opacity" /></span>
+                              <span className="relative z-10 flex items-center gap-2">{t('staffCustomer.saveChanges')} <Check size={16} className="opacity-0 group-hover:opacity-100 transition-opacity" /></span>
                             </>
                           )}
                         </button>
@@ -768,17 +838,17 @@ export default function AccountManagement() {
                       <>
                         <button onClick={startEdit}
                           className="flex-1 py-2.5 rounded-xl border border-[#ffd555]/30 text-[#ffd555] text-sm font-medium hover:bg-[#ffd555]/10 hover:shadow-[0_0_15px_rgba(255,213,85,0.15)] transition-all active:scale-95">
-                          Edit Customer
+                          {t('staffCustomer.editCustomer')}
                         </button>
                         {panelUser.status ? (
                           <button onClick={() => setBlockConfirm(true)}
                             className="flex-1 py-2.5 rounded-xl border border-rose-500/30 text-rose-400 text-sm font-medium hover:bg-rose-500/10 hover:shadow-[0_0_15px_rgba(244,63,94,0.2)] transition-all active:scale-95">
-                            Block Customer
+                            {t('staffCustomer.block')}
                           </button>
                         ) : (
                           <button onClick={() => handleBlockToggle(panelUser._id, panelUser.status)}
                             className="flex-1 py-2.5 rounded-xl border border-emerald-500/30 text-emerald-400 text-sm font-medium hover:bg-emerald-500/10 hover:shadow-[0_0_15px_rgba(52,211,153,0.2)] transition-all active:scale-95">
-                            Unblock Customer
+                            {t('staffCustomer.unblock')}
                           </button>
                         )}
                       </>
@@ -789,12 +859,12 @@ export default function AccountManagement() {
                     <div className="flex items-start gap-3 p-3 bg-rose-500/10 rounded-xl border border-rose-500/20">
                       <AlertTriangle size={18} className="text-rose-400 mt-0.5 flex-shrink-0" />
                       <p className="text-xs text-rose-200/80 leading-relaxed">
-                        Are you sure you want to block <strong className="text-white">{displayName(panelUser)}</strong>? They will lose access to their account.
+                        {t('staffCustomer.blockWarning', { name: displayName(panelUser) })}
                       </p>
                     </div>
                     <div className="flex gap-3">
-                      <button onClick={() => setBlockConfirm(false)} className="flex-1 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/70 text-sm font-medium transition-all">Cancel</button>
-                      <button onClick={() => { handleBlockToggle(panelUser._id, panelUser.status); setBlockConfirm(false); }} className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-sm font-semibold shadow-[0_0_15px_rgba(244,63,94,0.3)] transition-all">Confirm Block</button>
+                      <button onClick={() => setBlockConfirm(false)} className="flex-1 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/70 text-sm font-medium transition-all">{t('staffCustomer.cancel')}</button>
+                      <button onClick={() => { handleBlockToggle(panelUser._id, panelUser.status); setBlockConfirm(false); }} className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-sm font-semibold shadow-[0_0_15px_rgba(244,63,94,0.3)] transition-all">{t('staffCustomer.confirmBlock')}</button>
                     </div>
                   </motion.div>
                 )}

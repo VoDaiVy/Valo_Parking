@@ -1,43 +1,62 @@
+import AdminDateTimePicker from '../../components/Admin/AdminDateTimePicker.jsx';
+import AdminBackgroundOverlay from '../../components/Admin/AdminBackgroundOverlay';
 import { Fragment, useEffect, useState } from 'react';
-import { Menu, Transition } from '@headlessui/react';
+import { Menu, Listbox, Transition } from '@headlessui/react';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowDownRight,
-  ArrowUpRight,
   BarChart3,
   CalendarDays,
   Check,
   ChevronDown,
   CircleDollarSign,
   Crown,
-  Info,
   RefreshCw,
-  RotateCcw,
-  ShieldAlert,
   WalletCards,
 } from 'lucide-react';
-import {
-  getAdminBookingStatistics,
-  getAdminPlatformRevenueStatistics,
-  getAdminSubscriptionStatistics,
-  getViolationRevenueStatistics,
-} from '../../services/statisticsService';
+import { inspectRevenueResponse } from './revenueAnalyticsData';
+import './revenueAnalytics.css';
+import './adminPageConsistency.css';
+import { getAdminPlatformRevenueByMode } from '../../services/statisticsService';
+import { useLanguage } from '../../i18n/hooks/useLanguage';
 
-const RANGE_OPTIONS = [
-  { value: '7d', label: 'Last 7 days' },
-  { value: '30d', label: 'Last 30 days' },
-  { value: 'month', label: 'This month' },
-  { value: 'all', label: 'All time' },
+/* ── Constants ────────────────────────────────────────────────────────── */
+
+const MODE_OPTIONS = [
+  { value: '7d', label: '7 Days' },
+  { value: 'month', label: 'Month' },
+  { value: 'quarter', label: 'Quarter' },
+  { value: 'year', label: 'Months in Year' },
+  { value: 'years', label: 'By Year' },
+  { value: 'custom', label: 'Date & time range' },
 ];
 
-const formatCurrency = (value) =>
-  `${Number(value || 0).toLocaleString('vi-VN')} VND`;
+const MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const QUARTERS = ['Q1 (Jan–Mar)', 'Q2 (Apr–Jun)', 'Q3 (Jul–Sep)', 'Q4 (Oct–Dec)'];
 
-const formatNumber = (value) => Number(value || 0).toLocaleString('vi-VN');
+const SOURCE_COLORS = {
+  bookingRevenue: '#3B82F6', // blue-500
+  serviceRevenue: '#A855F7', // purple-500
+  packageRevenue: '#FACC15', // yellow-400
+  membershipTransferFees: '#10B981', // emerald-500
+};
+
+/* ── Utilities ────────────────────────────────────────────────────────── */
+
+const safe = (v) => {
+  if (typeof v !== 'number' && (typeof v !== 'string' || !v.trim())) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+const formatCurrency = (value, unavailable = 'Unavailable') => safe(value) === null ? unavailable : `${safe(value).toLocaleString('vi-VN')} VND`;
+const formatNumber = (value, unavailable = 'Unavailable') => safe(value) === null ? unavailable : safe(value).toLocaleString('vi-VN');
 
 const formatAxisCurrency = (value) => {
-  const number = Number(value || 0);
+  const number = safe(value);
   if (Math.abs(number) >= 1_000_000) {
     return `${new Intl.NumberFormat('vi-VN', {
       maximumFractionDigits: 1,
@@ -51,924 +70,632 @@ const formatAxisCurrency = (value) => {
   return formatNumber(number);
 };
 
-const toDayKey = (date) => {
+const pct = (value, total) => {
+  const t = safe(total);
+  if (t === 0) return 0;
+  return (safe(value) / t) * 100;
+};
+
+const formatPeriodLabel = (label, granularity, language = 'en') => {
+  if (!label) return '';
+  if (granularity === 'year') return label;
+  if (granularity === 'month') {
+    const [y, m] = label.split('-');
+    const month = new Intl.DateTimeFormat(language === 'vi' ? 'vi-VN' : 'en-GB', { month: 'short' }).format(new Date(Date.UTC(Number(y), Number(m) - 1, 1)));
+    return `${month} ${y}`;
+  }
+  try {
+    return new Date(`${label}T00:00:00+07:00`).toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      timeZone: 'Asia/Ho_Chi_Minh',
+    });
+  } catch {
+    return label;
+  }
+};
+
+const getCurrentVietnamDate = () => {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Ho_Chi_Minh',
     year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
-};
-
-const buildRevenueTimeline = (bookingTimeline, subscriptionTimeline, range) => {
-  const pointsByPeriod = new Map();
-  const ensurePoint = (period) => {
-    const current = pointsByPeriod.get(period) || {
-      period,
-      bookingCharges: 0,
-      bookingRefunds: 0,
-      packageSales: 0,
-      renewalSales: 0,
-    };
-    pointsByPeriod.set(period, current);
-    return current;
-  };
-
-  for (const point of bookingTimeline?.points || []) {
-    Object.assign(ensurePoint(point.period), point);
-  }
-  for (const point of subscriptionTimeline?.points || []) {
-    Object.assign(ensurePoint(point.period), point);
-  }
-
-  if (range !== 'all') {
-    const now = new Date();
-    const days = range === '7d'
-      ? 7
-      : range === 'month'
-        ? new Date().getDate() - 1
-        : 30;
-    for (let offset = days; offset >= 0; offset -= 1) {
-      const date = new Date(now);
-      date.setDate(now.getDate() - offset);
-      ensurePoint(toDayKey(date));
-    }
-  }
-
-  return [...pointsByPeriod.values()]
-    .sort((left, right) => left.period.localeCompare(right.period))
-    .map((point) => {
-      const recordedSales =
-        Number(point.bookingCharges || 0) +
-        Number(point.packageSales || 0) +
-        Number(point.renewalSales || 0);
-      const refunds = Number(point.bookingRefunds || 0);
-      return {
-        ...point,
-        recordedSales,
-        refunds,
-        netSales: recordedSales - refunds,
-      };
-    });
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(new Date());
+  const v = Object.fromEntries(parts.map((p) => [p.type, Number(p.value)]));
+  return { year: v.year, month: v.month };
 };
 
 const statusTone = (status = '') => {
   const normalized = String(status).toUpperCase();
-  if (normalized === 'COMPLETED') return { className: 'bg-emerald-400', label: 'Completed' };
-  if (['PAID', 'ACTIVE', 'PAUSED'].includes(normalized)) return { className: 'bg-sky-400', label: 'Active' };
-  if (normalized === 'CANCELLED') return { className: 'bg-rose-400', label: 'Cancelled' };
-  if (normalized === 'EXPIRED') return { className: 'bg-slate-500', label: 'Expired' };
-  return { className: 'bg-yellow-400', label: status || 'Unknown' };
+  if (normalized === 'COMPLETED') return { color: '#34D399', label: 'Completed' }; // emerald-400
+  if (['PAID', 'ACTIVE', 'PAUSED'].includes(normalized)) return { color: '#3B82F6', label: {PAID: 'Paid', ACTIVE: 'Active', PAUSED: 'Paused'}[normalized] }; // blue-500
+  if (normalized === 'CANCELLED') return { color: '#FB7185', label: 'Cancelled' }; // rose-400
+  if (normalized === 'EXPIRED') return { color: '#64748B', label: 'Expired' }; // slate-500
+  if (normalized === 'PENDING') return { color: '#FBBF24', label: 'Pending' }; // amber-400
+  return { color: '#94A3B8', label: status || 'Unknown' }; // slate-400
 };
 
+/* ── UI Components ────────────────────────────────────────────────────── */
+
+function CustomSelect({ value, options, onChange }) {
+  const selected = options.find((o) => o.value === value) || options[0];
+  return (
+    <Listbox value={value} onChange={onChange}>
+      <div className="relative z-30 inline-block">
+        <Listbox.Button className="inline-flex h-10 w-full min-w-[100px] items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-3 text-sm font-semibold text-white/80 transition hover:border-yellow-400/40 hover:text-white focus:outline-none">
+          <span className="block truncate">{selected?.label}</span>
+          <ChevronDown size={14} className="text-white/40" aria-hidden="true" />
+        </Listbox.Button>
+        <Transition
+          as={Fragment}
+          leave="transition ease-in duration-100"
+          leaveFrom="opacity-100"
+          leaveTo="opacity-0"
+        >
+          <Listbox.Options className="ra-select-options absolute right-0 mt-1 max-h-60 w-auto min-w-full overflow-auto rounded-lg border border-white/10 bg-[#121212] py-1 text-sm shadow-xl shadow-black/80 ring-1 ring-black ring-opacity-5 focus:outline-none">
+            {options.map((option, idx) => (
+              <Listbox.Option
+                key={idx}
+                className={({ active }) =>
+                  `relative cursor-pointer select-none py-2 pl-3 pr-8 transition-colors ${
+                    active ? 'bg-white/10 text-white' : 'text-white/70'
+                  }`
+                }
+                value={option.value}
+              >
+                {({ selected }) => (
+                  <span className={`block whitespace-nowrap ${selected ? 'font-bold text-yellow-400' : 'font-medium'}`}>
+                    {option.label}
+                  </span>
+                )}
+              </Listbox.Option>
+            ))}
+          </Listbox.Options>
+        </Transition>
+      </div>
+    </Listbox>
+  );
+}
+
+/* ── Main Component ───────────────────────────────────────────────────── */
+
 export default function RevenueAnalytics() {
-  const [range, setRange] = useState('30d');
+  const { t } = useLanguage();
+  const { year: vnYear, month: vnMonth } = getCurrentVietnamDate();
+  const [mode, setMode] = useState('7d');
+  const [selectedYear, setSelectedYear] = useState(vnYear);
+  const [selectedMonth, setSelectedMonth] = useState(vnMonth);
+  const [selectedQuarter, setSelectedQuarter] = useState(Math.ceil(vnMonth / 3));
+  const [customRange, setCustomRange] = useState({ from: '', to: '' });
+  const validRange = customRange.from && customRange.to && customRange.from <= customRange.to && new Date(`${customRange.to}+07:00`) - new Date(`${customRange.from}+07:00`) < 3660 * 86400000;
   const [refreshKey, setRefreshKey] = useState(0);
+  const [transactionPage, setTransactionPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [booking, setBooking] = useState(null);
-  const [subscriptions, setSubscriptions] = useState(null);
-  const [violations, setViolations] = useState(null);
-  const [platformRevenue, setPlatformRevenue] = useState(null);
+  const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [updatedAt, setUpdatedAt] = useState(null);
   const reduceMotion = useReducedMotion();
+
+  const availableYears = Array.from({ length: 80 }, (_, index) => 2020 + index);
 
   useEffect(() => {
     let active = true;
-    Promise.allSettled([
-      getAdminBookingStatistics(range),
-      getAdminSubscriptionStatistics(range),
-      getViolationRevenueStatistics(range),
-      getAdminPlatformRevenueStatistics(range),
-    ]).then((results) => {
+    queueMicrotask(() => {
+      if (active) { setLoading(true); setError(''); setData(null); }
+    });
+
+    if (mode === 'custom' && !validRange) {
+      queueMicrotask(() => { if (active) { setData(null); setLoading(false); setError(t('adminPages.revenueUi.error')); } });
+      return () => { active = false; };
+    }
+    const params = { mode, transactionPage };
+    if (mode === 'custom') {
+      params.startDate = `${customRange.from}+07:00`;
+      params.endDate = `${customRange.to}+07:00`;
+    }
+    if (mode !== '7d' && mode !== 'custom') params.year = String(selectedYear);
+    if (mode === 'month') params.month = String(selectedMonth);
+    if (mode === 'quarter') params.quarter = String(selectedQuarter);
+
+    getAdminPlatformRevenueByMode(params).then((result) => {
       if (!active) return;
-      const [bookingResult, subscriptionResult, violationResult, platformResult] = results;
-      const bookingResponse =
-        bookingResult.status === 'fulfilled' ? bookingResult.value : null;
-      const subscriptionResponse =
-        subscriptionResult.status === 'fulfilled' ? subscriptionResult.value : null;
-      const violationResponse =
-        violationResult.status === 'fulfilled' ? violationResult.value : null;
-      const platformResponse =
-        platformResult.status === 'fulfilled' ? platformResult.value : null;
-
-      setBooking(
-        bookingResponse?.ok && bookingResponse.data?.success
-          ? bookingResponse.data.data
-          : null
-      );
-      setSubscriptions(
-        subscriptionResponse?.ok && subscriptionResponse.data?.success
-          ? subscriptionResponse.data.data
-          : null
-      );
-      setViolations(
-        violationResponse?.ok && violationResponse.data?.success
-          ? violationResponse.data.data
-          : null
-      );
-      setPlatformRevenue(
-        platformResponse?.ok && platformResponse.data?.success
-          ? platformResponse.data.data
-          : null
-      );
-
-      const statisticsUnavailable =
-        bookingResponse?.status === 404 || subscriptionResponse?.status === 404;
-      const allFailed =
-        !bookingResponse?.ok &&
-        !subscriptionResponse?.ok &&
-        !violationResponse?.ok &&
-        !platformResponse?.ok;
-      setError(
-        statisticsUnavailable
-          ? 'Detailed booking and package analytics are currently disabled.'
-          : allFailed
-            ? 'Revenue data could not be loaded. Try again in a moment.'
-            : ''
-      );
+      if (result?.ok && result.data?.success && result.data.data && typeof result.data.data === 'object') {
+        setData(result.data.data);
+        setUpdatedAt(new Date());
+        setError('');
+      } else {
+        setData(null);
+        setError(t('adminPages.revenueUi.error'));
+      }
+      setLoading(false);
+    }).catch(() => {
+      if (!active) return;
+      setData(null);
+      setError(t('adminPages.revenueUi.error'));
       setLoading(false);
     });
 
-    return () => {
-      active = false;
-    };
-  }, [range, refreshKey]);
+    return () => { active = false; };
+  }, [mode, selectedYear, selectedMonth, selectedQuarter, refreshKey, transactionPage, customRange, validRange, t]);
 
-  const handleRangeChange = (nextRange) => {
-    if (nextRange === range) return;
-    setLoading(true);
-    setError('');
-    setRange(nextRange);
-  };
-
-  const handleRefresh = () => {
-    setLoading(true);
-    setError('');
-    setRefreshKey((value) => value + 1);
-  };
-
-  const bookingMoney = booking?.money || {};
-  const bookingOperations = booking?.operational || {};
-  const subscriptionSummary = subscriptions?.summary || {};
-  const violationSummary = violations?.summary || {};
-  const transferFeeSummary = platformRevenue?.membershipTransferFees || {};
-  const statusRows = booking?.byStatus || [];
-  const packageRows = subscriptions?.byPackage || [];
-  const revenueTimeline = buildRevenueTimeline(
-    booking?.timeline,
-    subscriptions?.timeline,
-    range
-  );
-
-  const totalStatusCount = statusRows.reduce(
-    (sum, row) => sum + Number(row.count || 0),
-    0
-  );
-  const maxPackageAmount = Math.max(
-    ...packageRows.map((row) => Number(row.amount || 0)),
-    0
-  );
-
-  const financialMetrics = [
-    {
-      icon: WalletCards,
-      label: 'Wallet booking payments',
-      value: formatCurrency(bookingMoney.walletBookingCharges),
-      note: `${formatNumber(bookingMoney.walletChargeCount)} recorded transactions`,
-      tone: 'gold',
-    },
-    {
-      icon: ArrowDownRight,
-      label: 'Booking refunds',
-      value: formatCurrency(bookingMoney.walletBookingRefunds),
-      note: `${formatNumber(bookingMoney.walletRefundCount)} wallet refunds`,
-      tone: 'rose',
-    },
-    {
-      icon: CircleDollarSign,
-      label: 'Net wallet booking spend',
-      value: formatCurrency(bookingMoney.walletNetBookingSpend),
-      note: 'Payments less booking refunds',
-      tone: 'emerald',
-    },
-    {
-      icon: Crown,
-      label: 'Package payments',
-      value: formatCurrency(subscriptionSummary.grossAmount),
-      note: `${formatNumber(subscriptionSummary.sold)} packages in this period`,
-      tone: 'purple',
-    },
-    {
-      icon: CircleDollarSign,
-      label: 'Membership transfer fees',
-      value: formatCurrency(transferFeeSummary.revenue),
-      note: `${formatNumber(transferFeeSummary.transactionCount)} completed fee transactions`,
-      tone: 'emerald',
-    },
-  ];
-
-  const sourceSummary = [
-    {
-      icon: ArrowUpRight,
-      title: 'External payment-derived booking value',
-      value: formatCurrency(bookingMoney.externalPaymentValue),
-      text: 'Estimated from paid booking records.',
-    },
-    {
-      icon: RotateCcw,
-      title: 'Renewal value',
-      value: formatCurrency(subscriptionSummary.renewalAmount),
-      text: 'Successful renewals recorded by the new audit flow.',
-    },
-    {
-      icon: BarChart3,
-      title: 'Partial financial coverage',
-      value: bookingMoney.financialCoverage || 'Unavailable',
-      text: 'Wallet totals require a verified booking reference.',
-      accent: 'amber',
-    },
-  ];
-
-  const motionProps = reduceMotion
-    ? {}
-    : {
-        initial: { opacity: 0, y: 12 },
-        animate: { opacity: 1, y: 0 },
-        transition: { duration: 0.38, ease: 'easeOut' },
-      };
+  const report = inspectRevenueResponse(data);
+  const summary = report.summary;
+  const trend = report.trend;
+  const traffic = data?.traffic ?? null;
+  const trafficSummary = data?.trafficSummary || {};
+  const statusDistribution = data?.statusDistribution ?? null;
+  const packageBreakdown = report.packages;
+  const granularity = data?.period?.granularity || 'day';
+  const trafficGranularity = data?.trafficGranularity || granularity;
 
   return (
-    <div className="relative min-h-[calc(100vh-70px)] overflow-auto bg-[#090909] px-4 py-6 text-slate-200 sm:px-6 lg:px-8">
-      <div className="pointer-events-none absolute right-10 top-0 h-72 w-72 rounded-full bg-yellow-400/10 blur-[115px]" />
-      <div className="pointer-events-none absolute inset-0 opacity-[0.03] [background-image:linear-gradient(rgba(255,255,255,.62)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.62)_1px,transparent_1px)] [background-size:48px_48px]" />
-
-      <div className="relative mx-auto max-w-[1500px]">
-        <motion.header
-          {...motionProps}
-          className="mb-7 flex flex-col justify-between gap-5 border-b border-white/[0.08] pb-7 xl:flex-row xl:items-end"
-        >
+    <div className="admin-consistency admin-revenue-analytics relative min-h-[calc(100vh-70px)] overflow-auto bg-[#090909] px-4 py-5 text-slate-200 lg:px-8">
+      <AdminBackgroundOverlay />
+      
+      <div className="ra-workspace relative mx-auto max-w-[1400px]">
+        {/* Header */}
+        <header className="c4-header ra-header mb-5 flex flex-col justify-between gap-4 xl:flex-row xl:items-end">
           <div>
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-yellow-400/20 bg-yellow-400/10 px-3 py-1 text-[11px] font-black uppercase tracking-[0.24em] text-yellow-300">
-              <BarChart3 size={13} />
-              Analytics
-            </div>
-            <h1 className="text-4xl font-black tracking-tight text-white lg:text-[42px]">
-              Revenue Analytics
-            </h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
-              Booking cash flow, refunds and parking package performance with each source kept separate.
+            <div className="c4-title-line"><h1 className="text-2xl font-black tracking-tight text-white sm:text-3xl">
+              {t('adminPages.revenue.title')}
+            </h1><div className="c4-badge">
+              <BarChart3 size={11} strokeWidth={2.5} />
+              {t('adminPages.revenueAnalyticsExtra.badge')}
+            </div></div>
+            <p className="mt-1 text-[13px] text-slate-400">
+              {t('adminPages.revenue.subtitle')}
             </p>
           </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <Menu as="div" className="relative z-40 inline-block text-left">
-              <Menu.Button className="inline-flex h-11 w-full items-center justify-between gap-2 rounded-[12px] border border-white/[0.08] bg-[#111111]/80 px-3 text-sm text-white/75 transition hover:border-yellow-400/30 hover:bg-white/[0.03] hover:text-white focus:outline-none focus:border-yellow-400/50 focus:ring-1 focus:ring-yellow-400/25 sm:w-[170px]">
-                <CalendarDays size={15} className="text-white/45" />
-                <span className="font-semibold">
-                  {RANGE_OPTIONS.find((option) => option.value === range)?.label}
-                </span>
-                <ChevronDown size={14} className="text-white/45" />
-              </Menu.Button>
-              <Transition
-                as={Fragment}
-                enter="transition ease-out duration-200"
-                enterFrom="opacity-0 translate-y-1"
-                enterTo="opacity-100 translate-y-0"
-                leave="transition ease-in duration-150"
-                leaveFrom="opacity-100 translate-y-0"
-                leaveTo="opacity-0 translate-y-1"
-              >
-                <Menu.Items className="absolute right-0 mt-2 w-44 origin-top-right overflow-hidden rounded-xl border border-white/10 bg-[#151515] shadow-2xl shadow-black/60 backdrop-blur-xl focus:outline-none">
-                  <div className="p-1.5">
-                    {RANGE_OPTIONS.map((option) => (
-                      <Menu.Item key={option.value}>
-                        {({ active }) => (
-                          <button
-                            type="button"
-                            onClick={() => handleRangeChange(option.value)}
-                            className={`group flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                              active ? 'bg-white/10 text-white' : 'text-white/70'
-                            }`}
-                          >
-                            {range === option.value ? (
-                              <Check size={14} className="text-yellow-300" />
-                            ) : (
-                              <span className="w-3.5" />
-                            )}
-                            {option.label}
-                          </button>
-                        )}
-                      </Menu.Item>
-                    ))}
-                  </div>
-                </Menu.Items>
-              </Transition>
-            </Menu>
+          <div className="c4-controls flex items-center gap-2.5">
+            {mode !== '7d' && mode !== 'custom' && (
+              <SecondarySelector
+                mode={mode}
+                year={selectedYear}
+                month={selectedMonth}
+                quarter={selectedQuarter}
+                availableYears={availableYears}
+                onYearChange={(value) => { setSelectedYear(value); setTransactionPage(1); }}
+                onMonthChange={(value) => { setSelectedMonth(value); setTransactionPage(1); }}
+                onQuarterChange={(value) => { setSelectedQuarter(value); setTransactionPage(1); }}
+              />
+            )}
+            {mode === 'custom' && <>
+              <AdminDateTimePicker label={t('adminPages.revenueAnalyticsExtra.customFrom')} value={customRange.from} onChange={from => { setCustomRange(previous => ({ ...previous, from })); setTransactionPage(1); }} />
+              <span className="text-xs text-white/40">{t('common.to', { defaultValue: 'to' })}</span>
+              <AdminDateTimePicker label={t('adminPages.revenueAnalyticsExtra.customTo')} value={customRange.to} onChange={to => { setCustomRange(previous => ({ ...previous, to })); setTransactionPage(1); }} />
+            </>}
+            <ModeMenu mode={mode} onChange={(m) => m !== mode && (setMode(m), setTransactionPage(1))} />
             <button
               type="button"
-              onClick={handleRefresh}
+              onClick={() => setRefreshKey(v => v + 1)}
               disabled={loading}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[12px] border border-yellow-400/25 bg-yellow-400/[0.06] px-4 text-sm font-black text-yellow-200 transition hover:border-yellow-300/45 hover:bg-yellow-400/10 active:scale-[0.98] disabled:cursor-wait disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-yellow-400/25 bg-yellow-400/10 px-4 text-sm font-bold text-yellow-300 transition hover:bg-yellow-400/20 disabled:opacity-50"
             >
-              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-              Refresh
+              <RefreshCw size={14} strokeWidth={2.5} className={loading ? 'animate-spin' : ''} />
+              {t('adminPages.revenueUi.refresh')}
             </button>
+
           </div>
-        </motion.header>
+        </header>
+        <div className="ra-update"><span>{loading ? t('adminPages.revenueAnalyticsExtra.updating') : updatedAt ? `${t('adminPages.revenueAnalyticsExtra.lastUpdated')}: ${updatedAt.toLocaleString('en-GB', {timeZone: 'Asia/Ho_Chi_Minh'})} ICT` : t('adminPages.revenueAnalyticsExtra.notUpdated')}</span><span>{t('adminPages.revenueAnalyticsExtra.allAmountsVnd')}</span></div>
 
         {error && (
-          <div className="mb-5 flex flex-col gap-3 border-l-2 border-amber-400 bg-amber-400/[0.06] px-4 py-3 text-sm text-amber-100 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <AlertCircle size={18} className="mt-0.5 shrink-0 text-amber-300" />
-              <span>{error}</span>
-            </div>
-            <button
-              type="button"
-              onClick={handleRefresh}
-              className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-[0.14em] text-amber-200 transition hover:text-white"
-            >
-              <RefreshCw size={13} />
-              Retry
-            </button>
+          <div className="mb-5 flex flex-col gap-3 rounded-lg border-l-2 border-amber-400 bg-amber-400/[0.06] px-4 py-3 text-sm text-amber-100 sm:flex-row sm:items-center">
+            <AlertCircle size={16} className="mt-0.5 shrink-0 text-amber-300" />
+            <span>{error}</span>
           </div>
         )}
 
-        {loading ? (
+        {loading && !data ? (
           <RevenueSkeleton />
-        ) : (
-          <>
-            <FinancialOverviewStrip metrics={financialMetrics} reduceMotion={reduceMotion} />
-            <SourceCoverageNotice />
-
-            <SalesTrendChart
-              points={revenueTimeline}
-              granularity={booking?.timeline?.granularity || 'day'}
-              reduceMotion={reduceMotion}
-            />
-
-            <section className="mt-7 grid items-start gap-7 xl:grid-cols-12">
-              <BookingFlowSection
-                bookingOperations={bookingOperations}
-                statusRows={statusRows}
-                totalStatusCount={totalStatusCount}
-                reduceMotion={reduceMotion}
-              />
-              <PackagePerformanceSection
-                subscriptionSummary={subscriptionSummary}
-                violationSummary={violationSummary}
-                packageRows={packageRows}
-                maxPackageAmount={maxPackageAmount}
-                reduceMotion={reduceMotion}
-              />
-            </section>
-
-            <SourceSummaryStrip items={sourceSummary} />
-          </>
-        )}
+        ) : data ? (
+          <div className="ra-content">
+            <KPIStrip summary={summary} reduceMotion={reduceMotion} />
+            {report.issues.length > 0 && <div className="ra-integrity" role="status">{report.issues.map((issue) => {
+              const issueKey = {
+                'Some revenue amounts are unavailable in the reporting response.': 'amountsUnavailable',
+                'Revenue totals do not reconcile with the reported sources. Total and composition are unavailable.': 'totalsMismatch',
+                'Revenue trend contains incomplete or inconsistent amounts.': 'trendIncomplete',
+                'Revenue trend does not reconcile with the selected-period totals.': 'trendMismatch',
+                'Package attribution is incomplete.': 'packageIncomplete',
+                'Package rows do not reconcile with Package Revenue.': 'packageMismatch',
+              }[issue];
+              return <p key={issue}>{issueKey ? t(`adminPages.revenueAnalyticsExtra.issues.${issueKey}`) : issue}</p>;
+            })}</div>}
+            <div className="ra-row ra-primary">
+              <RevenueTrendChart trend={trend} granularity={granularity} reduceMotion={reduceMotion} />
+              <RevenueBySourceSection summary={summary} reduceMotion={reduceMotion} />
+            </div>
+            <div className="ra-row ra-secondary">
+              <PackageValueSection packageBreakdown={packageBreakdown} reduceMotion={reduceMotion} />
+              <VehicleTrafficSection traffic={traffic} trafficSummary={trafficSummary} granularity={trafficGranularity} reduceMotion={reduceMotion} />
+            </div>
+            <div className="ra-row ra-bottom">
+              <StatusDistributionSection statusDistribution={statusDistribution} reduceMotion={reduceMotion} />
+              <RecentRevenueTransactions transactions={data.recentTransactions} pagination={data.transactionPagination} onPageChange={setTransactionPage} loading={loading} />
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );
 }
 
-function FinancialOverviewStrip({ metrics, reduceMotion }) {
+/* ── Mode Menu ────────────────────────────────────────────────────────── */
+
+function ModeMenu({ mode, onChange }) {
+  const { t } = useLanguage();
+  const labels = {
+    '7d': t('adminPages.revenueUi.periods.days7'),
+    month: t('adminPages.revenueUi.periods.month'),
+    quarter: t('adminPages.revenueUi.periods.quarter'),
+    year: t('adminPages.revenueUi.periods.year'),
+    years: t('adminPages.revenueAnalyticsExtra.years'),
+    custom: t('adminPages.revenueAnalyticsExtra.custom'),
+  };
+  return (
+    <Menu as="div" className="relative z-40 inline-block text-left">
+      <Menu.Button className="inline-flex h-10 w-full min-w-[120px] items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-3 text-sm font-semibold text-white/80 transition hover:border-yellow-400/40 hover:text-white">
+        <CalendarDays size={14} className="text-white/40" />
+        <span>{labels[mode]}</span>
+        <ChevronDown size={14} className="text-white/40" />
+      </Menu.Button>
+      <Transition
+        as={Fragment}
+        enter="transition ease-out duration-150"
+        enterFrom="opacity-0 translate-y-1"
+        enterTo="opacity-100 translate-y-0"
+        leave="transition ease-in duration-100"
+        leaveFrom="opacity-100 translate-y-0"
+        leaveTo="opacity-0 translate-y-1"
+      >
+        <Menu.Items className="absolute right-0 mt-1 w-40 origin-top-right overflow-hidden rounded-lg border border-white/10 bg-[#121212] py-1 shadow-xl shadow-black/80 ring-1 ring-black ring-opacity-5 focus:outline-none">
+          {MODE_OPTIONS.map((option) => (
+            <Menu.Item key={option.value}>
+              {({ active }) => (
+                <button
+                  type="button"
+                  onClick={() => onChange(option.value)}
+                  className={`group flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors ${
+                    active ? 'bg-white/10 text-white' : 'text-white/70'
+                  }`}
+                >
+                  {mode === option.value ? (
+                    <Check size={14} className="text-yellow-400" />
+                  ) : (
+                    <span className="w-3.5" />
+                  )}
+                  <span className="font-medium">{labels[option.value]}</span>
+                </button>
+              )}
+            </Menu.Item>
+          ))}
+        </Menu.Items>
+      </Transition>
+    </Menu>
+  );
+}
+
+/* ── Secondary Selectors ──────────────────────────────────────────────── */
+
+function SecondarySelector({
+  mode, year, month, quarter, availableYears,
+  onYearChange, onMonthChange, onQuarterChange,
+}) {
+  const { t } = useLanguage();
+  const yearOpts = availableYears.map(y => ({ label: String(y), value: y }));
+  const monthOpts = MONTHS.map((m, i) => ({ label: t(`common.months.${i + 1}`, { defaultValue: m }), value: i + 1 }));
+  const quarterOpts = QUARTERS.map((q, i) => ({ label: t(`common.quarters.${i + 1}`, { defaultValue: q }), value: i + 1 }));
+
+  return (
+    <div className="flex items-center gap-2">
+      <CustomSelect value={year} options={yearOpts} onChange={onYearChange} />
+      {mode === 'month' && (
+        <CustomSelect value={month} options={monthOpts} onChange={onMonthChange} />
+      )}
+      {mode === 'quarter' && (
+        <CustomSelect value={quarter} options={quarterOpts} onChange={onQuarterChange} />
+      )}
+    </div>
+  );
+}
+
+/* ── 4 KPI Cards ──────────────────────────────────────────────────────── */
+
+function KPIStrip({ summary, reduceMotion }) {
+  const { t } = useLanguage();
+  const unavailable = t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' });
+  const metrics = [
+    { icon: CircleDollarSign, label: t('adminPages.revenueUi.cards.total'), value: formatCurrency(summary.totalRevenue, unavailable), colorClass: 'text-yellow-400' },
+    { icon: WalletCards, label: t('adminPages.revenueUi.cards.booking'), value: formatCurrency(summary.bookingRevenue, unavailable), colorClass: 'text-blue-400' },
+    { icon: Crown, label: t('adminPages.revenueUi.cards.package'), value: formatCurrency(summary.packageRevenue, unavailable), colorClass: 'text-yellow-400' },
+    { icon: ArrowDownRight, label: t('adminPages.revenueUi.cards.refunds'), value: formatCurrency(summary.refunds, unavailable), colorClass: 'text-rose-400' },
+  ];
+
   return (
     <motion.section
       initial={reduceMotion ? false : { opacity: 0, y: 10 }}
       animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-      className="grid border-y border-white/[0.08] md:grid-cols-2 xl:grid-cols-5"
+      className="c4-kpis ra-kpis grid grid-cols-1 gap-y-3 min-[480px]:grid-cols-2 md:grid-cols-4"
     >
-      {metrics.map((metric, index) => {
-        const Icon = metric.icon;
-        return (
-          <motion.div
-            key={metric.label}
-            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-            animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-            transition={{ delay: index * 0.055 }}
-            className="group flex gap-4 border-white/[0.08] px-2 py-5 transition hover:bg-white/[0.025] sm:px-5 [&:not(:last-child)]:border-b md:[&:not(:last-child)]:border-r xl:[&:not(:last-child)]:border-b-0"
-          >
-            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border ${
-              metric.tone === 'rose'
-                ? 'border-rose-400/20 bg-rose-400/10 text-rose-300'
-                : metric.tone === 'emerald'
-                  ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300'
-                  : metric.tone === 'purple'
-                    ? 'border-violet-400/20 bg-violet-400/10 text-violet-300'
-                    : 'border-yellow-400/20 bg-yellow-400/10 text-yellow-300'
-            }`}>
-              <Icon size={17} />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-black uppercase tracking-[0.15em] text-slate-500">
-                {metric.label}
-              </p>
-              <p className="mt-2 text-2xl font-black tabular-nums tracking-tight text-white">
-                {metric.value}
-              </p>
-              <p className="mt-1 text-xs font-semibold leading-5 text-slate-500">
-                {metric.note}
-              </p>
-            </div>
-          </motion.div>
-        );
-      })}
+      {metrics.map((metric) => (
+        <div key={metric.label} className="flex items-center gap-3 border-r border-white/[0.04] px-2 last:border-0">
+          <div className={`flex shrink-0 items-center justify-center ${metric.colorClass}`}>
+            <metric.icon size={16} strokeWidth={2.5} />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">
+              {metric.label}
+            </p>
+            <p className="c4-kpi-value admin-type-kpi admin-type-kpi-compact mt-0.5 text-[18px] font-black leading-tight tracking-tight text-white">
+              {metric.value}
+            </p>
+          </div>
+        </div>
+      ))}
     </motion.section>
   );
 }
 
-function SourceCoverageNotice() {
-  return (
-    <div className="mt-4 flex items-start gap-3 border-l-2 border-yellow-400/55 bg-yellow-400/[0.045] px-4 py-3">
-      <Info size={18} className="mt-0.5 shrink-0 text-yellow-300" />
-      <div>
-        <p className="text-sm font-black text-slate-100">Financial sources are reported separately</p>
-        <p className="mt-1 text-xs leading-5 text-slate-400">
-          Financial sources are reported separately and must not be interpreted as one accounting revenue total.
-        </p>
+/* ── Revenue Trend Chart ──────────────────────────────────────────────── */
+
+function RevenueTrendChart({ trend, granularity, reduceMotion }) {
+  const { t, language } = useLanguage();
+  const unavailable = t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' });
+  const sourceLabel = (key) => key === 'totalRevenue'
+    ? t('adminPages.revenueUi.cards.total')
+    : key === 'refunds'
+      ? t('adminPages.revenueUi.refundsDeducted', { defaultValue: 'Refunds (already deducted)' })
+      : t(`adminPages.revenueUi.source.${key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : 'transfer'}`);
+  const [viewMode, setViewMode] = useState('total');
+  const [hoveredIndex, setHoveredIndex] = useState(null);
+  const points = trend || [];
+  const keys = viewMode === 'total' ? ['totalRevenue'] : Object.keys(SOURCE_COLORS);
+  const width = 720; const height = 310;
+  const pad = {left: 64, right: 16, top: 20, bottom: 36};
+  const plotWidth = width - pad.left - pad.right; const plotHeight = height - pad.top - pad.bottom;
+  const band = plotWidth / Math.max(points.length, 1);
+  const barWidth = Math.min(64, band * .7);
+  const max = Math.max(1, ...points.map((point) => keys.reduce((sum, key) => sum + safe(point[key]), 0))) * 1.1;
+  const x = (i) => pad.left + band * (i + .5);
+  const y = (value) => pad.top + plotHeight * (1 - value / max);
+  const active = hoveredIndex !== null ? points[hoveredIndex] : null;
+  const tooltipKeys = viewMode === 'total' ? ['totalRevenue'] : [...Object.keys(SOURCE_COLORS), 'refunds', 'totalRevenue'];
+  const tooltipDate = active && /^\d{4}-\d{2}-\d{2}$/.test(active.period) ? new Date(`${active.period}T00:00:00Z`).toLocaleDateString(language === 'vi' ? 'vi-VN' : 'en-GB', {day:'numeric', month:'short', year:'numeric', timeZone:'UTC'}) : active?.period;
+  const hasActivity = points.some((point) => keys.some((key) => safe(point[key]) > 0));
+  return <section className="ra-trend">
+    <div className="ra-section-heading"><div><h2><BarChart3 size={20} />{t('adminPages.revenueUi.trend.title')}</h2><p>{t('adminPages.revenueUi.trend.totalDescription')} {t('adminPages.revenueUi.trend.overPeriod')}</p></div>
+      <div className="ra-switch" aria-label={t('adminPages.revenueUi.trend.chartView', { defaultValue: 'Revenue chart view' })}>
+        <button type="button" aria-pressed={viewMode === 'total'} onClick={() => { setViewMode('total'); setHoveredIndex(null); }}>{t('adminPages.revenueUi.trend.total')}</button>
+        <button type="button" aria-pressed={viewMode === 'bySource'} onClick={() => { setViewMode('bySource'); setHoveredIndex(null); }}>{t('adminPages.revenueUi.trend.bySource')}</button>
       </div>
     </div>
-  );
+    {trend === null ? <EmptyState text={t('adminPages.revenueUi.trend.unavailable', { defaultValue: 'Revenue trend unavailable: the reporting data is missing or does not reconcile.' })} /> : hasActivity ? <div className="ra-chart-scroll">
+      <svg className="ra-revenue-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={granularity === 'year' ? t('adminPages.revenueUi.trend.annualChart', { defaultValue: 'Annual revenue bar chart' }) : t('adminPages.revenueUi.trend.chart', { defaultValue: 'Revenue bar chart' })}>
+        <defs>{keys.map((key) => <linearGradient key={key} id={`ra-revenue-${key}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={key === 'totalRevenue' ? '#FFE894' : SOURCE_COLORS[key]} stopOpacity="1" />
+          <stop offset="15%" stopColor={key === 'totalRevenue' ? '#F5C84C' : SOURCE_COLORS[key]} stopOpacity=".95" />
+          <stop offset="100%" stopColor={key === 'totalRevenue' ? '#B88622' : SOURCE_COLORS[key]} stopOpacity=".18" />
+        </linearGradient>)}</defs>
+        {[0, .333, .666, 1].map((ratio) => <g key={ratio}>
+          <line x1={pad.left} x2={width-pad.right} y1={pad.top+plotHeight*ratio} y2={pad.top+plotHeight*ratio} stroke="#24313A" strokeWidth="1" />
+          <text x={pad.left-10} y={pad.top+plotHeight*ratio+4} textAnchor="end" fill="#9AADC0" fontSize="12">{formatAxisCurrency(max*(1-ratio))}</text>
+        </g>)}
+        {points.map((point,i) => <g key={point.period} className={hoveredIndex === i ? 'ra-trend-active' : undefined}>
+          {keys.map((key,j) => {
+            const amount = safe(point[key]);
+            const base = keys.slice(0,j).reduce((sum, source) => sum + safe(point[source]), 0);
+            const top = y(base + amount);
+            return amount > 0 ? <g key={key}>
+              <rect data-series={key} data-amount={amount} x={x(i)-barWidth/2} y={top} width={barWidth} height={y(base)-top} rx={viewMode === 'total' ? 3 : 0} fill={`url(#ra-revenue-${key})`} opacity={hoveredIndex===null || hoveredIndex===i ? 1 : .55}><title>{`${point.period} - ${sourceLabel(key)}: ${formatCurrency(amount, unavailable)}`}</title></rect>
+              <line x1={x(i)-barWidth/2+2} x2={x(i)+barWidth/2-2} y1={top+1} y2={top+1} stroke={key==='totalRevenue' ? '#FFF0B0' : SOURCE_COLORS[key]} opacity=".7" />
+            </g> : null;
+          })}
+          {(points.length<=8 || i===0 || i===points.length-1 || i%Math.ceil(points.length/6)===0) && <text x={x(i)} y={height-10} fill="#9AADC0" textAnchor="middle" fontSize="12">{formatPeriodLabel(point.period,granularity,language)}</text>}
+          <rect x={x(i)-band/2} y={pad.top} width={band} height={plotHeight} fill="transparent" tabIndex={0} role="img" aria-label={`${point.period}: ${formatCurrency(point.totalRevenue, unavailable)}`} onMouseEnter={() => setHoveredIndex(i)} onMouseLeave={() => setHoveredIndex(null)} onFocus={() => setHoveredIndex(i)} onBlur={() => setHoveredIndex(null)} onKeyDown={(event) => {if(event.key==='Escape') setHoveredIndex(null);}} />
+        </g>)}
+        {active && <foreignObject x={Math.min(width-300,Math.max(pad.left,x(hoveredIndex)-140))} y={pad.top} width="285" height={viewMode === 'total' ? 100 : 245} pointerEvents="none"><div className="ra-tooltip" role="tooltip"><strong>{tooltipDate}</strong>{tooltipKeys.map((key) => <div key={key}><span>{sourceLabel(key)}</span><b>{formatCurrency(active[key], unavailable)}</b></div>)}</div></foreignObject>}
+      </svg>
+    </div> : <EmptyState text={t('adminPages.revenueUi.trend.empty')} />}
+    {viewMode === 'bySource' && <div className="ra-chart-legend ra-trend-legend" aria-label={t('adminPages.revenueUi.source.title')}>{Object.keys(SOURCE_COLORS).map((key) => <span key={key}><i style={{background:SOURCE_COLORS[key]}} />{t(`adminPages.revenueUi.source.${key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : 'transfer'}`)}</span>)}</div>}
+    <span className="sr-only">{reduceMotion ? t('adminPages.revenueUi.reducedMotion', { defaultValue: 'Reduced motion enabled.' }) : ''}</span>
+  </section>;
 }
 
-function SalesTrendChart({ points, granularity, reduceMotion }) {
-  const width = 1000;
-  const height = 340;
-  const padding = { top: 24, right: 26, bottom: 42, left: 76 };
-  const plotWidth = width - padding.left - padding.right;
-  const plotHeight = height - padding.top - padding.bottom;
-  const maximumValue = Math.max(
-    ...points.flatMap((point) => [point.recordedSales, point.refunds]),
-    1
-  );
-  const xForIndex = (index) =>
-    padding.left + (points.length <= 1 ? plotWidth / 2 : (index / (points.length - 1)) * plotWidth);
-  const yForValue = (value) =>
-    padding.top + plotHeight - (Number(value || 0) / maximumValue) * plotHeight;
-  const makePath = (field) =>
-    points
-      .map((point, index) => {
-        const command = index === 0 ? 'M' : 'L';
-        return `${command} ${xForIndex(index).toFixed(2)} ${yForValue(point[field]).toFixed(2)}`;
-      })
-      .join(' ');
-  const labelIndexes = new Set(
-    [0, Math.floor((points.length - 1) / 2), points.length - 1].filter(
-      (index) => index >= 0
-    )
-  );
-  const hasActivity = points.some(
-    (point) => point.recordedSales > 0 || point.refunds > 0
-  );
-  const totalRecordedSales = points.reduce(
-    (sum, point) => sum + point.recordedSales,
-    0
-  );
-  const totalRefunds = points.reduce((sum, point) => sum + point.refunds, 0);
+/* ── Revenue by Source ─────────────────────────────────────────────────── */
+
+function RevenueBySourceSection({ summary }) {
+  const { t } = useLanguage();
+  const unavailable = t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' });
+  const total = safe(summary.sourceCompositionTotal);
+  const sources = Object.keys(SOURCE_COLORS);
+  const valid = total !== null && sources.every((key) => safe(summary[key]) !== null);
+
+  return <section className="ra-sources"><div className="ra-section-heading"><div><h2><BarChart3 size={20} />{t('adminPages.revenueUi.source.title')}</h2><p>{t('adminPages.revenueUi.source.description', { defaultValue: 'Same selected period; refunds already deducted from booking/service.' })}</p></div></div>
+    {valid && total > 0 ? <div className="ra-donut-layout"><div className="ra-donut">
+      <svg viewBox="0 0 200 200" role="img" aria-label={t('adminPages.revenueUi.source.compositionAria', { defaultValue: 'Revenue composition' })}><circle cx="100" cy="100" r="78" fill="none" stroke="#16212A" strokeWidth="26" />
+        {sources.map((key,index) => {const length=Number(summary[key])/total*100; const start=sources.slice(0,index).reduce((sum,item)=>sum+Number(summary[item])/total*100,0); const sourceKey = key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : 'transfer'; return length>0 ? <circle key={key} cx="100" cy="100" r="78" fill="none" stroke={SOURCE_COLORS[key]} strokeWidth="26" pathLength="100" strokeDasharray={`${length} ${100-length}`} strokeDashoffset={-start} transform="rotate(-90 100 100)"><title>{`${t(`adminPages.revenueUi.source.${sourceKey}`)}: ${formatCurrency(summary[key], unavailable)}`}</title></circle> : null;})}
+      </svg><div><strong>{formatNumber(total, unavailable)}</strong><span>VND</span><small>{t('adminPages.revenueUi.cards.total')}</small></div>
+    </div><div className="ra-source-legend">{sources.map((key) => { const sourceKey = key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : 'transfer'; return <div key={key}><span><i style={{background:SOURCE_COLORS[key]}} />{t(`adminPages.revenueUi.source.${sourceKey}`)}</span><span>{pct(summary[key],total).toFixed(1)}%</span><b>{formatCurrency(summary[key], unavailable)}</b></div>; })}</div></div> : <EmptyState text={valid ? t('adminPages.revenueUi.trend.empty') : t('adminPages.revenueUi.source.empty', { defaultValue: 'Revenue composition unavailable.' })} />}
+  </section>;
+}
+
+/* ── Vehicle Traffic ──────────────────────────────────────────────────── */
+
+function VehicleTrafficSection({ traffic, trafficSummary, granularity }) {
+  const { t, language } = useLanguage();
+  const unavailable = t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' });
+  const [activePeriod, setActivePeriod] = useState(null);
+  const valid = Array.isArray(traffic) && traffic.every((point) => point.period && ['entries','exits'].every((key) => safe(point[key]) !== null && Number.isInteger(Number(point[key]))));
+  const points = valid ? traffic : [];
+  const maxTraffic = Math.max(...points.flatMap((point) => [safe(point.entries),safe(point.exits)]),1);
+  const width=640; const height=230; const pad={left:36,right:12,top:14,bottom:32};
+  const band=(width-pad.left-pad.right)/Math.max(points.length,1); const bar=Math.min(22,band*.3);
+  const y=(value)=>pad.top+(height-pad.top-pad.bottom)*(1-value/maxTraffic);
+  const hasTraffic=points.some((point)=>point.entries>0 || point.exits>0);
+  const activeIndex = points.findIndex((point) => point.period === activePeriod);
+  const activePoint = points[activeIndex];
+  return <section className="ra-traffic"><div className="ra-section-heading"><div><h2><WalletCards size={20} />{t('adminPages.revenueUi.traffic.title')}</h2><p>{t('adminPages.revenueUi.traffic.subtitle')}</p></div></div>
+    <div className="ra-traffic-toolbar">
+    <div className="ra-traffic-summary"><span>{t('adminPages.revenueUi.traffic.entries')} <b>{formatNumber(trafficSummary.totalEntries, t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' }))}</b></span><span>{t('adminPages.revenueUi.traffic.exits')} <b>{formatNumber(trafficSummary.totalExits, t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' }))}</b></span><span>{t('adminPages.revenueUi.traffic.parked')} <b>{formatNumber(trafficSummary.currentlyParked, t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' }))}</b></span></div>
+    <div className="ra-chart-legend"><span><i style={{background:'#34D399'}} />{t('adminPages.revenueUi.traffic.entries')}</span><span><i style={{background:'#FB7185'}} />{t('adminPages.revenueUi.traffic.exits')}</span></div>
+    </div>
+    {valid && hasTraffic ? <div className="ra-chart-scroll"><svg viewBox={`0 0 ${width} ${height}`} className="ra-traffic-chart" role="img" aria-label={t('adminPages.revenueUi.traffic.chartLabel')}>
+      <defs>{[['entries','#34D399'],['exits','#FB7185']].map(([key,color])=><linearGradient key={key} id={`ra-traffic-${key}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color} /><stop offset="100%" stopColor={color} stopOpacity=".25" /></linearGradient>)}</defs>
+      {[0,.5,1].map((ratio)=><g key={ratio}><line x1={pad.left} x2={width-pad.right} y1={y(maxTraffic*ratio)} y2={y(maxTraffic*ratio)} stroke="#24313A" /><text x={pad.left-6} y={y(maxTraffic*ratio)+4} fill="#9AADC0" textAnchor="end" fontSize="11">{formatNumber(Math.round(maxTraffic*ratio), unavailable)}</text></g>)}
+      {points.map((point, i) => {
+        const center = pad.left + band * (i + .5);
+        return <g key={point.period}>
+          {['entries', 'exits'].map((key, j) => <rect key={key} data-series={key} data-count={point[key]} x={center + (j === 0 ? -bar - 1 : 1)} y={y(point[key])} width={bar} height={y(0) - y(point[key])} rx="2" fill={`url(#ra-traffic-${key})`} opacity={activePoint && activeIndex !== i ? .45 : 1} />)}
+          {(points.length <= 7 || i === 0 || i === points.length - 1 || i % Math.ceil(points.length / 5) === 0) && <text x={center} y={height - 8} textAnchor="middle" fill="#9AADC0" fontSize="11">{formatPeriodLabel(point.period, granularity, language)}</text>}
+          <path d={`M ${center-band/2} ${pad.top} h ${band} v ${height-pad.top-pad.bottom} h ${-band} Z`} fill="transparent" tabIndex={0} role="img" aria-label={`${point.period}: ${t('adminPages.revenueUi.traffic.entries')}: ${formatNumber(point.entries, t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' }))}, ${t('adminPages.revenueUi.traffic.exits')}: ${formatNumber(point.exits, t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' }))}`} onPointerEnter={() => setActivePeriod(point.period)} onPointerLeave={() => setActivePeriod(null)} onFocus={() => setActivePeriod(point.period)} onBlur={() => setActivePeriod(null)} onKeyDown={(event) => { if (event.key === 'Escape') setActivePeriod(null); }} />
+        </g>;
+      })}
+      {activePoint && <foreignObject x={Math.min(width - 222, Math.max(pad.left, pad.left + band * (activeIndex + .5) - 105))} y={pad.top + 4} width="210" height="130" pointerEvents="none"><div className="ra-tooltip ra-traffic-tooltip" role="tooltip"><strong>{activePoint.period}</strong><div><span>{t('adminPages.revenueUi.traffic.entries')}</span><b style={{color:'#34D399'}}>{formatNumber(activePoint.entries, t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' }))}</b></div><div><span>{t('adminPages.revenueUi.traffic.exits')}</span><b style={{color:'#FB7185'}}>{formatNumber(activePoint.exits, t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' }))}</b></div></div></foreignObject>}
+    </svg></div> : <EmptyState text={valid ? t('adminPages.revenueUi.traffic.empty') : t('adminPages.revenueUi.traffic.unavailable', { defaultValue: 'Vehicle traffic unavailable.' })} />}
+  </section>;
+}
+
+/* ── Status Distribution ──────────────────────────────────────────────── */
+
+function StatusDistributionSection({ statusDistribution, reduceMotion }) {
+  const { t } = useLanguage();
+  const unavailable = t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' });
+  const statusRows = statusDistribution?.byStatus || [];
+  const valid = statusDistribution && safe(statusDistribution.totalBookings) !== null && Array.isArray(statusDistribution.byStatus) && statusRows.every((row)=>safe(row.count)!==null) && statusRows.reduce((sum,row)=>sum+Number(row.count),0)===Number(statusDistribution.totalBookings);
+  const totalBookings = safe(statusDistribution?.totalBookings);
+  const size = 130; // COMPACT
+  const strokeWidth = 14;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = radius * 2 * Math.PI;
+
 
   return (
-    <motion.section
-      initial={reduceMotion ? false : { opacity: 0, y: 12 }}
-      animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-      className="mt-6 overflow-hidden rounded-[16px] border border-white/[0.08] bg-[#111111]/90"
-    >
-      <div className="flex flex-col gap-4 border-b border-white/[0.08] px-5 py-5 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h2 className="text-xl font-black text-white">Sales Trend</h2>
-          <p className="mt-1 text-sm leading-5 text-slate-500">
-            Recorded sales sources and refunds over the selected period.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-semibold">
-          <span className="flex items-center gap-2 text-slate-400">
-            <span className="h-0.5 w-6 bg-yellow-400" />
-            Recorded sales sources {formatCurrency(totalRecordedSales)}
-          </span>
-          <span className="flex items-center gap-2 text-slate-400">
-            <span className="h-0.5 w-6 border-t border-dashed border-rose-400" />
-            Refunds {formatCurrency(totalRefunds)}
-          </span>
-        </div>
+    <motion.section initial={reduceMotion ? false : { opacity: 0, y: 12 }} animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}>
+      <div className="mb-5">
+        <h3 className="text-[16px] font-bold text-white">{t('adminPages.revenueUi.status.title')}</h3>
+        <p className="mt-0.5 text-[12px] text-slate-400">{t('adminPages.revenueUi.status.subtitle')}</p>
       </div>
-
-      {hasActivity ? (
-        <div className="overflow-x-auto px-3 pb-4 pt-5 sm:px-5">
-          <svg
-            viewBox={`0 0 ${width} ${height}`}
-            className="min-w-[720px] w-full"
-            role="img"
-            aria-label="Line chart showing recorded sales sources and refunds over time"
-          >
-            {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
-              const y = padding.top + plotHeight * ratio;
-              const value = maximumValue * (1 - ratio);
+      {valid && statusRows.length > 0 && totalBookings > 0 ? (
+        <div className="flex flex-row items-center gap-8">
+          <div className="relative shrink-0" style={{ width: size, height: size }}>
+            <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+              <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth={strokeWidth} />
+              {statusRows.map((row, index) => {
+                const ratio = safe(row.count) / totalBookings;
+                if (ratio === 0) return null;
+                const dashArray = `${ratio * circumference} ${circumference}`;
+                const dashOffset = -statusRows.slice(0, index).reduce((sum, item) => sum + Number(item.count) / totalBookings * circumference, 0);
+                return (
+                  <circle key={row.status} cx={size / 2} cy={size / 2} r={radius} fill="none" stroke={statusTone(row.status).color} strokeWidth={strokeWidth} strokeDasharray={dashArray} strokeDashoffset={dashOffset} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+                );
+              })}
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center pt-1">
+              <span className="text-xl font-black leading-none text-white">{formatNumber(totalBookings)}</span>
+              <span className="mt-0.5 text-[8px] font-bold uppercase tracking-wider text-slate-500">{t('adminPages.revenueUi.status.bookings')}</span>
+            </div>
+          </div>
+          <div className="flex-1 space-y-2.5">
+            {statusRows.map((row) => {
+              const tone = statusTone(row.status);
+              const percent = pct(row.count, totalBookings);
               return (
-                <g key={ratio}>
-                  <line
-                    x1={padding.left}
-                    x2={width - padding.right}
-                    y1={y}
-                    y2={y}
-                    stroke="rgba(255,255,255,0.07)"
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={padding.left - 12}
-                    y={y + 4}
-                    textAnchor="end"
-                    fill="rgba(148,163,184,0.78)"
-                    fontSize="12"
-                  >
-                    {formatAxisCurrency(value)}
-                  </text>
-                </g>
+                <div key={row.status} className="flex items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: tone.color }} />
+                    <span className="font-bold text-slate-200">{t(`adminPages.revenueUi.statusLabels.${String(row.status).toLowerCase()}`, { defaultValue: tone.label })}</span>
+                  </div>
+                  <span className="font-semibold tabular-nums text-slate-400">
+              <span className="mr-2 text-white">{formatNumber(row.count, unavailable)}</span>{percent.toFixed(1)}%
+                  </span>
+                </div>
               );
             })}
-
-            <motion.path
-              d={makePath('recordedSales')}
-              fill="none"
-              stroke="#FACC15"
-              strokeWidth="3.25"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              initial={reduceMotion ? false : { pathLength: 0 }}
-              animate={reduceMotion ? undefined : { pathLength: 1 }}
-              transition={{ duration: 0.75, ease: 'easeOut' }}
-            />
-            <motion.path
-              d={makePath('refunds')}
-              fill="none"
-              stroke="#FB7185"
-              strokeWidth="2.6"
-              strokeDasharray="8 8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              initial={reduceMotion ? false : { pathLength: 0 }}
-              animate={reduceMotion ? undefined : { pathLength: 1 }}
-              transition={{ duration: 0.75, ease: 'easeOut', delay: 0.08 }}
-            />
-
-            {points.map((point, index) => (
-              <g key={point.period}>
-                {point.recordedSales > 0 && (
-                  <circle
-                    cx={xForIndex(index)}
-                    cy={yForValue(point.recordedSales)}
-                    r="4.2"
-                    fill="#111111"
-                    stroke="#FACC15"
-                    strokeWidth="2.5"
-                  >
-                    <title>
-                      {`${point.period}: recorded sales sources ${formatCurrency(point.recordedSales)}; refunds ${formatCurrency(point.refunds)}; net visualization value ${formatCurrency(point.netSales)}`}
-                    </title>
-                  </circle>
-                )}
-                {point.refunds > 0 && (
-                  <circle
-                    cx={xForIndex(index)}
-                    cy={yForValue(point.refunds)}
-                    r="3.8"
-                    fill="#111111"
-                    stroke="#FB7185"
-                    strokeWidth="2.2"
-                  >
-                    <title>
-                      {`${point.period}: refunds ${formatCurrency(point.refunds)}`}
-                    </title>
-                  </circle>
-                )}
-                {labelIndexes.has(index) && (
-                  <text
-                    x={xForIndex(index)}
-                    y={height - 12}
-                    textAnchor={
-                      index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'
-                    }
-                    fill="rgba(148,163,184,0.82)"
-                    fontSize="12"
-                  >
-                    {granularity === 'month'
-                      ? point.period
-                      : new Date(`${point.period}T00:00:00+07:00`).toLocaleDateString(
-                        'vi-VN',
-                        { day: '2-digit', month: '2-digit' }
-                      )}
-                  </text>
-                )}
-              </g>
-            ))}
-          </svg>
+          </div>
         </div>
       ) : (
-        <div className="px-6 py-12">
-          <EmptyState text="No recorded sales sources or refunds in this period." />
-        </div>
+        <EmptyState text={valid ? t('adminPages.revenueUi.status.empty') : t('adminPages.revenueUi.status.unavailable', { defaultValue: 'Booking status distribution unavailable.' })} />
       )}
     </motion.section>
   );
 }
 
-function BookingFlowSection({ bookingOperations, statusRows, totalStatusCount, reduceMotion }) {
-  const summaryMetrics = [
-    {
-      label: 'Bookings',
-      value: formatNumber(bookingOperations.totalBookings),
-      note: `${formatNumber(bookingOperations.completedBookings)} completed`,
-    },
-    {
-      label: 'Completion rate',
-      value: `${Number(bookingOperations.completionRate || 0)}%`,
-      note: 'Completed over terminal booking outcomes',
-    },
-    {
-      label: 'Booking domain value',
-      value: formatCurrency(bookingOperations.bookingValue),
-      note: 'Domain value, not accounting revenue',
-      info: true,
-    },
-  ];
+/* ── Package Value ────────────────────────────────────────────────────── */
 
-  return (
-    <motion.section
-      initial={reduceMotion ? false : { opacity: 0, y: 12 }}
-      animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-      className="xl:col-span-7"
-    >
-      <SectionHeader
-        title="Booking Flow"
-        description="Operational outcomes and booking-domain value without merging wallet revenue."
-      />
-      <FlatMetricGrid metrics={summaryMetrics} columns="sm:grid-cols-3" />
+function PackageValueSection({ packageBreakdown }) {
+  const { t } = useLanguage();
+  const unavailable = t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' });
+  const rows = packageBreakdown ? [...packageBreakdown].sort((a,b)=>Number(b.totalAmount)-Number(a.totalAmount)) : null;
+  const total = rows?.reduce((sum,row)=>sum+Number(row.totalAmount),0) || 0;
+  const labels = ['#', t('adminPages.revenueUi.package.name', { defaultValue: 'Package Name' }), t('adminPages.revenueUi.package.type', { defaultValue: 'Type' }), t('adminPages.revenueUi.package.purchases'), t('adminPages.revenueUi.package.renewals'), t('adminPages.revenueUi.package.revenue', { defaultValue: 'Revenue' }), t('adminPages.revenueUi.package.share', { defaultValue: 'Share' })];
+  return <section className="ra-packages"><div className="ra-section-heading"><div><h2><Crown size={20} />{t('adminPages.revenueUi.package.title')}</h2><p>{t('adminPages.revenueUi.package.subtitle')}</p></div></div>
+    {rows?.length ? <div className="ra-table-scroll"><table><thead><tr>{labels.map((label)=><th key={label}>{label}</th>)}</tr></thead><tbody>{rows.map((row,index)=>{const share=total>0?Number(row.totalAmount)/total*100:0; return <tr key={row.packageId || `${row.packageName}-${index}`}><td>{index+1}</td><td><strong>{row.packageName || t('adminPages.revenueUi.package.archived')}</strong>{!row.isActive && <small>{t('adminPages.revenueUi.package.archivedSuffix')}</small>}</td><td>{row.packageType || unavailable}</td><td>{formatNumber(row.purchaseCount, unavailable)}</td><td>{formatNumber(row.renewalCount, unavailable)}</td><td>{formatCurrency(row.totalAmount, unavailable)}</td><td><span>{share.toFixed(1)}%</span><div className="ra-share-track"><i style={{width:`${share}%`}} /></div></td></tr>;})}</tbody></table></div> : <EmptyState text={rows ? t('adminPages.revenueUi.package.empty') : t('adminPages.revenueUi.package.unavailableBreakdown', { defaultValue: 'Package breakdown unavailable: reporting attribution is missing or does not reconcile.' })} />}
+  </section>;
+}
 
-      <div className="mt-5 border-t border-white/[0.08] pt-5">
-        <div className="mb-3 flex items-center justify-between gap-4">
-          <p className="text-xs font-black uppercase tracking-[0.18em] text-slate-500">
-            Status Distribution
-          </p>
-          <p className="text-xs font-semibold text-slate-500">
-            {formatNumber(totalStatusCount)} status records
-          </p>
-        </div>
-
-        {statusRows.length && totalStatusCount > 0 ? (
-          <>
-            <div className="flex h-3 overflow-hidden rounded-full bg-white/[0.05]">
-              {statusRows.map((row) => {
-                const ratio = Number(row.count || 0) / totalStatusCount;
-                const width = Math.max(ratio * 100, row.count > 0 ? 1.5 : 0);
-                const tone = statusTone(row.status);
-                return (
-                  <motion.div
-                    key={row.status}
-                    initial={reduceMotion ? false : { width: 0 }}
-                    animate={reduceMotion ? undefined : { width: `${width}%` }}
-                    transition={{ duration: 0.55, ease: 'easeOut' }}
-                    className={tone.className}
-                    style={reduceMotion ? { width: `${width}%` } : undefined}
-                    title={`${row.status}: ${formatNumber(row.count)} bookings`}
-                  />
-                );
-              })}
-            </div>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {statusRows.map((row) => {
-                const tone = statusTone(row.status);
-                const percent = totalStatusCount
-                  ? (Number(row.count || 0) / totalStatusCount) * 100
-                  : 0;
-                return (
-                  <div key={row.status} className="flex items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${tone.className}`} />
-                      <span className="truncate text-sm font-bold text-slate-300">{tone.label}</span>
-                    </div>
-                    <span className="shrink-0 text-xs font-semibold tabular-nums text-slate-500">
-                      {formatNumber(row.count)} · {percent.toFixed(1)}%
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        ) : (
-          <EmptyState text="No booking activity in this period." />
-        )}
+function RecentRevenueTransactions({ transactions, pagination, onPageChange, loading }) {
+  const { t, language } = useLanguage();
+  const unavailable = t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' });
+  const valid = Array.isArray(transactions) && transactions.every(row => row.id && row.paidAt && !Number.isNaN(new Date(row.paidAt).getTime()) && safe(row.amount) !== null);
+  const rows = valid ? transactions : [];
+  const { page = 1, totalPages = 1, total = 0 } = pagination || {};
+  const firstPage = Math.max(1, Math.min(page - 3, totalPages - 6));
+  const labels = [t('adminPages.revenueAnalyticsExtra.transactions.dateTime'), t('adminPages.revenueAnalyticsExtra.transactions.description'), t('adminPages.revenueAnalyticsExtra.transactions.amount'), t('adminPages.revenueAnalyticsExtra.transactions.status'), t('adminPages.revenueAnalyticsExtra.transactions.method')];
+  return <section className="ra-transactions" aria-busy={loading}>
+    <div className="ra-section-heading"><div><h2><WalletCards size={20} />{t('adminPages.revenueAnalyticsExtra.transactions.title')}</h2><p>{t('adminPages.revenueAnalyticsExtra.transactions.subtitle')}</p></div></div>
+    <div className="ra-transaction-table"><table><colgroup>{['date', 'description', 'amount', 'status', 'method'].map(key => <col key={key} className={`ra-col-${key}`} />)}</colgroup><thead><tr>{labels.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>
+      {rows.length ? rows.map(row => {
+        const dateLocale = language === 'vi' ? 'vi-VN' : 'en-GB';
+        const fullDate = new Date(row.paidAt).toLocaleString(dateLocale, { timeZone: 'Asia/Ho_Chi_Minh' });
+        const shortDate = new Date(row.paidAt).toLocaleString(dateLocale, { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+        const typeLabel = {
+          PAYMENT: t('adminPages.revenueAnalyticsExtra.transactions.payment'), REFUND: t('adminPages.revenueAnalyticsExtra.transactions.refund'), TRANSFER_FEE: t('adminPages.revenueAnalyticsExtra.transactions.transferFee'),
+          PACKAGE_PURCHASE: t('adminPages.revenueAnalyticsExtra.transactions.packagePurchase'), PACKAGE_RENEWAL: t('adminPages.revenueAnalyticsExtra.transactions.packageRenewal'),
+        }[row.type] || row.type?.replaceAll('_', ' ').toLowerCase();
+        const detail = row.description || '';
+        const description = typeLabel && !detail.toLowerCase().includes(typeLabel.toLowerCase())
+          ? `${typeLabel}${detail ? `: ${detail}` : ''}`
+          : detail || typeLabel || t('adminPages.revenueUi.package.unavailable', { defaultValue: 'Unavailable' });
+        return <tr key={row.id}>
+          <td data-label={labels[0]}><time dateTime={row.paidAt} title={`${fullDate} ICT`}>{shortDate}</time>{row.dateBasis === 'legacy_created_at' && <small>{t('adminPages.revenueAnalyticsExtra.transactions.legacyDate')}</small>}</td>
+          <td data-label={labels[1]}><span className="ra-transaction-description" title={description} tabIndex={0}>{description}</span></td>
+          <td data-label={labels[2]} className="ra-transaction-amount">{row.type === 'REFUND' ? '- ' : ''}{formatCurrency(row.amount, unavailable)}</td>
+          <td data-label={labels[3]}><span className="ra-transaction-status" style={{ color: statusTone(row.status).color }}>{t(`adminPages.revenueUi.statusLabels.${String(row.status || '').toLowerCase()}`, { defaultValue: statusTone(row.status).label })}</span></td>
+          <td className="ra-transaction-method" data-label={labels[4]}>{row.paymentMethod ? row.paymentMethod.toUpperCase() : t('adminPages.revenueUi.package.unavailable', { defaultValue: 'Unavailable' })}</td>
+        </tr>;
+      }) : <tr><td colSpan={5}>{valid ? t('adminPages.revenueAnalyticsExtra.transactions.empty') : t('adminPages.revenueAnalyticsExtra.transactions.unavailable')}</td></tr>}
+    </tbody></table></div>
+    <nav className="ra-pagination" aria-label={t('adminPages.revenueAnalyticsExtra.transactions.pagination')}>
+      <span>{pagination && valid ? t('adminPages.revenueAnalyticsExtra.transactions.pageOf', { page, totalPages, total }) : t('adminPages.revenueAnalyticsExtra.transactions.paginationUnavailable')}</span>
+      <div>
+        <button disabled={loading || !pagination || !valid || page <= 1} onClick={() => onPageChange(page - 1)}>&larr; {t('common.previous', { defaultValue: 'Prev' })}</button>
+        {pagination && valid && Array.from({ length: Math.min(totalPages, 7) }, (_, index) => firstPage + index).map(number => <button key={number} aria-label={`Page ${number}`} aria-current={number === page ? 'page' : undefined} disabled={loading} onClick={() => onPageChange(number)}>{number}</button>)}
+        <button disabled={loading || !pagination || !valid || page >= totalPages} onClick={() => onPageChange(page + 1)}>{t('common.next', { defaultValue: 'Next' })} &rarr;</button>
       </div>
-    </motion.section>
-  );
+    </nav>
+  </section>;
 }
 
-function PackagePerformanceSection({
-  subscriptionSummary,
-  violationSummary,
-  packageRows,
-  maxPackageAmount,
-  reduceMotion,
-}) {
-  const healthMetrics = [
-    {
-      label: 'Active plans',
-      value: formatNumber(subscriptionSummary.active),
-      note: `${formatNumber(subscriptionSummary.activeReservedSlots)} reserved spaces`,
-    },
-    {
-      label: 'Expiring soon',
-      value: formatNumber(subscriptionSummary.expiringWithin7Days),
-      note: 'Within 7 days',
-    },
-    {
-      label: 'Renewals',
-      value: formatNumber(subscriptionSummary.renewalCount),
-      note: `${Number(subscriptionSummary.renewalRate || 0)}% renewal rate`,
-    },
-    {
-      label: 'Violation revenue',
-      value: formatCurrency(violationSummary.totalAmount),
-      note: `${formatNumber(violationSummary.count)} recorded payments`,
-      icon: ShieldAlert,
-    },
-  ];
-
-  return (
-    <motion.section
-      initial={reduceMotion ? false : { opacity: 0, y: 12 }}
-      animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-      transition={{ delay: reduceMotion ? 0 : 0.06 }}
-      className="xl:col-span-5"
-    >
-      <SectionHeader
-        title="Package Performance"
-        description="Package health, renewals and violation revenue kept as separate signals."
-      />
-      <FlatMetricGrid metrics={healthMetrics} columns="grid-cols-2" />
-
-      <div className="mt-5 border-t border-white/[0.08] pt-5">
-        <div className="mb-3 flex items-center justify-between">
-          <p className="text-xs font-black uppercase tracking-[0.18em] text-slate-500">
-            Value by Package
-          </p>
-          <p className="text-xs font-semibold text-slate-500">Ranked by package amount</p>
-        </div>
-        <div>
-          {packageRows.length ? (
-            packageRows.slice(0, 5).map((row, index) => {
-              const amount = Number(row.amount || 0);
-              const barWidth = maxPackageAmount > 0 ? (amount / maxPackageAmount) * 100 : 0;
-              return (
-                <motion.div
-                  key={row.packageId || row.packageName || index}
-                  initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-                  animate={reduceMotion ? undefined : { opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.04 }}
-                  className="group relative border-b border-white/[0.06] py-4"
-                >
-                  <div className="absolute inset-x-0 bottom-0 top-0 opacity-0 transition group-hover:opacity-100">
-                    <div className="h-full bg-white/[0.025]" />
-                  </div>
-                  <div className="relative flex items-center justify-between gap-4">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="text-xs font-black tabular-nums text-yellow-300/80">
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-black text-white">
-                          {row.packageName || 'Archived package'}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {formatNumber(row.sold)} sold · {formatNumber(row.slots)} spaces
-                        </p>
-                      </div>
-                    </div>
-                    <p className="shrink-0 text-sm font-black tabular-nums text-yellow-300">
-                      {formatCurrency(amount)}
-                    </p>
-                  </div>
-                  <div className="relative mt-3 h-1 overflow-hidden rounded-full bg-white/[0.05]">
-                    <motion.div
-                      initial={reduceMotion ? false : { width: 0 }}
-                      animate={reduceMotion ? undefined : { width: `${barWidth}%` }}
-                      transition={{ duration: 0.45, ease: 'easeOut' }}
-                      style={reduceMotion ? { width: `${barWidth}%` } : undefined}
-                      className="h-full rounded-full bg-yellow-400/70"
-                    />
-                  </div>
-                </motion.div>
-              );
-            })
-          ) : (
-            <EmptyState text="No package transactions in the selected period." />
-          )}
-        </div>
-      </div>
-    </motion.section>
-  );
-}
-
-function SourceSummaryStrip({ items }) {
-  return (
-    <section className="mt-7 grid border-y border-white/[0.08] md:grid-cols-3">
-      {items.map((item) => {
-        const Icon = item.icon;
-        const isAmber = item.accent === 'amber';
-        return (
-          <div
-            key={item.title}
-            className="flex items-start gap-3 border-white/[0.08] px-2 py-5 sm:px-5 [&:not(:last-child)]:border-b md:[&:not(:last-child)]:border-b-0 md:[&:not(:last-child)]:border-r"
-          >
-            <div className={`mt-0.5 ${isAmber ? 'text-amber-300' : 'text-yellow-300'}`}>
-              <Icon size={17} />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-black uppercase tracking-[0.14em] text-slate-500">
-                {item.title}
-              </p>
-              <p className={`mt-2 text-lg font-black tabular-nums capitalize ${isAmber ? 'text-amber-200' : 'text-white'}`}>
-                {item.value}
-              </p>
-              <p className="mt-1 text-xs leading-5 text-slate-500">{item.text}</p>
-            </div>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
-function FlatMetricGrid({ metrics, columns }) {
-  return (
-    <div className={`grid border-y border-white/[0.08] ${columns}`}>
-      {metrics.map((metric, index) => {
-        const Icon = metric.icon;
-        return (
-          <div
-            key={metric.label}
-            className={`border-white/[0.08] px-2 py-4 sm:px-4 ${
-              index < metrics.length - 1 ? 'border-b sm:border-r' : ''
-            }`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-black uppercase tracking-[0.14em] text-slate-500">
-                  {metric.label}
-                </p>
-                <p className="mt-2 text-xl font-black tabular-nums text-white">
-                  {metric.value}
-                </p>
-                <p className="mt-1 text-xs leading-5 text-slate-500">
-                  {metric.note}
-                </p>
-              </div>
-              {Icon && <Icon size={16} className="mt-1 shrink-0 text-amber-300" />}
-            </div>
-            {metric.info && (
-              <p className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                <Info size={12} />
-                Domain value, not accounting revenue
-              </p>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function SectionHeader({ title, description }) {
-  return (
-    <div className="mb-4">
-      <h2 className="text-xl font-black text-white">{title}</h2>
-      <p className="mt-1 text-sm leading-5 text-slate-500">{description}</p>
-    </div>
-  );
-}
+/* ── Shared Components ────────────────────────────────────────────────── */
 
 function EmptyState({ text }) {
-  return (
-    <div className="border-y border-dashed border-white/[0.08] px-4 py-7 text-center text-xs font-semibold text-slate-500">
-      {text}
-    </div>
-  );
+  return <div className="rounded-xl border border-dashed border-white/[0.06] px-4 py-6 text-center text-xs font-semibold text-slate-500">{text}</div>;
 }
 
 function RevenueSkeleton() {
   return (
-    <div className="space-y-6" aria-label="Loading revenue analytics">
-      <div className="grid border-y border-white/[0.08] md:grid-cols-2 xl:grid-cols-4">
-        {[0, 1, 2, 3].map((item) => (
-          <div key={item} className="h-32 animate-pulse border-white/[0.08] bg-white/[0.035] md:border-r" />
-        ))}
+    <div className="space-y-6" aria-label="Loading...">
+      <div className="h-12 w-full animate-pulse rounded bg-white/[0.02]" />
+      <div className="border-t border-white/[0.04]" />
+      <div className="h-[300px] w-full animate-pulse rounded bg-white/[0.02]" />
+      <div className="border-t border-white/[0.04]" />
+      <div className="grid gap-8 lg:grid-cols-2">
+        <div className="h-40 w-full animate-pulse rounded bg-white/[0.02]" />
+        <div className="h-40 w-full animate-pulse rounded bg-white/[0.02]" />
       </div>
-      <div className="h-16 animate-pulse border-l-2 border-yellow-400/20 bg-yellow-400/[0.035]" />
-      <div className="h-[420px] animate-pulse rounded-[16px] border border-white/[0.08] bg-white/[0.035]" />
-      <div className="grid items-start gap-7 xl:grid-cols-12">
-        <div className="h-60 animate-pulse border-y border-white/[0.08] bg-white/[0.035] xl:col-span-7" />
-        <div className="h-72 animate-pulse border-y border-white/[0.08] bg-white/[0.035] xl:col-span-5" />
-      </div>
-      <div className="h-28 animate-pulse border-y border-white/[0.08] bg-white/[0.035]" />
     </div>
   );
 }

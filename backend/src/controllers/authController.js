@@ -11,8 +11,18 @@ const {
 const { generateOTP, sendOTPEmail, sendResetPasswordEmail } = require('../utils/emailUtils');
 const { buildOtpAutofillHint, getOtpAutofillConfig } = require('../utils/otpAutofillUtils');
 const notifTriggers = require('../services/notificationTriggers');
+const aiNotificationEvents = require('../services/aiCopilot/notificationEvents');
 
-const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+const getAllowedGoogleClientIds = () =>
+  Array.from(new Set(
+    [process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_IDS]
+      .filter(Boolean)
+      .flatMap((value) => String(value).split(','))
+      .map((id) => id.trim())
+      .filter(Boolean)
+  ));
+
+const googleClient = new OAuth2Client();
 
 /**
  * @desc    Register a new user
@@ -79,6 +89,7 @@ const register = async (req, res, next) => {
 
     // Fire-and-forget: send welcome notification
     notifTriggers.notifyRegistrationSuccess(req.app, user._id);
+    aiNotificationEvents.notifyUserRegisteredSafely(user, req.app);
 
     res.status(201).json({
       success: true,
@@ -87,6 +98,7 @@ const register = async (req, res, next) => {
         user: {
           id: user._id,
           username: user.username,
+          fullName: user.username,
           email: user.email,
           role: user.role,
         },
@@ -167,6 +179,9 @@ const login = async (req, res, next) => {
       expiresAt: refreshExpiry,
     });
 
+    const userDetail = await UserDetail.findOne({ userId: user._id });
+    const fullName = userDetail ? `${userDetail.firstName || ''} ${userDetail.lastName || ''}`.trim() : '';
+
     res.status(200).json({
       success: true,
       message: 'Login successful',
@@ -174,6 +189,7 @@ const login = async (req, res, next) => {
         user: {
           id: user._id,
           username: user.username,
+          fullName: fullName || user.username,
           email: user.email,
           role: user.role,
           membership: user.membership,
@@ -352,12 +368,20 @@ const googleLogin = async (req, res, next) => {
       });
     }
 
-    // Verify the Google ID token
+    const allowedAudiences = getAllowedGoogleClientIds();
+    if (!allowedAudiences.length) {
+      return res.status(500).json({
+        success: false,
+        message: 'Google OAuth is not configured on the server.',
+      });
+    }
+
+    // Verify the Google ID token (supports both Web and Mobile OAuth client IDs)
     let payload;
     try {
       const ticket = await googleClient.verifyIdToken({
         idToken,
-        audience: process.env.GOOGLE_CLIENT_ID,
+        audience: allowedAudiences.length === 1 ? allowedAudiences[0] : allowedAudiences,
       });
       payload = ticket.getPayload();
     } catch {
@@ -386,6 +410,32 @@ const googleLogin = async (req, res, next) => {
           message: 'Your account has been deactivated. Please contact admin.',
         });
       }
+
+      // Sync Profile Data (Avatar & Name) if they are missing
+      const userDetail = await UserDetail.findOne({ userId: user._id });
+      if (userDetail) {
+        let profileUpdated = false;
+        
+        // Sync Avatar if it's empty or already a Google Avatar
+        if (picture && (!userDetail.avatar || userDetail.avatar.includes('googleusercontent.com'))) {
+          if (userDetail.avatar !== picture) {
+            userDetail.avatar = picture;
+            profileUpdated = true;
+          }
+        }
+
+        // Sync Name if both firstName and lastName are empty
+        if (name && !userDetail.firstName && !userDetail.lastName) {
+          const nameParts = name.trim().split(' ');
+          userDetail.firstName = nameParts.length > 0 ? nameParts[0] : '';
+          userDetail.lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
+          profileUpdated = true;
+        }
+
+        if (profileUpdated) {
+          await userDetail.save();
+        }
+      }
     } else {
       // Create new user from Google info
       const baseUsername = (name || email.split('@')[0])
@@ -408,12 +458,18 @@ const googleLogin = async (req, res, next) => {
         role: 'customer',
       });
 
+      const nameParts = (name || '').trim().split(' ');
+      const firstName = nameParts.length > 0 ? nameParts[0] : '';
+      const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
+
       // Create empty user detail profile
       await UserDetail.create({
         userId: user._id,
-        fullName: name || '',
-        avatarUrl: picture || '',
+        firstName,
+        lastName,
+        avatar: picture || '',
       });
+      aiNotificationEvents.notifyUserRegisteredSafely(user, req.app);
     }
 
     // Generate tokens
@@ -432,6 +488,9 @@ const googleLogin = async (req, res, next) => {
       expiresAt: refreshExpiry,
     });
 
+    const userDetailFinal = await UserDetail.findOne({ userId: user._id });
+    const fullName = userDetailFinal ? `${userDetailFinal.firstName || ''} ${userDetailFinal.lastName || ''}`.trim() : '';
+
     res.status(200).json({
       success: true,
       message: 'Google login successful',
@@ -439,6 +498,7 @@ const googleLogin = async (req, res, next) => {
         user: {
           id: user._id,
           username: user.username,
+          fullName: fullName || user.username,
           email: user.email,
           role: user.role,
           membership: user.membership,

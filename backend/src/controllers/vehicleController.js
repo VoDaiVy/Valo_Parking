@@ -1,8 +1,20 @@
 const { validationResult } = require('express-validator');
 const Vehicle = require('../models/Vehicle');
+const Session = require('../models/Session');
+const Booking = require('../models/Booking');
 const cloudinary = require('../config/cloudinary');
 const streamifier = require('streamifier');
 const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
+const { getVehicleCapacity } = require('../services/vehicleCapacityService');
+const {
+  findVehicleDeletionBlocker,
+} = require('../services/vehicleDeletionService');
+const aiNotificationEvents = require('../services/aiCopilot/notificationEvents');
+const {
+  readRegistrationCard,
+  compareRegistrationCard,
+} = require('../services/registrationCardVerificationService');
+const { getVehicleApprovalConfig } = require('../services/vehicleApprovalConfigService');
 
 // ─── Cloudinary 3D model auto-discovery ──────────────────────────────────────
 const normalizeSlug = (str = '') =>
@@ -108,8 +120,19 @@ const addVehicle = async (req, res) => {
       });
     }
 
-    // If first vehicle, set as default automatically
+    // Enforce the account-level vehicle limit before external uploads/lookups.
     const count = await Vehicle.countDocuments({ owner: req.user._id });
+    const capacity = getVehicleCapacity(count);
+    if (capacity.limitReached) {
+      return res.status(409).json({
+        success: false,
+        code: 'VEHICLE_LIMIT_REACHED',
+        message: `Each account can register up to ${capacity.limit} vehicles.`,
+        data: capacity,
+      });
+    }
+
+    // If first vehicle, set as default automatically
     const setDefault = count === 0 ? true : !!isDefault;
 
     // Upload registration card image to Cloudinary
@@ -129,6 +152,43 @@ const addVehicle = async (req, res) => {
     // Auto-discover 3D model on Cloudinary by brand + model convention
     const modelUrl = await findVehicleModelUrl(brand, model || '');
 
+    let verification = { decision: 'not_checked', reason: '', checkedAt: null };
+    let approvalEnabled = false;
+    try {
+      approvalEnabled = (await getVehicleApprovalConfig()).enabled;
+    } catch (error) {
+      console.error('Vehicle approval settings unavailable:', error.message);
+    }
+    if (approvalEnabled) {
+      verification = { decision: 'review', reason: 'image_missing', checkedAt: new Date() };
+      if (registrationCardImage && cardImageUrl) {
+        try {
+          const card = await readRegistrationCard(registrationCardImage);
+          const comparison = compareRegistrationCard(card, {
+            licensePlate: normalizedPlate, brand, model, color,
+          });
+          verification = {
+            decision: comparison.matched ? 'matched' : 'review',
+            reason: comparison.matched ? '' : `mismatch:${comparison.mismatches.join(',')}`,
+            checkedAt: new Date(),
+          };
+        } catch (error) {
+          console.error('Registration card verification failed:', error.message);
+          verification = { decision: 'review', reason: 'ai_unavailable', checkedAt: new Date() };
+        }
+      }
+    }
+    if (verification.decision === 'matched') {
+      try {
+        if (!(await getVehicleApprovalConfig()).enabled) {
+          verification = { decision: 'review', reason: 'approval_disabled', checkedAt: new Date() };
+        }
+      } catch (error) {
+        console.error('Vehicle approval settings unavailable:', error.message);
+        verification = { decision: 'review', reason: 'settings_unavailable', checkedAt: new Date() };
+      }
+    }
+
     const vehicle = await Vehicle.create({
       owner: req.user._id,
       licensePlate: normalizedPlate,
@@ -141,8 +201,12 @@ const addVehicle = async (req, res) => {
       hexColor: hexColor || '#ffffff',
       modelUrl,
       registrationCardImage: cardImageUrl,
-      status: 'pending',
+      status: verification.decision === 'matched' ? 'approved' : 'pending',
+      approvedAt: verification.decision === 'matched' ? new Date() : null,
+      approvalSource: verification.decision === 'matched' ? 'ai' : null,
+      registrationVerification: verification,
     });
+    if (vehicle.status === 'pending') await aiNotificationEvents.notifyVehiclePendingSafely(vehicle, req.app);
 
     res.status(201).json({
       success: true,
@@ -187,6 +251,7 @@ const updateVehicle = async (req, res) => {
       req.body;
 
     // Check duplicate license plate (excluding this vehicle)
+    const previousIdentity = [vehicle.licensePlate, vehicle.vehicleType, vehicle.brand, vehicle.model, vehicle.color];
     if (licensePlate) {
       const normalizedPlate = normalizeLicensePlate(licensePlate);
       const duplicate = await Vehicle.findOne({
@@ -209,6 +274,13 @@ const updateVehicle = async (req, res) => {
     if (nickname !== undefined) vehicle.nickname = nickname;
     if (isDefault !== undefined) vehicle.isDefault = isDefault;
     if (hexColor !== undefined) vehicle.hexColor = hexColor;
+    if ([vehicle.licensePlate, vehicle.vehicleType, vehicle.brand, vehicle.model, vehicle.color]
+      .some((value, index) => value !== previousIdentity[index])) {
+      vehicle.status = 'pending';
+      vehicle.approvedAt = null;
+      vehicle.approvalSource = null;
+      vehicle.registrationVerification = { decision: 'not_checked', reason: 'vehicle_changed', checkedAt: null };
+    }
     // Re-discover 3D model when brand or model changes
     if (brand !== undefined || model !== undefined) {
       vehicle.modelUrl = await findVehicleModelUrl(
@@ -218,6 +290,9 @@ const updateVehicle = async (req, res) => {
     }
 
     await vehicle.save();
+    if (vehicle.status === 'pending' && vehicle.registrationVerification?.reason === 'vehicle_changed') {
+      await aiNotificationEvents.notifyVehiclePendingSafely(vehicle, req.app);
+    }
 
     res.status(200).json({
       success: true,
@@ -242,7 +317,7 @@ const updateVehicle = async (req, res) => {
  */
 const deleteVehicle = async (req, res) => {
   try {
-    const vehicle = await Vehicle.findOneAndDelete({
+    const vehicle = await Vehicle.findOne({
       _id: req.params.id,
       owner: req.user._id,
     });
@@ -252,6 +327,29 @@ const deleteVehicle = async (req, res) => {
         .status(404)
         .json({ success: false, message: 'Vehicle not found' });
     }
+
+    const blocker = await findVehicleDeletionBlocker({
+      vehicle,
+      SessionModel: Session,
+      BookingModel: Booking,
+    });
+    if (blocker) {
+      return res.status(409).json({
+        success: false,
+        ...blocker,
+      });
+    }
+
+    const deletionResult = await Vehicle.deleteOne({
+      _id: vehicle._id,
+      owner: req.user._id,
+    });
+    if (deletionResult.deletedCount !== 1) {
+      return res
+        .status(404)
+        .json({ success: false, message: 'Vehicle not found' });
+    }
+    await aiNotificationEvents.clearVehiclePendingSafely(vehicle);
 
     // If deleted vehicle was default, assign default to the newest remaining vehicle
     if (vehicle.isDefault) {

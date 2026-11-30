@@ -3,6 +3,8 @@ const notificationEmailService = require('./notificationEmailService');
 const { emitNotification, broadcastNotification } = require('../sockets/notificationSocket');
 const NotificationRule = require('../models/NotificationRule');
 const Notification = require('../models/Notification');
+const User = require('../models/User');
+const MembershipEntitlementTransfer = require('../models/MembershipEntitlementTransfer');
 
 /**
  * Notification Trigger Helpers
@@ -296,6 +298,36 @@ async function notifyLowBalance(app, userId, balance) {
 }
 
 // ─── PAYMENT ────────────────────────────────────────────────────────────────────
+
+async function notifyLoyaltyPointsEarned(app, userId, details = {}) {
+  try {
+    const points = Math.max(0, Number(details.points) || 0);
+    if (!points) return;
+    if (!(await shouldTriggerRule('loyalty.points_earned', userId, 'LOYALTY_POINTS_EARNED'))) return;
+
+    const referenceId = `${details.refSource || 'loyalty'}_${details.refSourceId}`;
+    const notification = await notificationService.createAutoNotification(
+      'LOYALTY_POINTS_EARNED',
+      referenceId,
+      userId,
+      'LOYALTY_POINTS_EARNED',
+      {
+        points,
+        balance: Math.max(0, Number(details.balance) || 0),
+        refSource: details.refSource || null,
+        refSourceId: String(details.refSourceId || ''),
+        deepLink: '/customer/rewards',
+      }
+    );
+    if (notification) {
+      const io = getIO(app);
+      if (io) await emitNotification(io, userId, notification);
+      await updateRuleLastTriggered('loyalty.points_earned');
+    }
+  } catch (err) {
+    console.error('[NotifTrigger] notifyLoyaltyPointsEarned error:', err.message);
+  }
+}
 
 async function notifyPaymentSuccess(app, userId, amount, sessionId) {
   try {
@@ -619,6 +651,8 @@ async function createDirectSubscriptionNotification(
       subscriptionId: String(subscriptionDetails.subscriptionId),
       expireAt: subscriptionDetails.expireAt,
       expireDate: subscriptionDetails.expireDate || 'N/A',
+      packageName: subscriptionDetails.packageName || 'Membership',
+      floorName: subscriptionDetails.floorName || 'your reserved spaces',
     }
   );
 
@@ -758,6 +792,119 @@ async function notifyTransferCompleted(app, transfer) {
     await updateRuleLastTriggered('booking_transfer.completed');
   } catch (err) {
     console.error('[NotifTrigger] notifyTransferCompleted error:', err.message);
+  }
+}
+
+async function notifyMembershipTransferListed(app, transfer) {
+  try {
+    const fromUserId = String(transfer.fromUserId?._id || transfer.fromUserId);
+    const users = await User.find({
+      role: 'customer',
+      status: true,
+      _id: { $ne: fromUserId },
+    })
+      .select('_id')
+      .lean();
+    const userIds = users.map((user) => String(user._id));
+    if (!userIds.length) return null;
+
+    const entitlement = transfer.entitlementId || {};
+    const result = await notificationService.createForUsersAutoNotification(
+      'MEMBERSHIP_TRANSFER_LISTED',
+      `membership_transfer_${transfer._id}_listed`,
+      userIds,
+      'MEMBERSHIP_TRANSFER_LISTED',
+      {
+        transferId: String(transfer._id),
+        slotCode: entitlement.slotCode || 'Membership space',
+        askingPrice: Number(transfer.askingPrice || 0).toLocaleString('vi-VN'),
+        listingExpiresAt: transfer.listingExpiresAt,
+        deepLink: `/customer/membership-transfer-marketplace/${transfer._id}`,
+      }
+    );
+    const io = getIO(app);
+    if (result?.notification && io) {
+      await Promise.all(
+        result.userIds.map((userId) =>
+          emitNotification(io, userId, result.notification, {
+            notifyAdmins: false,
+            includeAudience: false,
+          }).catch(() => null)
+        )
+      );
+    }
+    return result;
+  } catch (err) {
+    console.error('[NotifTrigger] notifyMembershipTransferListed error:', err.message);
+    return null;
+  }
+}
+
+async function notifyMembershipTransferClaimed(app, transferId) {
+  try {
+    const transfer = await MembershipEntitlementTransfer.findById(transferId)
+      .populate('entitlementId', 'slotCode')
+      .lean();
+    if (!transfer?.fromUserId || transfer.mode !== 'PUBLIC') return null;
+    const userId = String(transfer.fromUserId);
+    const notification = await notificationService.createAutoNotification(
+      'MEMBERSHIP_TRANSFER_CLAIMED',
+      `membership_transfer_${transfer._id}_claimed_${transfer.claimAttemptCount}`,
+      userId,
+      'MEMBERSHIP_TRANSFER_CLAIMED',
+      {
+        transferId: String(transfer._id),
+        slotCode: transfer.entitlementId?.slotCode || 'Membership space',
+        deepLink: '/customer/membership-transfers',
+      }
+    );
+    const io = getIO(app);
+    if (notification && io) {
+      await emitNotification(io, userId, notification, {
+        notifyAdmins: false,
+        includeAudience: false,
+      });
+    }
+    return notification;
+  } catch (err) {
+    console.error('[NotifTrigger] notifyMembershipTransferClaimed error:', err.message);
+    return null;
+  }
+}
+
+async function notifyMembershipTransferCompleted(app, transferId) {
+  try {
+    const transfer = await MembershipEntitlementTransfer.findById(transferId)
+      .populate('entitlementId', 'slotCode')
+      .lean();
+    if (!transfer || transfer.status !== 'COMPLETED') return null;
+    const userIds = [transfer.fromUserId, transfer.toUserId]
+      .filter(Boolean)
+      .map(String);
+    const io = getIO(app);
+    await Promise.all(
+      userIds.map(async (userId) => {
+        const notification = await notificationService.createAutoNotification(
+          'MEMBERSHIP_TRANSFER_COMPLETED',
+          `membership_transfer_${transfer._id}_completed_${userId}`,
+          userId,
+          'MEMBERSHIP_TRANSFER_COMPLETED',
+          {
+            transferId: String(transfer._id),
+            slotCode: transfer.entitlementId?.slotCode || 'Membership space',
+            deepLink: '/customer/membership-transfers',
+          }
+        );
+        if (notification && io) {
+          await emitNotification(io, userId, notification, {
+            notifyAdmins: false,
+            includeAudience: false,
+          });
+        }
+      })
+    );
+  } catch (err) {
+    console.error('[NotifTrigger] notifyMembershipTransferCompleted error:', err.message);
   }
 }
 
@@ -1045,6 +1192,8 @@ module.exports = {
   notifyTopUpFailed,
   notifyRefundSuccess,
   notifyLowBalance,
+  // Loyalty
+  notifyLoyaltyPointsEarned,
   // Payment
   notifyPaymentSuccess,
   notifyPaymentFailed,
@@ -1067,6 +1216,9 @@ module.exports = {
   notifyTransferApproved,
   notifyTransferRejected,
   notifyTransferCompleted,
+  notifyMembershipTransferListed,
+  notifyMembershipTransferClaimed,
+  notifyMembershipTransferCompleted,
   notifyContractActivated,
   notifyContractCancelled,
   notifyContractExpired,

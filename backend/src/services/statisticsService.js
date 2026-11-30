@@ -1,3 +1,4 @@
+const { paginateRevenueTransactions } = require('./revenueTransactionPagination');
 const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
 const BookingService = require('../models/BookingService');
@@ -5,6 +6,9 @@ const Subscription = require('../models/Subscription');
 const SubscriptionRenewal = require('../models/SubscriptionRenewal');
 const MembershipEntitlementRenewal = require('../models/MembershipEntitlementRenewal');
 const WalletTransaction = require('../models/WalletTransaction');
+const Session = require('../models/Session');
+const Revenue = require('../models/Revenue');
+const TicketPackage = require('../models/TicketPackage');
 const {
   DAY_MS,
   VIETNAM_OFFSET_MS,
@@ -25,6 +29,123 @@ const startOfVietnamMonth = (date) => {
       VIETNAM_OFFSET_MS
   );
 };
+
+/* ── Vietnam timezone helpers for Revenue Analytics modes ────────────── */
+
+const toVietnamLocal = (date) => new Date(date.getTime() + VIETNAM_OFFSET_MS);
+const fromVietnamLocal = (utcDate) => new Date(utcDate.getTime() - VIETNAM_OFFSET_MS);
+
+/**
+ * Returns start of a specific Vietnam month (year, month 1-indexed).
+ * e.g. startOfSpecificVietnamMonth(2026, 9) => midnight 2026-09-01 ICT in UTC.
+ */
+const startOfSpecificVietnamMonth = (year, month) =>
+  new Date(Date.UTC(year, month - 1, 1) - VIETNAM_OFFSET_MS);
+
+/**
+ * Returns end-of-month exclusive boundary for Vietnam timezone.
+ * e.g. endOfSpecificVietnamMonth(2026, 9) => midnight 2026-10-01 ICT in UTC.
+ */
+const endOfSpecificVietnamMonth = (year, month) =>
+  new Date(Date.UTC(year, month, 1) - VIETNAM_OFFSET_MS);
+
+/**
+ * Resolve mode-based date range for Revenue Analytics.
+ * All boundaries are at midnight Asia/Ho_Chi_Minh.
+ * Returns { startDate, endDate, granularity, buckets }.
+ * endDate is exclusive (start of next period).
+ */
+const resolveModeDateRange = (filters = {}, now = new Date(), firstRevenueYear = null) => {
+  const mode = filters.mode || '7d';
+  const localNow = toVietnamLocal(now);
+  const currentYear = localNow.getUTCFullYear();
+  const currentMonth = localNow.getUTCMonth() + 1;
+
+  if (mode === '7d') {
+    // Today and 6 days before, by day
+    const todayStart = startOfVietnamDay(now);
+    const startDate = new Date(todayStart.getTime() - 6 * DAY_MS);
+    const endDate = new Date(todayStart.getTime() + DAY_MS); // exclusive
+    return { startDate, endDate, granularity: 'day', mode };
+  }
+
+  if (mode === 'month') {
+    const year = filters.year ? Number(filters.year) : currentYear;
+    const month = filters.month ? Number(filters.month) : currentMonth;
+    const startDate = startOfSpecificVietnamMonth(year, month);
+    const endDate = endOfSpecificVietnamMonth(year, month);
+    return { startDate, endDate, granularity: 'day', mode };
+  }
+
+  if (mode === 'quarter') {
+    const year = filters.year ? Number(filters.year) : currentYear;
+    const quarter = filters.quarter ? Number(filters.quarter) : Math.ceil(currentMonth / 3);
+    const startMonth = (quarter - 1) * 3 + 1;
+    const startDate = startOfSpecificVietnamMonth(year, startMonth);
+    const endDate = startOfSpecificVietnamMonth(year, startMonth + 3);
+    return { startDate, endDate, granularity: 'month', mode };
+  }
+
+  if (mode === 'year') {
+    const year = filters.year ? Number(filters.year) : currentYear;
+    const startDate = startOfSpecificVietnamMonth(year, 1);
+    const endDate = startOfSpecificVietnamMonth(year + 1, 1);
+    return { startDate, endDate, granularity: 'month', mode };
+  }
+
+  if (mode === 'years') {
+    const firstYear = Number.isInteger(firstRevenueYear)
+      ? Math.min(firstRevenueYear, currentYear) : currentYear;
+    return {
+      startDate: startOfSpecificVietnamMonth(firstYear, 1),
+      endDate: startOfSpecificVietnamMonth(currentYear + 1, 1),
+      granularity: 'year',
+      mode,
+    };
+  }
+
+  throw Object.assign(new Error('Unsupported mode'), { statusCode: 400 });
+};
+
+/**
+ * Generate zero-filled bucket labels for the given range.
+ */
+const generateBucketLabels = (startDate, endDate, granularity) => {
+  const labels = [];
+  if (granularity === 'year') {
+    let year = toVietnamLocal(startDate).getUTCFullYear();
+    while (startOfSpecificVietnamMonth(year, 1) < endDate) {
+      labels.push(String(year));
+      year += 1;
+    }
+  } else if (granularity === 'day') {
+    let cursor = new Date(startDate.getTime());
+    while (cursor < endDate) {
+      const local = toVietnamLocal(cursor);
+      const y = local.getUTCFullYear();
+      const m = String(local.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(local.getUTCDate()).padStart(2, '0');
+      labels.push(`${y}-${m}-${d}`);
+      cursor = new Date(cursor.getTime() + DAY_MS);
+    }
+  } else {
+    // month granularity
+    let cursor = new Date(startDate.getTime());
+    while (cursor < endDate) {
+      const local = toVietnamLocal(cursor);
+      const y = local.getUTCFullYear();
+      const m = String(local.getUTCMonth() + 1).padStart(2, '0');
+      labels.push(`${y}-${m}`);
+      // advance to next month
+      cursor = fromVietnamLocal(
+        new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 1))
+      );
+    }
+  }
+  return labels;
+};
+
+/* ── Legacy resolveDateRange (kept for backward compatibility) ────────── */
 
 const resolveDateRange = (filters = {}, now = new Date()) => {
   const range = filters.range || '30d';
@@ -219,6 +340,22 @@ const buildLifecycleDateMatch = (field, fallbackField, period) => {
   };
 };
 
+/**
+ * Build lifecycle date match for mode-based queries where endDate is exclusive.
+ */
+const buildLifecycleDateMatchExclusive = (field, fallbackField, startDate, endDate) => {
+  const dateRange = { $gte: startDate, $lt: endDate };
+  return {
+    $or: [
+      { [field]: dateRange },
+      {
+        [field]: null,
+        [fallbackField]: dateRange,
+      },
+    ],
+  };
+};
+
 const calculatePlatformBookingRevenue = (
   bookings,
   financialSummaries,
@@ -274,15 +411,12 @@ const calculatePlatformBookingRevenue = (
       0,
       grossServiceAmount - Math.min(grossServiceAmount, paidServiceRefund)
     );
-    const grossBookingAmount = Math.max(0, grossRevenue - paidServiceAmount);
-    const bookingRefund = Math.min(
-      grossBookingAmount,
-      Math.max(0, refundPaid - paidServiceRefund)
-    );
-    const bookingRevenue = Math.max(0, grossBookingAmount - bookingRefund);
+    // Retained service/cancellation fees remain income even if a service was not performed.
+    const bookingRevenue = Math.max(0, grossRevenue - refundPaid - serviceRevenue);
 
     summary.bookingRevenue += bookingRevenue;
     summary.serviceRevenue += serviceRevenue;
+    summary.refundTotal += financial.reportedRefundPaid ?? refundPaid;
     summary.completedBookingCount += 1;
     if (grossServiceAmount > 0) summary.serviceBookingCount += 1;
     return summary;
@@ -290,6 +424,7 @@ const calculatePlatformBookingRevenue = (
   {
     bookingRevenue: 0,
     serviceRevenue: 0,
+    refundTotal: 0,
     completedBookingCount: 0,
     serviceBookingCount: 0,
   }
@@ -317,13 +452,150 @@ const calculatePlatformRevenueTotal = ({
   bookingRevenue = 0,
   serviceRevenue = 0,
   membershipTransferFeeRevenue = 0,
+  parkingRevenue = 0,
 }) =>
   Number(vipRevenue || 0) +
   Number(bookingRevenue || 0) +
   Number(serviceRevenue || 0) +
-  Number(membershipTransferFeeRevenue || 0);
+  Number(membershipTransferFeeRevenue || 0) +
+  Number(parkingRevenue || 0);
+
+/* ── Enhanced platform revenue (mode-based, single source of truth) ──── */
 
 const getAdminPlatformRevenueStatistics = async (filters = {}) => {
+  if (!filters.mode) return getAdminPlatformRevenueStatisticsLegacy(filters);
+  const { getPackageRevenuePayments } = require('./revenuePackagePayments');
+  const now = new Date();
+  const finalizedStatus = { $in: ['COMPLETED', 'CANCELLED'] };
+  const finalizedDate = { $ifNull: ['$completedAt', { $ifNull: ['$cancelledAt', '$updatedAt'] }] };
+  const earliestRows = await Promise.all([
+    [Booking, { status: finalizedStatus }, finalizedDate],
+    [Subscription, { paymentStatus: 'paid' }, '$createdAt'],
+    [SubscriptionRenewal, { status: 'paid' }, { $ifNull: ['$paidAt', '$createdAt'] }],
+    [MembershipEntitlementRenewal, { status: 'paid' }, { $ifNull: ['$paidAt', '$createdAt'] }],
+    [WalletTransaction, { type: 'TRANSFER_FEE', status: 'COMPLETED' }, '$createdAt'],
+  ].map(([Model, match, date]) => Model.aggregate([
+    { $match: match }, { $group: { _id: null, earliest: { $min: date } } },
+  ])));
+  const currentYear = toVietnamLocal(now).getUTCFullYear();
+  const firstYear = earliestRows.flat().reduce((year, row) => row.earliest
+    ? Math.min(year, toVietnamLocal(new Date(row.earliest)).getUTCFullYear()) : year, currentYear);
+  const period = resolveModeDateRange(filters, now, firstYear);
+  const { startDate, endDate, granularity } = period;
+  const range = { $gte: startDate, $lt: endDate };
+  const trafficGranularity = granularity === 'year' ? 'month' : granularity;
+  const bucketFormat = value => value === 'year' ? '%Y' : value === 'month' ? '%Y-%m' : '%Y-%m-%d';
+  const bucketKey = (date) => toVietnamLocal(new Date(date)).toISOString().slice(0, granularity === 'year' ? 4 : granularity === 'month' ? 7 : 10);
+  const [bookings, packagePayments, fees, paymentRecords, entryRows, exitRows, currentlyParked, statusRows] = await Promise.all([
+    Booking.find({ status: finalizedStatus, $expr: { $and: [{ $gte: [finalizedDate, startDate] }, { $lt: [finalizedDate, endDate] }] } })
+      .select('status prepaidAmount paymentBreakdownSnapshot paidOverageAdjustments refundSettlements completedAt cancelledAt updatedAt').lean(),
+    getPackageRevenuePayments(startDate, endDate),
+    WalletTransaction.find({ type: 'TRANSFER_FEE', status: 'COMPLETED', createdAt: range }).select('amount createdAt').lean(),
+    // These are individual ledger rows, never KPI totals. Package wallet debits
+    // are represented by their purchase/renewal records below, exactly once.
+    WalletTransaction.find({ status: 'COMPLETED', createdAt: range, $or: [
+      { type: { $in: ['PAYMENT', 'REFUND'] }, refSource: { $in: BOOKING_SOURCES } },
+      { type: 'TRANSFER_FEE' },
+    ] }).select('type amount createdAt description refSource refSourceId status').sort({ createdAt: -1, _id: -1 }).lean(),
+    Session.aggregate([{ $match: { status: { $ne: 'cancelled' }, checkInTime: range } },
+      { $group: { _id: timelineDateExpression(bucketFormat(trafficGranularity), '$checkInTime'), count: { $sum: 1 } } }]),
+    Session.aggregate([{ $match: { status: 'completed', checkOutTime: range } },
+      { $group: { _id: timelineDateExpression(bucketFormat(trafficGranularity), '$checkOutTime'), count: { $sum: 1 } } }]),
+    Session.countDocuments({ status: 'active', checkInTime: { $lte: now }, checkOutTime: null }),
+    Booking.aggregate([{ $match: { scheduledStart: range } }, { $group: { _id: '$status', count: { $sum: 1 } } }, { $sort: { count: -1, _id: 1 } }]),
+  ]);
+  const bookingIds = bookings.map(booking => booking._id);
+  const canQueryParkingRevenue = mongoose.connection.readyState === 1 || Boolean(Revenue.find?.mock);
+  const [financial, serviceRows, parkingRevenueRows] = await Promise.all([
+    getBookingFinancialSummaryMap(bookings, { excludeModificationRefunds: true }),
+    bookingIds.length ? BookingService.aggregate([{ $match: { bookingId: { $in: bookingIds }, status: 'done' } },
+      { $group: { _id: '$bookingId', amount: { $sum: '$price' } } }]) : [],
+    canQueryParkingRevenue
+      ? Revenue.find({ type: 'PARKING', sourceModel: 'Session', createdAt: range }).select('amount createdAt').lean()
+      : Promise.resolve([]),
+  ]);
+  const services = new Map(serviceRows.map(row => [String(row._id), Number(row.amount)]));
+  const zero = () => ({ totalRevenue: 0, bookingRevenue: 0, serviceRevenue: 0, packageRevenue: 0, membershipTransferFees: 0, parkingRevenue: 0, refunds: 0 });
+  const trend = generateBucketLabels(startDate, endDate, granularity).map(label => ({ period: label, ...zero() }));
+  const buckets = new Map(trend.map(row => [row.period, row]));
+  let serviceBookingCount = 0;
+  for (const booking of bookings) {
+    const row = buckets.get(bucketKey(booking.completedAt || booking.cancelledAt || booking.updatedAt));
+    const revenue = calculatePlatformBookingRevenue([booking], financial, services);
+    row.bookingRevenue += revenue.bookingRevenue;
+    row.serviceRevenue += revenue.serviceRevenue;
+    row.refunds += revenue.refundTotal;
+    serviceBookingCount += revenue.serviceBookingCount;
+  }
+  for (const rev of parkingRevenueRows) {
+    const bucket = buckets.get(bucketKey(rev.createdAt));
+    if (bucket) bucket.parkingRevenue += Number(rev.amount) || 0;
+  }
+  const packageMap = new Map();
+  for (const payment of packagePayments) {
+    buckets.get(bucketKey(payment.paidAt)).packageRevenue += payment.amount;
+    const key = payment.packageId ? String(payment.packageId) : null;
+    if (!packageMap.has(key)) packageMap.set(key, { packageId: key, packageName: payment.packageName, packageType: payment.packageType, purchaseAmount: 0, purchaseCount: 0, renewalAmount: 0, renewalCount: 0 });
+    const row = packageMap.get(key);
+    row[`${payment.kind}Amount`] += payment.amount;
+    row[`${payment.kind}Count`] += 1;
+  }
+  for (const fee of fees) buckets.get(bucketKey(fee.createdAt)).membershipTransferFees += fee.amount;
+  const summary = zero();
+  for (const row of trend) {
+    // Refunds already reduced their source; subtracting them here would double count.
+    row.totalRevenue = row.bookingRevenue + row.serviceRevenue + row.packageRevenue + row.membershipTransferFees + row.parkingRevenue;
+    for (const key of Object.keys(summary)) summary[key] += row[key];
+  }
+  summary.sourceCompositionTotal = summary.totalRevenue;
+  const packageIds = [...packageMap.keys()].filter(Boolean);
+  const docs = packageIds.length ? await TicketPackage.find({ _id: { $in: packageIds } }).select('name type isActive').lean() : [];
+  const packageDocs = new Map(docs.map(doc => [String(doc._id), doc]));
+  const packageBreakdown = [...packageMap.values()].map(row => ({ ...row,
+    packageName: packageDocs.get(row.packageId)?.name || row.packageName || 'Archived package',
+    packageType: packageDocs.get(row.packageId)?.type || row.packageType || null,
+    isActive: packageDocs.get(row.packageId)?.isActive ?? false,
+    totalAmount: row.purchaseAmount + row.renewalAmount,
+  })).sort((left, right) => right.totalAmount - left.totalAmount);
+  const entries = new Map(entryRows.map(row => [row._id, row.count]));
+  const exits = new Map(exitRows.map(row => [row._id, row.count]));
+  const traffic = generateBucketLabels(startDate, endDate, trafficGranularity).map(label => ({ period: label, entries: entries.get(label) || 0, exits: exits.get(label) || 0 }));
+  const { recentTransactions, transactionPagination } = paginateRevenueTransactions([
+    ...paymentRecords.map(row => ({ id: String(row._id), paidAt: row.createdAt, type: row.type, reference: row.refSourceId,
+      description: row.description || row.refSource, amount: row.amount, status: row.status, paymentMethod: 'wallet' })),
+    ...packagePayments.map(row => ({ id: row.id, paidAt: row.paidAt, type: row.kind === 'purchase' ? 'PACKAGE_PURCHASE' : 'PACKAGE_RENEWAL', reference: row.reference,
+      description: packageDocs.get(String(row.packageId))?.name || 'Package payment', amount: row.amount, status: 'PAID', paymentMethod: row.paymentMethod, dateBasis: row.dateBasis })),
+  ], filters.transactionPage);
+  const purchases = packagePayments.filter(row => row.kind === 'purchase');
+  const renewals = packagePayments.filter(row => row.kind === 'renewal');
+  const sumAmounts = rows => rows.reduce((total, row) => total + row.amount, 0);
+  return {
+    period: { ...period, timeZone: 'Asia/Ho_Chi_Minh', endExclusive: true }, currency: 'VND',
+    basis: 'net_finalized_booking_and_paid_package_revenue', summary, trend,
+    traffic, trafficGranularity,
+    trafficSummary: { totalEntries: traffic.reduce((total, row) => total + row.entries, 0), totalExits: traffic.reduce((total, row) => total + row.exits, 0), currentlyParked },
+    statusDistribution: { completed: statusRows.find(row => row._id === 'COMPLETED')?.count || 0, cancelled: statusRows.find(row => row._id === 'CANCELLED')?.count || 0,
+      totalBookings: statusRows.reduce((total, row) => total + row.count, 0), byStatus: statusRows.map(row => ({ status: row._id, count: row.count })) },
+    packageBreakdown, recentTransactions, transactionPagination,
+    availableYears: Array.from({ length: currentYear - firstYear + 1 }, (_, index) => firstYear + index),
+    reportingNotes: {
+      revenue: 'Net finalized booking income, completed services, paid packages, transfer fees and parking sessions. Refunds are already deducted from their booking cohort.',
+      bookingDate: 'completedAt, then cancelledAt, then legacy updatedAt',
+      packageDate: 'Payment timestamp; legacy records without a payment timestamp use createdAt.',
+      transactions: 'Paginated recorded booking wallet payments/refunds, package payments and transfer fees, by payment date. This payment activity is distinct from finalized revenue.',
+    },
+    vip: { revenue: summary.packageRevenue, transactionCount: packagePayments.length, purchaseRevenue: sumAmounts(purchases), renewalRevenue: sumAmounts(renewals) },
+    booking: { revenue: summary.bookingRevenue, completedCount: bookings.filter(row => row.status === 'COMPLETED').length, finalizedCount: bookings.length },
+    service: { revenue: summary.serviceRevenue, completedBookingCount: serviceBookingCount },
+    membershipTransferFeesDetail: { revenue: summary.membershipTransferFees, transactionCount: fees.length },
+    parking: { revenue: summary.parkingRevenue, transactionCount: parkingRevenueRows.length },
+    totalRevenue: summary.totalRevenue,
+  };
+};
+
+/* ── Legacy platform revenue (backward compat for Staff Dashboard) ──── */
+
+const getAdminPlatformRevenueStatisticsLegacy = async (filters = {}) => {
   const period = resolveDateRange({ range: 'all', ...filters });
   const bookingDateMatch = buildLifecycleDateMatch(
     'completedAt',
@@ -366,6 +638,12 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
     }),
   ]);
 
+  const parkingRevenueSummary = await aggregatePaidAmount(Revenue, {
+    type: 'PARKING',
+    sourceModel: 'Session',
+    ...buildCreatedAtMatch(period),
+  });
+
   const bookingIds = completedBookings.map((booking) => booking._id);
   const [financialSummaries, completedServiceRows] = await Promise.all([
     getBookingFinancialSummaryMap(completedBookings),
@@ -389,7 +667,7 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
   const completedServiceAmountByBooking = new Map(
     completedServiceRows.map((row) => [String(row._id), Number(row.amount) || 0])
   );
-  const bookingRevenue = calculatePlatformBookingRevenue(
+  const bookingRevenueResult = calculatePlatformBookingRevenue(
     completedBookings,
     financialSummaries,
     completedServiceAmountByBooking
@@ -404,9 +682,10 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
     entitlementRenewals.count;
   const totalRevenue = calculatePlatformRevenueTotal({
     vipRevenue,
-    bookingRevenue: bookingRevenue.bookingRevenue,
-    serviceRevenue: bookingRevenue.serviceRevenue,
+    bookingRevenue: bookingRevenueResult.bookingRevenue,
+    serviceRevenue: bookingRevenueResult.serviceRevenue,
     membershipTransferFeeRevenue: membershipTransferFees.amount,
+    parkingRevenue: parkingRevenueSummary.amount,
   });
 
   return {
@@ -421,16 +700,20 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
         subscriptionRenewals.amount + entitlementRenewals.amount,
     },
     booking: {
-      revenue: bookingRevenue.bookingRevenue,
-      completedCount: bookingRevenue.completedBookingCount,
+      revenue: bookingRevenueResult.bookingRevenue,
+      completedCount: bookingRevenueResult.completedBookingCount,
     },
     service: {
-      revenue: bookingRevenue.serviceRevenue,
-      completedBookingCount: bookingRevenue.serviceBookingCount,
+      revenue: bookingRevenueResult.serviceRevenue,
+      completedBookingCount: bookingRevenueResult.serviceBookingCount,
     },
     membershipTransferFees: {
       revenue: membershipTransferFees.amount,
       transactionCount: membershipTransferFees.count,
+    },
+    parking: {
+      revenue: parkingRevenueSummary.amount,
+      transactionCount: parkingRevenueSummary.count,
     },
     totalRevenue,
   };
@@ -509,12 +792,8 @@ const getAdminBookingStatistics = async (filters = {}) => {
   const period = resolveDateRange(filters);
   const createdAtMatch = buildCreatedAtMatch(period);
   const bookingScheduleMatch = buildBookingScheduleMatch(period, filters.range || '30d');
-  const bookingScopeMatch = {
-    ...bookingScheduleMatch,
-    ...(filters.range !== 'all' && filters.floorId
-      ? { floorId: new mongoose.Types.ObjectId(filters.floorId) }
-      : {}),
-  };
+  const { bookingManagementFilter, combineBookingFilters } = require('../utils/bookingManagementFilter');
+  const bookingScopeMatch = combineBookingFilters(bookingScheduleMatch, await bookingManagementFilter(filters));
   const timelineBucket = getTimelineBucket(filters, period);
   const [
     bookingRows,
@@ -802,6 +1081,8 @@ module.exports = {
   getAdminPlatformRevenueStatistics,
   _private: {
     resolveDateRange,
+    resolveModeDateRange,
+    generateBucketLabels,
     parseVietnamCalendarDate,
     normalizeBookingSummary,
     buildCreatedAtMatch,
@@ -809,7 +1090,11 @@ module.exports = {
     getTimelineBucket,
     normalizeCompletedBookingStatistics,
     buildLifecycleDateMatch,
+    buildLifecycleDateMatchExclusive,
     calculatePlatformBookingRevenue,
     calculatePlatformRevenueTotal,
+    startOfSpecificVietnamMonth,
+    endOfSpecificVietnamMonth,
+    toVietnamLocal,
   },
 };

@@ -8,11 +8,16 @@ import type {
   SubscriptionRenewalResult,
   SubscriptionPackage,
   MembershipEntitlementTransfer,
+  CreateMembershipEntitlementTransferRequest,
+  MembershipTransferClaimResult,
+  MembershipTransferMarketplaceFilters,
+  MembershipTransferMarketplaceList,
+  MembershipTransferMarketplaceListing,
 } from '@/types/subscription.types';
 
 export const subscriptionsService = {
   getPackages: () => apiClient.get<APIResponse<SubscriptionPackage[]>>('/ticket-packages/active'),
-  getMembership: () => apiClient.get<APIResponse<MembershipStatus>>('/users/membership'),
+  getMembership: () => apiClient.get<APIResponse<MembershipStatus>>('/subscriptions/membership'),
   getMembershipQr: (_subscriptionId?: string) =>
     apiClient.get<
       APIResponse<{
@@ -24,7 +29,7 @@ export const subscriptionsService = {
       }>
     >('/subscriptions/membership/qr'),
   createPayment: (data: CreateSubscriptionPaymentRequest) =>
-    apiClient.post<CreateSubscriptionPaymentResponse>('/subscriptions/payment', data),
+    apiClient.post<CreateSubscriptionPaymentResponse>('/subscriptions/create-payment', data),
   verifyPayment: (data: { orderCode: number }) =>
     apiClient.post<APIResponse>('/subscriptions/verify-payment', data),
   payWithWallet: (data: CreateSubscriptionPaymentRequest) =>
@@ -48,6 +53,10 @@ export const subscriptionsService = {
       '/subscriptions/renew/verify-payment',
       { orderCode },
     ),
+  verifyEntitlementRenewalPayment: (orderCode: number) =>
+    apiClient.post<APIResponse<SubscriptionRenewalResult>>(
+      '/subscriptions/entitlements/renew/verify-payment', { orderCode },
+    ),
   getEntitlementRenewalQuote: (entitlementId: string) =>
     apiClient.post<APIResponse<SubscriptionRenewalQuote>>(
       `/subscriptions/entitlements/${entitlementId}/renew/quote`,
@@ -64,11 +73,24 @@ export const subscriptionsService = {
     ),
   createEntitlementTransfer: (
     entitlementId: string,
-    data: { toUserEmail: string; askingPrice: number; reason: string },
+    data: CreateMembershipEntitlementTransferRequest,
   ) =>
     apiClient.post<APIResponse<MembershipEntitlementTransfer>>(
       `/customer/membership-entitlements/${entitlementId}/transfers`,
       data,
+    ),
+  getTransferMarketplace: (filters: MembershipTransferMarketplaceFilters = {}) =>
+    apiClient.get<APIResponse<MembershipTransferMarketplaceList>>(
+      '/customer/membership-transfer-marketplace',
+      { params: filters },
+    ),
+  getTransferMarketplaceListing: (transferId: string) =>
+    apiClient.get<APIResponse<MembershipTransferMarketplaceListing>>(
+      `/customer/membership-transfer-marketplace/${transferId}`,
+    ),
+  claimTransferMarketplaceListing: (transferId: string) =>
+    apiClient.post<APIResponse<MembershipTransferClaimResult>>(
+      `/customer/membership-transfer-marketplace/${transferId}/claim`,
     ),
   getEntitlementTransfers: () =>
     apiClient.get<APIResponse<MembershipEntitlementTransfer[]>>(
@@ -86,5 +108,9 @@ export const subscriptionsService = {
   settleEntitlementTransfer: (transferId: string) =>
     apiClient.post<APIResponse<MembershipEntitlementTransfer>>(
       `/customer/membership-entitlement-transfers/${transferId}/settle-wallet`,
+    ),
+  cancelEntitlementTransfer: (transferId: string) =>
+    apiClient.put<APIResponse<MembershipEntitlementTransfer>>(
+      `/customer/membership-entitlement-transfers/${transferId}/cancel`,
     ),
 };

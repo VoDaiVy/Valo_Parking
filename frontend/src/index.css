@@ -469,3 +469,9 @@
     -webkit-text-fill-color: transparent;
   }
 }
+
+@media (min-width: 1024px) {
+  html.staff-density-active .dashboard-page-content > * {
+    min-height: 100%;
+  }
+}

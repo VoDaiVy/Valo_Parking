@@ -1,4 +1,7 @@
-import { useState, useEffect, useRef } from "react";
+import NotificationDropdownItem from '../components/notifications/NotificationDropdownItem';
+import NotificationDetailModal from '../components/notifications/NotificationDetailModal';
+import { useNotificationDetails } from '../hooks/useNotificationDetails';
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Outlet, NavLink, useNavigate } from "react-router-dom";
 import { apiFetch } from "../services/api";
 import { logoutUser } from "../services/authService";
@@ -8,6 +11,19 @@ import { useNotifications } from "../hooks/useNotifications";
 import { sendInternalReport } from "../services/notificationService";
 import { formatDistanceToNow } from "date-fns";
 import { enUS } from "date-fns/locale";
+import { getDashboardDensityClass } from "./staffDensity";
+import { getIssueReportLink, getSafeStaffDeepLink } from "../utils/staffDeepLink";
+import ValoAICopilot from "../features/valo-ai/components/ValoAICopilot";
+import { getSafeCustomerNotificationLink } from "../utils/notificationLinks";
+import RealtimeGateSpotlightModal from '../components/staff/RealtimeGateSpotlightModal';
+import { scopeAdminTypography } from './adminTypography';
+import '../styles/adminTypography.css';
+import '../styles/adminScrolling.css';
+import { scopeStaffTypography } from './staffTypography';
+import '../styles/staffTypography.css';
+import '../styles/staffPanel.css';
+import LanguageSwitch from '../i18n/components/LanguageSwitch';
+import { useLanguage } from '../i18n/hooks/useLanguage';
 import {
   LayoutDashboard,
   Users,
@@ -40,6 +56,7 @@ import {
   X,
   Send,
   Loader2,
+  Gift,
 } from "lucide-react";
 
 // ─── Nav configs per role ─────────────────────────────────────────────────────
@@ -51,14 +68,19 @@ const NAV_CONFIG = {
       to: "/admin/dashboard",
     },
     {
+      label: "Parking Lots",
+      icon: <ParkingCircle size={18} />,
+      to: "/admin/parking-lots",
+    },
+    {
       label: "Account Management",
       icon: <Users size={18} />,
       to: "/admin/accounts",
     },
     {
-      label: "Parking Lots",
-      icon: <ParkingCircle size={18} />,
-      to: "/admin/parking-lots",
+      label: "Session Management",
+      icon: <MonitorCheck size={18} />,
+      to: "/admin/sessions",
     },
     {
       label: "Pricing",
@@ -87,6 +109,9 @@ const NAV_CONFIG = {
       icon: <BarChart2 size={18} />,
       to: "/admin/revenue",
     },
+    { label: "Vouchers", icon: <Gift size={18} />, to: "/admin/vouchers" },
+    { label: "Customer Feedback", icon: <BookOpen size={18} />, to: "/admin/feedbacks" },
+    { label: "Notifications", icon: <Bell size={18} />, to: "/admin/notifications" },
   ],
   staff: [
     {
@@ -106,7 +131,7 @@ const NAV_CONFIG = {
     },
     {
       label: "Live Grid Monitor",
-      icon: <MonitorCheck size={18} />,
+      icon: <ParkingCircle size={18} />,
       to: "/staff/live-grid",
     },
     { label: "Gate Control", icon: <Car size={18} />, to: "/staff/gate" },
@@ -120,6 +145,7 @@ const NAV_CONFIG = {
       icon: <Ticket size={18} />,
       to: "/staff/tickets",
     },
+    { label: "Membership services", icon: <Wrench size={18} />, to: "/staff/membership-services" },
     {
       label: "Subscriptions",
       icon: <Crown size={18} />,
@@ -135,7 +161,7 @@ const NAV_CONFIG = {
     { label: "Home", icon: <Home size={18} />, to: "/" },
     { label: "Profile", icon: <User size={18} />, to: "/profile" },
     {
-      label: "Membership ",
+      label: "Membership",
       icon: <ArrowLeftRight size={18} />,
       to: "/customer/membership-transfers",
     },
@@ -147,6 +173,7 @@ const NAV_CONFIG = {
     },
     { label: "History", icon: <History size={18} />, to: "/customer/history" },
     { label: "Wallet", icon: <Wallet size={18} />, to: "/customer/wallet" },
+    { label: "Rewards", icon: <Gift size={18} />, to: "/customer/rewards" },
     {
       label: "Settings",
       icon: <Settings size={18} />,
@@ -191,23 +218,64 @@ const getInitials = (name = "") =>
     .join("")
     .toUpperCase();
 
+const NAV_LABEL_KEYS = {
+  Overview: 'nav.overview',
+  'Parking Lots': 'nav.parkingLots',
+  'Account Management': 'nav.accountManagement',
+  'Customer Management': 'nav.customerManagement',
+  'Session Management': 'nav.sessionManagement',
+  'Live Grid Monitor': 'nav.liveGridMonitor',
+  'Gate Control': 'nav.gateControl',
+  'Booking Management': 'nav.bookingManagement',
+  Pricing: 'nav.pricing',
+  'Ticket Packages': 'nav.ticketPackages',
+  Subscriptions: 'nav.subscriptions',
+  Services: 'nav.services',
+  'Membership services': 'staffNav.membershipServices',
+  Policies: 'nav.policies',
+  Vehicles: 'nav.vehicles',
+  'Vehicles & 3D': 'nav.vehicles',
+  'Revenue Analytics': 'nav.revenue',
+  Vouchers: 'nav.vouchers',
+  Home: 'nav.home',
+  Profile: 'nav.profile',
+  Membership: 'nav.membership',
+  'My Vehicles': 'nav.vehicles',
+  Bookings: 'nav.bookings',
+  History: 'nav.history',
+  Wallet: 'nav.wallet',
+  Rewards: 'nav.rewards',
+  Settings: 'nav.settings',
+  'Notification Management': 'nav.notificationManagement',
+};
+
 export default function DashboardLayout() {
+  const { t } = useLanguage();
+  const copilotContentRef = useRef(null);
   const navigate = useNavigate();
   const [user, setUser] = useState(() =>
     JSON.parse(sessionStorage.getItem("valo_user") || "{}"),
   );
   const [collapsed, setCollapsed] = useState(false);
+  const [staffDrawerOpen, setStaffDrawerOpen] = useState(false);
+  const staffDrawerRef = useRef(null);
+  const staffMenuRef = useRef(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const notifRef = useRef(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportContent, setReportContent] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
+  const [reportPriority, setReportPriority] = useState('WARNING');
+  const [reportError, setReportError] = useState('');
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState("");
 
   // Hook for notifications
   const {
     notifications,
     unreadCount,
     loading: notificationsLoading,
+    error: notificationsError,
+    refresh: refreshNotifications,
     hasMore,
     fetchMore,
     markAsRead,
@@ -215,7 +283,40 @@ export default function DashboardLayout() {
   } =
     useNotifications({ contextRole: user?.role });
 
+  const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead);
   const role = user?.role;
+  useEffect(() => {
+    if (!staffDrawerOpen) return;
+    const menuButton = staffMenuRef.current;
+    const links = () => [...(staffDrawerRef.current?.querySelectorAll('nav a') || [])];
+    links()[0]?.focus();
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setStaffDrawerOpen(false);
+      if (event.key === 'Tab') {
+        const items = links();
+        const first = items[0];
+        const last = items.at(-1);
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
+    };
+    const closeOnDesktop = () => { if (window.innerWidth >= 1024) setStaffDrawerOpen(false); };
+    window.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('resize', closeOnDesktop);
+    return () => {
+      window.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('resize', closeOnDesktop);
+      menuButton?.focus();
+    };
+  }, [staffDrawerOpen]);
+  useLayoutEffect(() => scopeAdminTypography(document.body, role), [role]);
+  useLayoutEffect(() => scopeStaffTypography(document.body, role), [role]);
+  const densityClass = getDashboardDensityClass(role);
   const navItems = NAV_CONFIG[role] || [];
   const theme = ROLE_THEME[role] || ROLE_THEME.admin;
   const displayName = user
@@ -225,11 +326,24 @@ export default function DashboardLayout() {
     user.username ||
     "User"
     : "User";
+  const avatarUrl = user?.avatar || user?.profile?.avatar || user?.avatarUrl || "";
 
   // Always dark mode
   useEffect(() => {
     document.documentElement.classList.add("dark");
   }, []);
+
+  useEffect(() => {
+    if (densityClass) {
+      document.documentElement.classList.add(densityClass);
+    }
+
+    return () => {
+      if (densityClass) {
+        document.documentElement.classList.remove(densityClass);
+      }
+    };
+  }, [densityClass]);
 
   // Listen for auth changes (including profile updates)
   useEffect(() => {
@@ -260,7 +374,8 @@ export default function DashboardLayout() {
           const updatedUser = {
             ...user,
             ...data.data,
-            avatar: freshAvatar || user.avatar || user.profile?.avatar || user.avatarUrl || "",
+            avatar: freshAvatar,
+            avatarUrl: freshAvatar,
           };
           sessionStorage.setItem("valo_user", JSON.stringify(updatedUser));
           setUser(updatedUser);
@@ -275,16 +390,21 @@ export default function DashboardLayout() {
   }, [user]);
 
   const handleSendReport = async () => {
-    if (!reportContent.trim()) return;
+    if (!reportContent.trim() || reportLoading) return;
     try {
       setReportLoading(true);
-      const res = await sendInternalReport(reportContent, 'WARNING');
-      if (res.ok) {
+      setReportError('');
+      const res = await sendInternalReport(reportContent, reportPriority);
+      if (res.ok && res.data?.data?._id) {
         setReportModalOpen(false);
         setReportContent("");
+        setReportPriority('WARNING');
+        navigate(`/staff/notifications?incident=${encodeURIComponent(res.data.data._id)}`, { state: { adminNotified: res.data.adminNotified } });
+      } else {
+        setReportError(res.data?.message || 'Unable to submit the report.');
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      setReportError('Unable to submit the report. Please try again.');
     } finally {
       setReportLoading(false);
     }
@@ -311,36 +431,41 @@ export default function DashboardLayout() {
   };
 
   return (
-    <div className="h-screen overflow-hidden bg-gray-100 dark:bg-[#0D0D0D] flex font-sans transition-colors duration-300">
+    <div className={`${densityClass} staff-dashboard-shell h-screen overflow-hidden bg-gray-100 dark:bg-[#0D0D0D] flex font-sans transition-colors duration-300`}>
+      {role === "customer" && <NotificationDetailModal notification={selectedNotification} onClose={() => { closeNotification(); notifRef.current?.querySelector("button")?.focus(); }} contextRole="customer" />}
       {/* ══════════ SIDEBAR ══════════ */}
+      {role === 'staff' && staffDrawerOpen && <button type="button" className="staff-drawer-backdrop" aria-label="Close navigation" onClick={() => setStaffDrawerOpen(false)} />}
       <aside
+        ref={staffDrawerRef}
+        data-drawer-open={role === 'staff' ? staffDrawerOpen : undefined}
         className={`
-          ${collapsed ? "w-[72px]" : "w-60"}
+          ${collapsed ? "w-[4.5rem]" : "w-60"}
+          staff-dashboard-sidebar ${role === 'staff' && !collapsed ? 'staff-sidebar-expanded' : ''}
           flex-shrink-0 bg-white dark:bg-[#111111] border-r border-gray-200 dark:border-white/5
           flex flex-col transition-all duration-300 ease-in-out relative
           z-40
         `}
       >
         {/* Logo */}
-        <div className="h-[70px] flex items-center px-4 border-b border-gray-200 dark:border-white/5 gap-3 shrink-0">
+        <div className="h-[4.375rem] flex items-center px-4 border-b border-gray-200 dark:border-white/5 gap-3 shrink-0">
           {/* Icon */}
           <img
             src={logoImg}
             alt="Valo Parking"
             className="w-9 h-9 object-contain shrink-0"
           />
-          {!collapsed && (
+          {(!collapsed || (role === 'staff' && staffDrawerOpen)) && (
             <div className="overflow-hidden leading-none">
               <p
                 className="
-                  text-[13px] font-black tracking-[0.18em] whitespace-nowrap
+                  staff-shell-brand text-[13px] font-black tracking-[0.18em] whitespace-nowrap
                   bg-gradient-to-r from-yellow-500 via-yellow-300 to-yellow-600
                   bg-clip-text text-transparent
                 "
               >
                 VALO PARKING
               </p>
-              <p className="text-[9px] font-semibold tracking-[0.25em] text-gray-400 dark:text-gray-500 uppercase whitespace-nowrap mt-0.5">
+              <p className="staff-shell-caption text-[9px] font-semibold tracking-[0.25em] text-gray-400 dark:text-gray-500 uppercase whitespace-nowrap mt-0.5">
                 {theme.panelLabel}
               </p>
             </div>
@@ -353,6 +478,9 @@ export default function DashboardLayout() {
             <NavLink
               key={item.to}
               to={item.to}
+              id={item.to === '/staff/gate' ? 'sidebar-nav-gate' : undefined}
+              onClick={role === 'staff' ? () => setStaffDrawerOpen(false) : undefined}
+              aria-label={role === 'staff' ? t(NAV_LABEL_KEYS[item.label] || item.label) : undefined}
               end={item.to.split("/").length === 2}
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold
@@ -362,10 +490,10 @@ export default function DashboardLayout() {
                   : `text-gray-500 hover:text-gray-300 hover:bg-white/5 border border-transparent`
                 }`
               }
-              title={collapsed ? item.label : undefined}
+              title={collapsed ? t(NAV_LABEL_KEYS[item.label] || item.label) : undefined}
             >
               <span className="shrink-0">{item.icon}</span>
-              {!collapsed && <span className="truncate">{item.label}</span>}
+                {(!collapsed || (role === 'staff' && staffDrawerOpen)) && <span className="staff-shell-nav-label truncate">{t(NAV_LABEL_KEYS[item.label] || item.label)}</span>}
             </NavLink>
           ))}
         </nav>
@@ -373,8 +501,10 @@ export default function DashboardLayout() {
         {/* Collapse toggle */}
         <button
           onClick={() => setCollapsed((c) => !c)}
+          aria-label={role === 'staff' ? (collapsed ? 'Expand navigation' : 'Collapse navigation') : undefined}
+          aria-expanded={role === 'staff' ? !collapsed : undefined}
           className="
-            absolute -right-3 top-[82px]
+            staff-dashboard-collapse absolute -right-3 top-[5.125rem]
             w-6 h-6 bg-gray-100 dark:bg-[#1C1C1C] border border-gray-200 dark:border-white/10 rounded-full
             flex items-center justify-center
             text-gray-500 hover:text-gray-900 dark:hover:text-white hover:border-gray-300 dark:hover:border-white/30
@@ -390,13 +520,16 @@ export default function DashboardLayout() {
       </aside>
 
       {/* ══════════ MAIN AREA ══════════ */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="staff-dashboard-main flex-1 flex flex-col overflow-hidden">
         {/* Topbar */}
-        <header className="h-[70px] bg-white dark:bg-[#111111] border-b border-gray-200 dark:border-white/5 flex items-center justify-between px-6 shrink-0 transition-colors duration-300">
+        <header data-notifications-open={role === 'staff' ? notifOpen : undefined} className="staff-dashboard-topbar h-[4.375rem] bg-white dark:bg-[#111111] border-b border-gray-200 dark:border-white/5 flex items-center justify-between px-6 shrink-0 transition-colors duration-300">
           {/* Hamburger (mobile) */}
           <button
+            ref={staffMenuRef}
             className="lg:hidden text-gray-500 hover:text-gray-900 dark:hover:text-white"
-            onClick={() => setCollapsed((c) => !c)}
+            onClick={() => role === 'staff' ? setStaffDrawerOpen((open) => !open) : setCollapsed((c) => !c)}
+            aria-label={role === 'staff' ? 'Open navigation' : undefined}
+            aria-expanded={role === 'staff' ? staffDrawerOpen : undefined}
           >
             <Menu size={20} />
           </button>
@@ -404,10 +537,12 @@ export default function DashboardLayout() {
           <div className="hidden lg:block" />
 
           {/* Right zone */}
-          <div className="flex items-center gap-3">
+          <div className="staff-shell-toolbar flex items-center gap-3">
+            <LanguageSwitch variant="dark" size="sm" />
+
             {/* Role badge */}
             <div
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border ${theme.headerBadgeCls}`}
+              className={`staff-shell-role-badge flex items-center gap-2 px-3 py-1.5 rounded-lg border ${theme.headerBadgeCls}`}
             >
               <ShieldCheck size={13} />
               <span className="text-xs font-bold uppercase">
@@ -421,6 +556,7 @@ export default function DashboardLayout() {
                 onClick={() => setReportModalOpen(true)}
                 className="flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 hover:text-orange-300 border border-orange-500/20 transition-all font-semibold text-xs"
                 title="Report an Issue"
+                aria-label="Report an issue"
               >
                 <AlertTriangle size={15} />
                 <span className="hidden sm:inline">Report Issue</span>
@@ -432,14 +568,19 @@ export default function DashboardLayout() {
               onClick={handleLogout}
               className="w-9 h-9 rounded-xl bg-gray-100 dark:bg-white/5 hover:bg-red-500/10 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-red-400 transition-colors"
               title="Logout"
+              aria-label={role === 'staff' ? 'Log out' : undefined}
             >
               <LogOut size={17} />
             </button>
 
             {/* Notifications */}
-            <div className="relative" ref={notifRef}>
+            <div className="relative" ref={notifRef} onKeyDown={(event) => {
+              if ((role === 'customer' || role === 'staff') && event.key === 'Escape') { setNotifOpen(false); notifRef.current?.querySelector('button')?.focus(); }
+            }}>
               <button
                 onClick={() => setNotifOpen((o) => !o)}
+                aria-label={role === 'staff' || role === 'customer' ? 'Notifications' : undefined}
+                aria-expanded={role === 'staff' || role === 'customer' ? notifOpen : undefined}
                 className="relative w-9 h-9 rounded-xl bg-gray-100 dark:bg-white/5 hover:bg-gray-200 dark:hover:bg-white/10 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
               >
                 <Bell size={17} />
@@ -450,7 +591,7 @@ export default function DashboardLayout() {
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 top-[calc(100%+8px)] w-80 bg-white dark:bg-[#1A1A1A] border border-gray-200 dark:border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50 flex flex-col max-h-[400px]">
+                <div className={`${role === "customer" ? "customer-notification-dropdown" : ""} staff-shell-notifications absolute right-0 top-[calc(100%+8px)] w-80 bg-white dark:bg-[#1A1A1A] border border-gray-200 dark:border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50 flex flex-col max-h-[400px]`}>
                   <div className="px-4 py-3 border-b border-gray-100 dark:border-white/5 flex justify-between items-center bg-gray-50 dark:bg-[#111]">
                     <p className="text-gray-900 dark:text-white font-bold text-sm">
                       Notifications
@@ -465,17 +606,43 @@ export default function DashboardLayout() {
                     )}
                   </div>
                   <div className="overflow-y-auto flex-1">
-                    {notifications.length === 0 ? (
+                    {role === 'customer' && notificationsError ? (
+                      <div className="customer-notification-state" role="alert">Unable to load notifications.<button type="button" onClick={refreshNotifications}>Try again</button></div>
+                    ) : role === 'customer' && notificationsLoading && notifications.length === 0 ? (
+                      <div className="customer-notification-state" role="status">Loading notifications?</div>
+                    ) : notifications.length === 0 ? (
                       <div className="p-6 text-center text-gray-500 text-sm">
                         No notifications
                       </div>
                     ) : (
-                      notifications.map((n) => (
+                      notifications.map((n) => role === "customer" ? (
+                        <NotificationDropdownItem key={n.notificationId || n._id} notification={n} onRead={markAsRead} onOpen={() => { setNotifOpen(false); openNotification(n); }} />
+                      ) : (
                         <div
                           key={n._id || n.notificationId}
-                          onClick={() =>
-                            !n.isRead && markAsRead(n.notificationId || n._id)
-                          }
+                          onClick={() => {
+                            if (!n.isRead) markAsRead(n.notificationId || n._id);
+
+                            let dest = null;
+                            if (role === 'staff') {
+                              dest = getSafeStaffDeepLink(n);
+                            } else if (role === 'admin') {
+                              dest = getIssueReportLink(n, role);
+                            }
+                            
+                            if (dest) {
+                              setNotifOpen(false);
+                              navigate(dest);
+                            }
+
+                            if (role === "customer") {
+                              const destination = getSafeCustomerNotificationLink(n);
+                              if (destination) {
+                                setNotifOpen(false);
+                                navigate(destination);
+                              }
+                            }
+                          }}
                           className={`flex items-start gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/5 border-b border-gray-100 dark:border-white/5 last:border-0 cursor-pointer transition-colors ${!n.isRead ? "bg-emerald-50/50 dark:bg-emerald-500/5" : ""}`}
                         >
                           <div
@@ -533,15 +700,16 @@ export default function DashboardLayout() {
 
             {/* Avatar */}
             <div
-              className={`w-9 h-9 rounded-full bg-gradient-to-br ${theme.accent}
+              className={`staff-shell-avatar w-9 h-9 rounded-full bg-gradient-to-br ${theme.accent}
                 flex items-center justify-center text-black font-extrabold text-sm cursor-pointer overflow-hidden shrink-0 shadow-sm select-none`}
               title={displayName}
             >
-              {user?.avatar || user?.profile?.avatar || user?.avatarUrl ? (
+              {avatarUrl && failedAvatarUrl !== avatarUrl ? (
                 <img
-                  src={user.avatar || user.profile?.avatar || user.avatarUrl}
+                  src={avatarUrl}
                   alt="Avatar"
                   className="w-full h-full object-cover"
+                  onError={() => setFailedAvatarUrl(avatarUrl)}
                 />
               ) : (
                 <span>{getInitials(displayName)}</span>
@@ -552,15 +720,17 @@ export default function DashboardLayout() {
 
         {/* Page content */}
         <main
-          className="scrollbar-hidden flex-1 overflow-y-auto bg-gray-100 transition-colors duration-300 dark:bg-[#0D0D0D]"
+          ref={copilotContentRef}
+          className="dashboard-page-content scrollbar-hidden flex-1 overflow-y-auto bg-gray-100 transition-colors duration-300 dark:bg-[#0D0D0D]"
         >
           <Outlet />
         </main>
       </div>
+      {(role === 'admin' || role === 'staff') && <ValoAICopilot contentRef={copilotContentRef} />}
 
       {/* Report Modal */}
       {reportModalOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="staff-report-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-white dark:bg-[#1A1A1A] w-full max-w-md rounded-2xl shadow-2xl overflow-hidden border border-gray-200 dark:border-white/10 animate-in zoom-in-95 duration-200">
             <div className="px-6 py-4 border-b border-gray-100 dark:border-white/5 flex items-center justify-between">
               <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
@@ -577,15 +747,27 @@ export default function DashboardLayout() {
 
             <div className="p-6">
               <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-                Describe the issue you are experiencing in detail. This message will be sent directly to the Admin with high priority.
+                Include the location and what happened. Follow Admin instructions in Issue Reports.
               </p>
-
+              <label className="mb-3 block text-sm font-semibold text-gray-700 dark:text-gray-200">
+                Priority
+                <select value={reportPriority} disabled={reportLoading} onChange={e => setReportPriority(e.target.value)}
+                  className="ml-3 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1 dark:border-white/10 dark:bg-[#111111]">
+                  <option value="INFO">Normal</option>
+                  <option value="WARNING">High</option>
+                  <option value="ERROR">Urgent</option>
+                </select>
+              </label>
               <textarea
+                aria-label="Issue details"
                 value={reportContent}
                 onChange={(e) => setReportContent(e.target.value)}
+                maxLength={2000}
+                disabled={reportLoading}
                 placeholder="Type your report here..."
                 className="w-full h-32 px-4 py-3 bg-gray-50 dark:bg-[#111111] border border-gray-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-orange-500/50 focus:border-orange-500 text-gray-900 dark:text-white text-sm resize-none transition-all placeholder:text-gray-400 dark:placeholder:text-gray-600"
               />
+              {reportError && <p role="alert" className="mt-2 text-sm text-red-500">{reportError}</p>}
             </div>
 
             <div className="px-6 py-4 border-t border-gray-100 dark:border-white/5 bg-gray-50 dark:bg-[#111111] flex justify-end gap-3">
@@ -612,6 +794,9 @@ export default function DashboardLayout() {
           </div>
         </div>
       )}
+
+      {/* Realtime Gate Spotlight Live Modal (Staff only) */}
+      {role === 'staff' && <RealtimeGateSpotlightModal />}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { format, formatDistanceToNow } from 'date-fns';
-import { enGB } from 'date-fns/locale';
+import { enGB, vi } from 'date-fns/locale';
 
 import { colors } from '@/theme';
 import type { NotificationPriority, NotificationType, UserNotification } from '@/types/models';
@@ -40,11 +40,11 @@ export const getNotificationColor = (priority: NotificationPriority) =>
     SYSTEM: colors.secondary[500],
   })[priority];
 
-export const formatNotificationTimestamp = (createdAt: string, now = new Date()) => {
+export const formatNotificationTimestamp = (createdAt: string, now = new Date(), language: 'en' | 'vi' = 'en') => {
   const date = new Date(createdAt);
   const diff = now.getTime() - date.getTime();
   if (diff < 24 * 60 * 60 * 1000) {
-    return formatDistanceToNow(date, { addSuffix: true, locale: enGB });
+    return formatDistanceToNow(date, { addSuffix: true, locale: language === 'vi' ? vi : enGB });
   }
   return format(date, 'HH:mm dd/MM/yyyy', { locale: enGB });
 };
@@ -58,14 +58,79 @@ export const matchesNotificationFilter = (item: UserNotification, filter: Notifi
   return item.type === filter;
 };
 
+export type NotificationNavigationTarget =
+  | { tab: 'Bookings'; screen: 'BookingDetail'; params: { bookingId: string } }
+  | {
+      tab: 'WalletTab';
+      screen: 'MembershipMarketplaceDetail';
+      params: { transferId: string };
+    }
+  | { tab: 'WalletTab'; screen: 'Membership' }
+  | { tab: 'WalletTab'; screen: 'MembershipServices' }
+  | { tab: 'WalletTab'; screen: 'Wallet' }
+  | { tab: 'WalletTab'; screen: 'Rewards' }
+  | { tab: 'ProfileTab'; screen: 'Profile' };
+
+const getMarketplaceTransferId = (metadata: Record<string, unknown>) => {
+  const isListingEvent = metadata.eventType === 'MEMBERSHIP_TRANSFER_LISTED';
+  if (
+    isListingEvent &&
+    typeof metadata.transferId === 'string' &&
+    metadata.transferId.trim()
+  ) {
+    return metadata.transferId.trim();
+  }
+
+  if (typeof metadata.deepLink !== 'string') return null;
+
+  const normalized = metadata.deepLink
+    .trim()
+    .replace(/^valo:\/\//i, '/')
+    .split(/[?#]/, 1)[0];
+  const match = normalized.match(
+    /\/(?:customer\/)?(?:membership-transfer-marketplace|membership-marketplace)\/([a-zA-Z0-9_-]+)\/?$/,
+  );
+  return match?.[1] ?? null;
+};
+
 export const getNotificationNavigationTarget = (item: UserNotification) => {
   const metadata = item.metadata || {};
-  if (typeof metadata.deepLink === 'string') return { deepLink: metadata.deepLink };
-  if (item.type === 'BOOKING' && typeof metadata.bookingId === 'string') {
-    return { tab: 'Bookings', screen: 'BookingDetail', params: { bookingId: metadata.bookingId } };
+  if (metadata.eventType === 'MEMBERSHIP_SERVICE_STATUS_CHANGED') {
+    return { tab: 'WalletTab', screen: 'MembershipServices' } satisfies NotificationNavigationTarget;
   }
-  if (item.type === 'WALLET' || item.type === 'PAYMENT') return { tab: 'WalletTab', screen: 'Wallet' };
-  if (item.type === 'ACCOUNT') return { tab: 'ProfileTab', screen: 'Profile' };
+  if (typeof metadata.deepLink === 'string' && /^(?:valo:\/\/|\/)(?:customer\/)?rewards\/?(?:[?#].*)?$/.test(metadata.deepLink.trim())) {
+    return { tab: 'WalletTab', screen: 'Rewards' } satisfies NotificationNavigationTarget;
+  }
+  if (
+    metadata.eventType === 'MEMBERSHIP_TRANSFER_CLAIMED' ||
+    metadata.eventType === 'MEMBERSHIP_TRANSFER_COMPLETED'
+  ) {
+    return {
+      tab: 'WalletTab',
+      screen: 'Membership',
+    } satisfies NotificationNavigationTarget;
+  }
+  const transferId = getMarketplaceTransferId(metadata);
+  if (transferId) {
+    return {
+      tab: 'WalletTab',
+      screen: 'MembershipMarketplaceDetail',
+      params: { transferId },
+    } satisfies NotificationNavigationTarget;
+  }
+  if (item.type === 'BOOKING' && typeof metadata.bookingId === 'string') {
+    return {
+      tab: 'Bookings',
+      screen: 'BookingDetail',
+      params: { bookingId: metadata.bookingId },
+    } satisfies NotificationNavigationTarget;
+  }
+  if (item.type === 'WALLET' || item.type === 'PAYMENT') {
+    return { tab: 'WalletTab', screen: 'Wallet' } satisfies NotificationNavigationTarget;
+  }
+  if (item.type === 'ACCOUNT') {
+    return { tab: 'ProfileTab', screen: 'Profile' } satisfies NotificationNavigationTarget;
+  }
   return null;
 };
 

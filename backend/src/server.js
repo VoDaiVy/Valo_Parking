@@ -3,7 +3,9 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
+const path = require('path');
 const dotenv = require('dotenv');
+const { createCorsOptions } = require('./config/cors');
 const connectDB = require('./config/db');
 const errorHandler = require('./middlewares/errorHandler');
 const { setupNotificationSocket } = require('./sockets/notificationSocket');
@@ -11,6 +13,7 @@ const { startScheduler } = require('./services/parkingScheduler');
 const { seedRules } = require('./seeds/notificationRuleSeeder');
 
 // Load env variables
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config();
 
 // Import routes
@@ -26,12 +29,8 @@ const app = express();
 const httpServer = http.createServer(app);
 
 // CORS configuration
-app.use(
-  cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
-    credentials: true,
-  })
-);
+const corsOptions = createCorsOptions();
+app.use(cors(corsOptions));
 
 // Body parser
 app.use(express.json({ limit: '25mb' }));
@@ -55,12 +54,15 @@ app.use("/api/profile", profileRoutes);
 app.use("/api/wallet", require("./routes/walletRoutes"));
 app.use("/api/users", require("./routes/userRoutes"));
 app.use("/api/ai", require("./routes/aiRoutes"));
+app.use('/api/ai-copilot', require('./routes/aiCopilotRoutes'));
 app.use("/api/vehicles", require("./routes/vehicleRoutes"));
 app.use("/api/admin", require("./routes/adminRoutes"));
 app.use("/api/policies", policyRoutes);
 app.use('/api', serviceRoutes);
 app.use('/api/ticket-packages', ticketPackageRoutes);
 app.use('/api/subscriptions', subscriptionRoutes);
+app.use('/api/membership-services', require('./routes/membershipServiceRoutes'));
+app.use('/api/loyalty', require('./routes/loyaltyRoutes'));
 app.use("/api/staff", require("./routes/staffRoutes"));
 app.use("/api/sessions", require("./routes/sessionRoutes"));
 app.use("/api/parking-floors", require("./routes/parkingFloorRoutes"));
@@ -68,9 +70,13 @@ app.use("/api/maintenance", require("./routes/maintenanceRoutes"));
 app.use("/api/notifications", require("./routes/notificationRoutes"));
 app.use("/api/bookings", require("./routes/bookingRoutes"));
 app.use("/api/qr", require("./routes/qrRoutes"));
+app.use('/api/kiosk-devices', require('./routes/kioskDeviceRoutes'));
+app.use('/api/parking-passes', require('./routes/parkingPassRoutes'));
+app.use('/api/telegram', require('./routes/telegramRoutes'));
 app.use("/api/violations", require("./routes/violationRoutes"));
 app.use("/api/revenue", require("./routes/revenueRoutes"));
 app.use("/api/statistics", require("./routes/statisticsRoutes"));
+app.use("/api/iot", require("./routes/iotRoutes").router);
 app.use("/api", require("./routes/bookingTransferRoutes"));
 app.use("/api", require("./routes/membershipEntitlementTransferRoutes"));
 app.use("/api", require("./routes/contractRoutes"));
@@ -93,18 +99,36 @@ const startServer = async () => {
   try {
     // Connect to MongoDB
     await connectDB();
+    await require('./services/parkingInfrastructure').assertParkingInfrastructure();
 
     // Setup Socket.IO
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
     const io = new Server(httpServer, {
-      cors: {
-        origin: clientUrl,
-        credentials: true,
-      },
+      cors: corsOptions,
     });
 
     // Attach io to app so controllers/services can access it
     app.set('io', io);
+
+    // Lắng nghe stream frame trực tiếp qua Socket từ PC sang Kiosk tablet (siêu nhẹ, không tốn HTTP overhead)
+    io.on('connection', (socket) => {
+      socket.on('gate:stream_frame', (data) => {
+        // Broadcast frame này ngay lập tức cho các tablet đang kết nối
+        socket.broadcast.emit('gate:live_frame', data);
+      });
+
+      socket.on('gate:auto_scan_changed', (data) => {
+        socket.broadcast.emit('gate:auto_scan_status', data);
+      });
+
+      socket.on('kiosk:slot_hold_changed', (data) => {
+        if (data?.type === 'HOLD_CREATED') {
+          socket.broadcast.emit('booking:hold_created', data);
+        } else if (data?.type === 'HOLD_RELEASED') {
+          socket.broadcast.emit('booking:hold_released', data);
+        }
+        socket.broadcast.emit('parking:slots_updated');
+      });
+    });
 
     // Setup notification socket handlers
     const { onlineUsers } = setupNotificationSocket(io);
@@ -118,6 +142,15 @@ const startServer = async () => {
 
       // Start parking session scheduler
       startScheduler(app);
+      const stopTelegramWorker = require('./services/telegramWorker').startTelegramWorker();
+      const stopTelegramPolling = require('./services/telegramPollingService').startTelegramPolling();
+      const stopOnShutdown = () => { stopTelegramPolling(); stopTelegramWorker(); };
+      process.once('SIGTERM', stopOnShutdown);
+      process.once('SIGINT', stopOnShutdown);
+      require('./services/aiCopilot/monitor').startMonitor(app);
+      require('./services/aiCopilot/floorFullMonitor').startFloorMonitor(app);
+      require('./services/aiCopilot/sessionOverdueMonitor').startSessionOverdueMonitor(app);
+      require('./services/aiCopilot/refundCompletedMonitor').startRefundMonitor(app);
 
       // Seed default notification rules (upsert, won't overwrite existing)
       seedRules().catch(err => {

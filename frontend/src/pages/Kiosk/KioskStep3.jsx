@@ -4,26 +4,29 @@ import { Navigate } from 'react-router-dom';
 import KioskFastPass from './KioskFastPass';
 import { getPolicyBySlug } from '../../services/policyService';
 
-export default function KioskStep3({ formData, onConfirm, onBack, onAutoCheckIn, onComplete }) {
+export default function KioskStep3({ formData, onConfirm, onBack, onAutoCheckIn, onComplete, successSession, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
   const isFastPassMode = formData.step3Mode === 'fastpass';
   const hasPolicyContext = Boolean(formData.licensePlate && formData.selectedSlot && formData.floorId);
   const hasFastPassContext = Boolean(formData.licensePlate && formData.selectedSlot && formData.floorId);
 
-  if (isFastPassMode && !hasFastPassContext) {
-    return <Navigate to="/kiosk" replace />;
+  if (isFastPassMode && !hasFastPassContext && !successSession) {
+    return <Navigate to={basePath || '/kiosk'} replace />;
   }
 
-  if (!isFastPassMode && !hasPolicyContext) {
-    return <Navigate to="/kiosk" replace />;
+  if (!isFastPassMode && !hasPolicyContext && !successSession) {
+    return <Navigate to={basePath || '/kiosk'} replace />;
   }
 
-  if (isFastPassMode) {
+  if (isFastPassMode || successSession) {
     return (
       <KioskFastPass
         formData={formData}
         isMonthly={formData.isMonthly}
         onAutoCheckIn={onAutoCheckIn}
         onComplete={onComplete}
+        successSession={successSession}
+        targetGate={targetGate}
+        basePath={basePath}
       />
     );
   }
@@ -38,7 +41,6 @@ function StandardStep3({ onConfirm, onBack }) {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    setLoading(true);
     getPolicyBySlug('booking-policy')
       .then(res => {
         if (res.ok && res.data?.success) {

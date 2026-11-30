@@ -1,6 +1,7 @@
+import { useLanguage } from '@/contexts/LanguageContext';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
+import { RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyState, ErrorState } from '@/components/common';
@@ -16,17 +17,21 @@ import {
 import { COLORS, SPACING } from '@/constants/theme';
 import type { StaffManagementStackParamList } from '@/navigation/StaffNavigator';
 import { staffService, type TicketPackage } from '@/services/api/staff';
+import { isSellablePackageType } from '@/utils/ticketPackageRules';
 
-type Props = NativeStackScreenProps<StaffManagementStackParamList, 'TicketPackages'>;
+type Props = NativeStackScreenProps<StaffManagementStackParamList>;
 
 const TYPE_TONES: Record<TicketPackage['type'], 'info' | 'brand' | 'warning'> = {
   hourly: 'info',
   daily: 'info',
+  weekly: 'brand',
+  custom: 'brand',
   monthly: 'brand',
   yearly: 'warning',
 };
 
 export function StaffTicketPackagesScreen({ navigation }: Props) {
+  const { t: translateUi } = useLanguage();
   const [items, setItems] = useState<TicketPackage[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -36,7 +41,7 @@ export function StaffTicketPackagesScreen({ navigation }: Props) {
     setError('');
     try {
       const response = await staffService.getTicketPackages();
-      setItems(response.data ?? []);
+      setItems((response.data ?? []).filter((pkg) => isSellablePackageType(pkg.type)));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Unable to load ticket packages.');
     } finally {
@@ -56,11 +61,11 @@ export function StaffTicketPackagesScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
-      <StatusBar barStyle="light-content" backgroundColor={COLORS.background} />
+      <StatusBar barStyle="light-content" />
       <StaffHeader
         eyebrow="Catalog"
-        title="Ticket packages"
-        subtitle="Package catalog"
+        title={translateUi("Ticket packages")}
+        subtitle={translateUi("Package catalog")}
         onBack={() => navigation.navigate('ManagementHome')}
         right={<StatusBadge label={`${items.length} plans`} />}
       />
@@ -68,7 +73,7 @@ export function StaffTicketPackagesScreen({ navigation }: Props) {
       {loading ? (
         <TicketSkeleton />
       ) : error ? (
-        <ErrorState message={error} onRetry={load} />
+        <ErrorState message={translateUi(error)} onRetry={load} />
       ) : (
         <ScrollView
           contentContainerStyle={styles.scroll}
@@ -77,12 +82,12 @@ export function StaffTicketPackagesScreen({ navigation }: Props) {
         >
           <InfoBanner
             icon="eye-outline"
-            message="Packages are maintained by administrators; staff can inspect active plans for customer support."
-            title="View-only access"
+            message={translateUi("Packages are maintained by administrators; staff can inspect active plans for customer support.")}
+            title={translateUi("View-only access")}
           />
-          <SectionTitle title="Packages" detail="Type · price · status" />
+          <SectionTitle title={translateUi("Packages")} detail="Type · price · status" />
           {items.length === 0 ? (
-            <EmptyState icon="ticket-outline" title="No ticket packages" message="No ticket packages are currently configured." accentColor={COLORS.gold} />
+            <EmptyState icon="ticket-outline" title={translateUi("No ticket packages")} message={translateUi("No ticket packages are currently configured.")} accentColor={COLORS.gold} />
           ) : (
             <View style={styles.list}>
               {items.map((item, index) => {
@@ -91,12 +96,16 @@ export function StaffTicketPackagesScreen({ navigation }: Props) {
                   <FadeInView delay={Math.min(index * 35, 220)} key={item._id}>
                     <OperationalRow
                       icon="ticket-outline"
-                      meta={item.isActive ? 'Active' : 'Inactive'}
+                      meta={item.isActive ? 'Active' : item.inactiveReason === 'SOLD_OUT' ? 'Inactive · No available spaces' : 'Inactive · Paused by admin'}
                       subtitle={`${item.type.toUpperCase()} · ${item.price.toLocaleString('vi-VN')} VND${item.description ? ` · ${item.description}` : ''}`}
                       title={item.name}
                       tone={tone}
                       right={<StatusBadge label={item.type} tone={tone} />}
                     />
+                    {item.type !== 'hourly' && <View style={styles.capacity}>
+                      <Text style={styles.capacityText}>Limit {item.stock?.saleLimit ?? item.saleLimit ?? 'Unlimited'} · In use {item.stock?.allocatedQuantity ?? '—'}</Text>
+                      <Text style={styles.capacityText}>Payment holds {item.stock?.heldQuantity ?? '—'} · Available {item.stock?.remainingQuantity ?? (item.saleLimit == null ? 'Unlimited' : '—')}</Text>
+                    </View>}
                   </FadeInView>
                 );
               })}
@@ -123,8 +132,10 @@ function TicketSkeleton() {
 
 const styles = StyleSheet.create({
   safe: { backgroundColor: COLORS.background, flex: 1 },
-  scroll: { gap: SPACING.md, padding: SPACING.lg, paddingBottom: 112 },
+  scroll: { gap: SPACING.lg, padding: SPACING.lg, paddingBottom: 112 },
   list: { borderTopColor: COLORS.border, borderTopWidth: StyleSheet.hairlineWidth },
   skeleton: { gap: SPACING.md, padding: SPACING.lg },
   skeletonRow: { gap: SPACING.sm, minHeight: 68 },
+  capacity: { paddingHorizontal: SPACING.md, paddingBottom: SPACING.md, gap: 4 },
+  capacityText: { color: COLORS.textSecondary, fontSize: 12 },
 });

@@ -1,6 +1,8 @@
 const { validationResult } = require("express-validator");
 const User = require("../models/User");
 const UserDetail = require("../models/UserDetail");
+const mongoose = require('mongoose');
+const telegramProfile = require('../services/telegramProfileService');
 const Session = require("../models/Session");
 const TicketPackage = require("../models/TicketPackage");
 const { uploadToCloudinary } = require("../middlewares/uploadMiddleware");
@@ -32,6 +34,7 @@ const buildMembershipPayload = async (membership = {}, userId = null) => {
     if (entitlements.length) {
       reservedSlots = entitlements.map((entitlement) => ({
         entitlementId: entitlement._id,
+        floorId: entitlement.floorId?._id || entitlement.floorId || null,
         floorName: entitlement.floorId?.name || 'Unknown Floor',
         floorNumber: entitlement.floorId?.floorNumber || null,
         slotNumber: entitlement.slotCode,
@@ -45,6 +48,7 @@ const buildMembershipPayload = async (membership = {}, userId = null) => {
     } else {
       const slots = await Slot.find({ reservedFor: userId }).populate('floorID', 'name').lean();
       reservedSlots = slots.map(s => ({
+        floorId: s.floorID?._id || s.floorID || null,
         floorName: s.floorID?.name || 'Unknown Floor',
         slotNumber: s.slotNumber
       }));
@@ -120,6 +124,8 @@ const getProfile = async (req, res, next) => {
   }
 };
 
+const { normalizePhone, getPhoneVariants, claimUserSessionsByPhone } = require("../utils/phoneUtils");
+
 /**
  * @desc    Update user profile
  * @route   PUT /api/profile
@@ -128,36 +134,45 @@ const getProfile = async (req, res, next) => {
 const updateProfile = async (req, res, next) => {
   try {
     const { firstName, lastName, phone, dob, gender, avatar } = req.body;
+    const cleanPhone = phone ? normalizePhone(phone) : "";
 
-    // Update or create UserDetail
-    const userDetail = await UserDetail.findOneAndUpdate(
-      { userId: req.user._id },
-      {
-        firstName,
-        lastName,
-        phone,
-        dob,
-        gender,
-        avatar,
-      },
-      {
-        new: true, // Return updated document
-        upsert: true, // Create if not exists
-        runValidators: true, // Run schema validators
-      },
-    );
+    if (cleanPhone) {
+      const phoneVariants = getPhoneVariants(cleanPhone);
+      const existingUserWithPhone = await UserDetail.findOne({ 
+        phone: { $in: phoneVariants }, 
+        userId: { $ne: req.user._id } 
+      });
+      
+      if (existingUserWithPhone) {
+        return res.status(400).json({
+          success: false,
+          message: 'This phone number is already linked to another account.'
+        });
+      }
+    }
+
+    const phoneProvided = Object.prototype.hasOwnProperty.call(req.body, 'phone');
+    const fields = { firstName, lastName, dob, gender, avatar,
+      ...(phoneProvided ? { phone: cleanPhone || phone || '' } : {}) };
+    let userDetail;
+    const profileSession = await mongoose.startSession();
+    try {
+      await profileSession.withTransaction(async () => {
+        const previous = await UserDetail.findOne({ userId: req.user._id }).session(profileSession);
+        userDetail = await UserDetail.findOneAndUpdate({ userId: req.user._id }, { $set: fields },
+          { new: true, upsert: true, runValidators: true, session: profileSession });
+        if (phoneProvided && normalizePhone(previous?.phone) !== normalizePhone(userDetail.phone)) {
+          await telegramProfile.revokeAccount(req.user._id, profileSession, 'PROFILE_PHONE_CHANGED');
+        }
+      });
+    } finally { await profileSession.endSession(); }
 
     const user = await User.findById(req.user._id);
 
-
     let claimedSessions = 0;
     // Claim History Logic: If phone is provided, link all orphan sessions
-    if (phone) {
-      const result = await Session.updateMany(
-        { phone: phone, userId: null },
-        { userId: req.user._id }
-      );
-      claimedSessions = result.modifiedCount || 0;
+    if (cleanPhone || phone) {
+      claimedSessions = await claimUserSessionsByPhone(req.user._id, cleanPhone || phone);
     }
 
     const membership = await buildMembershipPayload(user.membership, req.user._id);

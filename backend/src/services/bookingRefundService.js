@@ -14,8 +14,8 @@ const {
 } = require('./refundEngine');
 
 const getRefundEngineMode = () => {
-  const mode = String(process.env.REFUND_ENGINE_MODE || 'legacy').toLowerCase();
-  return ['legacy', 'shadow', 'active'].includes(mode) ? mode : 'legacy';
+  const mode = String(process.env.REFUND_ENGINE_MODE || 'active').toLowerCase();
+  return ['legacy', 'shadow', 'active'].includes(mode) ? mode : 'active';
 };
 
 const getSnapshotRule = (booking) =>
@@ -108,7 +108,7 @@ const quoteCancellation = async (booking, asOf = new Date()) => {
     ...input,
     rule: getSnapshotRule(booking),
   });
-  return attachShadowComparison('cancellation', selected, candidate);
+  return { ...attachShadowComparison('cancellation', selected, candidate), minutesBeforeStart };
 };
 
 const quoteNoShow = async (booking) => {
@@ -184,9 +184,10 @@ const settleBookingEvent = async ({
   applyState,
   settleExtraWithWallet = true,
   walletNetAmount,
+  session: existingSession,
 }) => {
-  const mongoSession = await mongoose.startSession();
-  mongoSession.startTransaction();
+  const mongoSession = existingSession || await mongoose.startSession();
+  if (!existingSession) mongoSession.startTransaction();
 
   try {
     const booking = await Booking.findById(bookingId).session(mongoSession);
@@ -264,6 +265,11 @@ const settleBookingEvent = async ({
       feeAmount: calculation.feeAmount || 0,
       refundableServiceAmount: calculation.refundableServiceAmount || 0,
       calculationVersion: calculation.calculationVersion || 'refund-engine-v1',
+      ...(eventType === 'cancellation' ? {
+        appliedRefundPercent: calculation.appliedRefundPercent,
+        appliedThresholdMinutes: calculation.appliedThresholdMinutes,
+        minutesBeforeStart: calculation.minutesBeforeStart,
+      } : {}),
       payoutStatus,
       suppressionReason,
       walletTransactionId,
@@ -271,14 +277,14 @@ const settleBookingEvent = async ({
     };
     booking.refundSettlements.push(settlement);
     await booking.save({ session: mongoSession });
-    await mongoSession.commitTransaction();
+    if (!existingSession) await mongoSession.commitTransaction();
 
     return { booking, settlement, alreadyProcessed: false };
   } catch (error) {
-    await mongoSession.abortTransaction();
+    if (!existingSession) await mongoSession.abortTransaction();
     throw error;
   } finally {
-    mongoSession.endSession();
+    if (!existingSession) await mongoSession.endSession();
   }
 };
 

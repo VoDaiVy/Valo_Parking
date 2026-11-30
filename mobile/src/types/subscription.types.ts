@@ -1,4 +1,4 @@
-export type SubscriptionPackageType = 'monthly' | 'yearly';
+export type SubscriptionPackageType = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
 export type SubscriptionPaymentMethod = 'payos' | 'wallet';
 
 export interface SubscriptionPackage {
@@ -7,9 +7,20 @@ export interface SubscriptionPackage {
   name: string;
   type: SubscriptionPackageType;
   price: number;
+  adjustedPrice: number;
+  changePercent: number;
+  priceLabel?: string;
+  level?: 'low' | 'medium' | 'high' | null;
+  busynessScore?: number | null;
   description?: string;
   isActive: boolean;
   durationMonths?: number;
+  durationDays?: number;
+  durationMinutes?: number;
+  revision?: number;
+  benefitsVersion?: number;
+  maxSlots?: number;
+  serviceBenefits?: Array<{ serviceId: string; serviceName: string; quantityPerSlot: number }>;
   benefits?: string[];
 }
 
@@ -41,6 +52,7 @@ export interface MembershipStatus {
     name: string;
     type: SubscriptionPackageType;
     price: number;
+    durationDays?: number;
     description?: string;
   } | null;
   reservedSlots: ReservedSlot[];
@@ -97,6 +109,7 @@ export interface SubscriptionSlotSelection {
 }
 
 export interface CreateSubscriptionPaymentRequest {
+  packageRevision?: number;
   packageId: string;
   slots: SubscriptionSlotSelection[];
 }
@@ -114,9 +127,11 @@ export interface CreateSubscriptionPaymentResponse {
 
 export interface MembershipEntitlementTransfer {
   _id: string;
+  mode: 'DIRECT' | 'PUBLIC';
   status:
     | 'PENDING_RECIPIENT'
     | 'PENDING_ADMIN'
+    | 'LISTED'
     | 'AWAITING_PAYMENT'
     | 'COMPLETED'
     | 'REJECTED'
@@ -124,9 +139,85 @@ export interface MembershipEntitlementTransfer {
     | 'EXPIRED';
   askingPrice: number;
   transferFee: number;
+  totalDue?: number;
   fromUserId: { _id: string; username?: string; email?: string } | string;
-  toUserId: { _id: string; username?: string; email?: string } | string;
+  toUserId: { _id: string; username?: string; email?: string } | string | null;
   entitlementId:
     | (ReservedSlot & { _id: string })
     | string;
+  reason?: string;
+  listingApprovedAt?: string | null;
+  listingExpiresAt?: string | null;
+  claimedAt?: string | null;
+  lockExpiresAt?: string | null;
+  createdAt?: string;
+}
+
+export interface CreateMembershipEntitlementTransferRequest {
+  mode: 'DIRECT' | 'PUBLIC';
+  toUserEmail?: string;
+  askingPrice: number;
+  reason: string;
+}
+
+export interface MembershipTransferMarketplaceListing {
+  transferId: string;
+  _id?: string;
+  slotCode: string;
+  parkingLot?: {
+    id: string;
+    name: string;
+    address?: string;
+  } | null;
+  floor?: {
+    id: string;
+    name: string;
+    floorNumber?: number | null;
+  } | null;
+  package?: {
+    id: string;
+    name: string;
+    type: SubscriptionPackageType;
+  } | null;
+  askingPrice: number;
+  remainingValue: number;
+  transferFee: number;
+  totalDue: number;
+  validFrom?: string;
+  expireAt: string;
+  listingExpiresAt: string;
+  lockExpiresAt?: string | null;
+  createdAt: string;
+  status: 'LISTED' | 'AWAITING_PAYMENT';
+  available?: boolean;
+  canSettle?: boolean;
+  walletBalance?: number;
+  shortfall?: number;
+}
+
+export interface MembershipTransferMarketplaceFilters {
+  parkingLotId?: string;
+  floorId?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  minRemainingDays?: number;
+  sort?: 'newest' | 'price_asc' | 'expiry_asc';
+  page?: number;
+  limit?: number;
+}
+
+export interface MembershipTransferMarketplaceList {
+  items: MembershipTransferMarketplaceListing[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface MembershipTransferClaimResult extends MembershipTransferMarketplaceListing {
+  walletBalance: number;
+  totalDue: number;
+  shortfall: number;
 }

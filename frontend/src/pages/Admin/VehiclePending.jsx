@@ -1,31 +1,59 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Car, Zap, Check, X, Loader2, RefreshCw, Image } from 'lucide-react';
 import { apiFetch } from '../../services/api';
+import ConfirmModal from '../../components/Admin/ConfirmModal';
+import { useLanguage } from '../../i18n/hooks/useLanguage';
 
 const authHeader = () => ({
   Authorization: `Bearer ${localStorage.getItem('accessToken')}`,
 });
 
 const VEHICLE_TYPE_LABELS = { car: 'Car', electric_car: 'Electric car' };
+const verificationLabel = (verification) => {
+  const reason = verification?.reason || '';
+  if (reason.startsWith('mismatch:')) return `Image mismatch: ${reason.slice(9).split(',').join(', ')}`;
+  return {
+    image_missing: 'Registration image missing or upload failed',
+    ai_unavailable: 'AI could not verify the image',
+    approval_disabled: 'AI approval was switched off during verification',
+    settings_unavailable: 'AI approval setting was unavailable',
+    vehicle_changed: 'Vehicle details changed after approval',
+  }[reason] || 'Awaiting manual review';
+};
 
 export default function VehiclePending() {
+  const { t } = useLanguage();
   const [vehicles, setVehicles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState({}); // { [id]: true }
   const [toast, setToast] = useState(null);
   const [previewImg, setPreviewImg] = useState(null); // URL for lightbox
+  const [deleteModal, setDeleteModal] = useState({ isOpen: false, id: null });
 
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 3000);
   };
 
+  const aiRefreshGeneration = useRef(0);
   const fetchPending = async () => {
+    const generation = ++aiRefreshGeneration.current;
     setLoading(true);
     const res = await apiFetch('/admin/vehicles/pending', { headers: authHeader() });
+      if (generation !== aiRefreshGeneration.current) return;
     setLoading(false);
     if (res.ok) setVehicles(res.data.data || []);
   };
+  const aiLoader = useRef(null);
+  useEffect(() => { aiLoader.current = fetchPending; });
+  useEffect(() => {
+    const onChange = ({ detail }) => {
+      if (['APPROVE_VEHICLE'].includes(detail?.type)) aiLoader.current?.();
+    };
+    window.addEventListener('valo:admin-data-changed', onChange);
+    return () => { aiRefreshGeneration.current += 1; window.removeEventListener('valo:admin-data-changed', onChange); };
+  }, []);
+
 
   useEffect(() => {
     const timerId = window.setTimeout(() => {
@@ -51,8 +79,14 @@ export default function VehiclePending() {
     }
   };
 
-  const handleReject = async (id) => {
-    if (!window.confirm('Confirm rejection and delete this vehicle?')) return;
+  const handleReject = (id) => {
+    setDeleteModal({ isOpen: true, id });
+  };
+
+  const executeReject = async () => {
+    const { id } = deleteModal;
+    if (!id) return;
+    
     setProcessing((p) => ({ ...p, [id]: true }));
     const res = await apiFetch(`/admin/vehicles/${id}/reject`, {
       method: 'DELETE',
@@ -60,11 +94,12 @@ export default function VehiclePending() {
     });
     setProcessing((p) => ({ ...p, [id]: false }));
     if (res.ok) {
-      showToast('Vehicle rejected');
+      showToast('Vehicle rejected and deleted', 'error');
       setVehicles((v) => v.filter((x) => x._id !== id));
     } else {
-      showToast(res.data?.message || 'Action failed', 'error');
+      showToast(res.data?.message || 'Rejection failed', 'error');
     }
+    setDeleteModal({ isOpen: false, id: null });
   };
 
   return (
@@ -76,7 +111,7 @@ export default function VehiclePending() {
           <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-yellow-500/20 bg-yellow-500/10 px-3 py-1 text-[10px] font-black uppercase tracking-[0.2em] text-yellow-300">
             <Car size={12} /> Pending
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">Pending vehicles</h1>
+          <h1 className="text-4xl font-black tracking-tight text-white sm:text-5xl">{t('adminPages.pendingVehicles.title')}</h1>
           <p className="text-gray-400 text-sm mt-1">
             {vehicles.length > 0 ? `${vehicles.length} vehicles pending approval` : 'No vehicles pending approval'}
           </p>
@@ -157,7 +192,18 @@ export default function VehiclePending() {
           {toast.msg}
         </div>
       )}
-    </div>
+
+      <ConfirmModal
+        isOpen={deleteModal.isOpen}
+        onClose={() => setDeleteModal({ isOpen: false, id: null })}
+        onConfirm={executeReject}
+        title="Reject Vehicle"
+        message="Confirm rejection and delete this vehicle?"
+        confirmText="Reject & Delete"
+        cancelText="Cancel"
+        isDestructive={true}
+      />
+      </div>
     </div>
   );
 }
@@ -211,6 +257,7 @@ function VehicleApprovalCard({ vehicle, processing, onApprove, onReject, onPrevi
         <p className="text-lg font-black font-mono text-gray-200 tracking-widest mb-2">
           {vehicle.licensePlate}
         </p>
+        <p className="mb-2 text-xs text-amber-300">{verificationLabel(vehicle.registrationVerification)}</p>
 
         <div className="flex items-center gap-2 flex-wrap text-sm text-gray-400 mb-3">
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold

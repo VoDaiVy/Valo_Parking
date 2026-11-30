@@ -15,8 +15,8 @@ const vehicleSchema = new mongoose.Schema(
       trim: true,
       uppercase: true,
       match: [
-        /^[A-Z0-9]{4,12}$/,
-        'License plate must be 4-12 alphanumeric characters',
+        /^[1-9]\d[A-Z]{1,2}\d{4,5}$/,
+        'Biển số ô tô không hợp lệ. Ví dụ: 43A12345.',
       ],
     },
     vehicleType: {
@@ -55,6 +55,13 @@ const vehicleSchema = new mongoose.Schema(
       enum: ['pending', 'approved', 'rejected'],
       default: 'pending',
     },
+    approvedAt: { type: Date, default: null },
+    approvalSource: { type: String, enum: ['ai', 'admin', null], default: null },
+    registrationVerification: {
+      decision: { type: String, enum: ['not_checked', 'matched', 'review'], default: 'not_checked' },
+      reason: { type: String, default: '' },
+      checkedAt: { type: Date, default: null },
+    },
     nickname: {
       type: String,
       trim: true,
@@ -88,6 +95,7 @@ vehicleSchema.virtual('licensePlateDisplay').get(function licensePlateDisplay() 
 
 vehicleSchema.set('toJSON', { virtuals: true });
 vehicleSchema.set('toObject', { virtuals: true });
+vehicleSchema.index({ status: 1, approvedAt: -1 });
 
 vehicleSchema.pre('validate', function normalizePlate(next) {
   if (this.licensePlate) {

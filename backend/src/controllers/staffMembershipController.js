@@ -7,6 +7,7 @@ const User = require('../models/User');
 const Vehicle = require('../models/Vehicle');
 const StaffSubscriptionAction = require('../models/StaffSubscriptionAction');
 const notifTriggers = require('../services/notificationTriggers');
+const aiNotificationEvents = require('../services/aiCopilot/notificationEvents');
 const {
   isMembershipQrAvailable,
   parseAndVerifyAnyMembershipQr,
@@ -327,6 +328,7 @@ exports.transitionMembershipByQr = async (req, res, next) => {
         paymentStatus: 'paid',
         status: 'active',
       });
+      aiNotificationEvents.notifySessionCreatedSafely(session, req.app);
     } else {
       session = await Session.findOne({
         _id: req.body.sessionId,
@@ -340,6 +342,7 @@ exports.transitionMembershipByQr = async (req, res, next) => {
           message: 'Active membership session not found',
         });
       }
+      Session.assertNoActiveServiceJobs(session);
 
       vehicle = await Vehicle.findOne({
         owner: userId,
@@ -357,8 +360,11 @@ exports.transitionMembershipByQr = async (req, res, next) => {
         credentialId,
         input.action
       );
-      const updatedSession = await Session.findOneAndUpdate(
-        { _id: session._id, status: 'active' },
+      const checkoutDb = await mongoose.startSession();
+      let updatedSession;
+      try { await checkoutDb.withTransaction(async () => {
+      updatedSession = await Session.findOneAndUpdate(
+        Session.checkoutFilter(session._id),
         {
           status: 'completed',
           checkOutTime: new Date(),
@@ -368,12 +374,13 @@ exports.transitionMembershipByQr = async (req, res, next) => {
           exitCamera: 'staff_mobile',
           exitGate: 'manual_override',
         },
-        { new: true }
+        { new: true, session: checkoutDb }
       );
+      }); } finally { await checkoutDb.endSession(); }
       if (!updatedSession) {
         return res.status(409).json({
           success: false,
-          message: 'Membership session is no longer active',
+          message: 'Membership session changed or has services in progress. Refresh before checking out.',
         });
       }
       session = updatedSession;
