@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+
+# Không index các trang nội bộ / admin
+Disallow: /admin/
+Disallow: /staff/
+Disallow: /kiosk/
+Disallow: /api/
+
+Sitemap: https://valoparking.com.vn/sitemap.xml
