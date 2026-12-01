@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { StyleSheet } from 'react-native';
 
@@ -12,7 +13,7 @@ export const MembershipBadge = ({ membership }: { membership?: UserMembership })
     <Card style={styles.card}>
       <AppText color={colors.primary[600]} variant="h3">{translateUi("VIP Membership")}</AppText>
       <AppText color={colors.light.text.secondary} variant="body2">{translateUi("Expires:")}{" "}{membership.expireAt ? new Date(membership.expireAt).toLocaleDateString('en-GB') : 'N/A'}</AppText>
-      <AppText variant="body2">{membership.freeServiceCount || 0} {" "}{translateUi("free services remaining")}</AppText>
+      {MEMBERSHIP_SERVICES_ENABLED && <AppText variant="body2">{membership.freeServiceCount || 0} {" "}{translateUi("free services remaining")}</AppText>}
     </Card>
   );
 };

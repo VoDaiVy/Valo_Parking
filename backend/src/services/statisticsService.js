@@ -379,23 +379,13 @@ const calculatePlatformBookingRevenue = (
       Math.max(0, Number(financial.refundPaid) || 0)
     );
     const snapshot = booking.paymentBreakdownSnapshot;
+    // A paid snapshot is evidence of the charge; fulfillment status is not.
+    // Legacy service rows alone do not prove they were included in payment.
     const paidServiceAmount = Math.min(
       Math.max(0, Number(financial.prepaidCollected) || 0),
-      Math.max(
-        0,
-        snapshot?.source
-          ? Number(snapshot.serviceAmount) || 0
-          : Number(completedServiceAmountByBooking.get(bookingId)) || 0
-      )
+      snapshot?.source ? Math.max(0, Number(snapshot.serviceAmount) || 0) : 0
     );
-    const completedServiceAmount = Math.max(
-      0,
-      Number(completedServiceAmountByBooking.get(bookingId)) || 0
-    );
-    const grossServiceAmount = Math.min(
-      paidServiceAmount,
-      completedServiceAmount
-    );
+    const grossServiceAmount = paidServiceAmount;
     const recordedServiceRefund = (booking.refundSettlements || []).reduce(
       (total, settlement) => settlement?.payoutStatus === 'credited'
         ? total + Math.max(0, Number(settlement.refundableServiceAmount) || 0)
@@ -409,9 +399,9 @@ const calculatePlatformBookingRevenue = (
     );
     const serviceRevenue = Math.max(
       0,
-      grossServiceAmount - Math.min(grossServiceAmount, paidServiceRefund)
+      Math.min(grossRevenue - refundPaid, grossServiceAmount - paidServiceRefund)
     );
-    // Retained service/cancellation fees remain income even if a service was not performed.
+    // Subtract each collected/refunded amount exactly once across the two sources.
     const bookingRevenue = Math.max(0, grossRevenue - refundPaid - serviceRevenue);
 
     summary.bookingRevenue += bookingRevenue;
@@ -488,7 +478,7 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
   const bucketKey = (date) => toVietnamLocal(new Date(date)).toISOString().slice(0, granularity === 'year' ? 4 : granularity === 'month' ? 7 : 10);
   const [bookings, packagePayments, fees, paymentRecords, entryRows, exitRows, currentlyParked, statusRows] = await Promise.all([
     Booking.find({ status: finalizedStatus, $expr: { $and: [{ $gte: [finalizedDate, startDate] }, { $lt: [finalizedDate, endDate] }] } })
-      .select('status prepaidAmount paymentBreakdownSnapshot paidOverageAdjustments refundSettlements completedAt cancelledAt updatedAt').lean(),
+      .select('status paidAt prepaidAmount paymentBreakdownSnapshot paidOverageAdjustments refundSettlements completedAt cancelledAt updatedAt').lean(),
     getPackageRevenuePayments(startDate, endDate),
     WalletTransaction.find({ type: 'TRANSFER_FEE', status: 'COMPLETED', createdAt: range }).select('amount createdAt').lean(),
     // These are individual ledger rows, never KPI totals. Package wallet debits

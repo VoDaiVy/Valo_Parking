@@ -1,3 +1,5 @@
+import AnimatedNumber from '../../components/AnimatedNumber';
+import '../../components/Admin/adminGridBackground.css';
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bell,
@@ -82,7 +84,7 @@ function StatCard({ label, value, icon: Icon }) {
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-xs font-bold text-gray-500">{label}</p>
-          <p className="mt-2 text-2xl font-black text-white tabular-nums">{value}</p>
+          <p className="mt-2 text-2xl font-black text-white tabular-nums"><AnimatedNumber value={value} /></p>
         </div>
         <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white/5 text-gray-400">
           <Icon size={20} />
@@ -282,7 +284,7 @@ export default function NotificationManagement() {
   };
 
   return (
-    <div className="p-6 md:p-8 mx-auto min-h-[calc(100vh-70px)] overflow-auto bg-[#080808]">
+    <div className="admin-grid-background p-6 md:p-8 mx-auto min-h-[calc(100vh-70px)] overflow-auto">
       <div className="mx-auto max-w-7xl space-y-6">
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>

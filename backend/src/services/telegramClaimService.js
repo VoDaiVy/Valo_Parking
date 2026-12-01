@@ -2,11 +2,13 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Claim = require('../models/TelegramClaimToken');
 const Link = require('../models/TelegramLink');
+const User = require('../models/User');
 const Session = require('../models/Session');
 const Delivery = require('../models/TelegramDelivery');
 const { normalizePhone } = require('../utils/phoneUtils');
 const client = require('./telegramClient');
 const profileService = require('./telegramProfileService');
+const { issueWelcomeVoucher } = require('./welcomeRewardService');
 
 const hashToken = token => crypto.createHash('sha256').update(token).digest('hex');
 function validateOwnContact(message) {
@@ -51,10 +53,18 @@ async function consumeContact(message) {
   let outcome;
   const dbSession = await mongoose.startSession();
   try {
+    // Commit orphan cleanup before linking: the unique Telegram index must be released first.
+    await dbSession.withTransaction(async () => {
+      const oldLink = await Link.findOne({ telegramUserId: identity.boundTelegramUserId, revokedAt: null }).session(dbSession);
+      if (oldLink && !await User.exists({ _id: oldLink.userId }).session(dbSession)) {
+        await profileService.revokeAccount(oldLink.userId, dbSession, 'ACCOUNT_DELETED');
+      }
+    });
     await dbSession.withTransaction(async () => {
       const claim = await Claim.findOne({ ...identity, consumedAt: null, revokedAt: null, expiresAt: { $gt: new Date() } }).select('+recipientPhone').sort({ createdAt: -1 }).session(dbSession);
       if (!claim) { outcome = { ok: false, text: 'Link đã hết hạn hoặc đã sử dụng. Vui lòng tạo link mới.' }; return; }
       const phone = normalizePhone(message.contact.phone_number);
+      let welcomeVoucher = null;
       if (claim.purpose === 'guest') {
         if (claim.receiptId) {
           if (!require('./telegramReceiptService').enabled()) { outcome = { ok: false, text: 'Nhận vé theo SĐT hiện chưa được bật.' }; return; }
@@ -103,6 +113,7 @@ async function consumeContact(message) {
           telegramUserId: identity.boundTelegramUserId, chatId: identity.boundChatId, username: message.from.username || '',
           phone, notificationsEnabled: true, linkedAt: new Date(), revokedAt: null, blockedAt: null,
         } }, { upsert: true, session: dbSession });
+        welcomeVoucher = await issueWelcomeVoucher(claim.userId, dbSession);
         if (claim.bookingId) {
           const booking = await require('../models/Booking').findOne({ _id: claim.bookingId, userId: claim.userId, status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] } }).session(dbSession);
           if (booking) await require('./telegramDeliveryService').enqueueBookingTicket(booking, { session: dbSession });
@@ -111,6 +122,7 @@ async function consumeContact(message) {
       const consumed = await Claim.updateOne({ _id: claim._id, consumedAt: null }, { $set: { consumedAt: new Date() } }, { session: dbSession });
       if (consumed.modifiedCount !== 1) throw Object.assign(new Error('Claim conflict'), { code: 'CLAIM_CONFLICT' });
       outcome = { ok: true, text: claim.purpose === 'guest' ? 'Đã xác nhận. VALO sẽ gửi QR vé của lượt gửi xe này.' : 'Đã liên kết Telegram với VALO. Các booking mới sẽ được gửi khi thanh toán thành công.' };
+      if (welcomeVoucher) outcome.text += ' Voucher WELCOME giảm 3.000 đồng đã có trong mục Ưu đãi.';
     });
   } finally { await dbSession.endSession(); }
   return outcome;

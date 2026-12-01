@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { storeUpdate } = require('../services/telegramUpdateService');
+const { persistUpdate } = require('../services/telegramUpdateService');
 const service = require('../services/telegramLinkService');
 const client = require('../services/telegramClient');
 function verifyWebhookSecret(value, secret = process.env.TELEGRAM_WEBHOOK_SECRET) {
@@ -28,10 +28,9 @@ async function webhook(req, res) {
   if (!verifyWebhookSecret(req.get('X-Telegram-Bot-Api-Secret-Token'))) return res.sendStatus(403);
   if (!Number.isSafeInteger(req.body?.update_id)) return res.sendStatus(400);
   try {
-    await storeUpdate(req.body);
+    await persistUpdate(req.body);
     return res.sendStatus(200);
   } catch (error) {
-    if (error.code === 11000) return res.sendStatus(200);
     return res.sendStatus(503);
   }
 }

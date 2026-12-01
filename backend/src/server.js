@@ -49,6 +49,7 @@ app.get('/api/health', (req, res) => {
 });
 
 // Mount routes
+app.use('/api/feedbacks', require('./routes/publicFeedbackRoutes'));
 app.use("/api/auth", authRoutes);
 app.use("/api/profile", profileRoutes);
 app.use("/api/wallet", require("./routes/walletRoutes"));
@@ -60,6 +61,7 @@ app.use("/api/admin", require("./routes/adminRoutes"));
 app.use("/api/policies", policyRoutes);
 app.use('/api', serviceRoutes);
 app.use('/api/ticket-packages', ticketPackageRoutes);
+app.post('/api/payments/payos/webhook', require('./controllers/subscriptionController').handlePaymentWebhook);
 app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/membership-services', require('./routes/membershipServiceRoutes'));
 app.use('/api/loyalty', require('./routes/loyaltyRoutes'));
@@ -100,6 +102,12 @@ const startServer = async () => {
     // Connect to MongoDB
     await connectDB();
     await require('./services/parkingInfrastructure').assertParkingInfrastructure();
+    try {
+      const imported = await require('./services/legacyStaffIncidentService').importLegacyStaffIncidents();
+      if (imported) console.log(`[Issue reports] Imported ${imported} legacy Staff reports.`);
+    } catch (error) {
+      console.error('[Issue reports] Legacy import failed:', error.message);
+    }
 
     // Setup Socket.IO
     const io = new Server(httpServer, {
@@ -143,8 +151,7 @@ const startServer = async () => {
       // Start parking session scheduler
       startScheduler(app);
       const stopTelegramWorker = require('./services/telegramWorker').startTelegramWorker();
-      const stopTelegramPolling = require('./services/telegramPollingService').startTelegramPolling();
-      const stopOnShutdown = () => { stopTelegramPolling(); stopTelegramWorker(); };
+      const stopOnShutdown = () => stopTelegramWorker();
       process.once('SIGTERM', stopOnShutdown);
       process.once('SIGINT', stopOnShutdown);
       require('./services/aiCopilot/monitor').startMonitor(app);

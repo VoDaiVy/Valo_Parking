@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '../config/features.js';
 export const getIssueReportLink = (notification, role) => {
   const { eventType, incidentId } = notification?.metadata || {};
   if (!['admin', 'staff'].includes(role) || eventType !== 'STAFF_INCIDENT'
@@ -7,6 +8,7 @@ export const getIssueReportLink = (notification, role) => {
 
 export const getSafeStaffDeepLink = (notification) => {
   if (!notification) return null;
+  if (!MEMBERSHIP_SERVICES_ENABLED && (String(notification.metadata?.eventType || '').startsWith('MEMBERSHIP_SERVICE_') || notification.metadata?.deepLink?.split('?')[0] === '/staff/membership-services')) return null;
   if (notification.metadata?.eventType === 'MEMBERSHIP_SERVICE_REQUESTED') {
     const { sessionId, serviceRequestId } = notification.metadata;
     return /^[a-f\d]{24}$/i.test(sessionId || '') && /^[a-f\d]{24}$/i.test(serviceRequestId || '')

@@ -1,48 +1,55 @@
-const axios = require('axios');
 const client = require('./telegramClient');
-const { storeUpdate } = require('./telegramUpdateService');
+const { persistUpdate } = require('./telegramUpdateService');
+
+async function pollTelegramUpdatesOnce(offset, options) {
+  const updates = await client.getUpdates(offset, options);
+  let nextOffset = offset;
+  for (const update of updates) {
+    // Acknowledge only after durable storage. Replays are deduplicated by updateId.
+    await persistUpdate(update);
+    nextOffset = Math.max(nextOffset || 0, update.update_id + 1);
+  }
+  return nextOffset;
+}
 
 function startTelegramPolling() {
   if (!client.enabled() || process.env.TELEGRAM_UPDATE_MODE !== 'polling') return () => {};
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  if (!token) {
-    console.warn('[Telegram] polling requires TELEGRAM_BOT_TOKEN');
-    return () => {};
-  }
   const controller = new AbortController();
-  const api = axios.create({ baseURL: `https://api.telegram.org/bot${token}`, timeout: 35000, signal: controller.signal });
-  let timer;
-  let offset;
-  let initialized = false;
-  const call = async (method, body) => {
-    const response = await api.post(method, body);
-    if (!response.data?.ok) throw new Error('Telegram rejected polling request');
-    return response.data.result;
-  };
-  const poll = async () => {
+  let stopped = false, timer, offset, checkedWebhook = false;
+  const tick = async () => {
+    let delay = 100;
     try {
-      if (!initialized) {
-        await call('deleteWebhook', { drop_pending_updates: false });
-        initialized = true;
-        console.log('[Telegram] polling active; webhook removed, pending messages preserved');
+      if (!checkedWebhook) {
+        const info = await client.getWebhookInfo();
+        if (stopped) return;
+        if (info.url) {
+          console.warn('[Telegram] polling stopped: a webhook is registered. Use webhook mode or remove it explicitly.');
+          stopped = true;
+          return;
+        }
+        checkedWebhook = true;
+        console.log('[Telegram] polling receiver started');
       }
-      const updates = await call('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] });
-      for (const update of updates) {
-        if (controller.signal.aborted) return;
-        await storeUpdate(update);
-        // Acknowledge only after persistence; duplicates are safe on restart.
-        offset = update.update_id + 1;
-      }
-      if (!controller.signal.aborted) timer = setTimeout(poll, 0);
+      offset = await pollTelegramUpdatesOnce(offset, { signal: controller.signal });
     } catch (error) {
-      if (controller.signal.aborted) return;
-      // Never log Axios errors: request URLs contain the bot token.
-      console.warn(`[Telegram] polling failed (status ${error.response?.status || 'unavailable'}); retrying in 5s`);
-      timer = setTimeout(poll, 5000);
+      if (stopped) return;
+      // Never log Axios errors: their request URLs contain the bot token.
+      const code = Number(error.response?.data?.error_code || error.response?.status || 0);
+      if ([401, 404, 409].includes(code)) {
+        console.warn(`[Telegram] polling stopped (API ${code}). Check the token, webhook and other polling processes.`);
+        stopped = true;
+        return;
+      }
+      console.warn('[Telegram] polling failed; retrying in 5 seconds');
+      delay = 5000;
+    }
+    if (!stopped) {
+      timer = setTimeout(tick, delay);
+      timer.unref();
     }
   };
-  poll();
-  return () => { controller.abort(); clearTimeout(timer); };
+  tick();
+  return () => { stopped = true; clearTimeout(timer); controller.abort(); };
 }
 
-module.exports = { startTelegramPolling };
+module.exports = { pollTelegramUpdatesOnce, startTelegramPolling };
