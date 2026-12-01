@@ -28,8 +28,8 @@ exports.createService = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Price must be a valid non-negative number' });
     }
 
-    if (!Number.isInteger(parsedTimeCost) || parsedTimeCost < 1) {
-      return res.status(400).json({ success: false, message: 'Time cost must be a whole number of minutes and at least 1 minute' });
+    if (!Number.isInteger(parsedTimeCost) || parsedTimeCost < 1 || parsedTimeCost > 480) {
+      return res.status(400).json({ success: false, message: 'Time cost must be a whole number between 1 and 480 minutes' });
     }
 
     if (!req.file) {
@@ -141,8 +141,8 @@ exports.updateService = async (req, res, next) => {
 
       updateData.timeCost = Number(updateData.timeCost);
 
-      if (!Number.isInteger(updateData.timeCost) || updateData.timeCost < 1) {
-        return res.status(400).json({ success: false, message: 'Time cost must be a whole number of minutes and at least 1 minute' });
+      if (!Number.isInteger(updateData.timeCost) || updateData.timeCost < 1 || updateData.timeCost > 480) {
+        return res.status(400).json({ success: false, message: 'Time cost must be a whole number between 1 and 480 minutes' });
       }
     }
 

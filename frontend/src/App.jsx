@@ -45,6 +45,7 @@ import NotificationManagement from "./pages/Staff/NotificationManagement";
 import LiveGridMonitor from "./pages/Staff/LiveGridMonitor";
 import BookingManagement from "./pages/Staff/BookingManagement";
 import GateControl from "./pages/Staff/GateControl";
+import ServiceRequests from "./pages/Staff/ServiceRequests";
 
 // Pages – Customer
 import CustomerProfile from "./pages/Customer/CustomerProfile";
@@ -210,6 +211,7 @@ export default function App() {
             <Route path="/staff/subscriptions" element={<SubscriptionManagement />} />
             <Route path="/staff/tickets" element={<TicketPackages />} />
             <Route path="/staff/membership-services" element={<MembershipServices staff />} />
+            <Route path="/staff/service-requests" element={<ServiceRequests />} />
           </Route>
 
           {/* ── Customer section ── */}

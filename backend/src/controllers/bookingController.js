@@ -2,12 +2,15 @@ const parkingPassService = require('../services/parkingPassService');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 const cloudinary = require('../config/cloudinary');
+const { uploadToCloudinary } = require('../middlewares/uploadMiddleware');
 const Booking = require('../models/Booking');
 const BookingService = require('../models/BookingService');
+const BookingServicePayment = require('../models/BookingServicePayment');
 const StaffBookingAction = require('../models/StaffBookingAction');
 const User = require('../models/User');
 const UserDetail = require('../models/UserDetail');
 const Vehicle = require('../models/Vehicle');
+const Service = require('../models/Service');
 const ParkingFloor = require('../models/ParkingFloor');
 const { assertPublishedSlot } = require('../services/publishedParkingSlotService');
 const Session = require('../models/Session');
@@ -23,6 +26,7 @@ const contractService = require('../services/contractService');
 const bookingRefundService = require('../services/bookingRefundService');
 const { quoteBookingTimeModification } = require('../services/bookingTimeModificationService');
 const { notifyBookingPaidSafely, notifyBookingCancelledSafely, notifySessionCreatedSafely } = require('../services/aiCopilot/notificationEvents');
+const { validateServiceEvidence } = require('../utils/serviceEvidence');
 const {
   getBookingFinancialSummaryMap,
 } = require('../services/bookingFinancialService');
@@ -1128,6 +1132,15 @@ exports.handleBookingWebhook = async (req, res, next) => {
     const { orderCode, code } = webhookData;
 
     if (code === '00') {
+      const servicePayment = await BookingServicePayment.findOne({
+        orderCode: Number(orderCode),
+        status: 'PENDING',
+      });
+      if (servicePayment) {
+        await settleAdditionalServicesPayment(servicePayment, req.app);
+        return res.status(200).json({ message: 'OK' });
+      }
+
       const booking = await Booking.findOne({ vietqrOrderCode: orderCode, status: 'PENDING' });
       if (booking) {
         const paidTransition = await transitionPendingBookingToPaid(booking, {
@@ -1630,12 +1643,393 @@ exports.getMyBookings = async (req, res, next) => {
         { licensePlate: { $in: myVehicles } }
       ]
     }).sort({ createdAt: -1 }).populate('floorId', 'name floorNumber');
-    const data = await require('../services/feedbackService').attachFeedbackSummaries(bookings, req.user._id);
+    const bookingIds = bookings.map((booking) => booking._id);
+    const servicesByBooking = await getBookingServices(bookingIds);
+    const data = await require('../services/feedbackService').attachFeedbackSummaries(
+      bookings.map((booking) => ({ ...booking.toObject(), services: servicesByBooking[String(booking._id)] || [] })),
+      req.user._id
+    );
     res.status(200).json({ success: true, data });
   } catch (error) {
     console.error('Error getMyBookings:', error);
     next(error);
   }
+};
+
+/**
+ * Return the active service catalogue for a customer's booking.
+ *
+ * Older web clients requested the catalogue through
+ * GET /api/bookings/:id/services.  The canonical endpoint is
+ * GET /api/services, but keeping this compatibility endpoint prevents a
+ * stale client bundle from turning the bookings screen into a 404 error.
+ * The booking ownership check also prevents exposing a customer's booking
+ * context to another account.
+ */
+exports.getServicesForBooking = async (req, res, next) => {
+  try {
+    const booking = await Booking.findOne({
+      _id: req.params.id,
+      userId: req.user._id,
+    }).select('_id');
+
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: 'Booking not found.',
+        code: 'BOOKING_NOT_FOUND',
+      });
+    }
+
+    const services = await Service.find({ isActive: true }).sort('-createdAt').lean();
+    const data = services.map((service) => ({
+      ...service,
+      timeCost: Number(service.timeCost) || 30,
+    }));
+
+    return res.status(200).json({ success: true, count: data.length, data });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const SERVICE_BOOKING_BUFFER_MINUTES = 5;
+
+const getServiceDurationMinutes = (services = []) => services.reduce(
+  (total, service) => total + Math.max(1, Number(service.timeCost) || 30),
+  0
+);
+
+const ensureServiceFitsBookingWindow = (booking, services, now = new Date()) => {
+  const scheduledEnd = booking?.scheduledEnd ? new Date(booking.scheduledEnd) : null;
+  if (!scheduledEnd || Number.isNaN(scheduledEnd.getTime()) || scheduledEnd <= now) {
+    throw Object.assign(new Error('This booking has ended and can no longer receive additional services.'), { statusCode: 409, code: 'BOOKING_ENDED' });
+  }
+  const remainingMinutes = Math.floor((scheduledEnd.getTime() - now.getTime()) / 60000);
+  const requiredMinutes = getServiceDurationMinutes(services) + SERVICE_BOOKING_BUFFER_MINUTES;
+  if (remainingMinutes < requiredMinutes) {
+    throw Object.assign(new Error(`The selected services need ${requiredMinutes} minutes, but only ${Math.max(0, remainingMinutes)} minutes remain in this booking.`), {
+      statusCode: 409,
+      code: 'SERVICE_DURATION_EXCEEDS_BOOKING',
+      details: { remainingMinutes: Math.max(0, remainingMinutes), requiredMinutes },
+    });
+  }
+};
+
+/** Add paid services to a booking that is currently active. */
+exports.addServicesToActiveBooking = async (req, res, next) => {
+  const session = await mongoose.startSession();
+  session.startTransaction();
+  try {
+    const serviceIds = [...new Set((Array.isArray(req.body?.serviceIds) ? req.body.serviceIds : []).map(String))];
+    if (!serviceIds.length || serviceIds.length > 10 || serviceIds.some((id) => !mongoose.isValidObjectId(id))) {
+      throw Object.assign(new Error('Select between 1 and 10 valid services.'), { statusCode: 400, code: 'INVALID_SERVICE_SELECTION' });
+    }
+
+    const booking = await Booking.findOne({ _id: req.params.id, userId: req.user._id, status: 'ACTIVE' }).session(session);
+    if (!booking) throw Object.assign(new Error('Only an active booking can receive additional services.'), { statusCode: 409, code: 'BOOKING_NOT_ACTIVE' });
+    const services = await Service.find({ _id: { $in: serviceIds }, isActive: true }).session(session).lean();
+    if (services.length !== serviceIds.length) throw Object.assign(new Error('One or more selected services are unavailable.'), { statusCode: 409, code: 'SERVICE_UNAVAILABLE' });
+    ensureServiceFitsBookingWindow(booking, services);
+
+    // The booking/service pair is unique for the lifetime of a booking. A
+    // cancelled request must not be re-added either; this keeps the audit
+    // trail intact and avoids violating the unique index on BookingService.
+    const existing = await BookingService.find({ bookingId: booking._id, serviceId: { $in: serviceIds } }).session(session).lean();
+    if (existing.length) throw Object.assign(new Error('One or more selected services have already been added to this booking.'), { statusCode: 409, code: 'SERVICE_ALREADY_ADDED' });
+
+    if (services.some((service) => (Number(service.price) || 0) < 1000)) {
+      throw Object.assign(new Error('Each additional service must cost at least 1,000 VND.'), { statusCode: 400, code: 'SERVICE_PRICE_TOO_LOW' });
+    }
+    const total = services.reduce((sum, service) => sum + Math.max(0, Number(service.price) || 0), 0);
+    if (total < 1000) throw Object.assign(new Error('The additional service total must be at least 1,000 VND.'), { statusCode: 400, code: 'SERVICE_TOTAL_TOO_LOW' });
+    let debit;
+    try {
+      debit = await walletService.debitWallet(req.user._id, total, `Additional services for booking ${booking._id}`, {
+        session,
+        refSource: 'booking_service',
+        refSourceId: booking._id,
+        idempotencyKey: `booking-service:${booking._id}:${serviceIds.sort().join(',')}`,
+      });
+    } catch (error) {
+      if (/insufficient wallet balance/i.test(String(error.message || ''))) error.code = 'WALLET_INSUFFICIENT_BALANCE';
+      throw error;
+    }
+
+    const rows = services.map((service) => ({
+      bookingId: booking._id,
+      serviceId: service._id,
+      serviceName: service.name,
+      price: service.price,
+      timeCost: service.timeCost || 30,
+      status: 'pending',
+      requestedBy: req.user._id,
+      walletTransactionId: debit.transaction?._id || null,
+    }));
+    await BookingService.insertMany(rows, { session });
+    const snapshot = booking.paymentBreakdownSnapshot || {};
+    const previousServiceAmount = Math.max(0, Number(snapshot.serviceAmount) || 0);
+    const previousTotal = Math.max(0, Number(snapshot.totalAmount) || Number(booking.prepaidAmount) || 0);
+    booking.paymentBreakdownSnapshot = {
+      ...snapshot,
+      serviceAmount: previousServiceAmount + total,
+      totalAmount: previousTotal + total,
+      adjustedTotal: Math.max(0, Number(snapshot.adjustedTotal) || previousTotal) + total,
+    };
+    booking.prepaidAmount = Math.max(0, Number(booking.prepaidAmount) || 0) + total;
+    await booking.save({ session });
+    await session.commitTransaction();
+    emitBookingChanged(req.app, booking, { servicesAdded: serviceIds.length });
+    return res.status(201).json({ success: true, data: { bookingId: booking._id, services: rows, total, newBalance: debit.newBalance } });
+  } catch (error) {
+    await session.abortTransaction();
+    return next(error);
+  } finally {
+    await session.endSession();
+  }
+};
+
+const loadAdditionalServiceSelection = async ({ bookingId, userId, serviceIds }) => {
+  const normalizedIds = [...new Set((Array.isArray(serviceIds) ? serviceIds : []).map(String))];
+  if (!normalizedIds.length || normalizedIds.length > 10 || normalizedIds.some((id) => !mongoose.isValidObjectId(id))) {
+    throw Object.assign(new Error('Select between 1 and 10 valid services.'), { statusCode: 400, code: 'INVALID_SERVICE_SELECTION' });
+  }
+  const booking = await Booking.findOne({ _id: bookingId, userId, status: 'ACTIVE' });
+  if (!booking) throw Object.assign(new Error('Only an active booking can receive additional services.'), { statusCode: 409, code: 'BOOKING_NOT_ACTIVE' });
+  const services = await Service.find({ _id: { $in: normalizedIds }, isActive: true }).lean();
+  if (services.length !== normalizedIds.length) throw Object.assign(new Error('One or more selected services are unavailable.'), { statusCode: 409, code: 'SERVICE_UNAVAILABLE' });
+  ensureServiceFitsBookingWindow(booking, services);
+  const existing = await BookingService.find({ bookingId: booking._id, serviceId: { $in: normalizedIds } }).lean();
+  if (existing.length) throw Object.assign(new Error('One or more selected services have already been added to this booking.'), { statusCode: 409, code: 'SERVICE_ALREADY_ADDED' });
+  const pendingPayment = await BookingServicePayment.findOne({
+    bookingId: booking._id,
+    userId,
+    status: 'PENDING',
+    expiresAt: { $gt: new Date() },
+    'items.serviceId': { $in: normalizedIds },
+  }).select('_id').lean();
+  if (pendingPayment) {
+    throw Object.assign(new Error('A QR payment for one or more selected services is already pending.'), {
+      statusCode: 409,
+      code: 'SERVICE_PAYMENT_PENDING',
+    });
+  }
+  if (services.some((service) => (Number(service.price) || 0) < 1000)) throw Object.assign(new Error('Each additional service must cost at least 1,000 VND.'), { statusCode: 400, code: 'SERVICE_PRICE_TOO_LOW' });
+  const total = services.reduce((sum, service) => sum + Math.max(0, Number(service.price) || 0), 0);
+  if (total < 1000) throw Object.assign(new Error('The additional service total must be at least 1,000 VND.'), { statusCode: 400, code: 'SERVICE_TOTAL_TOO_LOW' });
+  return { booking, services, total };
+};
+
+/** Create a PayOS QR payment for additional services without charging the wallet. */
+exports.createAdditionalServicesQrPayment = async (req, res, next) => {
+  try {
+    const { booking, services, total } = await loadAdditionalServiceSelection({
+      bookingId: req.params.id,
+      userId: req.user._id,
+      serviceIds: req.body?.serviceIds,
+    });
+    const orderCode = Number(`${Date.now().toString().slice(-8)}${Math.floor(Math.random() * 100).toString().padStart(2, '0')}`);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    const paymentData = {
+      orderCode,
+      amount: total,
+      description: `VALO Service ${String(booking._id).slice(-6)}`,
+      returnUrl: `${process.env.CLIENT_URL || 'http://localhost:5173'}/customer/bookings`,
+      cancelUrl: `${process.env.CLIENT_URL || 'http://localhost:5173'}/customer/bookings`,
+      items: services.map((service) => ({ name: service.name, quantity: 1, price: service.price })),
+    };
+    const paymentLink = await payos.paymentRequests.create(paymentData);
+    const payment = await BookingServicePayment.create({
+      bookingId: booking._id,
+      userId: req.user._id,
+      items: services.map((service) => ({ serviceId: service._id, serviceName: service.name, price: service.price, timeCost: service.timeCost || 30 })),
+      amount: total,
+      orderCode,
+      paymentLinkId: paymentLink.paymentLinkId,
+      checkoutUrl: paymentLink.checkoutUrl,
+      qrCode: paymentLink.qrCode,
+      expiresAt,
+    });
+    return res.status(201).json({ success: true, data: { paymentId: payment._id, orderCode, amount: total, expiresAt, checkoutUrl: payment.checkoutUrl, qrCode: payment.qrCode } });
+  } catch (error) { return next(error); }
+};
+
+const settleAdditionalServicesPayment = async (payment, app) => {
+  if (payment.status === 'PAID') return payment;
+  const session = await mongoose.startSession();
+  session.startTransaction();
+  try {
+    const currentPayment = await BookingServicePayment.findById(payment._id).session(session);
+    if (!currentPayment || currentPayment.status === 'PAID') {
+      await session.commitTransaction();
+      return currentPayment || payment;
+    }
+    if (currentPayment.status !== 'PENDING') {
+      await session.commitTransaction();
+      return currentPayment;
+    }
+    if (currentPayment.expiresAt <= new Date()) {
+      currentPayment.status = 'EXPIRED';
+      await currentPayment.save({ session });
+      await session.commitTransaction();
+      return currentPayment;
+    }
+    const booking = await Booking.findOne({ _id: currentPayment.bookingId, userId: currentPayment.userId, status: 'ACTIVE' }).session(session);
+    if (!booking) throw Object.assign(new Error('The booking is no longer active.'), { statusCode: 409, code: 'BOOKING_NOT_ACTIVE' });
+    // A QR can remain open while the scheduled session ends. Never attach
+    // services after the booking's end time, even if PayOS reports a payment.
+    try {
+      ensureServiceFitsBookingWindow(booking, currentPayment.items);
+    } catch (error) {
+      currentPayment.status = error.code === 'BOOKING_ENDED' ? 'EXPIRED' : 'CANCELLED';
+      await currentPayment.save({ session });
+      await session.commitTransaction();
+      return currentPayment;
+    }
+    const serviceIds = currentPayment.items.map((item) => item.serviceId);
+    const existing = await BookingService.find({ bookingId: booking._id, serviceId: { $in: serviceIds } }).session(session);
+    if (existing.length) throw Object.assign(new Error('One or more services have already been added to this booking.'), { statusCode: 409, code: 'SERVICE_ALREADY_ADDED' });
+    const rows = currentPayment.items.map((item) => ({ bookingId: booking._id, serviceId: item.serviceId, serviceName: item.serviceName, price: item.price, timeCost: item.timeCost, status: 'pending', requestedBy: currentPayment.userId, paymentMethod: 'vietqr', paymentReference: String(currentPayment.orderCode) }));
+    await BookingService.insertMany(rows, { session });
+    const snapshot = booking.paymentBreakdownSnapshot || {};
+    const previousServiceAmount = Math.max(0, Number(snapshot.serviceAmount) || 0);
+    const previousTotal = Math.max(0, Number(snapshot.totalAmount) || Number(booking.prepaidAmount) || 0);
+    booking.paymentBreakdownSnapshot = { ...snapshot, serviceAmount: previousServiceAmount + currentPayment.amount, totalAmount: previousTotal + currentPayment.amount, adjustedTotal: Math.max(0, Number(snapshot.adjustedTotal) || previousTotal) + currentPayment.amount };
+    booking.prepaidAmount = Math.max(0, Number(booking.prepaidAmount) || 0) + currentPayment.amount;
+    currentPayment.status = 'PAID';
+    currentPayment.paidAt = new Date();
+    await booking.save({ session });
+    await currentPayment.save({ session });
+    await session.commitTransaction();
+    emitBookingChanged(app, booking, { servicesAdded: rows.length, paymentMethod: 'vietqr' });
+    return currentPayment;
+  } catch (error) { await session.abortTransaction(); throw error; }
+  finally { await session.endSession(); }
+};
+
+exports.checkAdditionalServicesQrStatus = async (req, res, next) => {
+  try {
+    const payment = await BookingServicePayment.findOne({ orderCode: Number(req.params.orderCode), userId: req.user._id });
+    if (!payment) return res.status(404).json({ success: false, message: 'Service payment not found.' });
+    if (payment.status === 'PENDING' && payment.expiresAt <= new Date()) {
+      payment.status = 'EXPIRED';
+      await payment.save();
+    }
+    if (payment.status === 'PENDING') {
+      const info = await payos.paymentRequests.get(Number(payment.orderCode));
+      if (info.status === 'PAID') await settleAdditionalServicesPayment(payment, req.app);
+      else if (['CANCELLED', 'EXPIRED'].includes(info.status)) { payment.status = info.status; await payment.save(); }
+    }
+    const latest = await BookingServicePayment.findById(payment._id).lean();
+    return res.json({ success: true, status: latest.status, data: latest });
+  } catch (error) { return next(error); }
+};
+
+exports.getServiceRequests = async (req, res, next) => {
+  try {
+    const allowedStatuses = new Set(['pending', 'in_progress', 'done', 'cancelled']);
+    const requestedStatuses = String(req.query.status || '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter((value) => allowedStatuses.has(value));
+    const filter = requestedStatuses.length ? { status: { $in: requestedStatuses } } : { status: { $in: ['pending', 'in_progress'] } };
+    const requests = await BookingService.find(filter)
+      .sort({ createdAt: -1 })
+      .populate({ path: 'bookingId', select: 'licensePlate parkingSlot scheduledStart scheduledEnd status userId', populate: { path: 'userId', select: 'username email' } })
+      .populate('serviceId', 'name price timeCost')
+      .lean();
+    return res.json({ success: true, data: requests });
+  } catch (error) { return next(error); }
+};
+
+exports.updateServiceRequest = async (req, res, next) => {
+  const session = await mongoose.startSession();
+  session.startTransaction();
+  try {
+    const action = String(req.body?.action || '').toLowerCase();
+    const request = await BookingService.findById(req.params.id).session(session);
+    if (!request) throw Object.assign(new Error('Service request not found.'), { statusCode: 404 });
+    const booking = await Booking.findById(request.bookingId).session(session);
+    if (!booking) throw Object.assign(new Error('Booking not found.'), { statusCode: 404 });
+    const transitions = { start: ['pending', 'in_progress'], complete: ['in_progress', 'done'], reject: ['pending', 'cancelled'], cancel: ['pending', 'cancelled'] };
+    const now = new Date();
+    if (!transitions[action] || request.status !== transitions[action][0]) throw Object.assign(new Error('This service request cannot be changed in its current state.'), { statusCode: 409, code: 'INVALID_SERVICE_TRANSITION' });
+    validateServiceEvidence(action, req.file);
+    if (action === 'start' && !['ACTIVE', 'PAUSED'].includes(booking.status)) {
+      throw Object.assign(new Error('Services can only be processed while the booking is active.'), { statusCode: 409, code: 'BOOKING_NOT_ACTIVE' });
+    }
+    if (action === 'start') {
+      const scheduledEnd = booking.scheduledEnd ? new Date(booking.scheduledEnd) : null;
+      if (!scheduledEnd || Number.isNaN(scheduledEnd.getTime()) || scheduledEnd <= now) {
+        throw Object.assign(new Error('The booking window has ended. This service can no longer be started.'), {
+          statusCode: 409,
+          code: 'BOOKING_ENDED',
+        });
+      }
+      const remainingMinutes = Math.floor((scheduledEnd.getTime() - now.getTime()) / 60000);
+      const requiredMinutes = Math.max(1, Number(request.timeCost) || 30) + SERVICE_BOOKING_BUFFER_MINUTES;
+      if (remainingMinutes < requiredMinutes) {
+        throw Object.assign(new Error('There is not enough time left in the booking window to complete this service.'), {
+          statusCode: 409,
+          code: 'SERVICE_DURATION_EXCEEDS_BOOKING',
+          details: { remainingMinutes, requiredMinutes },
+        });
+      }
+      if (booking.status !== 'ACTIVE') {
+        throw Object.assign(new Error('Services can only be started while the booking is active.'), {
+          statusCode: 409,
+          code: 'BOOKING_NOT_ACTIVE',
+        });
+      }
+    }
+    if (action === 'start' || action === 'complete') {
+      const upload = await uploadToCloudinary(req.file.buffer, {
+        folder: `valo-parking/booking-services/${booking._id}`,
+        public_id: `${request._id}-${action}-${Date.now()}`,
+        resource_type: 'image',
+      });
+      const evidence = {
+        url: upload.secure_url,
+        uploadedAt: now,
+        uploadedBy: req.user._id,
+      };
+      if (action === 'start') request.preServicePhoto = evidence;
+      if (action === 'complete') request.afterServicePhoto = evidence;
+    }
+    request.status = transitions[action][1];
+    request.processedBy = req.user._id;
+    request.processedAt = now;
+    if (action === 'start') {
+      request.startedAt = now;
+      request.completedAt = null;
+      request.estimatedCompletionAt = new Date(now.getTime() + Math.max(1, Number(request.timeCost) || 30) * 60 * 1000);
+    }
+    if (action === 'complete') {
+      request.completedAt = now;
+      request.estimatedCompletionAt = request.estimatedCompletionAt || now;
+    }
+    if (request.status === 'cancelled') {
+      request.cancelReason = String(req.body?.reason || 'Rejected by staff').slice(0, 250);
+      request.refundAmount = Math.max(0, Number(request.price) || 0);
+      if (request.paymentMethod === 'vietqr') {
+        // PayOS QR payments cannot be refunded by crediting the wallet implicitly.
+        // Keep the rejection auditable and let staff handle the external refund.
+        request.refundStatus = 'manual_required';
+      } else {
+        request.refundStatus = 'pending';
+        const refund = await walletService.creditWallet(booking.userId, request.price, 'Refund for rejected additional service', { session, refSource: 'booking_service', refSourceId: booking._id });
+        request.walletTransactionId = refund.transaction?._id || request.walletTransactionId;
+        request.refundTransactionId = refund.transaction?._id || null;
+        request.refundStatus = 'refunded';
+        request.refundedAt = now;
+      }
+    }
+    await request.save({ session });
+    await session.commitTransaction();
+    emitBookingChanged(req.app, booking, { serviceRequestId: request._id, serviceStatus: request.status });
+    return res.json({ success: true, data: request });
+  } catch (error) { await session.abortTransaction(); return next(error); }
+  finally { await session.endSession(); }
 };
 
 /**

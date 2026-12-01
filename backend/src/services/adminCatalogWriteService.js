@@ -223,7 +223,7 @@ async function createServiceSafely(payload, { session, adminId } = {}) {
     const error = new Error('Giá phải là số không âm.'); error.statusCode = 400; throw error;
   }
   const parsedTimeCost = timeCost === undefined ? 30 : Number(timeCost);
-  if (!Number.isInteger(parsedTimeCost) || parsedTimeCost < 1) {
+  if (!Number.isInteger(parsedTimeCost) || parsedTimeCost < 1 || parsedTimeCost > 480) {
     const error = new Error('Thời gian thực hiện (phút) phải là số nguyên >= 1.'); error.statusCode = 400; throw error;
   }
   
@@ -259,7 +259,7 @@ async function updateServiceSafely(id, payload, { session, expectedUpdatedAt, ad
   }
   if (change.timeCost !== undefined) {
     change.timeCost = Number(change.timeCost);
-    if (!Number.isInteger(change.timeCost) || change.timeCost < 1) {
+    if (!Number.isInteger(change.timeCost) || change.timeCost < 1 || change.timeCost > 480) {
       const error = new Error('Thời gian (phút) không hợp lệ.'); error.statusCode = 400; throw error;
     }
   }

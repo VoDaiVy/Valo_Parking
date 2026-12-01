@@ -21,6 +21,7 @@ const serviceSchema = new mongoose.Schema(
       type: Number,
       default: 30,
       min: [1, 'Service time cost must be at least 1 minute'],
+      max: [480, 'Service time cost cannot exceed 480 minutes'],
       validate: {
         validator: Number.isInteger,
         message: 'Service time cost must be a whole number of minutes',
