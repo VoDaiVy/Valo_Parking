@@ -136,7 +136,9 @@ private:
   uint8_t _backlight;
   bool _isAvailable;
 
-  void i2cDelay() { delayMicroseconds(8); } // Tần số ~60kHz ổn định, sườn xung vuông sạch
+  void i2cDelay() {
+    delayMicroseconds(8);
+  } // Tần số ~60kHz ổn định, sườn xung vuông sạch
 
   void sdaHigh() {
     pinMode(_sda, OUTPUT);
@@ -462,14 +464,13 @@ enum GateState {
 };
 
 enum GateDirection {
-  DIRECTION_FORWARD, // Chiều thuận: Cảm biến nằm SAU barrier (Mặc định cho Entry_1 vào, Exit_1 ra)
-  DIRECTION_REVERSE  // Chiều nghịch: Cảm biến nằm TRƯỚC barrier (Khi đổi làn đảo chiều)
+  DIRECTION_FORWARD, // Chiều thuận: Cảm biến nằm SAU barrier (Mặc định cho
+                     // Entry_1 vào, Exit_1 ra)
+  DIRECTION_REVERSE // Chiều nghịch: Cảm biến nằm TRƯỚC barrier (Khi đổi làn đảo
+                    // chiều)
 };
 
-enum GateRole {
-  ROLE_ENTRY,
-  ROLE_EXIT
-};
+enum GateRole { ROLE_ENTRY, ROLE_EXIT };
 
 String cleanAscii(String input) {
   String out = "";
@@ -511,13 +512,17 @@ public:
   static const unsigned long OPEN_DURATION_MS = 640;
   static const unsigned long CLOSE_DURATION_MS = 800;
 
-  bool carHasEntered;          // Dùng cho REVERSE mode: đánh dấu xe đã bắt đầu che cảm biến
-  const unsigned long REVERSE_CLEAR_BUFFER_MS = 1800; // Đệm 1.8s sau khi hết che để xe lọt qua hẳn rào chắn
+  bool carHasEntered; // Dùng cho REVERSE mode: đánh dấu xe đã bắt đầu che cảm
+                      // biến
+  const unsigned long REVERSE_CLEAR_BUFFER_MS =
+      1800; // Đệm 1.8s sau khi hết che để xe lọt qua hẳn rào chắn
 
-  int configuredObstacleLevel; // Cấu hình ban đầu: LOW, HIGH hoặc SENSOR_AUTO_DETECT (-1)
-  int activeObstacleLevel;     // Mức logic thực tế khi có vật cản (tự động nhận dạng)
-  int sensorBaseline;          // Mức logic khi cổng đóng (thông thoáng)
-  int lastRawSensor;           // Lưu giá trị gần nhất khi test lúc cổng đóng
+  int configuredObstacleLevel; // Cấu hình ban đầu: LOW, HIGH hoặc
+                               // SENSOR_AUTO_DETECT (-1)
+  int activeObstacleLevel; // Mức logic thực tế khi có vật cản (tự động nhận
+                           // dạng)
+  int sensorBaseline; // Mức logic khi cổng đóng (thông thoáng)
+  int lastRawSensor;  // Lưu giá trị gần nhất khi test lúc cổng đóng
 
   unsigned long barrierOpenedAt;
   unsigned long clearDetectionStart;
@@ -531,6 +536,7 @@ public:
   bool closeSettling;
   bool bounceLcdActive;
   bool marqueeEnabled;
+  bool manualCloseBypass;
 
   String currentLine1;
   String currentMarqueeMsg;
@@ -571,17 +577,21 @@ public:
     closeSettling = false;
     bounceLcdActive = false;
     marqueeEnabled = true;
+    manualCloseBypass = false;
     marqueeIndex = 0;
     lastMarqueeUpdate = 0;
   }
 
   bool isMoving() const {
-    return currentState == GATE_MOVING_OPEN || currentState == GATE_MOVING_CLOSE;
+    return currentState == GATE_MOVING_OPEN ||
+           currentState == GATE_MOVING_CLOSE;
   }
 
   int angleToMicros(float deg) {
-    if (deg < 0.0f) deg = 0.0f;
-    if (deg > 180.0f) deg = 180.0f;
+    if (deg < 0.0f)
+      deg = 0.0f;
+    if (deg > 180.0f)
+      deg = 180.0f;
     return (int)(500.0f + (deg * (1900.0f / 180.0f)) + 0.5f);
   }
 
@@ -593,10 +603,12 @@ public:
 
   void startSmoothMove(float targetAngle, unsigned long fullTravelDurationMs) {
     float delta = targetAngle - currentAngleDeg;
-    if (delta < 0.0f) delta = -delta;
+    if (delta < 0.0f)
+      delta = -delta;
     motionStartAngle = currentAngleDeg;
     motionTargetAngle = targetAngle;
-    unsigned long scaled = (unsigned long)((fullTravelDurationMs * (delta / 90.0f)) + 0.5f);
+    unsigned long scaled =
+        (unsigned long)((fullTravelDurationMs * (delta / 90.0f)) + 0.5f);
     motionDurationMs = (scaled < 80UL) ? 80UL : scaled;
     motionStartAt = millis();
     lastServoStepAt = 0;
@@ -614,17 +626,20 @@ public:
     }
     float t = (float)elapsed / (float)motionDurationMs;
     float u = t * t * (3.0f - 2.0f * t);
-    float nextDeg = motionStartAngle + (motionTargetAngle - motionStartAngle) * u;
+    float nextDeg =
+        motionStartAngle + (motionTargetAngle - motionStartAngle) * u;
     writeSmoothAngle(nextDeg);
     return false;
   }
 
   void showDefaultMarquee() {
     if (role == ROLE_ENTRY) {
-      setMarqueeContent(name == "ENTRY_1" ? "  VALO - ENTRY  " : " VALO - ENTRY 2 ",
+      setMarqueeContent(name == "ENTRY_1" ? "  VALO - ENTRY  "
+                                          : " VALO - ENTRY 2 ",
                         "WELCOME TO VALO PARKING - HAVE A SAFE DRIVE!");
     } else {
-      setMarqueeContent(name == "EXIT_1" ? "  VALO - EXIT   " : "  VALO - EXIT 2  ",
+      setMarqueeContent(name == "EXIT_1" ? "  VALO - EXIT   "
+                                         : "  VALO - EXIT 2  ",
                         "THANK YOU - SEE YOU AGAIN - HAVE A SAFE TRIP!");
     }
   }
@@ -632,15 +647,18 @@ public:
   void setMode(GateDirection newDir, GateRole newRole) {
     direction = newDir;
     role = newRole;
-    Serial.printf("🔄 [ESP32 MODE SET] %s >> ROLE: %s | DIRECTION: %s (CamBien %s Barrier)\n",
+    Serial.printf("🔄 [ESP32 MODE SET] %s >> ROLE: %s | DIRECTION: %s (CamBien "
+                  "%s Barrier)\n",
                   name.c_str(),
                   (role == ROLE_ENTRY ? "ENTRY (VAO)" : "EXIT (RA)"),
-                  (direction == DIRECTION_FORWARD ? "FORWARD (Thuan)" : "REVERSE (Nghich)"),
+                  (direction == DIRECTION_FORWARD ? "FORWARD (Thuan)"
+                                                  : "REVERSE (Nghich)"),
                   (direction == DIRECTION_FORWARD ? "SAU" : "TRUOC"));
 
     if (currentState == GATE_IDLE_CLOSED) {
       showDefaultMarquee();
-    } else if (currentState == GATE_OPEN_WAITING && direction == DIRECTION_REVERSE) {
+    } else if (currentState == GATE_OPEN_WAITING &&
+               direction == DIRECTION_REVERSE) {
       if (digitalRead(sensorPin) == activeObstacleLevel) {
         carHasEntered = true;
         currentState = GATE_CAR_UNDER;
@@ -651,10 +669,11 @@ public:
   void printSensorDiagnostic() {
     int raw = digitalRead(sensorPin);
     bool isObst = (raw == activeObstacleLevel);
-    Serial.printf("🔍 [SENSOR DIAG] %s (Pin %d): Raw=%d | MucCoXe=%d (%s) | HienTai=%s\n",
-                  name.c_str(), sensorPin, raw, activeObstacleLevel,
-                  (activeObstacleLevel == LOW) ? "Active LOW" : "Active HIGH",
-                  isObst ? "CO VAT CAN (DANG BI CHE)" : "THONG THOANG");
+    Serial.printf(
+        "🔍 [SENSOR DIAG] %s (Pin %d): Raw=%d | MucCoXe=%d (%s) | HienTai=%s\n",
+        name.c_str(), sensorPin, raw, activeObstacleLevel,
+        (activeObstacleLevel == LOW) ? "Active LOW" : "Active HIGH",
+        isObst ? "CO VAT CAN (DANG BI CHE)" : "THONG THOANG");
   }
 
   void setObstacleLevel(int level) {
@@ -669,9 +688,11 @@ public:
     if (!forceAuto && configuredObstacleLevel != SENSOR_AUTO_DETECT) {
       activeObstacleLevel = configuredObstacleLevel;
       sensorBaseline = (activeObstacleLevel == LOW) ? HIGH : LOW;
-      Serial.printf("🎯 [ESP32 CHUẨN CẢM BIẾN] %s (Pin %d): MUC CO XE = %d (%s) | Thong thoang = %d | RawHienTai = %d\n",
+      Serial.printf("🎯 [ESP32 CHUẨN CẢM BIẾN] %s (Pin %d): MUC CO XE = %d "
+                    "(%s) | Thong thoang = %d | RawHienTai = %d\n",
                     name.c_str(), sensorPin, activeObstacleLevel,
-                    (activeObstacleLevel == LOW) ? "Active LOW (0V khi che)" : "Active HIGH (3.3V khi che)",
+                    (activeObstacleLevel == LOW) ? "Active LOW (0V khi che)"
+                                                 : "Active HIGH (3.3V khi che)",
                     sensorBaseline, digitalRead(sensorPin));
       return;
     }
@@ -688,9 +709,11 @@ public:
     activeObstacleLevel = (sensorBaseline == HIGH) ? LOW : HIGH;
     lastRawSensor = digitalRead(sensorPin);
 
-    Serial.printf("🎯 [ESP32 AUTO-SENSOR] %s (Pin %d): Luc thong thoang = %d -> MUC CO XE = %d (%s)\n",
+    Serial.printf("🎯 [ESP32 AUTO-SENSOR] %s (Pin %d): Luc thong thoang = %d "
+                  "-> MUC CO XE = %d (%s)\n",
                   name.c_str(), sensorPin, sensorBaseline, activeObstacleLevel,
-                  (activeObstacleLevel == LOW) ? "Active LOW (0V khi che)" : "Active HIGH (3.3V khi che)");
+                  (activeObstacleLevel == LOW) ? "Active LOW (0V khi che)"
+                                               : "Active HIGH (3.3V khi che)");
   }
 
   void init() {
@@ -728,7 +751,8 @@ public:
       lcd->clear();
       lcd->setCursor(0, 0);
       lcd->print(currentLine1);
-      String initialLine2 = currentMarqueeMsg.substring(0, min(16, (int)currentMarqueeMsg.length()));
+      String initialLine2 = currentMarqueeMsg.substring(
+          0, min(16, (int)currentMarqueeMsg.length()));
       while (initialLine2.length() < 16)
         initialLine2 += " ";
       lcd->setCursor(0, 1);
@@ -740,13 +764,18 @@ public:
     bounceLcdActive = false;
     setMarqueeContent(line1, marqueeText);
 
-    // Nếu cần đang mở hoặc đang chờ xe qua ở 90 độ, chỉ làm mới đồng hồ & màn hình
-    if ((currentState == GATE_OPEN_WAITING || currentState == GATE_CAR_UNDER || currentState == GATE_CAR_PASSED) && currentServoAngle >= 90) {
+    // Nếu cần đang mở hoặc đang chờ xe qua ở 90 độ, chỉ làm mới đồng hồ & màn
+    // hình
+    if ((currentState == GATE_OPEN_WAITING || currentState == GATE_CAR_UNDER ||
+         currentState == GATE_CAR_PASSED) &&
+        currentServoAngle >= 90) {
       barrierOpenedAt = millis();
       clearDetectionStart = 0;
       carPassedAt = 0;
       obstacleDebounceStart = 0;
-      Serial.printf("[ESP32] >> %s DANG MO SAN (90 DO) -> CAP NHAT THONG TIN XE MOI!\n", name.c_str());
+      Serial.printf(
+          "[ESP32] >> %s DANG MO SAN (90 DO) -> CAP NHAT THONG TIN XE MOI!\n",
+          name.c_str());
       return;
     }
 
@@ -755,13 +784,16 @@ public:
       return;
     }
 
-    Serial.printf("[ESP32] >> BAT DAU NANG CAN %s (SMOOTH -> 90 DO) TAI PIN %d...\n", name.c_str(), servoPin);
+    Serial.printf(
+        "[ESP32] >> BAT DAU NANG CAN %s (SMOOTH -> 90 DO) TAI PIN %d...\n",
+        name.c_str(), servoPin);
 
     if (!servo.attached()) {
       servo.attach(servoPin, 500, 2400);
     }
 
     closeSettling = false;
+    manualCloseBypass = false;
     clearDetectionStart = 0;
     carPassedAt = 0;
     obstacleDebounceStart = 0;
@@ -769,8 +801,10 @@ public:
     barrierOpenedAt = millis();
     lastSensorLogTime = millis();
 
-    // Ghi nhận sẵn nếu xe đang đè cảm biến từ lúc mới bắt đầu mở (hữu ích cho REVERSE TH2)
-    carHasEntered = (direction == DIRECTION_REVERSE && digitalRead(sensorPin) == activeObstacleLevel);
+    // Ghi nhận sẵn nếu xe đang đè cảm biến từ lúc mới bắt đầu mở (hữu ích cho
+    // REVERSE TH2)
+    carHasEntered = (direction == DIRECTION_REVERSE &&
+                     digitalRead(sensorPin) == activeObstacleLevel);
     currentState = GATE_MOVING_OPEN;
     startSmoothMove(90.0f, OPEN_DURATION_MS);
   }
@@ -789,8 +823,9 @@ public:
     if (currentAngleDeg < 90.0f) {
       startSmoothMove(90.0f, OPEN_DURATION_MS);
     }
-    Serial.printf("[ESP32] >> BAT CHE DO TAM DUNG %s (VO HIEU HOA CAM BIEN & GIU MO)!\n",
-                  name.c_str());
+    Serial.printf(
+        "[ESP32] >> BAT CHE DO TAM DUNG %s (VO HIEU HOA CAM BIEN & GIU MO)!\n",
+        name.c_str());
   }
 
   void resume() {
@@ -820,8 +855,9 @@ public:
 
   void triggerBounceBack(const char *reasonTag = "BOUNCE BACK") {
     unsigned long now = millis();
-    Serial.printf("\n🚨 [%s-%s] >> PHAT HIEN VAT CAN! BAT NGUOC LEN 90 DO KHAN CAP!\n",
-                  name.c_str(), reasonTag);
+    Serial.printf(
+        "\n🚨 [%s-%s] >> PHAT HIEN VAT CAN! BAT NGUOC LEN 90 DO KHAN CAP!\n",
+        name.c_str(), reasonTag);
     if (!servo.attached()) {
       servo.attach(servoPin, 500, 2400);
     }
@@ -866,11 +902,21 @@ public:
   void close(bool isManual = false) {
     if (currentState == GATE_IDLE_CLOSED && currentServoAngle == 0)
       return;
-    if (currentState == GATE_MOVING_CLOSE)
+    if (currentState == GATE_MOVING_CLOSE) {
+      if (isManual) {
+        manualCloseBypass = true;
+      }
       return;
+    }
 
-    // 🚗 BẢO VỆ TUYỆT ĐỐI SỐ 1: NẾU XE ĐANG ĐÈ CẢM BIẾN THÌ TỪ CHỐI ĐÓNG, GIỮ NGUYÊN 90 ĐỘ!
-    if (digitalRead(sensorPin) == activeObstacleLevel) {
+    manualCloseBypass = isManual;
+
+    // 🚗 BẢO VỆ TUYỆT ĐỐI SỐ 1: KHI ĐÓNG TỰ ĐỘNG (isManual == false),
+    // NẾU XE ĐANG ĐÈ CẢM BIẾN THÌ TỪ CHỐI ĐÓNG, BẬT NGƯỢC GIỮ NGUYÊN 90 ĐỘ!
+    // Khi Staff/Admin chủ động bấm nút Đóng Cổng (FORCE_CLOSE, isManual ==
+    // true), cho phép hạ cần dứt khoát để tránh kẹt cổng khi cảm biến đang báo
+    // giả/xe chưa lùi.
+    if (!manualCloseBypass && digitalRead(sensorPin) == activeObstacleLevel) {
       triggerBounceBack("BLOCK-CLOSE");
       return;
     }
@@ -884,9 +930,9 @@ public:
       lcd->print("  CLOSING GATE  ");
     }
 
-    Serial.printf(
-        "[ESP32] >> BAT DAU HA CAN %s (SMOOTH -> 0 DO) TAI PIN %d (Manual=%s)...\n",
-        name.c_str(), servoPin, isManual ? "YES" : "NO");
+    Serial.printf("[ESP32] >> BAT DAU HA CAN %s (SMOOTH -> 0 DO) TAI PIN %d "
+                  "(Manual=%s)...\n",
+                  name.c_str(), servoPin, isManual ? "YES" : "NO");
 
     if (!servo.attached()) {
       servo.attach(servoPin, 500, 2400);
@@ -975,13 +1021,15 @@ public:
       handleMarquee();
     }
 
-    // 0. Khi cổng đang đóng, giám sát thay đổi cảm biến theo thời gian thực để test
+    // 0. Khi cổng đang đóng, giám sát thay đổi cảm biến theo thời gian thực để
+    // test
     if (currentState == GATE_IDLE_CLOSED) {
       int currentRaw = digitalRead(sensorPin);
       if (currentRaw != lastRawSensor) {
         lastRawSensor = currentRaw;
         bool isObst = (currentRaw == activeObstacleLevel);
-        Serial.printf("🔍 [TEST CẢM BIẾN %s Pin %d]: Raw=%d -> %s (Đèn LED trên cảm biến: %s)\n",
+        Serial.printf("🔍 [TEST CẢM BIẾN %s Pin %d]: Raw=%d -> %s (Đèn LED "
+                      "trên cảm biến: %s)\n",
                       name.c_str(), sensorPin, currentRaw,
                       isObst ? "PHÁT HIỆN VẬT CẢN" : "THÔNG THOÁNG",
                       isObst ? "SÁNG" : "TẮT");
@@ -989,7 +1037,8 @@ public:
       return;
     }
 
-    // 0b. Chế độ HOLD / PAUSE: Nếu cần đang ở dưới 90 độ thì nhấc mượt lên 90 độ và giữ cố định
+    // 0b. Chế độ HOLD / PAUSE: Nếu cần đang ở dưới 90 độ thì nhấc mượt lên 90
+    // độ và giữ cố định
     if (currentState == GATE_HOLD_MAINTENANCE) {
       if (currentAngleDeg < 90.0f) {
         stepSmoothMove(now);
@@ -1006,30 +1055,40 @@ public:
         obstacleDebounceStart = 0;
         lastSensorLogTime = now;
 
-        bool isBlockedInitially = (digitalRead(sensorPin) == activeObstacleLevel);
+        bool isBlockedInitially =
+            (digitalRead(sensorPin) == activeObstacleLevel);
         if (direction == DIRECTION_REVERSE) {
           if (isBlockedInitially || carHasEntered) {
             carHasEntered = true;
             currentState = GATE_CAR_UNDER;
-            Serial.printf("🚗 [ESP32-REVERSE] %s >> XE DANG DE CAM BIEN SAN (TH2: Đỗ sát) -> GIU MO 90 DO DE BAO VE XE!\n", name.c_str());
+            Serial.printf("🚗 [ESP32-REVERSE] %s >> XE DANG DE CAM BIEN SAN "
+                          "(TH2: Đỗ sát) -> GIU MO 90 DO DE BAO VE XE!\n",
+                          name.c_str());
           } else {
             carHasEntered = false;
             currentState = GATE_OPEN_WAITING;
-            Serial.printf("⏳ [ESP32-REVERSE] %s >> XE CHUA CHAM CAM BIEN (TH1: Đỗ xa) -> GIU MO 90 DO, CHO XE TIEN LEN...\n", name.c_str());
+            Serial.printf("⏳ [ESP32-REVERSE] %s >> XE CHUA CHAM CAM BIEN "
+                          "(TH1: Đỗ xa) -> GIU MO 90 DO, CHO XE TIEN LEN...\n",
+                          name.c_str());
           }
         } else {
-          currentState = isBlockedInitially ? GATE_CAR_UNDER : GATE_OPEN_WAITING;
+          currentState =
+              isBlockedInitially ? GATE_CAR_UNDER : GATE_OPEN_WAITING;
         }
 
-        Serial.printf("[ESP32] >> %s DA MO 90 DO! HUONG: %s | DANG THEO DOI CAM BIEN PIN %d...\n",
-                      name.c_str(), (direction == DIRECTION_REVERSE ? "REVERSE" : "FORWARD"), sensorPin);
+        Serial.printf("[ESP32] >> %s DA MO 90 DO! HUONG: %s | DANG THEO DOI "
+                      "CAM BIEN PIN %d...\n",
+                      name.c_str(),
+                      (direction == DIRECTION_REVERSE ? "REVERSE" : "FORWARD"),
+                      sensorPin);
       }
       return;
     }
 
-    // 2. Hạ cần Non-blocking mượt mà về 0 độ + Quét chống kẹp liên tục từng vòng loop()
+    // 2. Hạ cần Non-blocking mượt mà về 0 độ + Quét chống kẹp liên tục từng
+    // vòng loop()
     if (currentState == GATE_MOVING_CLOSE) {
-      if (checkAntiPinchReverse(now)) {
+      if (!manualCloseBypass && checkAntiPinchReverse(now)) {
         return;
       }
       if (!closeSettling) {
@@ -1039,6 +1098,7 @@ public:
         }
       } else if (now - closeSettleAt >= 150) {
         closeSettling = false;
+        manualCloseBypass = false;
         currentState = GATE_IDLE_CLOSED;
         clearDetectionStart = 0;
         carPassedAt = 0;
@@ -1056,20 +1116,24 @@ public:
       return;
     }
 
-    // 3. Giám sát cảm biến quang sau khi mở đủ 90 độ (đợi 450ms giảm rung cơ học ban đầu, trừ TH2 đã đè sẵn)
+    // 3. Giám sát cảm biến quang sau khi mở đủ 90 độ (đợi 450ms giảm rung cơ
+    // học ban đầu, trừ TH2 đã đè sẵn)
     if (currentState == GATE_CAR_UNDER || (now - barrierOpenedAt >= 450)) {
       int pinVal = digitalRead(sensorPin);
       bool isObstacleRaw = (pinVal == activeObstacleLevel);
 
       if (now - lastSensorLogTime >= 1500) {
         lastSensorLogTime = now;
-        const char *stateStr = (currentState == GATE_OPEN_WAITING) ? "CHO XE QUA" :
-                               (currentState == GATE_CAR_UNDER) ? "XE DANG DUOI CONG (GIU MO 90 DO)" :
-                               "XE DA QUA - DANG DEM DONG";
-        Serial.printf("   [%s - SENSOR PIN %d | %s]: Muc=%d (VatCan=%s) | TT=%s\n",
-                      name.c_str(), sensorPin,
-                      (direction == DIRECTION_REVERSE ? "REVERSE" : "FORWARD"),
-                      pinVal, isObstacleRaw ? "CO" : "KHONG", stateStr);
+        const char *stateStr = (currentState == GATE_OPEN_WAITING)
+                                   ? "CHO XE QUA"
+                               : (currentState == GATE_CAR_UNDER)
+                                   ? "XE DANG DUOI CONG (GIU MO 90 DO)"
+                                   : "XE DA QUA - DANG DEM DONG";
+        Serial.printf(
+            "   [%s - SENSOR PIN %d | %s]: Muc=%d (VatCan=%s) | TT=%s\n",
+            name.c_str(), sensorPin,
+            (direction == DIRECTION_REVERSE ? "REVERSE" : "FORWARD"), pinVal,
+            isObstacleRaw ? "CO" : "KHONG", stateStr);
       }
 
       // ─────────────────────────────────────────────────────────────
@@ -1078,17 +1142,22 @@ public:
       if (direction == DIRECTION_FORWARD) {
         if (currentState == GATE_OPEN_WAITING) {
           if (isObstacleRaw) {
-            if (obstacleDebounceStart == 0) obstacleDebounceStart = now;
+            if (obstacleDebounceStart == 0)
+              obstacleDebounceStart = now;
             if (now - obstacleDebounceStart >= 40) {
               currentState = GATE_CAR_UNDER;
               clearDetectionStart = 0;
               obstacleDebounceStart = 0;
-              Serial.printf("\n🚗 [%s-FORWARD] >> XE BẮT ĐẦU QUA RÀO CHẮN (CẮT TIA CẢM BIẾN)!\n", name.c_str());
+              Serial.printf("\n🚗 [%s-FORWARD] >> XE BẮT ĐẦU QUA RÀO CHẮN (CẮT "
+                            "TIA CẢM BIẾN)!\n",
+                            name.c_str());
             }
           } else {
             obstacleDebounceStart = 0;
             if (now - barrierOpenedAt >= 30000) {
-              Serial.printf("\n⏳ [%s] >> HẾT 30S KHÔNG CÓ XE -> TỰ ĐỘNG ĐÓNG AN TOÀN!\n", name.c_str());
+              Serial.printf(
+                  "\n⏳ [%s] >> HẾT 30S KHÔNG CÓ XE -> TỰ ĐỘNG ĐÓNG AN TOÀN!\n",
+                  name.c_str());
               close();
             }
           }
@@ -1100,24 +1169,31 @@ public:
               currentState = GATE_CAR_PASSED;
               carPassedAt = now;
               obstacleDebounceStart = 0;
-              Serial.printf("\n✅ [%s-FORWARD] >> XE ĐÃ QUA KHỎI CẢM BIẾN! ĐÓNG SAU 1 GIÂY...\n", name.c_str());
+              Serial.printf("\n✅ [%s-FORWARD] >> XE ĐÃ QUA KHỎI CẢM BIẾN! "
+                            "ĐÓNG SAU 1 GIÂY...\n",
+                            name.c_str());
             }
           } else {
             clearDetectionStart = 0;
           }
         } else if (currentState == GATE_CAR_PASSED) {
           if (isObstacleRaw) {
-            if (obstacleDebounceStart == 0) obstacleDebounceStart = now;
+            if (obstacleDebounceStart == 0)
+              obstacleDebounceStart = now;
             if (now - obstacleDebounceStart >= 25) {
               currentState = GATE_CAR_UNDER;
               clearDetectionStart = 0;
               obstacleDebounceStart = 0;
-              Serial.printf("\n⚠️ [%s-FORWARD] >> CÓ VẬT CẢN TRỞ LẠI -> GIỮ NGUYÊN MỞ AN TOÀN!\n", name.c_str());
+              Serial.printf("\n⚠️ [%s-FORWARD] >> CÓ VẬT CẢN TRỞ LẠI -> GIỮ "
+                            "NGUYÊN MỞ AN TOÀN!\n",
+                            name.c_str());
             }
           } else {
             obstacleDebounceStart = 0;
             if (now - carPassedAt >= 1000) {
-              Serial.printf("\n🔒 [%s-FORWARD] >> XE ĐÃ QUA HOÀN TẤT -> TIẾN HÀNH ĐÓNG CỔNG!\n", name.c_str());
+              Serial.printf("\n🔒 [%s-FORWARD] >> XE ĐÃ QUA HOÀN TẤT -> TIẾN "
+                            "HÀNH ĐÓNG CỔNG!\n",
+                            name.c_str());
               close();
             }
           }
@@ -1131,18 +1207,23 @@ public:
       else if (direction == DIRECTION_REVERSE) {
         if (currentState == GATE_OPEN_WAITING) {
           if (isObstacleRaw) {
-            if (obstacleDebounceStart == 0) obstacleDebounceStart = now;
+            if (obstacleDebounceStart == 0)
+              obstacleDebounceStart = now;
             if (now - obstacleDebounceStart >= 40) {
               carHasEntered = true;
               currentState = GATE_CAR_UNDER;
               clearDetectionStart = 0;
               obstacleDebounceStart = 0;
-              Serial.printf("\n🚗 [%s-REVERSE] >> XE TIẾN LÊN CHE CẢM BIẾN (TH1) -> GIỮ MỞ CHO XE QUA!\n", name.c_str());
+              Serial.printf("\n🚗 [%s-REVERSE] >> XE TIẾN LÊN CHE CẢM BIẾN "
+                            "(TH1) -> GIỮ MỞ CHO XE QUA!\n",
+                            name.c_str());
             }
           } else {
             obstacleDebounceStart = 0;
             if (now - barrierOpenedAt >= 30000) {
-              Serial.printf("\n⏳ [%s-REVERSE] >> HẾT 30S KHÔNG CÓ XE TIẾN TỚI -> TỰ ĐỘNG ĐÓNG AN TOÀN!\n", name.c_str());
+              Serial.printf("\n⏳ [%s-REVERSE] >> HẾT 30S KHÔNG CÓ XE TIẾN TỚI "
+                            "-> TỰ ĐỘNG ĐÓNG AN TOÀN!\n",
+                            name.c_str());
               close();
             }
           }
@@ -1154,24 +1235,31 @@ public:
               currentState = GATE_CAR_PASSED;
               carPassedAt = now;
               obstacleDebounceStart = 0;
-              Serial.printf("\n✅ [%s-REVERSE] >> ĐUÔI XE ĐÃ QUA KHỎI CẢM BIẾN! ĐỆM 1.8S ĐỂ THÂN XE VƯỢT HẲN RÀO CHẮN...\n", name.c_str());
+              Serial.printf("\n✅ [%s-REVERSE] >> ĐUÔI XE ĐÃ QUA KHỎI CẢM "
+                            "BIẾN! ĐỆM 1.8S ĐỂ THÂN XE VƯỢT HẲN RÀO CHẮN...\n",
+                            name.c_str());
             }
           } else {
             clearDetectionStart = 0;
           }
         } else if (currentState == GATE_CAR_PASSED) {
           if (isObstacleRaw) {
-            if (obstacleDebounceStart == 0) obstacleDebounceStart = now;
+            if (obstacleDebounceStart == 0)
+              obstacleDebounceStart = now;
             if (now - obstacleDebounceStart >= 25) {
               currentState = GATE_CAR_UNDER;
               clearDetectionStart = 0;
               obstacleDebounceStart = 0;
-              Serial.printf("\n⚠️ [%s-REVERSE] >> VẬT CẢN XUẤT HIỆN TRONG LÚC ĐỆM -> GIỮ MỞ AN TOÀN!\n", name.c_str());
+              Serial.printf("\n⚠️ [%s-REVERSE] >> VẬT CẢN XUẤT HIỆN TRONG LÚC "
+                            "ĐỆM -> GIỮ MỞ AN TOÀN!\n",
+                            name.c_str());
             }
           } else {
             obstacleDebounceStart = 0;
             if (now - carPassedAt >= REVERSE_CLEAR_BUFFER_MS) {
-              Serial.printf("\n🔒 [%s-REVERSE] >> XE ĐÃ VƯỢT HẲN RÀO CHẮN AN TOÀN -> TIẾN HÀNH ĐÓNG CỔNG!\n", name.c_str());
+              Serial.printf("\n🔒 [%s-REVERSE] >> XE ĐÃ VƯỢT HẲN RÀO CHẮN AN "
+                            "TOÀN -> TIẾN HÀNH ĐÓNG CỔNG!\n",
+                            name.c_str());
               close();
             }
           }
@@ -1181,11 +1269,13 @@ public:
   }
 };
 
-// Cổng Phải (Mặc định Cổng Vào): Cảm biến Active LOW, ROLE_ENTRY, DIRECTION_FORWARD
+// Cổng Phải (Mặc định Cổng Vào): Cảm biến Active LOW, ROLE_ENTRY,
+// DIRECTION_FORWARD
 GateController entryGate("ENTRY_1", ENTRY_SERVO_PIN, ENTRY_SENSOR_PIN, LOW,
                          &lcdEntry, ROLE_ENTRY, DIRECTION_FORWARD);
 
-// Cổng Trái (Mặc định Cổng Ra): Cảm biến Active HIGH, ROLE_EXIT, DIRECTION_FORWARD
+// Cổng Trái (Mặc định Cổng Ra): Cảm biến Active HIGH, ROLE_EXIT,
+// DIRECTION_FORWARD
 GateController exitGate("EXIT_1", EXIT_SERVO_PIN, EXIT_SENSOR_PIN, HIGH,
                         &lcdExit, ROLE_EXIT, DIRECTION_FORWARD);
 
@@ -1203,7 +1293,8 @@ void setup() {
   Serial.println("🚗 VALO PARKING - ESP32 DUAL-GATE CONTROLLER 🚗");
   Serial.println("=======================================================");
 
-  // 1. Khởi tạo 2 bus I2C độc lập cho 2 LCD (timeout ngắn 10ms tránh đơ servo nếu nhiễu dây)
+  // 1. Khởi tạo 2 bus I2C độc lập cho 2 LCD (timeout ngắn 10ms tránh đơ servo
+  // nếu nhiễu dây)
   I2C_Entry.begin(ENTRY_I2C_SDA, ENTRY_I2C_SCL, 100000);
   I2C_Exit.begin(EXIT_I2C_SDA, EXIT_I2C_SCL, 100000);
   I2C_Entry.setTimeOut(10);
@@ -1261,7 +1352,8 @@ void loop() {
     Serial.println("[ESP32 REC]: " + command);
 
     if (command == "CALIB" || command == "RECALIB") {
-      Serial.println("\n🔄 [ESP32] >> TIEN HANH HIEU CHUAN LAI PHAN CUC CAM BIEN 2 CONG...");
+      Serial.println("\n🔄 [ESP32] >> TIEN HANH HIEU CHUAN LAI PHAN CUC CAM "
+                     "BIEN 2 CONG...");
       entryGate.calibrateSensor(true);
       exitGate.calibrateSensor(true);
       continue;
@@ -1284,7 +1376,8 @@ void loop() {
     }
 
     // 🔄 LỆNH ĐỔI CHẾ ĐỘ LÀN ĐẢO CHIỀU CAO ĐIỂM (TIDAL REVERSIBLE LANES):
-    // MODE|PEAK_ENTRY (2 Cổng Vào) | MODE|PEAK_EXIT (2 Cổng Ra) | MODE|STANDARD (1 Vào - 1 Ra)
+    // MODE|PEAK_ENTRY (2 Cổng Vào) | MODE|PEAK_EXIT (2 Cổng Ra) | MODE|STANDARD
+    // (1 Vào - 1 Ra)
     if (command.startsWith("MODE|") || command.startsWith("SET_MODE|")) {
       int pipe = command.indexOf('|');
       String subMode = command.substring(pipe + 1);
@@ -1293,16 +1386,23 @@ void loop() {
 
       if (subMode == "PEAK_ENTRY") {
         entryGate.setMode(DIRECTION_FORWARD, ROLE_ENTRY);
-        exitGate.setMode(DIRECTION_REVERSE, ROLE_ENTRY); // Cổng Trái đổi sang làn Vào (Cảm biến trước rào)
-        Serial.println("✅ [ESP32 MODE] >> DUAL-ENTRY ACTIVE (Cả 2 Cổng Vào)! Cổng Trái đổi sang REVERSE.");
+        exitGate.setMode(
+            DIRECTION_REVERSE,
+            ROLE_ENTRY); // Cổng Trái đổi sang làn Vào (Cảm biến trước rào)
+        Serial.println("✅ [ESP32 MODE] >> DUAL-ENTRY ACTIVE (Cả 2 Cổng Vào)! "
+                       "Cổng Trái đổi sang REVERSE.");
       } else if (subMode == "PEAK_EXIT") {
         exitGate.setMode(DIRECTION_FORWARD, ROLE_EXIT);
-        entryGate.setMode(DIRECTION_REVERSE, ROLE_EXIT); // Cổng Phải đổi sang làn Ra (Cảm biến trước rào)
-        Serial.println("✅ [ESP32 MODE] >> DUAL-EXIT ACTIVE (Cả 2 Cổng Ra)! Cổng Phải đổi sang REVERSE.");
+        entryGate.setMode(
+            DIRECTION_REVERSE,
+            ROLE_EXIT); // Cổng Phải đổi sang làn Ra (Cảm biến trước rào)
+        Serial.println("✅ [ESP32 MODE] >> DUAL-EXIT ACTIVE (Cả 2 Cổng Ra)! "
+                       "Cổng Phải đổi sang REVERSE.");
       } else if (subMode == "STANDARD" || subMode == "NORMAL") {
         entryGate.setMode(DIRECTION_FORWARD, ROLE_ENTRY);
         exitGate.setMode(DIRECTION_FORWARD, ROLE_EXIT);
-        Serial.println("✅ [ESP32 MODE] >> STANDARD MODE (1 Vào - 1 Ra chuẩn) ACTIVE!");
+        Serial.println(
+            "✅ [ESP32 MODE] >> STANDARD MODE (1 Vào - 1 Ra chuẩn) ACTIVE!");
       }
       continue;
     }
@@ -1315,7 +1415,8 @@ void loop() {
         String dirStr = command.substring(p2 + 1);
         gName.toUpperCase();
         dirStr.toUpperCase();
-        GateDirection newDir = (dirStr == "REVERSE") ? DIRECTION_REVERSE : DIRECTION_FORWARD;
+        GateDirection newDir =
+            (dirStr == "REVERSE") ? DIRECTION_REVERSE : DIRECTION_FORWARD;
         if (gName.indexOf("EXIT") != -1) {
           exitGate.setMode(newDir, exitGate.role);
         } else {
@@ -1348,7 +1449,8 @@ void loop() {
                   .toInt();
           int total = thirdPipe != -1 ? command.substring(thirdPipe + 1).toInt()
                                       : (avail + occ);
-          capacityDisplay.update(avail, occ, total, entryGate.isMoving() || exitGate.isMoving());
+          capacityDisplay.update(avail, occ, total,
+                                 entryGate.isMoving() || exitGate.isMoving());
           Serial.printf("[ESP32] >> BANG LCD 3 CONG SUAT: Trong %d | Dang do "
                         "%d | Tong %d\n",
                         avail, occ, total);
@@ -1376,7 +1478,8 @@ void loop() {
         }
       }
 
-      GateController &openTarget = (gate.indexOf("EXIT") != -1) ? exitGate : entryGate;
+      GateController &openTarget =
+          (gate.indexOf("EXIT") != -1) ? exitGate : entryGate;
       bool actAsExit = (openTarget.role == ROLE_EXIT);
 
       String line1 = actAsExit ? "OUT: " + plate : "IN: " + plate;
@@ -1407,11 +1510,12 @@ void loop() {
       exitGate.open(
           "    GOODBYE!    ",
           "THANK YOU FOR VISITING - HAVE A SAFE JOURNEY - SEE YOU AGAIN!");
-    } else if (command.startsWith("CLOSE") ||
-               command.startsWith("FORCE_CLOSE")) {
-      // Khi nhận lệnh đóng cổng thủ công từ Web/Staff: Đóng cần dứt khoát theo
-      // lệnh điều khiển (vẫn bảo vệ chống kẹp cảm biến quang)
+    } else if (command.startsWith("FORCE_CLOSE")) {
+      // Lệnh cưỡng bức đóng cổng từ Staff/Admin: Hạ cần dứt khoát về 0 độ
       targetGate.close(true);
+    } else if (command.startsWith("CLOSE")) {
+      // Lệnh đóng thông thường: Vẫn giữ bảo vệ chống kẹp cảm biến quang
+      targetGate.close(false);
     }
   }
 }
