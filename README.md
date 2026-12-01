@@ -1,4 +1,17 @@
-# VALOParking — Smart Vehicle Automated Location Organizer
+# ValoParking — AI Smart Parking & Touchless Mobility Platform
+
+🌐 **Official Website:** [https://valoparking.com.vn](https://valoparking.com.vn)
+
+## What is ValoParking?
+
+**ValoParking** (Vehicle Automated Location Organizer) is a full-stack AI-powered smart parking management platform developed in Vietnam. It automates vehicle entry, exit, parking slot allocation, and cashless billing by combining Computer Vision, Web/Mobile applications, and ESP32 IoT gate hardware.
+
+### Key Capabilities
+- **AI License Plate Recognition (ALPR) & Slot Vision:** Automatic Vietnamese license plate recognition and 27-slot parking occupancy detection powered by YOLOv8, EasyOCR, OpenCV, and FastAPI.
+- **Touchless Kiosk Check-In & Check-Out:** Automated dual-gate Kiosk workflow supporting walk-in guests, pre-booked QR passes, monthly/VIP subscriptions, and real-time Tidal Flow (`1 IN / 1 OUT`, `2 IN`, `2 OUT`).
+- **Interactive 2D/3D Parking Map:** Live slot availability map built with **React**, **Vite**, **Three.js**, and **Socket.IO**, plus a cross-platform mobile app (**React Native / Expo**).
+- **Cashless Wallet & PayOS Integration:** Automated fee calculation, wallet top-ups, and VietQR / PayOS checkout.
+- **IoT Dual-Gate Hardware Control:** Real-time barrier servo actuation, IR anti-smash safety sensors, and dual I2C LCD displays driven by **ESP32**.
 
 Thank you for reviewing the **VALOParking** project. Below is a clean, step-by-step guide to restore the database, run the system **locally**, and run it in **deployed / hybrid mode** (Cloud Web & API + Local AI Service via ngrok + IoT Dual-Gate Hardware).
 
