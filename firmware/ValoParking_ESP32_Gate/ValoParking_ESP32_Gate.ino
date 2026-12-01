@@ -669,14 +669,14 @@ public:
     if (!forceAuto && configuredObstacleLevel != SENSOR_AUTO_DETECT) {
       activeObstacleLevel = configuredObstacleLevel;
       sensorBaseline = (activeObstacleLevel == LOW) ? HIGH : LOW;
-      Serial.printf("🎯 [ESP32 CHUẨN CẢM BIẾN] %s (Pin %d): MUC CO XE = %d (%s) | Thong thoang = %d\n",
+      Serial.printf("🎯 [ESP32 CHUẨN CẢM BIẾN] %s (Pin %d): MUC CO XE = %d (%s) | Thong thoang = %d | RawHienTai = %d\n",
                     name.c_str(), sensorPin, activeObstacleLevel,
                     (activeObstacleLevel == LOW) ? "Active LOW (0V khi che)" : "Active HIGH (3.3V khi che)",
-                    sensorBaseline);
+                    sensorBaseline, digitalRead(sensorPin));
       return;
     }
 
-    // Nếu để tự động: Đọc liên tiếp 8 mẫu khi cổng đóng để xác định mức thông thoáng chuẩn (Baseline)
+    // Đọc liên tiếp 8 mẫu khi cổng thông thoáng để xác định Baseline thực tế
     int countHigh = 0;
     for (int i = 0; i < 8; i++) {
       if (digitalRead(sensorPin) == HIGH)
@@ -686,6 +686,7 @@ public:
     sensorBaseline = (countHigh >= 4) ? HIGH : LOW;
 
     activeObstacleLevel = (sensorBaseline == HIGH) ? LOW : HIGH;
+    lastRawSensor = digitalRead(sensorPin);
 
     Serial.printf("🎯 [ESP32 AUTO-SENSOR] %s (Pin %d): Luc thong thoang = %d -> MUC CO XE = %d (%s)\n",
                   name.c_str(), sensorPin, sensorBaseline, activeObstacleLevel,
@@ -1221,6 +1222,8 @@ void setup() {
   // 3. Khởi tạo 2 cổng
   entryGate.init();
   exitGate.init();
+  entryGate.printSensorDiagnostic();
+  exitGate.printSensorDiagnostic();
 
   // 4. Khởi tạo và self-test LCD 3 (Bảng hiển thị công suất bãi xe)
   capacityDisplay.init();

@@ -1,4 +1,3 @@
-import PackageParkingBreakdown from '../../components/PackageParkingBreakdown';
 import { useCallback, useState, useEffect, useRef } from 'react';
 import { Camera, Clock, ChevronRight, AlertTriangle, Wallet, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { QRCodeSVG as QRCode } from 'qrcode.react';
@@ -168,7 +167,6 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
       if (data.success) {
         if (data.requiresPayment) {
           setPaymentData(data.data);
-          if (typeof data.data.keepPaused === 'boolean') setKeepPausedChoice(data.data.keepPaused);
           setIsProcessing(false);
         } else {
           completedRef.current = true;
@@ -225,11 +223,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
             : '';
           const res = await fetch(`${API_BASE}/sessions/check-payos/${paymentData.orderCode}${attemptQuery}`);
           const data = await res.json();
-          if (data.success && data.paymentStatus === 'cancelled') {
-            setPaymentData(null);
-            setCheckoutError('The bank payment was cancelled or expired. Generate a new QR to retry checkout.');
-            setIsProcessing(false);
-                    } else if (data.success && data.isPaid) {
+          if (data.success && data.isPaid) {
             clearInterval(intervalId);
             handleCheckout('qr', keepPausedChoice, {
               paymentIntentId: data.paymentIntentId || paymentData.paymentIntentId || null,
@@ -287,10 +281,9 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
   };
 
   // If AutoPay AND NOT early exit, show a loading screen while it processes
-  if (canAutoPay && !isEarlyExit && !checkoutError && !paymentData) {
+  if (canAutoPay && !isEarlyExit && !checkoutError) {
     return (
       <div className="w-full h-full flex flex-col items-center justify-center bg-black">
-        <div className="w-full max-w-md px-4"><PackageParkingBreakdown pricing={sessionData.pricingBreakdown} /></div>
         <div className="w-20 h-20 border-4 border-yellow-400 border-t-transparent rounded-full animate-spin mb-8" />
         <h2 className="text-3xl font-bold text-yellow-400 mb-2">
           {amountToPay > 0 ? 'Processing Auto-Pay (ETC)...' : 'Exit Authorized...'}
@@ -389,7 +382,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
                 </div>
               )}
 
-              {isSubscriptionExpired && !sessionData.pricingBreakdown?.appliedEntitlement && (
+              {isSubscriptionExpired && (
                 <div className="bg-orange-500/10 border border-orange-500/20 rounded-lg p-3 mt-2 flex items-start gap-3">
                   <AlertTriangle className="text-orange-400 shrink-0 mt-0.5" size={16} />
                   <div>
@@ -436,10 +429,9 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               )}
             </div>
 
-            <PackageParkingBreakdown pricing={paymentData?.pricingBreakdown || sessionData.pricingBreakdown} paymentStatus={paymentData ? 'pending' : 'unpaid'} />
             <div className="mt-6 pt-6 border-t border-white/5 flex justify-between items-end">
               <span className="text-gray-400 text-sm font-semibold">TOTAL AMOUNT</span>
-              <span className="text-4xl font-black text-yellow-400">{formatVND(paymentData?.amountDue ?? amountToPay)}</span>
+              <span className="text-4xl font-black text-yellow-400">{formatVND(amountToPay)}</span>
             </div>
           </div>
 

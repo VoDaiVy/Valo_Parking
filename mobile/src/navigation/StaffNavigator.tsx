@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import { StaffTicketPackagesScreen } from '@/screens/staff/StaffTicketPackagesScreen';
 import { StaffSubscriptionManagementScreen } from '@/screens/staff/StaffSubscriptionManagementScreen';
 import { MembershipServicesScreen } from '../screens/wallet/MembershipServicesScreen';
@@ -37,7 +38,7 @@ export type StaffManagementStackParamList = {
   ManagementHome: undefined;
   TicketPackages: undefined;
   Subscriptions: undefined;
-  MembershipServices: { sessionId: string; requestId: string } | undefined;
+  MembershipServices: { sessionId?: string; requestId?: string } | undefined;
   Customers: undefined;
   Bookings: undefined;
   BookingScanner: undefined;
@@ -76,7 +77,7 @@ function ManagementStackNavigator() {
       <ManagementStack.Screen name="ParkingOperations" component={StaffParkingOperationsScreen} />
       <ManagementStack.Screen name="TicketPackages" component={StaffTicketPackagesScreen} />
       <ManagementStack.Screen name="Subscriptions" component={StaffSubscriptionManagementScreen} />
-      <ManagementStack.Screen name="MembershipServices" component={MembershipServicesScreen} />
+      {MEMBERSHIP_SERVICES_ENABLED && <ManagementStack.Screen name="MembershipServices" component={MembershipServicesScreen} />}
       <ManagementStack.Screen name="Customers" component={CustomerManagementScreen} />
       <ManagementStack.Screen name="Bookings" component={StaffBookingManagementScreen} />
       <ManagementStack.Screen name="BookingScanner" component={StaffBookingQrScreen} />

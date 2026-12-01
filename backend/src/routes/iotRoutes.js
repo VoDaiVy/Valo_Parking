@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
+const GateCameraConfig = require('../models/GateCameraConfig');
 const { protect, authorize, softProtect } = require('../middlewares/authMiddleware');
 
 const gateStates = {
@@ -59,12 +60,10 @@ const toPublicGateState = (state) => ({
 
 const canViewGateDetails = (req) => ['staff', 'admin'].includes(req.user?.role);
 
-const bridgeProtect = (req, res, next) => {
+const hasValidBridgeToken = (req) => {
   const configuredToken = process.env.IOT_BRIDGE_TOKEN || '';
   const receivedToken = req.get('x-bridge-token') || '';
-  if (!receivedToken) {
-    return res.status(401).json({ success: false, message: 'Bridge authentication token is required' });
-  }
+  if (!receivedToken) return false;
 
   const isLocalRequest = ['127.0.0.1', '::1', '::ffff:127.0.0.1', 'localhost'].includes(req.hostname) ||
     ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip);
@@ -79,17 +78,44 @@ const bridgeProtect = (req, res, next) => {
     }
   };
 
-  const isAuthorized = Boolean(
+  return Boolean(
     (configuredToken && isMatch(configuredToken, receivedToken)) ||
     (isLocalRequest && isMatch('VALO_IOT_INTERNAL_BRIDGE_DEFAULT_TOKEN', receivedToken)) ||
     (process.env.JWT_SECRET && isMatch(process.env.JWT_SECRET, receivedToken))
   );
+};
 
-  if (!isAuthorized) {
+const bridgeProtect = (req, res, next) => {
+  const receivedToken = req.get('x-bridge-token') || '';
+  if (!receivedToken) {
+    return res.status(401).json({ success: false, message: 'Bridge authentication token is required' });
+  }
+
+  if (!hasValidBridgeToken(req)) {
     return res.status(401).json({ success: false, message: 'Invalid bridge token' });
   }
   req.isBridge = true;
   return next();
+};
+
+const ESP_BRIDGE_STALE_MS = 6000;
+const espBridgeTelemetry = {
+  bridgeLastSeenAt: 0,
+  espConnected: false,
+  espLastSeenAt: 0,
+  port: '',
+};
+
+const getEspStatusSnapshot = () => {
+  const now = Date.now();
+  const bridgeOnline = (now - espBridgeTelemetry.bridgeLastSeenAt) <= ESP_BRIDGE_STALE_MS;
+  const espOnline = bridgeOnline && espBridgeTelemetry.espConnected;
+  return {
+    espOnline,
+    bridgeOnline,
+    port: espOnline ? espBridgeTelemetry.port : '',
+    lastSeenAt: espBridgeTelemetry.bridgeLastSeenAt || null,
+  };
 };
 
 const { getParkingCapacitySnapshot } = require('../services/parkingCapacityService');
@@ -128,9 +154,24 @@ const fetchCapacitySafe = async () => {
 // ESP32 & Web Kiosks gọi API này để kiểm tra lệnh mở Barrier theo cổng kèm công suất bãi đỗ
 router.get('/barrier-status', softProtect, async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+
+  if (hasValidBridgeToken(req)) {
+    const now = Date.now();
+    espBridgeTelemetry.bridgeLastSeenAt = now;
+    if (req.query.esp !== undefined) {
+      const connected = req.query.esp === '1' || req.query.esp === 'true';
+      espBridgeTelemetry.espConnected = connected;
+      espBridgeTelemetry.port = connected ? String(req.query.port || '') : '';
+      if (connected) {
+        espBridgeTelemetry.espLastSeenAt = now;
+      }
+    }
+  }
+
   const { gate } = req.query;
   const showDetails = canViewGateDetails(req);
   const capacity = await fetchCapacitySafe();
+  const espStatus = getEspStatusSnapshot();
 
   if (gate) {
     const state = getGateState(gate);
@@ -142,6 +183,7 @@ router.get('/barrier-status', softProtect, async (req, res) => {
         : Object.fromEntries(Object.entries(gateStates).map(([key, value]) => [key, toPublicGateState(value)])),
       laneMode: currentLaneMode,
       capacity,
+      espStatus,
     });
   }
 
@@ -153,6 +195,7 @@ router.get('/barrier-status', softProtect, async (req, res) => {
       : Object.fromEntries(Object.entries(gateStates).map(([key, value]) => [key, toPublicGateState(value)])),
     laneMode: currentLaneMode,
     capacity,
+    espStatus,
   });
 });
 
@@ -529,11 +572,15 @@ router.post('/bridge/close-barrier', bridgeProtect, closeBarrierHandler);
 
 const triggerBarrierOpen = (licensePlate, slotCode, gate = 'ENTRY_1', app = null) => {
   const normGate = (gate || 'ENTRY_1').toUpperCase();
+  const prevTriggerId = gateStates[normGate]?.triggerId || 0;
+  const triggerId = Math.max(Date.now(), prevTriggerId + 1);
+  console.log(`[BACKEND IOT] 🚀 TỰ ĐỘNG MỞ CỔNG (Kiosk/System): ${normGate} | Biển số: ${licensePlate || 'N/A'} | Ô: ${slotCode || 'N/A'}`);
+
   const newState = {
     open: true,
     holdOpen: false,
     forceClose: false,
-    triggerId: Date.now(),
+    triggerId,
     licensePlate: licensePlate || '',
     slotCode: slotCode || '',
     gate: normGate,

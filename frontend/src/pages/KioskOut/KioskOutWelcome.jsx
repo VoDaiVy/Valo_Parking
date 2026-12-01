@@ -226,8 +226,6 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
     }).catch(() => { });
 
     try {
-      setErrorMessage(''); // clear previous errors
-      setAlarmState(false);
       const res = await fetch(`${API_BASE}/sessions/kiosk-exit-scan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -516,10 +514,19 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
   }, [autoScanEnabled, streamError, targetGate, cameraLane, showQrModal]);
 
   return (
-    <div className="relative w-full h-full flex items-center justify-center bg-[#07080b] overflow-hidden px-6 py-8">
-      {/* Subtle Ambient Background */}
-      <div className="pointer-events-none absolute -top-32 -left-32 h-96 w-96 rounded-full bg-yellow-400/10 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-amber-500/10 blur-3xl" />
+    <div className="relative w-full h-full flex items-center justify-center bg-gradient-to-br from-[#151e34] via-[#0f172a] to-[#131b2e] overflow-hidden px-6 py-8 lg:px-12 text-white select-none">
+      {/* Luminous Ambient Glows */}
+      <div className="pointer-events-none absolute -top-32 -left-20 h-[560px] w-[560px] rounded-full bg-amber-400/[0.16] blur-[120px]" />
+      <div className="pointer-events-none absolute -bottom-32 -right-20 h-[560px] w-[560px] rounded-full bg-sky-400/[0.14] blur-[120px]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.08),transparent_60%)]" />
+      <div
+        className="pointer-events-none absolute inset-0 opacity-[0.06]"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.75) 1px, transparent 0)',
+          backgroundSize: '28px 28px',
+        }}
+      />
 
       {/* Hidden Video Source & Capture Canvas (Decoding runs continuously in background) */}
       {!streamError && (
@@ -534,9 +541,21 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
       )}
       <canvas ref={canvasRef} className="hidden" />
 
-      {/* Main Split Kiosk Layout: Dedicated Exit Camera Viewfinder (Left) + Instructions (Right) */}
-      <div className="relative z-10 w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-        {/* Left: Cropped Exit-Only Camera Viewfinder */}
+      {/* Minimal Brand Logo Mark */}
+      <div className="absolute top-5 left-6 lg:left-12 z-20 flex items-center gap-3.5">
+        <img
+          src={valoLogo}
+          alt="Valo Parking"
+          className="h-14 w-14 object-contain brightness-0 invert drop-shadow-[0_0_16px_rgba(250,204,21,0.45)]"
+        />
+        <span className="text-base md:text-lg font-black tracking-[0.22em] text-white uppercase drop-shadow-[0_2px_10px_rgba(0,0,0,0.4)]">
+          Valo Parking
+        </span>
+      </div>
+
+      {/* Main Split Kiosk Layout */}
+      <div className="relative z-10 w-full max-w-7xl grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
+        {/* Left: Larger, Brighter Glass-Bezel Camera Viewfinder */}
         <div className="lg:col-span-6 flex flex-col items-center">
           <div className="relative w-full max-w-[580px] rounded-[36px] p-[1.5px] bg-gradient-to-br from-white/40 via-amber-300/45 to-sky-300/25 shadow-[0_28px_80px_rgba(15,23,42,0.75),0_0_50px_rgba(250,204,21,0.12)]">
             <div className="relative w-full aspect-[4/3.6] rounded-[34px] overflow-hidden bg-slate-900 flex items-center justify-center">
@@ -631,19 +650,19 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
           </div>
         </div>
 
-        {/* Right: Exit Kiosk Instructions & Live Detection Status */}
+        {/* Right: Larger, Brighter Glassmorphic Control Panel */}
         <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left">
-          <div className="inline-flex items-center gap-2 rounded-full border border-yellow-400/30 bg-yellow-400/10 px-4 py-1.5 text-xs font-black tracking-widest text-yellow-400 uppercase mb-4">
-            <Car size={15} />
-            <span>Automated Exit Station</span>
+          <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/35 bg-amber-400/15 backdrop-blur-md px-4 py-2 text-xs font-bold tracking-[0.2em] text-amber-200 uppercase mb-5">
+            <span className="h-2 w-2 rounded-full bg-amber-300" />
+            <span>Automated Exit</span>
           </div>
 
-          <h1 className="text-4xl md:text-6xl font-black text-white tracking-wider mb-3">
+          <h1 className="text-5xl md:text-7xl font-black tracking-tight mb-4 text-white drop-shadow-[0_6px_24px_rgba(255,255,255,0.15)]">
             EXIT KIOSK
           </h1>
-          <p className="text-gray-300 text-base md:text-lg flex items-center gap-2 mb-8">
-            <Camera size={20} className="text-yellow-400 shrink-0" />
-            <span>Please proceed into the exit lane license plate scanning area</span>
+          <p className="text-slate-200 text-lg md:text-xl flex items-center gap-3 mb-9">
+            <Camera size={22} className="text-amber-300 shrink-0" />
+            <span>Drive into the exit lane to scan your license plate.</span>
           </p>
 
           {/* Brighter Glass Card */}
@@ -667,6 +686,12 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
                     </p>
                   </div>
                 </div>
+
+                {recognizedText && (
+                  <div className="rounded-xl border border-amber-300/60 bg-slate-950/75 px-4 py-2.5 font-mono text-lg font-black tracking-wider text-amber-300">
+                    {recognizedText}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-5 border-t border-white/15">
@@ -681,9 +706,9 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
 
           {/* Error Message for Tailgating / Invalid Sessions */}
           {errorMessage && (
-            <div className={`w-full rounded-2xl p-4 text-left ${alarmState ? 'bg-red-600/25 border border-red-500/70' : 'bg-red-500/15 border border-red-500/45'}`}>
-              <p className="text-red-300 font-bold text-sm">{errorMessage}</p>
-              <p className="text-gray-300 text-xs mt-1">
+            <div className={`w-full rounded-2xl p-4 text-left ${alarmState ? 'bg-red-500/25 border border-red-400/75' : 'bg-red-500/20 border border-red-400/50'}`}>
+              <p className="text-red-200 font-bold text-sm">{errorMessage}</p>
+              <p className="text-slate-200 text-xs mt-1">
                 {alarmState
                   ? 'Security alert triggered. Barrier must remain closed.'
                   : 'Barrier cannot open. Please contact security.'}
@@ -693,9 +718,6 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
         </div>
       </div>
 
-      <div className="absolute top-4 right-4 z-30 flex flex-col gap-3">
-        <button disabled={isScanning} onClick={() => setShowQrModal(true)} className="min-h-12 rounded-xl bg-yellow-400 px-5 py-3 font-bold text-black">Scan parking ticket QR</button>
-      </div>
       <KioskQrScannerModal isOpen={showQrModal} onClose={() => setShowQrModal(false)} onScan={handleTicketScanned} />
     </div>
   );

@@ -53,6 +53,7 @@ const SlotElement = React.memo(({ el, floorId, style, isHovered, session, isMain
         isPendingPark,
         isOccupied,
         booking: el.booking,
+        holdInfo: el.holdInfo || null,
       });
     }
   };
@@ -187,7 +188,7 @@ const SlotElement = React.memo(({ el, floorId, style, isHovered, session, isMain
       onMouseLeave={onMouseLeave}
       onClick={(e) => handleClick(e, cfg.clickType)}
     >
-      <span className={`text-[10px] font-bold ${isOccupied || isPendingPark ? 'mb-0.5' : 'mb-1'} ${labelColorClass}`} style={{ transform: 'translateZ(2px)' }}>
+      <span className={`text-[10px] font-bold ${isOccupied || isPendingPark || isHeld ? 'mb-0.5' : 'mb-1'} ${labelColorClass}`} style={{ transform: 'translateZ(2px)' }}>
         {hasName ? el.name : ''}
       </span>
       {(isOccupied || isPendingPark) && canViewLicensePlate && detectedPlate && (
@@ -195,20 +196,25 @@ const SlotElement = React.memo(({ el, floorId, style, isHovered, session, isMain
           {badgeLabel}
         </div>
       )}
-      <IconComp size={(isOccupied || isPendingPark) && canViewLicensePlate ? 16 : 20} className={iconClass} style={{ transform: 'translateZ(5px)' }} />
+      {isHeld && !isOccupied && !isPendingPark && canViewLicensePlate && (el.holdInfo || el.booking) && (
+        <div className="px-1 py-0.5 mx-1 rounded-[3px] text-[7px] font-black uppercase tracking-tighter shadow-sm mb-0.5 w-[90%] text-center overflow-hidden text-ellipsis whitespace-nowrap bg-orange-500 text-white border border-orange-600" style={{ transform: 'translateZ(3px)' }}>
+          {el.holdInfo ? `⏳ ${el.holdInfo.licensePlate || el.holdInfo.maskedPlate || 'HELD'}` : `📅 ${el.booking?.licensePlate || 'BOOKED'}`}
+        </div>
+      )}
+      <IconComp size={(isOccupied || isPendingPark || (isHeld && canViewLicensePlate)) ? 16 : 20} className={iconClass} style={{ transform: 'translateZ(5px)' }} />
     </div>
   );
 });
 
-export default function ParkingMapGrid({ 
-  floors = [], 
-  currentFloorId = null, 
-  onFloorSelect, 
+export default function ParkingMapGrid({
+  floors = [],
+  currentFloorId = null,
+  onFloorSelect,
   onSlotClick,
   onZoneClick,
-  activeSessions = [], 
-  dbSlots = [], 
-  availableSlots = null, 
+  activeSessions = [],
+  dbSlots = [],
+  availableSlots = null,
   activeHolds = [],
   activeBookings = [],
   aiSlotStatuses = [],
@@ -216,7 +222,7 @@ export default function ParkingMapGrid({
   is2DMode = false,
 }) {
   const [camera, setCamera] = useState(
-    is2DMode 
+    is2DMode
       ? { rotX: 0, rotZ: 0, panX: 0, panY: 0, zoom: 0.65 }
       : { rotX: 60, rotZ: -30, panX: 0, panY: 0, zoom: 0.7 }
   );
@@ -312,7 +318,7 @@ export default function ParkingMapGrid({
     if (!isDragging || !dragStart) return;
     const deltaX = e.clientX - dragStart.x;
     const deltaY = e.clientY - dragStart.y;
-    
+
     if (dragStart.action === 'orbit' && !is2DMode) {
       setCamera({
         ...dragStart.startCamera,
@@ -352,11 +358,11 @@ export default function ParkingMapGrid({
         const themeColor = el.color || 'purple';
         const borderColors = { purple: '#a855f7', emerald: '#10b981', blue: '#3b82f6', amber: '#f59e0b' };
         const bgColors = { purple: 'rgba(168,85,247,0.1)', emerald: 'rgba(16,185,129,0.1)', blue: 'rgba(59,130,246,0.1)', amber: 'rgba(245,158,11,0.1)' };
-        
+
         return (
           <div
             key={el.id}
-            style={{...style, transform: `translateZ(2px) rotateZ(${el.rot || 0}deg)`, borderColor: borderColors[themeColor] || '#a855f7', backgroundColor: bgColors[themeColor] || 'rgba(168,85,247,0.1)' }}
+            style={{ ...style, transform: `translateZ(2px) rotateZ(${el.rot || 0}deg)`, borderColor: borderColors[themeColor] || '#a855f7', backgroundColor: bgColors[themeColor] || 'rgba(168,85,247,0.1)' }}
             className="border-[2px] border-solid shadow-md rounded-xl cursor-pointer hover:brightness-125 transition"
             title={`${el.name || el.id}: Zone details`}
             onClick={(e) => {
@@ -371,11 +377,11 @@ export default function ParkingMapGrid({
               }
             }}
           >
-             {el.name && el.name.trim() !== '' && (
-               <div className="absolute -top-4 left-4 px-3 py-1 bg-white border-[2px] border-solid rounded-full shadow-md flex items-center justify-center" style={{ borderColor: borderColors[themeColor] || '#a855f7', transform: 'translateZ(10px)' }}>
-                  <span className="font-black tracking-widest text-[10px] uppercase leading-none" style={{ color: borderColors[themeColor] || '#a855f7' }}>{el.name}</span>
-               </div>
-             )}
+            {el.name && el.name.trim() !== '' && (
+              <div className="absolute -top-4 left-4 px-3 py-1 bg-white border-[2px] border-solid rounded-full shadow-md flex items-center justify-center" style={{ borderColor: borderColors[themeColor] || '#a855f7', transform: 'translateZ(10px)' }}>
+                <span className="font-black tracking-widest text-[10px] uppercase leading-none" style={{ color: borderColors[themeColor] || '#a855f7' }}>{el.name}</span>
+              </div>
+            )}
           </div>
         );
       }
@@ -386,14 +392,16 @@ export default function ParkingMapGrid({
         const session = sessionMap[`${floorId}-${normalizedSlotName}`] || sessionMap[normalizedSlotName];
         const dbSlot = dbSlotMap[`${floorId}-${el.name || el.id}`] || dbSlotMap[`${floorId}-${normalizedSlotName}`];
         const isMaintenance = dbSlot?.status === 'maintenance';
-        
+
         const hasName = !!el.name && el.name.trim() !== '';
         // Only evaluate if it has a valid name (real slot). Phantom unnamed slots are not reserved.
         const isAvailable = (hasName && availableSlotMap) ? !!availableSlotMap[`${floorId}-${el.name}`] : (hasName ? false : true);
-        
+
         let isHeld = false;
+        let holdInfo = null;
         if (activeHolds && hasName) {
-          isHeld = activeHolds.some(h => String(h.floorId) === String(floorId) && String(h.slotCode).toUpperCase() === String(el.name).toUpperCase());
+          holdInfo = activeHolds.find(h => String(h.floorId) === String(floorId) && String(h.slotCode).toUpperCase() === String(el.name).toUpperCase()) || null;
+          isHeld = Boolean(holdInfo);
         }
 
         const isReserved = !!dbSlot?.subscriptionType;
@@ -410,11 +418,11 @@ export default function ParkingMapGrid({
         }
 
         return (
-          <SlotElement 
+          <SlotElement
             key={el.id}
-            el={{ ...el, subscriptionType: dbSlot?.subscriptionType, booking }}
+            el={{ ...el, subscriptionType: dbSlot?.subscriptionType, booking, holdInfo }}
             floorId={floorId}
-            style={style} 
+            style={style}
             isHovered={isHovered}
             session={session}
             isMaintenance={isMaintenance}
@@ -432,15 +440,15 @@ export default function ParkingMapGrid({
 
       // Other static elements (gate, planter, wall, road, etc)
       if (el.type === 'gate') {
-         return (
-           <div key={el.id} style={{...style, transform: `translateZ(10px) rotateZ(${el.rot || 0}deg)`, borderColor: '#22c55e', backgroundColor: '#dcfce7', color: '#15803d' }} className="flex items-center justify-center text-xs font-black rounded border-[2px] border-solid shadow-md tracking-wider">
-             {el.name || 'GATE'}
-           </div>
-         );
+        return (
+          <div key={el.id} style={{ ...style, transform: `translateZ(10px) rotateZ(${el.rot || 0}deg)`, borderColor: '#22c55e', backgroundColor: '#dcfce7', color: '#15803d' }} className="flex items-center justify-center text-xs font-black rounded border-[2px] border-solid shadow-md tracking-wider">
+            {el.name || 'GATE'}
+          </div>
+        );
       }
       if (el.type === 'planter') {
         return (
-          <div key={el.id} style={{...style, transform: `translateZ(15px) rotateZ(${el.rot || 0}deg)`, borderColor: '#34d399', backgroundColor: '#d1fae5' }} className="flex flex-col items-center justify-evenly border-[2px] border-solid rounded-full shadow-md">
+          <div key={el.id} style={{ ...style, transform: `translateZ(15px) rotateZ(${el.rot || 0}deg)`, borderColor: '#34d399', backgroundColor: '#d1fae5' }} className="flex flex-col items-center justify-evenly border-[2px] border-solid rounded-full shadow-md">
             <TreePine size={18} className="text-[#059669]" style={{ transform: 'translateZ(10px)' }} />
             <TreePine size={18} className="text-[#059669]" style={{ transform: 'translateZ(15px)' }} />
           </div>
@@ -448,77 +456,77 @@ export default function ParkingMapGrid({
       }
       if (el.type === 'wall') {
         return (
-          <div key={el.id} style={{...style, transform: `translateZ(15px) rotateZ(${el.rot || 0}deg)`, backgroundColor: '#475569', borderColor: '#334155'}} className="border-[2px] border-solid shadow-md flex items-center justify-center overflow-hidden rounded">
-             <div className="w-full h-full" style={{ backgroundImage: 'repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(0,0,0,0.2) 10px, rgba(0,0,0,0.2) 20px)' }}></div>
+          <div key={el.id} style={{ ...style, transform: `translateZ(15px) rotateZ(${el.rot || 0}deg)`, backgroundColor: '#475569', borderColor: '#334155' }} className="border-[2px] border-solid shadow-md flex items-center justify-center overflow-hidden rounded">
+            <div className="w-full h-full" style={{ backgroundImage: 'repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(0,0,0,0.2) 10px, rgba(0,0,0,0.2) 20px)' }}></div>
           </div>
         );
       }
       if (el.type === 'road') {
         return (
-          <div key={el.id} style={{...style, transform: `translateZ(1px) rotateZ(${el.rot || 0}deg)`}} className="flex items-center justify-center opacity-60 pointer-events-none">
-             <div className="text-[#f59e0b] font-black tracking-widest text-xl flex items-center gap-2 drop-shadow-md">
-                <ArrowRight size={32} />
-                <span className="uppercase">{el.name}</span>
-             </div>
+          <div key={el.id} style={{ ...style, transform: `translateZ(1px) rotateZ(${el.rot || 0}deg)` }} className="flex items-center justify-center opacity-60 pointer-events-none">
+            <div className="text-[#f59e0b] font-black tracking-widest text-xl flex items-center gap-2 drop-shadow-md">
+              <ArrowRight size={32} />
+              <span className="uppercase">{el.name}</span>
+            </div>
           </div>
         );
       }
       if (el.type === 'bump') {
         return (
-          <div key={el.id} style={{...style, transform: `translateZ(2px) rotateZ(${el.rot || 0}deg)`}} className="flex items-center justify-center rounded overflow-hidden shadow-sm">
-             <div className="w-full h-full" style={{ backgroundImage: 'repeating-linear-gradient(45deg, #fbbf24, #fbbf24 10px, #000 10px, #000 20px)' }}></div>
+          <div key={el.id} style={{ ...style, transform: `translateZ(2px) rotateZ(${el.rot || 0}deg)` }} className="flex items-center justify-center rounded overflow-hidden shadow-sm">
+            <div className="w-full h-full" style={{ backgroundImage: 'repeating-linear-gradient(45deg, #fbbf24, #fbbf24 10px, #000 10px, #000 20px)' }}></div>
           </div>
         );
       }
       if (el.type === 'pillar') {
-         return (
-           <div key={el.id} style={{...style, transform: `translateZ(40px) rotateZ(${el.rot || 0}deg)`, backgroundColor: '#cbd5e1', borderColor: '#94a3b8'}} className="border-[2px] border-solid shadow-2xl flex items-center justify-center text-[10px] font-bold text-slate-600 rounded-sm">
-             {el.name}
-           </div>
-         );
+        return (
+          <div key={el.id} style={{ ...style, transform: `translateZ(40px) rotateZ(${el.rot || 0}deg)`, backgroundColor: '#cbd5e1', borderColor: '#94a3b8' }} className="border-[2px] border-solid shadow-2xl flex items-center justify-center text-[10px] font-bold text-slate-600 rounded-sm">
+            {el.name}
+          </div>
+        );
       }
       if (el.type === 'sign') {
-         return (
-           <div key={el.id} style={{...style, transform: `translateZ(30px) rotateZ(${el.rot || 0}deg)`}} className="flex flex-col items-center justify-center">
-             <div className="w-full h-full bg-[#ef4444] rounded-full border-[3px] border-white flex items-center justify-center shadow-lg text-white font-black text-[10px] text-center p-1 leading-tight z-10">
-                {el.name}
-             </div>
-             <div className="w-1 h-8 bg-slate-400 absolute -bottom-6 z-0"></div>
-           </div>
-         );
+        return (
+          <div key={el.id} style={{ ...style, transform: `translateZ(30px) rotateZ(${el.rot || 0}deg)` }} className="flex flex-col items-center justify-center">
+            <div className="w-full h-full bg-[#ef4444] rounded-full border-[3px] border-white flex items-center justify-center shadow-lg text-white font-black text-[10px] text-center p-1 leading-tight z-10">
+              {el.name}
+            </div>
+            <div className="w-1 h-8 bg-slate-400 absolute -bottom-6 z-0"></div>
+          </div>
+        );
       }
       if (el.type === 'ramp') {
-         return (
-           <div key={el.id} style={{...style, transform: `translateZ(5px) rotateZ(${el.rot || 0}deg)`, backgroundImage: 'linear-gradient(to top, #94a3b8, #cbd5e1)'}} className="border-[2px] border-[#64748b] border-solid shadow-md flex items-center justify-center text-xs font-bold text-slate-700 rounded-sm overflow-hidden">
-             <div className="flex flex-col items-center gap-2">
-                <Navigation size={24} className="text-slate-600" />
-                <span>{el.name}</span>
-             </div>
-           </div>
-         );
+        return (
+          <div key={el.id} style={{ ...style, transform: `translateZ(5px) rotateZ(${el.rot || 0}deg)`, backgroundImage: 'linear-gradient(to top, #94a3b8, #cbd5e1)' }} className="border-[2px] border-[#64748b] border-solid shadow-md flex items-center justify-center text-xs font-bold text-slate-700 rounded-sm overflow-hidden">
+            <div className="flex flex-col items-center gap-2">
+              <Navigation size={24} className="text-slate-600" />
+              <span>{el.name}</span>
+            </div>
+          </div>
+        );
       }
       if (el.type === 'elevator') {
-         return (
-           <div key={el.id} style={{...style, transform: `translateZ(50px) rotateZ(${el.rot || 0}deg)`, backgroundColor: '#f8fafc', borderColor: '#cbd5e1'}} className="border-[4px] border-double shadow-2xl flex flex-col items-center justify-center text-[10px] font-bold text-slate-500 rounded">
-             <Layers size={24} className="text-slate-400 mb-1" />
-             {el.name}
-           </div>
-         );
+        return (
+          <div key={el.id} style={{ ...style, transform: `translateZ(50px) rotateZ(${el.rot || 0}deg)`, backgroundColor: '#f8fafc', borderColor: '#cbd5e1' }} className="border-[4px] border-double shadow-2xl flex flex-col items-center justify-center text-[10px] font-bold text-slate-500 rounded">
+            <Layers size={24} className="text-slate-400 mb-1" />
+            {el.name}
+          </div>
+        );
       }
       if (el.type === 'kiosk') {
-         return (
-           <div key={el.id} style={{...style, transform: `translateZ(20px) rotateZ(${el.rot || 0}deg)`, backgroundColor: '#1e293b', borderColor: '#0ea5e9'}} className="border-[2px] border-solid shadow-xl flex flex-col items-center justify-center text-[8px] font-bold text-sky-400 rounded-sm">
-             <MonitorSmartphone size={16} className="text-sky-400 mb-1" />
-             {el.name}
-           </div>
-         );
+        return (
+          <div key={el.id} style={{ ...style, transform: `translateZ(20px) rotateZ(${el.rot || 0}deg)`, backgroundColor: '#1e293b', borderColor: '#0ea5e9' }} className="border-[2px] border-solid shadow-xl flex flex-col items-center justify-center text-[8px] font-bold text-sky-400 rounded-sm">
+            <MonitorSmartphone size={16} className="text-sky-400 mb-1" />
+            {el.name}
+          </div>
+        );
       }
       if (el.type === 'group') {
-         return (
-           <div key={el.id} style={{...style, transform: `translateZ(0px) rotateZ(${el.rot || 0}deg)`, transformStyle: 'preserve-3d'}} className="pointer-events-none">
-             {el.children && renderDynamicElements(el.children)}
-           </div>
-         );
+        return (
+          <div key={el.id} style={{ ...style, transform: `translateZ(0px) rotateZ(${el.rot || 0}deg)`, transformStyle: 'preserve-3d' }} className="pointer-events-none">
+            {el.children && renderDynamicElements(el.children)}
+          </div>
+        );
       }
       return null;
     });
@@ -534,7 +542,7 @@ export default function ParkingMapGrid({
         </div>
       )}
 
-      <div 
+      <div
         ref={containerRef}
         className={`flex-1 overflow-hidden relative p-8 ${isDragging ? 'cursor-grabbing' : 'cursor-grab'} w-full h-full`}
         onMouseDown={handleMouseDown}
@@ -543,7 +551,8 @@ export default function ParkingMapGrid({
         onMouseLeave={handleMouseUp}
         onContextMenu={handleContextMenu}
       >
-        <style dangerouslySetInnerHTML={{__html: `
+        <style dangerouslySetInnerHTML={{
+          __html: `
           .floor-plane { transform-style: preserve-3d; transition: filter 0.3s; }
         `}} />
 
@@ -563,47 +572,47 @@ export default function ParkingMapGrid({
                   const isCurrent = idx === currentFloorIndex;
                   const isAbove = !isOverview && idx > currentFloorIndex;
                   const isBelow = !isOverview && idx < currentFloorIndex;
-                  
+
                   let targetZ;
                   let targetOpacity = 1;
                   let pointerEvents = 'auto';
 
                   if (is2DMode) {
-                      if (isOverview) {
-                          targetZ = -800;
-                          targetOpacity = 0;
-                          pointerEvents = 'none';
+                    if (isOverview) {
+                      targetZ = -800;
+                      targetOpacity = 0;
+                      pointerEvents = 'none';
+                    } else {
+                      if (isAbove) {
+                        targetZ = 800;
+                        targetOpacity = 0;
+                        pointerEvents = 'none';
+                      } else if (isBelow) {
+                        targetZ = -800;
+                        targetOpacity = 0;
+                        pointerEvents = 'none';
                       } else {
-                          if (isAbove) {
-                              targetZ = 800;
-                              targetOpacity = 0;
-                              pointerEvents = 'none';
-                          } else if (isBelow) {
-                              targetZ = -800;
-                              targetOpacity = 0;
-                              pointerEvents = 'none';
-                          } else {
-                              targetZ = 0;
-                          }
+                        targetZ = 0;
                       }
+                    }
                   } else {
-                      if (isOverview) {
-                          const centerIndex = (floors.length - 1) / 2;
-                          targetZ = (idx - centerIndex) * 200;
-                      } else {
-                          targetZ = (idx - currentFloorIndex) * 150;
-                          if (isAbove) {
-                              targetZ += 500;
-                              targetOpacity = 0;
-                              pointerEvents = 'none';
-                          } else if (isBelow) {
-                              targetOpacity = 0.2;
-                          }
+                    if (isOverview) {
+                      const centerIndex = (floors.length - 1) / 2;
+                      targetZ = (idx - centerIndex) * 200;
+                    } else {
+                      targetZ = (idx - currentFloorIndex) * 150;
+                      if (isAbove) {
+                        targetZ += 500;
+                        targetOpacity = 0;
+                        pointerEvents = 'none';
+                      } else if (isBelow) {
+                        targetOpacity = 0.2;
                       }
+                    }
                   }
-                  
+
                   return (
-                    <div 
+                    <div
                       key={floor._id}
                       className="absolute floor-plane group"
                       style={{
@@ -621,28 +630,28 @@ export default function ParkingMapGrid({
                         transition: 'transform 1.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 1.2s ease, background-color 1s ease'
                       }}
                       onClick={(e) => {
-                         if (!isCurrent && onFloorSelect) {
-                            e.stopPropagation();
-                            onFloorSelect(floor._id);
-                         } else if (e.target === e.currentTarget && onFloorSelect) {
-                            onFloorSelect(floor._id);
-                         }
+                        if (!isCurrent && onFloorSelect) {
+                          e.stopPropagation();
+                          onFloorSelect(floor._id);
+                        } else if (e.target === e.currentTarget && onFloorSelect) {
+                          onFloorSelect(floor._id);
+                        }
                       }}
                     >
                       {!is2DMode && (
-                        <div className="absolute -top-12 left-10 text-cyan-400/80 font-black text-3xl tracking-widest uppercase drop-shadow-xl transition-all duration-1000 pointer-events-none" 
-                             style={{ transform: 'translateZ(20px)', opacity: isCurrent ? 1 : 0.5 }}>
+                        <div className="absolute -top-12 left-10 text-cyan-400/80 font-black text-3xl tracking-widest uppercase drop-shadow-xl transition-all duration-1000 pointer-events-none"
+                          style={{ transform: 'translateZ(20px)', opacity: isCurrent ? 1 : 0.5 }}>
                           {floor.name} {isCurrent && <span className="text-sm bg-cyan-500/20 text-cyan-400 px-3 py-1 rounded-full ml-4">SELECTED</span>}
                         </div>
                       )}
-                      
+
                       <div className="absolute inset-0 rounded-[2rem] pointer-events-none opacity-20"
-                           style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.1) 1px, transparent 1px)`, backgroundSize: '40px 40px' }} />
+                        style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.1) 1px, transparent 1px)`, backgroundSize: '40px 40px' }} />
 
                       <div className="absolute inset-0" style={{ pointerEvents: !isCurrent ? 'none' : 'auto', transformStyle: 'preserve-3d' }}>
                         {renderDynamicElements(floor.layoutData?.elements, floor._id)}
                       </div>
-                      
+
                       {floor.layoutData?.elements?.length === 0 && (
                         <div className="absolute inset-0 flex items-center justify-center text-white/30 font-bold text-xl tracking-widest uppercase pointer-events-none">
                           <p>Empty Layout</p>

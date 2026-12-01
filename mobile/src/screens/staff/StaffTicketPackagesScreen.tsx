@@ -1,3 +1,4 @@
+import { showMembershipCopy } from '@/constants/featureFlags';
 import { useLanguage } from '@/contexts/LanguageContext';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useState } from 'react';
@@ -97,7 +98,7 @@ export function StaffTicketPackagesScreen({ navigation }: Props) {
                     <OperationalRow
                       icon="ticket-outline"
                       meta={item.isActive ? 'Active' : item.inactiveReason === 'SOLD_OUT' ? 'Inactive · No available spaces' : 'Inactive · Paused by admin'}
-                      subtitle={`${item.type.toUpperCase()} · ${item.price.toLocaleString('vi-VN')} VND${item.description ? ` · ${item.description}` : ''}`}
+                      subtitle={`${item.type.toUpperCase()} · ${item.price.toLocaleString('vi-VN')} VND${item.description && showMembershipCopy(item.description) ? ` · ${item.description}` : ''}`}
                       title={item.name}
                       tone={tone}
                       right={<StatusBadge label={item.type} tone={tone} />}

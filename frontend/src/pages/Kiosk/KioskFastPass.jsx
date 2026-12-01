@@ -86,18 +86,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
         });
         const data = await res.json();
         if (data.success && data.data) {
-          const isOpen = Boolean(data.data.open);
-          if (isOpen) {
-            hasSeenOpenRef.current = true;
-          } else if (hasSeenOpenRef.current) {
-            // Cổng ENTRY_1 đã đóng sau khi xe qua cảm biến -> đợi đủ 1.5s rồi mới quay về màn hình chính
-            const elapsed = Date.now() - mountTimeRef.current;
-            if (elapsed >= 1500) {
-              returnToStart();
-            } else {
-              setTimeout(returnToStart, 1500 - elapsed);
-            }
-          }
+          processGateState(data.data);
         }
       } catch {
         // ignore
@@ -115,19 +104,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
 
     // 2. Lắng nghe real-time qua Socket.IO
     const handleBarrierControl = (data) => {
-      if (data && (data.gate === 'ENTRY_1' || !data.gate)) {
-        if (data.open) {
-          hasSeenOpenRef.current = true;
-        } else if (!data.open && hasSeenOpenRef.current) {
-          // Xe đã qua cổng và barrier đã đóng -> tự động quay về trang chủ sau tối thiểu 1.5s
-          const elapsed = Date.now() - mountTimeRef.current;
-          if (elapsed >= 1500) {
-            returnToStart();
-          } else {
-            setTimeout(returnToStart, 1500 - elapsed);
-          }
-        }
-      }
+      processGateState(data);
     };
 
     if (socket) {
@@ -233,6 +210,15 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
   const floorLabel = floorRecord?.name || formData.bookingFloorName || (isSubscriptionFlow ? 'Member floor' : 'Reserved floor');
   const ticketSession = successSession || issuedSession;
   const qrCodeValue = ticketSession?.pass?.payload || ticketSession?.exitQrPayload || null;
+  const displayPlate = formatLicensePlateDisplay(ticketSession?.licensePlate || formData.licensePlate) || '--';
+  const sessionTypeLabel = ticketSession?.type === 'SUBSCRIPTION' || isSubscriptionFlow
+    ? 'VIP Member'
+    : ticketSession?.type === 'BOOKING'
+      ? 'Pre-Booked'
+      : 'Walk-in Pass';
+  const checkInTimeLabel = ticketSession?.checkInTime
+    ? new Date(ticketSession.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : null;
 
   return (
     <div className="flex flex-col flex-1 min-h-0 items-center overflow-hidden">
@@ -298,31 +284,43 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
             </div>
 
             {/* Mã QR dành cho khách chụp lại để check-out */}
-            {/* Mã QR dành cho khách vãng lai chụp lại để check-out */}
-            {status === 'ready' && qrCodeValue && <div className="shrink-0 rounded-2xl border border-slate-200 bg-white p-3 text-center">
-              <QRCodeSVG value={qrCodeValue} size={128} level="M" title="Parking ticket for checkout" />
-              <p className="mt-2 text-xs font-bold text-slate-800">Save your parking ticket</p>
-              <p className="mt-1 text-xs text-slate-600">Use this QR at checkout.</p>
-            </div>}
+            {status === 'ready' && qrCodeValue && (
+              <div className="flex items-center gap-2.5 bg-gray-50 border border-gray-200 rounded-[16px] px-3 py-2 shrink-0">
+                <div className="bg-white p-1 rounded-lg border border-gray-100 shadow-xs shrink-0">
+                  <QRCodeSVG value={qrCodeValue} size={64} level="M" title="Parking ticket for checkout" />
+                </div>
+                <div className="flex flex-col justify-center min-w-[84px]">
+                  <span className="text-[9px] font-extrabold uppercase tracking-wider text-cyan-700">
+                    Exit QR Code
+                  </span>
+                  <span className="text-[11px] font-bold text-[#0f172a] leading-tight mt-0.5">
+                    Scan at exit
+                  </span>
+                  <span className="text-[9px] font-medium text-gray-500 leading-snug mt-0.5">
+                    Save or snap
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
         {status === 'error' ? (
-          <div className="w-full max-w-[980px] bg-red-50 border border-red-200 rounded-[28px] px-8 py-7 text-center text-red-600 font-semibold">
+          <div className="w-full max-w-[1040px] bg-red-50 border border-red-200 rounded-[24px] px-8 py-7 text-center text-red-600 font-semibold">
             {errorMessage}
           </div>
         ) : (
-          <div className="w-full bg-white rounded-[28px] border border-gray-100 shadow-[0_20px_40px_rgba(15,23,42,0.08)] p-4 flex flex-col flex-1 min-h-0 overflow-hidden">
-            <div className="flex items-center justify-between gap-4 mb-3">
-              <div className="text-[11px] font-bold uppercase tracking-[0.28em] text-cyan-600">
+          <div className="w-full bg-white rounded-[24px] border border-gray-100 shadow-[0_16px_36px_rgba(15,23,42,0.08)] p-3.5 flex flex-col flex-1 min-h-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-4 mb-2 shrink-0">
+              <div className="text-[10px] font-bold uppercase tracking-[0.26em] text-cyan-600">
                 Parking Layout
               </div>
-              <div className="rounded-full bg-gray-50 border border-gray-200 px-3 py-2 text-[11px] font-black uppercase tracking-widest text-gray-600 shrink-0">
-                {zoneLabel} · {currentSlot || formData.selectedSlot || '--'}
+              <div className="rounded-full bg-gray-50 border border-gray-200 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-gray-700 shrink-0">
+                {floorLabel} · {zoneLabel} · Slot {currentSlot || formData.selectedSlot || '--'}
               </div>
             </div>
 
-            <div className="rounded-[24px] overflow-hidden border border-[#0b0e16] shadow-sm bg-[#0b0e16] flex-1 min-h-0 relative">
+            <div className="rounded-[20px] overflow-hidden border border-[#0b0e16] shadow-sm bg-[#0b0e16] flex-1 min-h-0 relative">
               <ParkingMapViewer
                 floors={floors.filter((floor) => floor._id === formData.floorId)}
                 currentFloorId={formData.floorId}
@@ -347,11 +345,11 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
   );
 }
 
-function SummaryItem({ label, value, valueClassName = 'text-[18px] md:text-[19px]' }) {
+function SummaryItem({ label, value, valueClassName = 'text-[15px] md:text-[16px]' }) {
   return (
-    <div className="rounded-[18px] border border-gray-200 bg-gray-50 px-4 py-3 min-w-0 overflow-hidden">
-      <div className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-1">{label}</div>
-      <div className={`${valueClassName} font-black text-[#0f172a] leading-tight truncate`}>{value}</div>
+    <div className="rounded-[14px] border border-gray-200 bg-gray-50 px-3 py-1.5 min-w-0 flex flex-col justify-center">
+      <div className="text-[9px] font-bold uppercase tracking-widest text-gray-400 leading-none mb-0.5">{label}</div>
+      <div className={`${valueClassName} font-black text-[#0f172a] leading-tight whitespace-nowrap`}>{value}</div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 /* Neutral operations foundation with emerald accents. Role scope also covers Staff body portals. */
 body[data-valo-typography="staff"] {
-  --staff-bg: #000000;
+  --staff-bg: #080B0F;
   --staff-surface: #0D1117;
   --staff-surface-raised: #111820;
   --staff-hover-surface: #15212A;
