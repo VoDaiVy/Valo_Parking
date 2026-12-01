@@ -1,3 +1,5 @@
+import AnimatedNumber from '../../components/AnimatedNumber';
+import PackageParkingBreakdown from '../../components/PackageParkingBreakdown';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Camera, ChevronLeft, ChevronRight, Loader2, Search, ShieldCheck, Sparkles, X, MonitorCheck, Car, CheckCircle2, Clock, RefreshCw, ZoomIn } from 'lucide-react';
 import { getAllSessions } from '../../services/sessionService';
@@ -221,7 +223,7 @@ export default function SessionManagement() {
           <RefreshCw size={17} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
         </button>}
         {/* AI Blurred Plate Assistant Button */}
-        {isAdminPage && <button
+        <button
           type="button"
           onClick={() => {
             setAiInitialPlate(searchQuery || '');
@@ -232,7 +234,7 @@ export default function SessionManagement() {
         >
           <Sparkles size={16} className="text-violet-400 animate-pulse" />
           <span>{t('sessionManagementUi.aiAssistant', { defaultValue: 'AI Plate Assistant' })}</span>
-        </button>}
+        </button>
         </div>
       </div>
 
@@ -250,7 +252,7 @@ export default function SessionManagement() {
                 <p className="text-xs font-bold text-blue-200/55">{label}</p>
                 {loading ? <div className="mt-1.5 h-6 w-16 animate-pulse rounded bg-white/10" aria-label={t('sessionManagementUi.loadingShort', { defaultValue: 'Loading' })} /> : (
                   <div className="mt-1.5 flex items-baseline gap-2">
-                    <p className="font-mono text-2xl font-black leading-none text-white">{error || value == null ? t('sessionManagementUi.unavailable', { defaultValue: 'N/A' }) : value.toLocaleString(language === 'vi' ? 'vi-VN' : 'en-US')}</p>
+                    <p className="font-mono text-2xl font-black leading-none text-white">{error || value == null ? t('sessionManagementUi.unavailable', { defaultValue: 'N/A' }) : <AnimatedNumber value={value.toLocaleString(language === 'vi' ? 'vi-VN' : 'en-US')} />}</p>
                     <span className="truncate text-xs text-emerald-300">{error ? t('sessionManagementUi.unavailable', { defaultValue: 'Unavailable' }) : note}</span>
                   </div>
                 )}
@@ -268,7 +270,7 @@ export default function SessionManagement() {
           { label: t('sessionManagementUi.needsAttention', { defaultValue: 'Needs Attention' }), value: metrics.needsAttention, Icon: Clock, note: metrics.needsAttention == null ? t('sessionManagementUi.unavailableTiming', { defaultValue: 'Unavailable: an active session has missing or invalid expected timing.' }) : t('sessionManagementUi.attentionNote', { defaultValue: 'Active sessions past their recorded expected duration.' }) },
         ].map(({ label, value, Icon, note }) => <article key={label} aria-label={label} title={loading ? t('sessionManagementUi.loadingData', { defaultValue: 'Loading session data' }) : error ? t('sessionManagementUi.unavailable', { defaultValue: 'Session data unavailable' }) : note} className="staff-session-metric">
           <Icon size={19} aria-hidden="true" />
-          <div><p className="staff-session-metric-label">{label}</p><p className="staff-session-metric-value">{loading ? '...' : error ? '\u2014' : value == null ? <span className="staff-session-unavailable">{t('sessionManagementUi.unavailable', { defaultValue: 'Unavailable' })}</span> : value}</p></div>
+          <div><p className="staff-session-metric-label">{label}</p><p className="staff-session-metric-value">{loading ? '...' : error ? '\u2014' : value == null ? <span className="staff-session-unavailable">{t('sessionManagementUi.unavailable', { defaultValue: 'Unavailable' })}</span> : <AnimatedNumber value={value} />}</p></div>
         </article>)}
       </section>}
 
@@ -491,6 +493,16 @@ export default function SessionManagement() {
               <div>
                 <h3 className="g4-session-title text-xl font-bold text-[#ffd555]">{t('sessionManagementUi.sessionDetails', { defaultValue: 'Session Details' })}</h3>
                 <p className="g4-session-subtitle text-sm text-white/40">{t('sessionManagementUi.vehicleLabel', { defaultValue: 'Vehicle {{plate}}', plate: selectedSession.licensePlate })}</p>
+                {selectedSession.packageContext && (
+                  <div className="mt-2 text-xs text-blue-100">
+                    <p>{selectedSession.packageContext.terms?.name || 'Purchased package'} / Space {selectedSession.packageContext.slotCode}</p>
+                    <p>{selectedSession.packageContext.terms?.service === 'RESERVED_PAID' ? 'Standard parking fees apply' : 'Base parking covered until expiration'}</p>
+                    <p>Expires {formatDate(selectedSession.packageContext.expireAt)}</p>
+                    {new Date(selectedSession.packageContext.expireAt) <= new Date() && (
+                      <p className="mt-1 text-amber-200">Package coverage has ended. Review additional fees before checkout.</p>
+                    )}
+                  </div>
+                )}
               </div>
               <button 
                 onClick={() => selectManualSession(null)}
@@ -501,6 +513,9 @@ export default function SessionManagement() {
             </div>
             
             <div className="g4-session-body p-6 grid grid-cols-2 gap-8">
+              <div className="col-span-2">
+                <PackageParkingBreakdown pricing={selectedSession.pricingBreakdown} paymentStatus={selectedSession.paymentStatus} />
+              </div>
               {/* Entry Info */}
               <div className="space-y-4">
                 <div className="flex items-center gap-2">
@@ -583,7 +598,7 @@ export default function SessionManagement() {
       )}
 
       {/* AI Blurred Plate Resolution Modal */}
-      {isAdminPage && <AIPlateResolutionModal
+      <AIPlateResolutionModal
         isOpen={showAiModal}
         onClose={() => setShowAiModal(false)}
         initialPlate={aiInitialPlate}
@@ -592,7 +607,7 @@ export default function SessionManagement() {
           setSearchQuery(selectedPlate);
           setCurrentPage(1);
         }}
-      />}
+      />
 
       {/* Full-Size Image Lightbox */}
       {previewImage && (

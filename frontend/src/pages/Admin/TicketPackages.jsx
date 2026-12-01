@@ -1,3 +1,6 @@
+import { packageDescription } from '../../utils/ticketPackageDisplay';
+import { MEMBERSHIP_SERVICES_ENABLED } from '../../config/features.js';
+import AnimatedNumber from '../../components/AnimatedNumber';
 import { useEffect, useRef, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { ticketPackageLinkState, includeLinkedPackage, highlightTicketPackageRow } from './ticketPackageDeepLink.js';
@@ -27,6 +30,7 @@ import './ticketPackages.css';
 import AdminSelect from '../../components/Admin/AdminSelect';
 import AdminDateTimePicker from '../../components/Admin/AdminDateTimePicker';
 import { apiFetch } from '../../services/api';
+import { isSellablePackageType, SELLABLE_PACKAGE_TYPES } from '../../utils/ticketPackageRules';
 import ConfirmModal from '../../components/Admin/ConfirmModal';
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
 import { useTranslation } from 'react-i18next';
@@ -88,7 +92,7 @@ const TYPE_META = {
   },
 };
 
-const KNOWN_TYPES = ['hourly', 'daily', 'weekly', 'monthly', 'yearly', 'custom'];
+const KNOWN_TYPES = SELLABLE_PACKAGE_TYPES;
 
 const toLocalDateTime = (date) => {
   const pad = (value) => String(value).padStart(2, '0');
@@ -135,7 +139,7 @@ function SummaryItem({ icon: Icon, label, value, support, tone = 'text-yellow-30
       <div className="package-kpi-copy">
         <p className="text-xs font-bold text-blue-200/55">{label}</p>
         <div className="package-kpi-line">
-          <p className={`package-kpi-value font-mono text-2xl font-black leading-none text-white ${label === 'Last Updated' ? 'package-kpi-date' : ''}`}>{value}</p>
+          <p className={`package-kpi-value font-mono text-2xl font-black leading-none text-white ${label === 'Last Updated' ? 'package-kpi-date' : ''}`}><AnimatedNumber value={value} /></p>
           <span className="package-kpi-support truncate text-xs text-emerald-300" title={support}>{support}</span>
         </div>
       </div>
@@ -148,7 +152,7 @@ function SummaryItem({ icon: Icon, label, value, support, tone = 'text-yellow-30
       </div>
       <div className="min-w-0">
         <p className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-500">{label}</p>
-        <p className="mt-1 truncate text-xl font-black text-white">{value}</p>
+        <p className="mt-1 truncate text-xl font-black text-white"><AnimatedNumber value={value} /></p>
         <p className="mt-0.5 truncate text-xs font-semibold text-slate-400">{support}</p>
       </div>
     </div>
@@ -202,7 +206,7 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
   const typeLabel = t(`adminPages.ticketUi.types.${pkg.type}`, { defaultValue: meta.label });
   const unitLabel = t(`adminPages.ticketUi.units.${pkg.type}`, { defaultValue: meta.unit });
   const packageLabel = pkg.name || t('adminPages.ticketUi.untitled');
-  const description = pkg.description || t('adminPages.ticketUi.noDescription');
+  const description = packageDescription(pkg, t);
 
   if (isAdmin) return (
     <tr ref={rowRef} data-package-type={pkg.type} className="admin-package-row" tabIndex={0} aria-label={t('adminPages.ticketUi.viewDetailsFor', { name: packageLabel })} aria-haspopup="dialog" onClick={() => onDetails(pkg)} onKeyDown={(event) => {
@@ -216,7 +220,7 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
           <Icon size={19} className={`shrink-0 ${meta.icon.split(' ').find((token) => token.startsWith('text-'))}`} aria-hidden="true" />
           <div className="min-w-0">
             <p className="truncate font-semibold text-white" title={pkg.name}>{packageLabel}</p>
-            <p className="package-description truncate text-white/40" title={pkg.description}>{description}</p>
+            <p className="package-description truncate text-white/40" title={description}>{description}</p>
             {pkg.type !== 'hourly' && <p className="mt-2 whitespace-normal text-xs text-white/60">
               {t('adminPages.ticketUi.capacityLine', { limit: pkg.stock?.saleLimit ?? pkg.saleLimit ?? t('adminPages.ticketUi.unlimited'), inUse: pkg.stock?.allocatedQuantity ?? '—', holds: pkg.stock?.heldQuantity ?? '—', available: pkg.stock?.remainingQuantity ?? (pkg.saleLimit == null ? t('adminPages.ticketUi.unlimited') : '—')})}
             </p>}
@@ -225,7 +229,7 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
       </td>
       <td><span className={`inline-flex rounded-full border px-2.5 py-0.5 ${meta.badge}`}>{typeLabel}</span></td>
       <td><p className="font-semibold text-[#e8d5ad]">{formatCurrency(pkg.price, language)}</p><p className="package-description text-white/40">{unitLabel}</p></td>
-      <td><span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 ${isActive ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300' : 'border-white/10 bg-white/5 text-slate-400'}`}><span className={`h-1.5 w-1.5 rounded-full ${isActive ? 'bg-emerald-400' : 'bg-slate-500'}`} />{isActive ? t('adminPages.ticketUi.active') : t('adminPages.ticketUi.inactive')}</span>{!isActive && <p className="mt-2 text-xs text-white/50">{pkg.inactiveReason === 'SOLD_OUT' ? t('adminPages.ticketUi.soldOut') : t('adminPages.ticketUi.paused')}</p>}</td>
+      <td><span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 ${isActive ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300' : 'border-white/10 bg-white/5 text-slate-400'}`}><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${isActive ? 'bg-emerald-400' : 'bg-slate-500'}`} />{isActive ? t('adminPages.ticketUi.active') : t('adminPages.ticketUi.inactive')}</span>{!isActive && <p className="mt-2 text-xs text-white/50">{pkg.inactiveReason === 'SOLD_OUT' ? t('adminPages.ticketUi.soldOut') : t('adminPages.ticketUi.paused')}</p>}</td>
       <td className="text-white/55">{formatPackageDate(pkg.updatedAt || pkg.createdAt, t('adminPages.ticketUi.noTimestamp'), language)}</td>
       <td>
         <div className="flex items-center justify-end gap-2">
@@ -271,12 +275,12 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
 
         <div className="flex items-center justify-between gap-3 md:block">
           <span className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-500 md:hidden">{t('adminPages.ticketUi.status')}</span>
-          <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-black ${
+          <span className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-black ${
             isActive
               ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300'
               : 'border-slate-400/15 bg-white/5 text-slate-400'
           }`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${isActive ? 'bg-emerald-300' : 'bg-slate-500'}`} />
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${isActive ? 'bg-emerald-300' : 'bg-slate-500'}`} />
             {isActive ? t('adminPages.ticketUi.active') : t('adminPages.ticketUi.inactive')}
           </span>
         </div>
@@ -335,7 +339,7 @@ export default function TicketPackages() {
 
   const [formData, setFormData] = useState({
     name: '',
-    type: 'hourly',
+    type: 'monthly',
     price: '',
     description: '',
     isActive: true,
@@ -352,6 +356,7 @@ export default function TicketPackages() {
   const [savingPackage, setSavingPackage] = useState(false);
   const saveInFlight = useRef(false);
   useEffect(() => {
+    if (!MEMBERSHIP_SERVICES_ENABLED) return;
     let active = true;
     apiFetch('/services').then((response) => {
       if (!active) return;
@@ -387,6 +392,7 @@ export default function TicketPackages() {
         ...(packageLinkKey ? { cache: 'no-store' } : {}),
       });
       const data = await res.json();
+      if (Array.isArray(data.data)) data.data = data.data.filter((pkg) => isSellablePackageType(pkg.type));
       if (generation !== aiRefreshGeneration.current) return;
       if (packageLinkKey) setPackageLink({ ...ticketPackageLinkState({ ok: res.ok, status: res.status, data }, packageIdQuery), key: packageLinkKey });
       if (res.ok && data.success && Array.isArray(data.data)) {
@@ -448,7 +454,7 @@ export default function TicketPackages() {
       setEditingPackage(null);
       setFormData({
         name: '',
-        type: 'hourly',
+        type: 'monthly',
         price: '',
         description: '',
         isActive: true,
@@ -477,7 +483,7 @@ export default function TicketPackages() {
       setError(t('adminPages.ticketUi.durationInvalid'));
       return;
     }
-    if (new Set(formData.serviceBenefits.map((benefit) => benefit.serviceId)).size !== formData.serviceBenefits.length) {
+    if (MEMBERSHIP_SERVICES_ENABLED && new Set(formData.serviceBenefits.map((benefit) => benefit.serviceId)).size !== formData.serviceBenefits.length) {
       setError(t('adminPages.ticketUi.includedServices'));
       return;
     }
@@ -494,6 +500,10 @@ export default function TicketPackages() {
         displayBenefits: formData.displayBenefitsText.split('\n').map((value) => value.trim()).filter(Boolean),
         serviceBenefits: formData.serviceBenefits.map((benefit) => ({ serviceId: benefit.serviceId, quantityPerSlot: Number(benefit.quantityPerSlot) })),
       };
+      // Omit hidden fields so edits preserve stored service terms and copy.
+      if (!MEMBERSHIP_SERVICES_ENABLED) {
+        for (const key of ['serviceBenefits', 'displayBenefits', 'benefitsVersion']) delete payload[key];
+      }
       // A sold-out package may reopen after a capacity edit. An untouched
       // display toggle must not turn its automatic closure into a manual pause.
       if (editingPackage && !activeChanged) delete payload.isActive;
@@ -574,7 +584,7 @@ export default function TicketPackages() {
   }, [packages, t, language]);
 
   const typeOptions = useMemo(() => {
-    const actualTypes = packages.map((pkg) => pkg.type).filter(Boolean);
+    const actualTypes = packages.map((pkg) => pkg.type).filter(isSellablePackageType);
     return Array.from(new Set([...KNOWN_TYPES, ...actualTypes]));
   }, [packages]);
 
@@ -817,8 +827,8 @@ export default function TicketPackages() {
                   <div><dt>{t('adminPages.ticketUi.renewalWindow').replace(String(language).startsWith('vi') ? ' (ngày)' : ' (days)', '')}</dt><dd>{detailPackage.isRenewable === false ? t('adminPages.ticketUi.inactive') : t('ticketPackageExtras.days', { count: detailPackage.renewalWindowDays ?? 7 })}</dd></div>
                 </dl>
                 <div className="package-detail-fields">
-                  <div><h3><Gift size={17} aria-hidden="true" />{t('adminPages.ticketUi.benefits')}</h3><div className="package-detail-value">{(detailPackage.benefitsVersion ? detailPackage.displayBenefits || [] : detailPackage.displayBenefits?.length ? detailPackage.displayBenefits : getDefaultBenefitsText(t).split('\n')).join('\n') || '\u2014'}</div></div>
-                  <div><h3><FileText size={17} aria-hidden="true" />{t('adminPages.ticketUi.description')}</h3><div className="package-detail-value">{detailPackage.description || '\u2014'}</div></div>
+                  {MEMBERSHIP_SERVICES_ENABLED && <div><h3><Gift size={17} aria-hidden="true" />{t('adminPages.ticketUi.benefits')}</h3><div className="package-detail-value">{(detailPackage.benefitsVersion ? detailPackage.displayBenefits || [] : detailPackage.displayBenefits?.length ? detailPackage.displayBenefits : getDefaultBenefitsText(t).split('\n')).join('\n') || '\u2014'}</div></div>}
+                  <div><h3><FileText size={17} aria-hidden="true" />{t('adminPages.ticketUi.description')}</h3><div className="package-detail-value">{packageDescription(detailPackage, t)}</div></div>
                   <div><h3><Users size={17} aria-hidden="true" />{t('adminPages.ticketUi.maxSlots')}</h3><div className="package-detail-value package-detail-slots">{detailPackage.maxSlots ?? 3}</div></div>
                 </div>
 
@@ -872,8 +882,6 @@ export default function TicketPackages() {
                       value={formData.type}
                       onChange={(nextType) => setFormData({ ...formData, type: nextType })}
                       options={[
-                        { value: 'hourly', label: t('adminPages.ticketUi.types.hourly') },
-                        { value: 'daily', label: t('adminPages.ticketUi.types.daily') },
                         { value: 'weekly', label: t('adminPages.ticketUi.types.weekly') },
                         { value: 'monthly', label: t('adminPages.ticketUi.types.monthly') },
                         { value: 'yearly', label: t('adminPages.ticketUi.types.yearly') },
@@ -916,14 +924,15 @@ export default function TicketPackages() {
                   </div>
                 )}
 
-                <label className="block text-xs font-bold text-gray-400">{t('adminPages.ticketUi.benefits')}
+                {MEMBERSHIP_SERVICES_ENABLED && <label className="block text-xs font-bold text-gray-400">{t('adminPages.ticketUi.benefits')}
                   <textarea value={formData.displayBenefitsText} onChange={(event) => setFormData({ ...formData, displayBenefitsText: event.target.value })} className="mt-2 min-h-24 w-full rounded-xl border border-white/10 bg-black p-3 text-sm text-white" />
-                </label>
+                </label>}
 
 
                 <div>
                     <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-gray-400">{t('adminPages.ticketUi.description')}</label>
                   <textarea
+                    aria-label={t('adminPages.ticketUi.description')}
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     className="min-h-[80px] w-full rounded-xl border border-white/10 bg-black px-4 py-3 text-sm font-semibold text-white outline-none transition focus:border-gold focus:ring-1 focus:ring-gold"
@@ -985,7 +994,7 @@ export default function TicketPackages() {
                   </label>
                 </div>
 
-                <fieldset className="package-services">
+                {MEMBERSHIP_SERVICES_ENABLED && <fieldset className="package-services">
                   <legend className="px-2 text-sm font-bold text-white">{t('adminPages.ticketUi.includedServices')}</legend>
                   {benefitServicesError && <p role="alert" className="text-sm text-red-400">{benefitServicesError}</p>}
                   {formData.serviceBenefits.map((benefit, index) => (
@@ -999,7 +1008,7 @@ export default function TicketPackages() {
                     </div>
                   ))}
                   <button type="button" onClick={() => setFormData({ ...formData, serviceBenefits: [...formData.serviceBenefits, { serviceId: '', quantityPerSlot: 1 }] })} className="min-h-11 text-sm font-bold text-gold">+ {t('adminPages.ticketUi.addService')}</button>
-                </fieldset>
+                </fieldset>}
                     </section>
                   </div>
                 </div>

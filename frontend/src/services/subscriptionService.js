@@ -20,6 +20,7 @@ export const getMembershipRenewalHistory = (kind, id, page = 1) =>
 export const getTicketPackages = async () => {
   return apiFetch('/ticket-packages/active', {
     method: 'GET',
+    cache: 'no-store',
     headers: authHeader(),
   });
 };

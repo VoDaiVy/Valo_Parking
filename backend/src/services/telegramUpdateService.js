@@ -1,8 +1,10 @@
 const Update = require('../models/TelegramUpdate');
 
-async function storeUpdate(update) {
-  if (!Number.isSafeInteger(update?.update_id)) throw new Error('Invalid Telegram update');
-  // Persist only fields needed by the bot. Never accept inline/group data as an account binding.
+async function persistUpdate(update) {
+  if (!Number.isSafeInteger(update?.update_id)) {
+    throw Object.assign(new Error('Invalid Telegram update'), { statusCode: 400 });
+  }
+  // Store only the fields used by the bot, for both webhook and polling transport.
   const input = update.message;
   const payload = input ? { message: {
     text: typeof input.text === 'string' ? input.text.slice(0, 256) : undefined,
@@ -11,9 +13,12 @@ async function storeUpdate(update) {
     ...(input.contact ? { contact: { user_id: Number.isSafeInteger(input.contact.user_id) ? input.contact.user_id : undefined, phone_number: typeof input.contact.phone_number === 'string' ? input.contact.phone_number.slice(0, 32) : undefined } } : {}),
   } } : {};
   try {
-    await Update.updateOne({ updateId: update.update_id }, { $setOnInsert: { updateId: update.update_id, payload } }, { upsert: true });
+    await Update.updateOne({ updateId: update.update_id }, {
+      $setOnInsert: { updateId: update.update_id, payload },
+    }, { upsert: true });
   } catch (error) {
     if (error.code !== 11000) throw error;
   }
 }
-module.exports = { storeUpdate };
+
+module.exports = { persistUpdate };

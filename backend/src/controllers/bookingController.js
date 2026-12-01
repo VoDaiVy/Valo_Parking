@@ -1,3 +1,4 @@
+const { serviceIds: normalizeServiceIds, allocateServiceCharges } = require('../utils/bookingServiceCharges');
 const parkingPassService = require('../services/parkingPassService');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
@@ -799,7 +800,28 @@ exports.createBooking = async (req, res, next) => {
     }
 
 
-    const { services = [] } = req.body;
+    const selectedIds = normalizeServiceIds(req.body.services || req.body.serviceIds || []);
+    const selectedServices = await require('../models/Service').find({ _id: { $in: selectedIds }, isActive: true }).lean();
+    if (selectedServices.length !== selectedIds.length) throw Object.assign(new Error('Selected service is unavailable'), { statusCode: 400 });
+    const selectedLines = selectedServices.map(service => ({ serviceId: service._id,
+      serviceName: service.name, price: service.price, timeCost: service.timeCost || 30 }));
+    prepaidAmount += selectedLines.reduce((sum, line) => sum + line.price, 0);
+    const baseTotal = prepaidAmount;
+    const persistServices = async (session) => {
+      const voucher = newBooking.paymentBreakdownSnapshot?.voucherId
+        ? await require('../models/UserVoucher').findById(newBooking.paymentBreakdownSnapshot.voucherId).session(session).lean() : null;
+      const paidLines = allocateServiceCharges(selectedLines, baseTotal, newBooking.prepaidAmount,
+        voucher?.benefitSnapshot?.type === 'FREE_SERVICE' ? voucher.benefitSnapshot.serviceId : null);
+      const serviceAmount = paidLines.reduce((sum, line) => sum + line.price, 0);
+      newBooking.paymentBreakdownSnapshot = {
+        ...(newBooking.paymentBreakdownSnapshot?.toObject?.() || newBooking.paymentBreakdownSnapshot),
+        parkingAmount: newBooking.prepaidAmount - serviceAmount, serviceAmount,
+        totalAmount: newBooking.prepaidAmount,
+      };
+      for (const line of paidLines) await BookingService.updateOne(
+        { bookingId: newBooking._id, serviceId: line.serviceId },
+        { $setOnInsert: { bookingId: newBooking._id, ...line } }, { upsert: true, session });
+    };
 
     // 5. Khởi tạo đặt chỗ
     const newBooking = new Booking({
@@ -837,6 +859,7 @@ exports.createBooking = async (req, res, next) => {
           await voucherService.validateAndApplyVoucher({
             voucherId,
             booking: newBooking,
+            serviceIds: selectedIds,
             session: paymentSession,
           });
           prepaidAmount = newBooking.prepaidAmount;
@@ -853,10 +876,11 @@ exports.createBooking = async (req, res, next) => {
           }
         );
 
+        await persistServices(paymentSession);
         newBooking.status = 'PAID';
         await attachPaidBookingSnapshots(newBooking, {
-          parkingAmount: prepaidAmount,
-          serviceAmount: 0,
+          parkingAmount: newBooking.paymentBreakdownSnapshot.parkingAmount,
+          serviceAmount: newBooking.paymentBreakdownSnapshot.serviceAmount,
           source: 'calculated',
           dynamicMultiplier: 1,
           busynessScore: null,
@@ -887,6 +911,7 @@ exports.createBooking = async (req, res, next) => {
       if (!voucherId) {
         await mongoose.connection.transaction(async (reservationSession) => {
           await assertPublishedSlot(floorId, parkingSlot, reservationSession);
+          await persistServices(reservationSession);
           await newBooking.save({ session: reservationSession });
         });
       }
@@ -898,9 +923,11 @@ exports.createBooking = async (req, res, next) => {
           await voucherService.validateAndApplyVoucher({
             voucherId,
             booking: newBooking,
+            serviceIds: selectedIds,
             session: voucherSession,
           });
           prepaidAmount = newBooking.prepaidAmount;
+          await persistServices(voucherSession);
           await newBooking.save({ session: voucherSession });
           await voucherSession.commitTransaction();
         } catch (error) {
@@ -973,31 +1000,7 @@ exports.createBooking = async (req, res, next) => {
       console.error(`[Contract] Auto-generation failed for booking ${newBooking._id}:`, contractError.message);
     }
 
-    let bookingServices = [];
-    if (services.length > 0) {
-      await Promise.all(services.map((service) => BookingService.updateOne(
-        { bookingId: newBooking._id, serviceId: service._id },
-        {
-          $setOnInsert: {
-            bookingId: newBooking._id,
-            serviceId: service._id,
-            serviceName: service.name,
-            price: service.price,
-            timeCost: service.timeCost || 30,
-          },
-        },
-        { upsert: true }
-      )));
-    }
-    bookingServices = await BookingService.find({ bookingId: newBooking._id }).lean();
-
-    if (newBooking.status === 'PAID') {
-      await attachPaidBookingSnapshots(newBooking, {
-        parkingAmount: prepaidAmount,
-        serviceAmount: 0,
-        source: 'calculated',
-      });
-    }
+    const bookingServices = await BookingService.find({ bookingId: newBooking._id }).lean();
 
     emitBookingChanged(req.app, newBooking, { action: 'created' });
 
@@ -1067,8 +1070,8 @@ exports.checkVietQRStatus = async (req, res, next) => {
         const payosInfo = await payos.paymentRequests.get(Number(orderCode));
         if (payosInfo.status === 'PAID') {
           const paidTransition = await transitionPendingBookingToPaid(booking, {
-            parkingAmount: booking.prepaidAmount,
-            serviceAmount: 0,
+            parkingAmount: booking.paymentBreakdownSnapshot?.parkingAmount ?? booking.prepaidAmount,
+            serviceAmount: booking.paymentBreakdownSnapshot?.serviceAmount ?? 0,
             source: 'calculated',
           });
           const paidBooking = paidTransition.booking;
@@ -1131,8 +1134,8 @@ exports.handleBookingWebhook = async (req, res, next) => {
       const booking = await Booking.findOne({ vietqrOrderCode: orderCode, status: 'PENDING' });
       if (booking) {
         const paidTransition = await transitionPendingBookingToPaid(booking, {
-          parkingAmount: booking.prepaidAmount,
-          serviceAmount: 0,
+          parkingAmount: booking.paymentBreakdownSnapshot?.parkingAmount ?? booking.prepaidAmount,
+          serviceAmount: booking.paymentBreakdownSnapshot?.serviceAmount ?? 0,
           source: 'calculated',
         });
         const paidBooking = paidTransition.booking;
@@ -2556,7 +2559,7 @@ exports.quoteBulkBooking = async (req, res, next) => {
       const parkingSlot = item.parkingSlot || item.slotCode;
       const scheduledStart = item.scheduledStart || item.startTime;
       const scheduledEnd = item.scheduledEnd || item.endTime;
-      const services = item.services || item.serviceIds || [];
+      const services = normalizeServiceIds(item.services || item.serviceIds || []);
       const voucherId = item.voucherId || null;
       const clientItemId = item.clientItemId;
       const licensePlate = item.licensePlate;
@@ -2651,7 +2654,8 @@ exports.quoteBulkBooking = async (req, res, next) => {
         // Services pricing
         let servicesTotal = 0;
         if (services.length > 0) {
-          const servicesData = await Service.find({ _id: { $in: services } });
+          const servicesData = await Service.find({ _id: { $in: services }, isActive: true });
+          if (servicesData.length !== services.length) throw Object.assign(new Error('Selected service is unavailable'), { statusCode: 400 });
           for (const s of servicesData) {
             servicesTotal += s.price;
           }
@@ -2667,10 +2671,11 @@ exports.quoteBulkBooking = async (req, res, next) => {
           })
           : null;
         const itemTotal = voucherPreview?.discountedAmount ?? baseItemTotal;
-        const chargeableServicesTotal = Math.max(
-          0,
-          servicesTotal - Number(voucherPreview?.serviceDiscount || 0)
-        );
+        const serviceDiscount = Number(voucherPreview?.serviceDiscount || 0);
+        const chargeableServicesTotal = allocateServiceCharges(
+          [{ serviceId: 'subtotal', price: Math.max(0, servicesTotal - serviceDiscount) }],
+          baseItemTotal - serviceDiscount, itemTotal
+        )[0].price;
         grandTotal += itemTotal;
 
         quotedItems.push({
@@ -2762,7 +2767,7 @@ exports.createBulkBooking = async (req, res, next) => {
       const parkingSlot = item.parkingSlot || item.slotCode;
       const scheduledStart = item.scheduledStart || item.startTime;
       const scheduledEnd = item.scheduledEnd || item.endTime;
-      const services = item.services || item.serviceIds || [];
+      const services = normalizeServiceIds(item.services || item.serviceIds || []);
       const voucherId = item.voucherId || null;
       const holdId = item.holdId;
       const licensePlate = item.licensePlate;
@@ -2930,7 +2935,8 @@ exports.createBulkBooking = async (req, res, next) => {
       let itemServices = [];
       let servicesTotal = 0;
       if (services.length > 0) {
-        const servicesData = await Service.find({ _id: { $in: services } }).session(session);
+        const servicesData = await Service.find({ _id: { $in: services }, isActive: true }).session(session);
+        if (servicesData.length !== services.length) throw Object.assign(new Error('Selected service is unavailable'), { statusCode: 400 });
         for (const s of servicesData) {
           servicesTotal += s.price;
           itemServices.push({
@@ -2953,10 +2959,9 @@ exports.createBulkBooking = async (req, res, next) => {
         })
         : null;
       const finalPrepaidAmount = voucherPreview?.discountedAmount ?? basePrepaidAmount;
-      const chargeableServicesTotal = Math.max(
-        0,
-        servicesTotal - Number(voucherPreview?.serviceDiscount || 0)
-      );
+      itemServices = allocateServiceCharges(itemServices, basePrepaidAmount, finalPrepaidAmount,
+        voucherPreview?.freeService?._id);
+      const chargeableServicesTotal = itemServices.reduce((sum, line) => sum + line.price, 0);
       grandTotal += finalPrepaidAmount;
 
       bookingsToCreate.push({
@@ -3037,6 +3042,7 @@ exports.createBulkBooking = async (req, res, next) => {
     for (const bData of bookingsToCreate) {
       const newBooking = new Booking({
         userId: bData.userId,
+        bookingOrderId: newOrder[0]._id,
         vehicleId: bData.vehicleId,
         licensePlate: bData.licensePlate,
         floorId: bData.floorId,

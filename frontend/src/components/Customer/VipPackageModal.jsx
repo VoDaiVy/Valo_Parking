@@ -1,3 +1,5 @@
+import { packageDescription, packageParkingBenefits } from '../../utils/ticketPackageDisplay';
+import { useLanguage } from '../../i18n/hooks/useLanguage';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
@@ -19,8 +21,10 @@ import PolicyAcceptancePrompt from '../policies/PolicyAcceptancePrompt';
 import ParkingMapViewer from '../ParkingMapViewer';
 import { getPackageDurationLabel, getPackageTypeLabel, isSellablePackageType } from '../../utils/ticketPackageRules';
 import { extractMissingPolicies, isPolicyAcceptanceRequired } from '../../utils/policyErrors';
+import { isLiveParkingSlotBookable } from '../../utils/aiParkingLookup';
 
 export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [packages, setPackages] = useState([]);
@@ -30,8 +34,7 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
   const [selectedFloorId, setSelectedFloorId] = useState('');
   const [floorSlots, setFloorSlots] = useState([]);
   const [floorDbSlots, setFloorDbSlots] = useState([]);
-  const [mapActiveSessions, setMapActiveSessions] = useState([]);
-  const [mapActiveHolds, setMapActiveHolds] = useState([]);
+  const [mapLiveSlots, setMapLiveSlots] = useState(null);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [walletBalance, setWalletBalance] = useState(0);
 
@@ -182,25 +185,31 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
   useEffect(() => {
     if (!selectedPackage || !selectedFloorId) return;
 
-    const fetchSlots = async () => {
+    let active = true;
+    const fetchSlots = async (showLoader = false) => {
       try {
-        setLoadingSlots(true);
-        setFloorSlots([]);
-        setFloorDbSlots([]);
-        setMapActiveSessions([]);
-        setMapActiveHolds([]);
+        if (showLoader) {
+          setLoadingSlots(true);
+          setFloorSlots([]);
+          setFloorDbSlots([]);
+          setMapLiveSlots(null);
+        }
         const [res, liveMapRes] = await Promise.all([
           apiFetch(`/parking-floors/${selectedFloorId}/slots`),
-          apiFetch('/parking-floors/live-map').catch(() => ({ ok: false })),
+          apiFetch('/parking-floors/live-map', { cache: 'no-store' }).catch(() => ({ ok: false })),
         ]);
+        if (!active) return;
         if (res.ok && res.data?.data) {
           // Only show standard car slots or EV slots that are available
           const rawSlots = res.data.data;
           const liveSlots = (liveMapRes.ok && Array.isArray(liveMapRes.data?.data)
-            ? liveMapRes.data.data : []).filter((slot) => String(slot.floorId) === String(selectedFloorId));
-          const unavailableLiveCodes = new Set(liveSlots
-            .filter((slot) => slot.status !== 'available')
-            .map((slot) => String(slot.id || '').toUpperCase()));
+            ? liveMapRes.data.data : []).filter((slot) => (
+              String(slot.floorId?._id || slot.floorId || '') === String(selectedFloorId)
+            ));
+          const hasLiveData = liveMapRes.ok && Array.isArray(liveMapRes.data?.data);
+          const liveSlotMap = new Map(liveSlots.map((slot) => [String(slot.id || '').toUpperCase(), slot]));
+          const selectedVehicle = vehicles.find((vehicle) => vehicle._id === selectedVehicleId);
+          const isElectricCar = (selectedVehicle?.vehicleType || selectedVehicle?.type) === 'electric_car';
           setFloorDbSlots(rawSlots);
           const available = rawSlots.filter((s) => 
             (s.status === 'available' || s.isAvailable) 
@@ -208,14 +217,15 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
             && s.slotType !== 'SLOT-HANDICAP'
             && !s.reservedBySubscriptionId
             && !s.reservedByEntitlementId
-            && !unavailableLiveCodes.has(String(s.slotNumber || s.slotCode).toUpperCase())
+            && (!hasLiveData || Boolean(
+              liveSlotMap.get(String(s.slotNumber || s.slotCode).toUpperCase())
+              && isLiveParkingSlotBookable(
+                liveSlotMap.get(String(s.slotNumber || s.slotCode).toUpperCase()),
+                isElectricCar
+              )
+            ))
           );
-          setMapActiveSessions(liveSlots
-            .filter((slot) => slot.status === 'occupied')
-            .map((slot) => ({ floorId: slot.floorId, parkingSlot: slot.id })));
-          setMapActiveHolds(liveSlots
-            .filter((slot) => slot.status === 'reserved')
-            .map((slot) => ({ floorId: slot.floorId, slotCode: slot.id })));
+          setMapLiveSlots(hasLiveData ? liveSlots : null);
           setFloorSlots(available);
           setSelectedSlotCode((current) => {
             const stillAvailable = available.some((slot) => (
@@ -225,19 +235,27 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
           });
         }
       } catch (err) {
-        setFloorSlots([]);
-        setFloorDbSlots([]);
-        setMapActiveSessions([]);
-        setMapActiveHolds([]);
-        setSelectedSlotCode('');
-        console.error('Error fetching floor slots:', err);
+        if (active) {
+          if (showLoader) {
+            setFloorSlots([]);
+            setFloorDbSlots([]);
+            setMapLiveSlots(null);
+            setSelectedSlotCode('');
+          }
+          console.error('Error fetching floor slots:', err);
+        }
       } finally {
-        setLoadingSlots(false);
+        if (active && showLoader) setLoadingSlots(false);
       }
     };
 
-    fetchSlots();
-  }, [selectedPackage, selectedFloorId]);
+    fetchSlots(true);
+    const refreshId = window.setInterval(() => fetchSlots(false), 15000);
+    return () => {
+      active = false;
+      window.clearInterval(refreshId);
+    };
+  }, [selectedPackage, selectedFloorId, selectedVehicleId, vehicles]);
 
   if (!isOpen) return null;
 
@@ -496,6 +514,7 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
                   </div>
                   <div>
                     <h4 className="font-black text-gray-900">{selectedPackage.name}</h4>
+                    <p className="mt-1 text-xs leading-5 text-gray-500">{packageDescription(selectedPackage, t)}</p>
                     <p className="text-xs text-gray-500">{getPackageTypeLabel(selectedPackage)} package · {getPackageDurationLabel(selectedPackage)}</p>
                   </div>
                 </div>
@@ -624,8 +643,7 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
                           setSelectedSlotCode('');
                         }}
                         dbSlots={floorDbSlots}
-                        activeSessions={mapActiveSessions}
-                        activeHolds={mapActiveHolds}
+                        liveSlots={mapLiveSlots}
                         availableSlots={floorSlots.map((slot) => ({
                           ...slot,
                           floorId: selectedFloorId,
@@ -837,22 +855,10 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
                               </div>
                             </div>
 
-                            {/* Benefits */}
-                            <ul className="space-y-3 text-xs text-gray-600 mb-6 flex-1 px-1">
-                              {(pkg.benefits || []).map((benefit) => (
+                            <p className="mb-4 text-xs leading-5 text-gray-500">{packageDescription(pkg, t)}</p>
+                            <ul className="space-y-3 text-xs text-gray-600 mb-6 px-1">
+                              {packageParkingBenefits(pkg, t, true).map((benefit) => (
                                 <li key={benefit} className="flex items-start gap-2.5"><Check size={16} className="shrink-0 text-amber-500" /><span>{benefit}</span></li>
-                              ))}
-
-                              {Array.isArray(pkg.features) && pkg.features.map((feat, idx) => (
-                                <li key={idx} className="flex items-start gap-2.5">
-                                  <Check
-                                    size={16}
-                                    className={`shrink-0 mt-0.5 stroke-[2.5] ${
-                                      !isYearly ? 'text-amber-400' : 'text-purple-500'
-                                    }`}
-                                  />
-                                  <span>{feat}</span>
-                                </li>
                               ))}
                             </ul>
                           </div>
@@ -861,7 +867,7 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
                           <button
                             type="button"
                             onClick={() => handleSelectPackage(pkg)}
-                            className={`w-full rounded-2xl font-black py-3.5 px-4 shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 text-sm ${
+                            className={`mt-auto w-full rounded-2xl font-black py-3.5 px-4 shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 text-sm ${
                               !isYearly
                                 ? 'bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 text-gray-950 shadow-amber-500/25'
                                 : 'bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white shadow-purple-500/25'

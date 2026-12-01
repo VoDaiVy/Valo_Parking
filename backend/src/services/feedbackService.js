@@ -60,9 +60,11 @@ function integerParam(value, fallback, max) {
   return parsed;
 }
 function vietnamDate(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail('Dates must use YYYY-MM-DD.');
-  const date = new Date(`${value}T00:00:00+07:00`);
-  if (!Number.isFinite(date.getTime()) || new Date(date.getTime() + 7 * 3600000).toISOString().slice(0, 10) !== value) fail('Invalid date.');
+  // Preserve date-only clients; datetime filters explicitly use Vietnam time.
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}\+07:00)?$/.test(value)) fail('Dates must use YYYY-MM-DD or YYYY-MM-DDTHH:mm+07:00.');
+  const wallTime = value.length === 10 ? `${value}T00:00` : value.slice(0, 16);
+  const date = new Date(`${wallTime}:00+07:00`);
+  if (!Number.isFinite(date.getTime()) || new Date(date.getTime() + 7 * 3600000).toISOString().slice(0, 16) !== wallTime) fail('Invalid date.');
   return date;
 }
 async function buildFilter(query = {}) {
@@ -124,4 +126,30 @@ async function getAdminFeedback(id) {
   if (!record) fail('Feedback not found.', 404);
   return record;
 }
-module.exports = { assertId, userDTO, createFeedback, getFeedback, attachFeedbackSummaries, buildFilter, listFeedbacks, getStats, getAdminFeedback };
+async function listPublicFeedbacks(query = {}) {
+  const page = integerParam(query.page, 1, 100000);
+  const limit = integerParam(query.limit, 6, 30);
+  const rating = /^[1-5]$/.test(String(query.rating)) ? Number(query.rating) : null;
+  const filter = rating ? { rating } : {};
+  const sort = query.sort === 'lowest' ? { rating: 1, createdAt: -1, _id: -1 }
+    : query.sort === 'highest' ? { rating: -1, createdAt: -1, _id: -1 }
+      : { createdAt: -1, _id: -1 };
+  const [records, buckets] = await Promise.all([
+    Feedback.find(filter).sort(sort)
+      .skip((page - 1) * limit).limit(limit)
+      .select('rating comment categories createdAt userId').populate('userId', 'username').lean(),
+    Feedback.aggregate([{ $group: { _id: '$rating', count: { $sum: 1 } } }]),
+  ]);
+  const distribution = Object.fromEntries([1, 2, 3, 4, 5].map(value => [value, 0]));
+  for (const bucket of buckets) distribution[bucket._id] = bucket.count;
+  const total = Object.values(distribution).reduce((sum, count) => sum + count, 0);
+  const averageRating = total ? Object.entries(distribution).reduce((sum, [value, count]) => sum + Number(value) * count, 0) / total : null;
+  // Only the public username is exposed; account IDs and private fields stay internal.
+  const items = records.map(record => ({
+    id: String(record._id), rating: record.rating, comment: record.comment,
+    categories: record.categories, createdAt: record.createdAt,
+    author: record.userId?.username || null,
+  }));
+  return { items, total, averageRating, distribution, filteredTotal: rating ? distribution[rating] : total, page, limit };
+}
+module.exports = { assertId, userDTO, createFeedback, getFeedback, attachFeedbackSummaries, buildFilter, listFeedbacks, getStats, getAdminFeedback, listPublicFeedbacks };
