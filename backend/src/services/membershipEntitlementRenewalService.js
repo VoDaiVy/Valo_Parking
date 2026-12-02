@@ -9,6 +9,7 @@ const { isSellablePackageType } = require('../utils/ticketPackageRules');
 const Vehicle = require('../models/Vehicle');
 const { validateEntitlementSpace } = require('./membershipSpaceValidationService');
 const walletService = require('./walletService');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const { grantBenefits } = require('./membershipServiceBenefitService');
 const { recomputeUserMembership } = require('./membershipProjectionService');
 const {
@@ -250,7 +251,7 @@ const createPayosRenewal = async ({ userId, entitlementId, idempotencyKey, app =
     packageSnapshot: quote.package,
   });
   try {
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+    const clientUrl = getPrimaryClientUrl();
     const payment = await payos.paymentRequests.create({
       orderCode,
       amount: parseInt(quote.amount, 10),

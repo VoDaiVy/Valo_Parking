@@ -21,6 +21,7 @@ const voucherService = require('../services/voucherService');
 const { queuePaidBookingRewards } = require('../services/spendRewardService');
 const notifTriggers = require('../services/notificationTriggers');
 const contractService = require('../services/contractService');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const bookingRefundService = require('../services/bookingRefundService');
 const { quoteBookingTimeModification } = require('../services/bookingTimeModificationService');
 const { notifyBookingPaidSafely, notifyBookingCancelledSafely, notifySessionCreatedSafely } = require('../services/aiCopilot/notificationEvents');
@@ -952,12 +953,13 @@ exports.createBooking = async (req, res, next) => {
           `${Date.now().toString().slice(-8)}${Math.floor(Math.random() * 100).toString().padStart(2, '0')}`
         );
 
+        const clientUrl = getPrimaryClientUrl();
         const paymentData = {
           orderCode,
           amount: prepaidAmount,
           description: `VALO Booking`,
-          returnUrl: process.env.CLIENT_URL || 'http://localhost:5173/customer/bookings',
-          cancelUrl: process.env.CLIENT_URL || 'http://localhost:5173/customer/bookings?cancel=true',
+          returnUrl: `${clientUrl}/customer/booking`,
+          cancelUrl: `${clientUrl}/customer/booking?cancel=true`,
           items: [
             {
               name: `Booking Slot ${parkingSlot} Vehicle ${vehicle.licensePlate}`,

@@ -1,5 +1,6 @@
 const nodemailer = require('nodemailer');
 const { buildWebOtpLine } = require('./otpAutofillUtils');
+const { getPrimaryClientUrl } = require('./clientUrlUtils');
 
 /**
  * Create reusable transporter using env credentials
@@ -266,7 +267,7 @@ const sendKioskCheckInEmail = async (toEmail, checkInDetails) => {
           </div>
           
           <div style="text-align: center; margin-top: 40px;">
-            <a href="${process.env.CLIENT_URL || 'http://localhost:5173'}/customer/history" style="display: inline-block; background-color: #FFDF00; color: #000000; font-weight: bold; text-decoration: none; padding: 14px 32px; border-radius: 30px; letter-spacing: 1px; text-transform: uppercase; font-size: 14px;">View Live Session</a>
+            <a href="${getPrimaryClientUrl()}/customer/history" style="display: inline-block; background-color: #FFDF00; color: #000000; font-weight: bold; text-decoration: none; padding: 14px 32px; border-radius: 30px; letter-spacing: 1px; text-transform: uppercase; font-size: 14px;">View Live Session</a>
           </div>
           
         </div>
@@ -344,7 +345,7 @@ const sendCheckoutEmail = async (toEmail, checkoutDetails) => {
           </div>
           
           <div style="text-align: center; margin-top: 40px;">
-            <a href="${process.env.CLIENT_URL || 'http://localhost:5173'}/customer/history" style="display: inline-block; background-color: #FFDF00; color: #000000; font-weight: bold; text-decoration: none; padding: 14px 32px; border-radius: 30px; letter-spacing: 1px; text-transform: uppercase; font-size: 14px;">View Parking History</a>
+            <a href="${getPrimaryClientUrl()}/customer/history" style="display: inline-block; background-color: #FFDF00; color: #000000; font-weight: bold; text-decoration: none; padding: 14px 32px; border-radius: 30px; letter-spacing: 1px; text-transform: uppercase; font-size: 14px;">View Parking History</a>
           </div>
           
         </div>
@@ -366,7 +367,7 @@ const sendSpendRewardEmail = async (toEmail, voucher) => {
     ? `Giảm ${benefit.discountAmount.toLocaleString('vi-VN')} VND`
     : benefit.type === 'PERCENT_DISCOUNT' ? `Giảm ${benefit.discountPercent}%` : 'Miễn phí dịch vụ được ghi trên voucher';
   const minimum = Number(benefit.minimumAmount || 0).toLocaleString('vi-VN');
-  const rewardsUrl = `${process.env.CLIENT_URL || 'http://localhost:5173'}/customer/rewards`;
+  const rewardsUrl = `${getPrimaryClientUrl()}/customer/rewards`;
   const voucherCode = voucher.code || `VALO-${String(voucher._id).slice(-8).toUpperCase()}`;
   return createTransporter({ connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 30000 }).sendMail({
     from: `"VALO Parking" <${process.env.EMAIL_USER}>`,

@@ -3,6 +3,7 @@ const nodemailer = require('nodemailer');
 const NotificationRule = require('../models/NotificationRule');
 const User = require('../models/User');
 const notificationService = require('./notificationService');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 
 const LOGO_URL =
   'https://res.cloudinary.com/dlelhpfjn/image/upload/v1780239706/valo_parking/assets/xrgz2v4wkd84qyipa9p4.png';
@@ -39,7 +40,7 @@ const createTransporter = () =>
   });
 
 const getActionUrl = (eventKey) => {
-  const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+  const clientUrl = getPrimaryClientUrl();
   if (eventKey.startsWith('wallet.')) return `${clientUrl}/customer/wallet`;
   if (eventKey.startsWith('booking.')) return `${clientUrl}/customer/booking`;
   if (eventKey.startsWith('parking.')) return `${clientUrl}/customer/history`;

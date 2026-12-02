@@ -8,6 +8,7 @@ const Delivery = require('../models/TelegramDelivery');
 const profileService = require('./telegramProfileService');
 const client = require('./telegramClient');
 const { isEnabled, defaultForCurrentEnvironment } = require('../utils/featureFlags');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 
 const DAY = 86400000;
 const enabled = () => client.enabled() && isEnabled('SUBSCRIPTION_RENEWAL_ENABLED', defaultForCurrentEnvironment());
@@ -15,7 +16,7 @@ const due = (expiry, now) => new Date(expiry) > now && new Date(expiry).getTime(
 
 function renewalUrl(record, entitlementId) {
   try {
-    const url = new URL('/customer/membership-transfers', process.env.TELEGRAM_WEB_APP_URL || process.env.CLIENT_URL);
+    const url = new URL('/customer/membership-transfers', process.env.TELEGRAM_WEB_APP_URL || getPrimaryClientUrl());
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
     const host = url.hostname.toLowerCase();
     if (host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '0.0.0.0'
