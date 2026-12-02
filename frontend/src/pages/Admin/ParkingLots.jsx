@@ -21,6 +21,7 @@ import {
   ChevronDown
 } from "lucide-react";
 import ParkingLotsBuilder from "./ParkingLotsBuilder/ParkingLotsBuilder";
+import { filterElementsForFloor, addOppositeDownRamp } from '../../utils/parkingFloorRules.mjs';
 import ParkingMapGrid from "../../components/ParkingMapGrid";
 import AdminSelect from "../../components/Admin/AdminSelect";
 import { getAllFloors, createFloor, updateFloorLayout, deleteFloor, getFloorSlots } from "../../services/parkingFloorService";
@@ -534,7 +535,7 @@ export default function ParkingLots() {
 
     const newLayoutData = {
       ...currentFloor.layoutData,
-      elements: finalElements
+      elements: addOppositeDownRamp(filterElementsForFloor(finalElements, floorNumber), currentFloor.layoutData?.width)
     };
 
     const res = await createFloor({ floorNumber, name, code, layoutData: newLayoutData });
