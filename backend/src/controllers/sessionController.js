@@ -32,6 +32,7 @@ const { buildCheckoutChallenge, parseAndVerifyCheckoutChallenge } = require('../
 const { normalizeLicensePlate, arePlatesMatching } = require('../utils/licensePlateUtils');
 const { normalizePhone, getPhoneRegex, getPhoneVariants, getPhoneSearchConditions, claimUserSessionsByPhone } = require('../utils/phoneUtils');
 const { triggerBarrierOpen } = require('../routes/iotRoutes');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const { toPublicActiveSession, toKioskSession } = require('../utils/publicParkingDto');
 const {
   createKioskPaymentIntent,
@@ -2789,12 +2790,13 @@ exports.kioskCheckout = async (req, res, next) => {
 
         if (!checkoutUrl || !qrCode) {
           try {
+            const clientUrl = getPrimaryClientUrl();
             const paymentData = {
               orderCode: paymentIntent.providerOrderCode,
               amount: amountToPay,
               description: `VALO Checkout`,
-              returnUrl: process.env.CLIENT_URL || 'http://localhost:5173/kiosk/checkout-success',
-              cancelUrl: process.env.CLIENT_URL || 'http://localhost:5173/kiosk/checkout-cancel',
+              returnUrl: `${clientUrl}/kiosk/checkout-success`,
+              cancelUrl: `${clientUrl}/kiosk/checkout-cancel`,
               items: [
                 {
                   name: `Phi gui xe ${session.licensePlate}`,

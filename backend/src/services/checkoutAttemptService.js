@@ -4,13 +4,15 @@ const Session = require('../models/Session');
 const crypto = require('crypto');
 const CheckoutAttempt = require('../models/CheckoutAttempt');
 const payos = require('../config/payos');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const fail = (message, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 const verifyProviderPayment = (attempt, provider) => {
   if (!['pending', 'paid'].includes(attempt.status) || !provider || provider.status !== 'PAID' || Number(provider.orderCode) !== attempt.orderCode || Number(provider.amount) !== attempt.amountDue || Number(provider.amountPaid) !== attempt.amountDue || Number(provider.amountRemaining || 0) !== 0) throw fail('Payment has not been verified for this checkout', 402);
 };
 const attemptResponse = (attempt) => ({ keepPaused: attempt.settlementQuote?.keepPaused, checkoutAttemptId: attempt._id, orderCode: attempt.orderCode, qrCode: attempt.qrCode, checkoutUrl: attempt.checkoutUrl, amountDue: attempt.amountDue, pricingBreakdown: attempt.pricingBreakdown });
 const provisionAttempt = async (attempt) => {
-  const payment = await ensurePaymentLink({ orderCode: attempt.orderCode, amount: attempt.amountDue, description: 'VALO Checkout', returnUrl: `${process.env.CLIENT_URL || 'http://localhost:5173'}/kiosk/checkout-success`, cancelUrl: `${process.env.CLIENT_URL || 'http://localhost:5173'}/kiosk/checkout-cancel`, expiredAt: Math.floor(attempt.expiresAt.getTime() / 1000) });
+  const clientUrl = getPrimaryClientUrl();
+  const payment = await ensurePaymentLink({ orderCode: attempt.orderCode, amount: attempt.amountDue, description: 'VALO Checkout', returnUrl: `${clientUrl}/kiosk/checkout-success`, cancelUrl: `${clientUrl}/kiosk/checkout-cancel`, expiredAt: Math.floor(attempt.expiresAt.getTime() / 1000) });
   attempt.qrCode = payment.qrCode;
   attempt.checkoutUrl = payment.checkoutUrl;
   await CheckoutAttempt.updateOne({ _id: attempt._id }, { $set: { qrCode: attempt.qrCode, checkoutUrl: attempt.checkoutUrl } });

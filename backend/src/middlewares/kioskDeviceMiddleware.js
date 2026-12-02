@@ -2,24 +2,28 @@ const crypto = require('crypto');
 const KioskDevice = require('../models/KioskDevice');
 const User = require('../models/User');
 const { protect } = require('./authMiddleware');
+const { getAllowedClientUrls } = require('../utils/clientUrlUtils');
 
 const VALID_GATES = new Set(['ENTRY_1', 'EXIT_1']);
 const cookieName = (gate) => `valo_kiosk_${gate}`;
 const credentialHash = (credential) => crypto.createHash('sha256').update(credential).digest('hex');
 const requestGate = (req) => String(req.headers['x-kiosk-gate'] || req.query?.gate || '').toUpperCase();
-const cookieOptions = () => ({
-  httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: 'strict',
-  path: '/api',
-});
+const cookieOptions = () => {
+  const isProd = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+    path: '/api',
+  };
+};
 
 async function authenticateKiosk(req) {
   const gate = requestGate(req);
   if (!VALID_GATES.has(gate)) return null;
   const origin = req.headers.origin;
-  const allowedOrigin = process.env.CLIENT_URL || 'http://localhost:5173';
-  if (origin && origin !== allowedOrigin) return null;
+  const allowedOrigins = getAllowedClientUrls();
+  if (origin && !allowedOrigins.includes(origin.trim().replace(/\/+$/, ''))) return null;
   const credential = req.cookies?.[cookieName(gate)];
   if (typeof credential !== 'string' || !/^[a-f0-9]{64}$/.test(credential)) return null;
   const device = await KioskDevice.findOne({
