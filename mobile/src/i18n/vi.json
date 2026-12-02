@@ -1,4 +1,10 @@
 {
+  "Hold/Booked": "Giữ chỗ/Đã đặt",
+  "Live status update failed. Retrying...": "Chưa cập nhật được trạng thái live. Đang thử lại...",
+  "This vehicle already has a booking overlapping these times. Change the time or vehicle.": "Xe này đã có booking trùng khung giờ. Vui lòng đổi thời gian hoặc chọn xe khác.",
+  "This vehicle already has an active parking session overlapping these times.": "Xe này đang có lượt đỗ trùng khung giờ đã chọn.",
+  "Unable to verify this vehicle. Please retry.": "Chưa thể kiểm tra xe. Vui lòng thử lại.",
+  "Retry vehicle check": "Kiểm tra xe lại",
   "Set password": "Đặt mật khẩu",
   "Password settings": "Cài đặt mật khẩu",
   "Password set successfully": "Đặt mật khẩu thành công",

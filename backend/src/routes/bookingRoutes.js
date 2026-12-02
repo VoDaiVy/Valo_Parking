@@ -29,6 +29,7 @@ router.get(
 // Các route yêu cầu khách hàng đã đăng nhập
 router.use(protect);
 router.use(authorize('customer', 'admin'));
+router.post('/validate-vehicle', requireBookingAccess, bookingController.validateBookingVehicle);
 
 router.get('/my', bookingController.getMyBookings);
 router.get('/my-history', bookingController.getMyBookings);

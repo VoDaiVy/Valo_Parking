@@ -616,6 +616,22 @@ const findVehicleUsageConflict = async ({ licensePlate, start, end }) => {
   return null;
 };
 
+// Read-only preflight for the time/vehicle step. Never return another booking's details.
+exports.validateBookingVehicle = async (req, res, next) => {
+  try {
+    const { vehicleId, licensePlate, startTime, endTime } = req.body;
+    const { start, end } = validateBookingTimeRange(startTime, endTime);
+    const plate = await resolveLicensePlate(req.user._id, { vehicleId, licensePlate });
+    const conflict = await findVehicleUsageConflict({ licensePlate: plate, start, end });
+    if (conflict) {
+      return res.status(409).json({ success: false, code: conflict.type === 'booking' ? 'VEHICLE_BOOKING_OVERLAP' : 'VEHICLE_SESSION_OVERLAP', message: conflict.message });
+    }
+    return res.json({ success: true, data: { available: true } });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const getBookingServices = async (bookingIds) => {
   const services = await BookingService.find({ bookingId: { $in: bookingIds } })
     .sort({ createdAt: 1 })
