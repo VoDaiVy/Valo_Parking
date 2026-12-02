@@ -518,8 +518,13 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
     return true;
   };
 
+  const manualRequestedRef = useRef(false);
+
   const handleStart = async (isAuto = false) => {
     const isAutoScan = isAuto === true;
+    if (!isAutoScan) {
+      manualRequestedRef.current = true;
+    }
     if (isScanningRef.current) return;
     isScanningRef.current = true;
     setIsScanning(true);
@@ -557,8 +562,9 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
 
       if (candidateFrame) {
         const cameraLane = targetGate === 'EXIT_1' ? 'exit' : 'entry';
-        // Thực hiện tối đa 3 lần quét nhanh (cách nhau 250ms) nếu lần đầu xe đang tiến vào chưa lấy nét kịp
-        for (let attempt = 0; attempt < 3; attempt++) {
+        // Tự động quét: 1 lần/nhịp để nhẹ AI service; Bấm thủ công: tối đa 3 lần nếu xe đang tiến vào
+        const maxAttempts = isAutoScan ? 1 : 3;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
           const frameToScan = remoteFrameRef.current || candidateFrame;
           try {
             const controller = new AbortController();
@@ -599,14 +605,27 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         setShowFullModal(true);
         return;
       }
-      if (!isAutoScan) {
+      if (!isAutoScan || manualRequestedRef.current) {
         onStart(1);
       }
     } finally {
+      manualRequestedRef.current = false;
       isScanningRef.current = false;
       setIsScanning(false);
     }
   };
+
+  // Tự động quét biển số khi có frame camera (khách đến Kiosk không cần bấm Click to Start)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (isScanningRef.current || showFullModal || activeAlertModal) return;
+      const hasFrame = Boolean(remoteFrameRef.current || videoRef.current?.videoWidth);
+      if (hasFrame) {
+        handleStart(true);
+      }
+    }, 2500);
+    return () => clearInterval(interval);
+  });
 
   // Quét mã QR trực tiếp từ mắt đọc GM65 (USB / UART) ngay tại màn hình Welcome
   const handleHardwareQrScan = async (qrPayload) => {
