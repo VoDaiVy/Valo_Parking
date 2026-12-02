@@ -507,7 +507,7 @@ exports.updateUser = async (req, res, next) => {
 };
 
 /**
- * @desc  Hard delete a user and all their associated data (Cascading delete)
+ * @desc  Delete a user and revoke access, retaining financial history and original ownership
  * @route DELETE /api/admin/users/:id
  * @access Admin only
  */
@@ -531,49 +531,35 @@ exports.deleteUser = async (req, res, next) => {
     const UserToken = require('../models/UserToken');
     const QrToken = require('../models/QrToken');
     const Wallet = require('../models/Wallet');
-    const WalletTransaction = require('../models/WalletTransaction');
     
     const Vehicle = require('../models/Vehicle');
-    const Booking = require('../models/Booking');
     const BookingHold = require('../models/BookingHold');
-    const BookingOrder = require('../models/BookingOrder');
-    const BookingTransfer = require('../models/BookingTransfer');
-    const Session = require('../models/Session');
     
-    const Subscription = require('../models/Subscription');
-    const SubscriptionRenewal = require('../models/SubscriptionRenewal');
     const MembershipSlotEntitlement = require('../models/MembershipSlotEntitlement');
-    const MembershipEntitlementTransfer = require('../models/MembershipEntitlementTransfer');
-    const MembershipEntitlementRenewal = require('../models/MembershipEntitlementRenewal');
     const Slot = require('../models/Slot');
     
     const Notification = require('../models/Notification');
     const UserNotification = require('../models/UserNotification');
     const Contract = require('../models/Contract');
     const PolicyAcceptance = require('../models/PolicyAcceptance');
-    const Revenue = require('../models/Revenue');
+
+    // Disable rewards before cleanup. Financial records retain their original User ID;
+    // never make historical sessions anonymous and eligible for another account.
+    await User.updateOne({ _id: userId }, { $set: { status: false } });
+    await require('../services/spendRewardService').invalidateUserSpending(userId);
 
     // Revoke Telegram before removing the profile used to validate its link.
     await require('../services/telegramLinkService').unlink(userId);
 
-    // 1. Wallets & Transactions
+    // 1. Remove wallet access; retain transactions for audit.
     await Wallet.deleteOne({ user: userId });
-    await WalletTransaction.deleteMany({ user: userId });
 
-    // 2. Vehicles & Bookings & Sessions
+    // 2. Remove vehicles and temporary holds; retain settlement records and ownership.
     await Vehicle.deleteMany({ owner: userId });
-    await Booking.deleteMany({ userId: userId });
     await BookingHold.deleteMany({ userId: userId });
-    await BookingOrder.deleteMany({ userId: userId });
-    await BookingTransfer.deleteMany({ $or: [{ fromUserId: userId }, { toUserId: userId }] });
-    await Session.updateMany({ userId: userId }, { $set: { userId: null } });
 
-    // 3. Subscriptions & VIP Packages
-    await Subscription.deleteMany({ user: userId });
-    await SubscriptionRenewal.deleteMany({ userId: userId });
+    // 3. Remove access entitlements; retain subscriptions and renewal payments.
     await MembershipSlotEntitlement.deleteMany({ ownerId: userId });
-    await MembershipEntitlementTransfer.deleteMany({ $or: [{ fromUserId: userId }, { toUserId: userId }] });
-    await MembershipEntitlementRenewal.deleteMany({ userId: userId });
     
     // 4. Free up VIP Slots
     await Slot.updateMany(
@@ -586,7 +572,6 @@ exports.deleteUser = async (req, res, next) => {
     await UserNotification.deleteMany({ userId: userId });
     await Contract.deleteMany({ userId: userId });
     await PolicyAcceptance.deleteMany({ userId: userId });
-    await Revenue.deleteMany({ userId: userId });
     
     // 6. Auth & Tokens
     await UserDetail.deleteOne({ userId: userId });
@@ -598,13 +583,13 @@ exports.deleteUser = async (req, res, next) => {
 
     const AdminActionLog = require("../models/AdminActionLog");
     await AdminActionLog.create({
-      action: "Deleted User & Cascaded Data",
+      action: "Deleted User & Revoked Access",
       target: user.username || user.email || String(user._id),
       type: "delete",
       adminId: req.user._id
     });
 
-    res.status(200).json({ success: true, message: "User and all associated data deleted successfully." });
+    res.status(200).json({ success: true, message: "User deleted successfully." });
   } catch (err) {
     next(err);
   }

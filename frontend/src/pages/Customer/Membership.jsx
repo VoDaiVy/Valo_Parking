@@ -1,3 +1,5 @@
+import { packageDescription, packageParkingBenefits } from '../../utils/ticketPackageDisplay';
+import { MEMBERSHIP_SERVICES_ENABLED } from '../../config/features.js';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -342,7 +344,7 @@ export default function Membership() {
     return Number(pkg?.price || 0);
   };
 
-  const cardShellClass = "group relative z-10 flex min-h-[430px] w-full flex-col overflow-hidden rounded-3xl bg-white p-5 shadow-[0_14px_34px_rgba(15,23,42,0.08)] transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_22px_46px_rgba(15,23,42,0.14)] md:p-6";
+  const cardShellClass = "group relative z-10 flex h-full w-full flex-col overflow-hidden rounded-3xl bg-white p-5 shadow-[0_14px_34px_rgba(15,23,42,0.08)] transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_22px_46px_rgba(15,23,42,0.14)] md:p-6";
 
   const visibleCardsCount = subscriptionPackages.length === 0 ? 2 : subscriptionPackages.length + 1;
   const getDesktopGridBalanceClass = (cardIndex) => {
@@ -365,7 +367,7 @@ export default function Membership() {
       return {
         Icon: Sparkles,
         title: localizePackageCopy(pkg.name, t) || t('membershipPage.yearlyVip'),
-        subtitle: t('membershipPage.perYear'),
+        subtitle: t('membershipPage.durationPerSpace', { duration: getPackageDurationLabel(pkg, t) }),
         badge: t('membershipPage.yearly'),
         border: 'border border-purple-100/80 hover:border-purple-200',
         glow: 'from-purple-500/20 via-fuchsia-400/10 to-transparent',
@@ -376,11 +378,7 @@ export default function Membership() {
         checkText: 'text-purple-500',
         button: 'bg-gradient-to-r from-purple-500 to-purple-600 hover:from-purple-600 hover:to-fuchsia-600 shadow-lg shadow-purple-500/20',
         popular: false,
-        features: pkg.benefitsVersion >= 1 ? (pkg.benefits || []).map((benefit) => localizePackageCopy(benefit, t)) : [
-          t('membershipPage.monthlyBenefits'),
-          t('membershipPage.yearlyWashes'),
-          t('membershipPage.prioritySupport'),
-        ],
+        features: packageParkingBenefits(pkg, t, true),
       };
     }
 
@@ -398,12 +396,7 @@ export default function Membership() {
       checkText: 'text-gold',
       button: 'bg-gradient-to-r from-yellow-500 to-gold hover:from-amber-500 hover:to-yellow-400 shadow-lg shadow-gold/20',
       popular: isPopular,
-      features: pkg.benefitsVersion >= 1 ? (pkg.benefits || []).map((benefit) => localizePackageCopy(benefit, t)) : [
-        t('membershipPage.memberBenefits'),
-        t('membershipPage.ownSlot'),
-        t('membershipPage.automaticCheckin'),
-        t('membershipPage.noAdvanceBooking'),
-      ],
+      features: packageParkingBenefits(pkg, t, true),
     };
   };
 
@@ -569,7 +562,7 @@ export default function Membership() {
                 <span>{t('membershipPage.freeCheckin')}</span>
               </li>
             </ul>
-            <button disabled className="relative w-full py-3 rounded-2xl font-bold text-gray-500 bg-gray-100 text-sm">
+            <button disabled className="relative mt-auto w-full py-3 rounded-2xl font-bold text-gray-500 bg-gray-100 text-sm">
               {t('membershipPage.included')}
             </button>
           </div>
@@ -626,7 +619,8 @@ export default function Membership() {
                   </div>
                   <div className="text-xs font-medium text-gray-500 mt-1">{presentation.subtitle}</div>
                 </div>
-                <ul className="relative space-y-3 mb-5 flex-1">
+                <p className="relative mb-4 text-xs leading-5 text-gray-500">{packageDescription(pkg, t)}</p>
+                {presentation.features.length > 0 && <ul className="relative space-y-3 mb-5 flex-1">
                   {presentation.features.map((feature, featureIndex) => (
                     <li
                       key={feature}
@@ -638,21 +632,16 @@ export default function Membership() {
                       <span>{feature}</span>
                     </li>
                   ))}
-                  {pkg.description && (
-                    <li className="flex gap-2.5 text-gray-500 text-xs">
-                      <Check size={15} className={`${presentation.checkText} shrink-0`} />
-                      <span>{localizePackageCopy(pkg.description, t)}</span>
-                    </li>
-                  )}
-                </ul>
+
+                </ul>}
                 {buttonState.disabled ? (
-                  <button disabled className="relative w-full py-3 rounded-2xl font-bold text-gray-500 bg-gray-100 text-sm">
+                  <button disabled className="relative mt-auto w-full py-3 rounded-2xl font-bold text-gray-500 bg-gray-100 text-sm">
                     {buttonState.label}
                   </button>
                 ) : (
                   <button
                     onClick={() => handleBuyPackage(pkg)}
-                    className={`relative w-full py-3 rounded-2xl font-bold text-white text-sm transition duration-300 hover:-translate-y-0.5 active:translate-y-0 ${presentation.button}`}
+                    className={`relative mt-auto w-full py-3 rounded-2xl font-bold text-white text-sm transition duration-300 hover:-translate-y-0.5 active:translate-y-0 ${presentation.button}`}
                   >
                     {buttonState.label}
                   </button>
@@ -688,6 +677,7 @@ export default function Membership() {
             <div className="p-6 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h3 className="text-xl font-black text-gray-900">{t('membershipPage.chooseSlots')}</h3>
+                {selectedPackage && <p className="mt-2 text-sm leading-6 text-gray-500">{packageDescription(selectedPackage, t)}</p>}
                 <p className="text-gray-500 mt-1">
                 {t('membershipPage.vehicleSlotsHint', { vehicles: approvedVehicleCount, slots: selectedPackageSlotLimit })}
                 {approvedVehicleCount > 1 && (
@@ -822,7 +812,7 @@ export default function Membership() {
                       {t('membershipPage.payNow')} {selectedPackage && selectedSlots.length > 0 ? `(${(getEffectivePackagePrice(selectedPackage) * selectedSlots.length).toLocaleString(locale)} ${t('common.currency')})` : ''} <ArrowRight size={18} />
                     </>
                   )}
-                  {selectedPackage?.serviceBenefits?.map((benefit) => <p key={benefit.serviceId} className="mt-3 text-sm font-semibold text-gray-700">{t('membershipPage.serviceUses', { name: benefit.serviceName, uses: benefit.quantityPerSlot, spaces: selectedSlots.length, total: benefit.quantityPerSlot * selectedSlots.length })}</p>)}
+                  {MEMBERSHIP_SERVICES_ENABLED && selectedPackage?.serviceBenefits?.map((benefit) => <p key={benefit.serviceId} className="mt-3 text-sm font-semibold text-gray-700">{t('membershipPage.serviceUses', { name: benefit.serviceName, uses: benefit.quantityPerSlot, spaces: selectedSlots.length, total: benefit.quantityPerSlot * selectedSlots.length })}</p>)}
                 </button>
               </div>
             </div>

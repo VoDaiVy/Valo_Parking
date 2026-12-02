@@ -1,0 +1,70 @@
+.valo-feedback { --vf-bg: #fffdf9; --vf-text: #292724; --vf-muted: #6f6a61; --vf-line: #ded8cd; --vf-gold: #80601f; --vf-soft: #f6f1e8; margin: auto; width: calc(100% - 24px); max-width: 560px; max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--vf-line); border-radius: 24px; padding: 24px; background: var(--vf-bg); color: var(--vf-text); box-shadow: 0 24px 90px #0005; color-scheme: light; }
+.dark .valo-feedback { --vf-bg: #1b1b1b; --vf-text: #f5f1e9; --vf-muted: #b1aca3; --vf-line: #393731; --vf-gold: #dfc68e; --vf-soft: #24231f; color-scheme: dark; }
+.valo-feedback { scrollbar-width: none; -ms-overflow-style: none; }
+.valo-feedback::-webkit-scrollbar { display: none; }
+.valo-feedback::backdrop { background: #080808b8; backdrop-filter: blur(5px); }
+.vf-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.vf-eyebrow { color: var(--vf-gold); font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.vf-header h2 { margin: 5px 0; font-size: 22px; font-weight: 700; letter-spacing: -.04em; }
+.vf-reference { color: var(--vf-muted); font-size: 11px; overflow-wrap: anywhere; }
+.vf-close { display: grid; place-items: center; flex-shrink: 0; width: 44px; height: 44px; border: 1px solid var(--vf-line); border-radius: 50%; color: var(--vf-muted); }
+.vf-close:hover { color: var(--vf-text); background: var(--vf-soft); }
+.valo-feedback button:focus-visible, .valo-feedback textarea:focus-visible { outline: 2px solid var(--vf-gold); outline-offset: 3px; }
+.valo-feedback button:disabled { opacity: .5; cursor: wait; }
+.vf-fields { min-width: 0; padding: 0; border: 0; }
+.vf-rating { text-align: center; padding: 20px 0 17px; margin-bottom: 18px; border-bottom: 1px solid var(--vf-line); }
+.vf-face { width: 56px; height: 56px; margin: 0 auto 10px; fill: var(--vf-soft); stroke: var(--vf-gold); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.vf-face .vf-eye { fill: var(--vf-gold); stroke: none; }
+.vf-rating h3 { font-size: 15px; font-weight: 600; }
+.vf-stars { display: flex; width: fit-content; margin: 12px auto 8px; touch-action: pan-y; user-select: none; }
+.vf-star { display: grid; place-items: center; position: relative; width: 48px; height: 48px; cursor: pointer; color: var(--vf-gold); border-radius: 10px; }
+.vf-star input { position: absolute; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+.vf-star span { pointer-events: none; display: block; }
+.vf-star:has(:focus-visible) { outline: 2px solid var(--vf-gold); outline-offset: 2px; }
+.vf-star:hover { filter: brightness(1.15); }
+.vf-caption { min-height: 32px; color: var(--vf-muted); font-size: 12px; line-height: 1.4; }
+.vf-topics { padding: 0; border: 0; min-width: 0; }
+.vf-topics legend, .vf-textarea label { font-size: 12px; font-weight: 600; margin-bottom: 9px; }
+.vf-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.vf-chips button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 7px 10px; border: 1px solid var(--vf-line); border-radius: 20px; font-size: 11px; color: var(--vf-muted); transition: background .18s, border-color .18s, color .18s; }
+.vf-chips button:hover, .vf-chips button[aria-pressed='true'] { background: var(--vf-soft); border-color: var(--vf-gold); color: var(--vf-gold); }
+.vf-textarea { margin-top: 18px; }
+.vf-textarea label { display: block; }
+.vf-textarea textarea { display: block; width: 100%; min-height: 88px; max-height: 200px; resize: vertical; padding: 12px; border: 1px solid var(--vf-line); border-radius: 12px; background: var(--vf-soft); color: var(--vf-text); font-size: 13px; line-height: 1.6; transition: border-color .18s; }
+.vf-textarea textarea::placeholder { color: var(--vf-muted); }
+.vf-counter { display: block; margin-top: 5px; text-align: right; color: var(--vf-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.vf-counter-near { color: var(--vf-gold); }
+.vf-privacy { display: flex; align-items: flex-start; gap: 8px; margin: 13px 0 18px; color: var(--vf-muted); font-size: 10px; line-height: 1.6; }
+.vf-privacy svg { flex-shrink: 0; margin-top: 2px; color: var(--vf-gold); }
+.vf-submit { width: 100%; min-height: 46px; padding: 11px 16px; border-radius: 12px; background: #dfc68e; color: #262014; font-weight: 700; font-size: 13px; transition: background .18s; }
+.vf-submit:hover { background: #ecd5a5; }
+.vf-error { margin-top: 14px; padding: 10px; border-radius: 10px; color: #b42338; background: #b4233810; font-size: 12px; }
+.dark .vf-error { color: #fda4af; }
+.vf-review { padding-top: 24px; font-size: 13px; }
+.vf-review-stars { display: flex; gap: 6px; color: var(--vf-gold); margin-bottom: 14px; }
+.vf-comment { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; margin: 8px 0; }
+.vf-muted { font-size: 12px; color: var(--vf-muted); line-height: 1.6; }
+.vf-response { border-top: 1px solid var(--vf-line); padding-top: 18px; margin-top: 20px; }
+.vf-response h3, .vf-success h3 { font-weight: 600; }
+.vf-success { text-align: center; margin-bottom: 24px; }
+.vf-success svg { width: 52px; margin: 0 auto 12px; fill: none; stroke: var(--vf-gold); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.vf-success circle { stroke-opacity: .3; }
+.vf-success p { margin-top: 6px; color: var(--vf-muted); font-size: 12px; }
+.booking-actions .booking-feedback-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 6px 4px; border: 0; background: transparent; color: #e0c58a; font-size: 12px; font-weight: 600; border-radius: 8px; }
+.booking-feedback-action svg { flex-shrink: 0; }
+.booking-feedback-action:hover span { text-decoration: underline; text-underline-offset: 4px; }
+html:not(.dark) .booking-feedback-action { color: #80601f; }
+@media (min-width: 481px) {
+  .vf-rating { padding: 14px 0 12px; margin-bottom: 14px; }
+  .vf-caption { min-height: 18px; }
+  .vf-textarea { margin-top: 14px; }
+  .vf-privacy { margin: 10px 0 14px; }
+}
+@media (min-width: 481px) and (max-height: 760px) {
+  .valo-feedback { padding: 20px 24px; }
+  .vf-face { width: 48px; height: 48px; margin-bottom: 6px; }
+  .vf-stars { margin: 8px auto 6px; }
+  .vf-textarea textarea { min-height: 76px; }
+}
+@media (max-width: 480px) { .valo-feedback { padding: 20px; border-radius: 20px; } .vf-chips button { min-height: 44px; } .vf-header h2 { font-size: 20px; } }
+@media (prefers-reduced-motion: reduce) { .valo-feedback *, .booking-feedback-action { animation: none !important; transition: none !important; } }

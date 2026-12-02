@@ -1,3 +1,4 @@
+import { showMembershipCopy } from '@/constants/featureFlags';
 import { getPackageDurationLabel, isSellablePackageType, SELLABLE_PACKAGE_TYPES } from '@/utils/ticketPackageRules';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, type CompositeScreenProps } from '@react-navigation/native';
@@ -91,8 +92,8 @@ export function ExplorePackagesScreen({ navigation }: Props) {
       <Text style={styles.name}>{item.name}</Text>
       <Text style={styles.price}>{formatCurrency(item.price)}</Text>
       <Text style={styles.muted}>{item.type === 'custom' ? `/ ${getPackageDurationLabel(item)} / space` : UNITS[item.type][language]}</Text>
-      {item.description ? <Text style={styles.description}>{item.description}</Text> : null}
-      {item.benefits?.map((benefit) => <Text key={benefit} style={styles.description}>{benefit}</Text>)}
+      {item.description && showMembershipCopy(item.description) ? <Text style={styles.description}>{item.description}</Text> : null}
+      {item.benefits?.filter(showMembershipCopy).map((benefit) => <Text key={benefit} style={styles.description}>{benefit}</Text>)}
       {item.type === 'hourly' && <Text style={styles.description}>{vi ? 'Phí đỗ xe được tính theo bảng giá khung giờ hiện hành. Tổng phí hiển thị trước khi thanh toán.' : 'Parking charges follow current time-block pricing. Your booking shows the total before payment.'}</Text>}
         <Pressable accessibilityRole="button" accessibilityLabel={`${vi ? 'Chọn gói' : 'Choose package'} ${item.name}`} onPress={() => choosePackage(item)} style={styles.chooseButton}>
           <Text style={styles.chooseText}>{item.type === 'hourly' ? (vi ? 'Đặt chỗ đỗ xe' : 'Book parking') : (vi ? 'Chọn gói' : 'Choose package')}</Text>

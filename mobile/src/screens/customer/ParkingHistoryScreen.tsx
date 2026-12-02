@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -135,7 +136,7 @@ function HistoryCard({ session, index, onPress, onChooseServices }: { session: H
         </View>
       </View>
     </Pressable>
-    {session.type === 'SUBSCRIPTION' && session.status === 'active' ? (
+    {MEMBERSHIP_SERVICES_ENABLED && session.type === 'SUBSCRIPTION' && session.status === 'active' ? (
       <Button title="Choose membership services" variant="outline" onPress={onChooseServices} />
     ) : null}
     </View>
@@ -253,7 +254,7 @@ export const ParkingHistoryScreen = ({ navigation }: Props) => {
         />
       )}
       <SessionDetailModal session={selectedSession} onClose={() => setSelectedSession(null)} />
-      {serviceSession ? <MembershipServiceSelectionModal key={serviceSession._id} session={serviceSession}
+      {MEMBERSHIP_SERVICES_ENABLED && serviceSession ? <MembershipServiceSelectionModal key={serviceSession._id} session={serviceSession}
         onClose={() => setServiceSession(null)} onSaved={() => { setServiceSession(null); void load(); }} /> : null}
     </SafeAreaView>
   );

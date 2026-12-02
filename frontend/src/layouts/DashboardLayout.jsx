@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '../config/features.js';
 import NotificationDropdownItem from '../components/notifications/NotificationDropdownItem';
 import NotificationDetailModal from '../components/notifications/NotificationDetailModal';
 import { useNotificationDetails } from '../hooks/useNotificationDetails';
@@ -145,7 +146,7 @@ const NAV_CONFIG = {
       icon: <Ticket size={18} />,
       to: "/staff/tickets",
     },
-    { label: "Membership services", icon: <Wrench size={18} />, to: "/staff/membership-services" },
+    ...(MEMBERSHIP_SERVICES_ENABLED ? [{ label: "Membership services", icon: <Wrench size={18} />, to: "/staff/membership-services" }] : []),
     {
       label: "Subscriptions",
       icon: <Crown size={18} />,

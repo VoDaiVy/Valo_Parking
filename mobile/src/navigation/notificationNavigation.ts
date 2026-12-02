@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import { createNavigationContainerRef, type ParamListBase } from '@react-navigation/native';
 import type { UserNotification } from '@/types/models';
 import { getNotificationNavigationTarget, isMembershipServiceNotification, getMembershipServiceNotificationParams } from '@/utils/notifications';
@@ -17,7 +18,9 @@ export function openNotification(item: UserNotification, role?: string) {
   if (!navigationRef.isReady()) { pending = { item, role }; return; }
   if (role === 'staff') {
     if (isMembershipServiceNotification(item)) {
-      navigationRef.navigate('Manage', { screen: 'MembershipServices', params: getMembershipServiceNotificationParams(item) });
+      navigationRef.navigate('Manage', MEMBERSHIP_SERVICES_ENABLED
+        ? { screen: 'MembershipServices', params: getMembershipServiceNotificationParams(item) }
+        : { screen: 'ManagementHome' });
       return;
     }
     const screen =

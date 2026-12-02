@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '../../config/features.js';
 import SocketContext from '../../contexts/SocketProvider';
 import { useContext, useEffect, useState } from 'react';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
@@ -50,7 +51,7 @@ export default function MembershipHub() {
   const [searchParams] = useSearchParams();
   const { hash, key: locationKey } = useLocation();
   useEffect(() => {
-    if (hash !== '#membership-services') return;
+    if (!MEMBERSHIP_SERVICES_ENABLED || hash !== '#membership-services') return;
     const frame = window.requestAnimationFrame(() => {
       document.getElementById('membership-services')?.scrollIntoView({ block: 'start' });
     });
@@ -143,7 +144,7 @@ export default function MembershipHub() {
             <MembershipTransfers embedded />
           )}
         </div>
-        <div id="membership-services"><MembershipServices key={locationKey} /></div>
+        {MEMBERSHIP_SERVICES_ENABLED && <div id="membership-services"><MembershipServices key={locationKey} /></div>}
       </div>
     </div>
   );

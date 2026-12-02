@@ -43,6 +43,7 @@ __tests__/
 !/src/tests/
 /src/tests/*
 !/src/tests/autoRewards.integration.test.js
+!/src/tests/revenueAttribution.unit.test.js
 *.spec.*
 
 # Temp files

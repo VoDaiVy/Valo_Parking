@@ -28,7 +28,7 @@ async function getLeaderboard({ quarter, now = new Date() }) {
   }
   if (!program.startsAt) return { quarter: selected, currentQuarter, availableQuarters, leaders: [] };
   const rows = await Month.aggregate([
-    { $match: { month: { $in: months }, total: { $gt: 0 } } },
+    { $match: { userId: { $type: 'objectId' }, month: { $in: months }, total: { $gt: 0 } } },
     { $group: { _id: '$userId', total: { $sum: '$total' } } },
     { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'user' } },
     { $unwind: '$user' },

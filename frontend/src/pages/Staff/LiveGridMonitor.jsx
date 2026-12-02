@@ -20,7 +20,8 @@ import {
   Layers
 } from "lucide-react";
 import StaffCheckoutModal from "./StaffCheckoutModal";
-import { getAvailableBookingSlots, getActiveHolds, getActiveMapBookings } from "../../services/bookingService";
+import { getAvailableBookingSlots, getActiveHolds, getActiveMapBookings, releaseBookingHold } from "../../services/bookingService";
+import { useSocket } from "../../hooks/useSocket";
 import { getRequiredSourcesAvailability } from "../../utils/staffOperationalAvailability";
 import StaffDropdown from "./components/StaffDropdown.jsx";
 import { STAFF_THEME } from "./components/staffTheme.js";
@@ -271,6 +272,88 @@ export default function LiveGridMonitor() {
     };
   }, [fetchLiveStatus]);
 
+  // Realtime Socket.IO sync for Web & Kiosk slot holds and parking status
+  const socket = useSocket();
+  useEffect(() => {
+    if (!socket) return;
+    const handleHoldCreated = (payload) => {
+      if (payload?.holdId && payload?.slotCode) {
+        setActiveHolds((prev) => {
+          const filtered = prev.filter(
+            (h) => !(String(h.floorId) === String(payload.floorId) && String(h.slotCode).toUpperCase() === String(payload.slotCode).toUpperCase())
+          );
+          return [...filtered, payload];
+        });
+      }
+      fetchLiveStatus(false);
+    };
+    const handleHoldReleased = (payload) => {
+      if (payload?.holdId || payload?.slotCode) {
+        setActiveHolds((prev) =>
+          prev.filter((h) => {
+            if (payload.holdId && String(h.holdId) === String(payload.holdId)) return false;
+            if (payload.slotCode && String(h.floorId) === String(payload.floorId) && String(h.slotCode).toUpperCase() === String(payload.slotCode).toUpperCase()) return false;
+            return true;
+          })
+        );
+      }
+      fetchLiveStatus(false);
+    };
+    const handleSlotsUpdated = () => {
+      fetchLiveStatus(false);
+    };
+
+    socket.on('booking:hold_created', handleHoldCreated);
+    socket.on('booking:hold_released', handleHoldReleased);
+    socket.on('parking:slots_updated', handleSlotsUpdated);
+    return () => {
+      socket.off('booking:hold_created', handleHoldCreated);
+      socket.off('booking:hold_released', handleHoldReleased);
+      socket.off('parking:slots_updated', handleSlotsUpdated);
+    };
+  }, [socket, fetchLiveStatus]);
+
+  // 1-second ticker for live hold countdown timers
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (activeHolds.length === 0 && !selectedSlot?.isHeld) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [activeHolds.length, selectedSlot?.isHeld]);
+
+  const formatCountdown = (expiresAt) => {
+    if (!expiresAt) return '00:00';
+    const diffSec = Math.max(0, Math.floor((new Date(expiresAt).getTime() - nowMs) / 1000));
+    const mins = Math.floor(diffSec / 60);
+    const secs = diffSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const formatHoldSource = (source) => {
+    if (!source) return 'Web Booking';
+    if (source === 'KIOSK_WALK_IN') return 'Kiosk Walk-In';
+    if (source === 'KIOSK_REALLOCATION') return 'Kiosk Reallocation';
+    if (source === 'AI_QUICK') return 'AI Quick Booking';
+    return 'Web Booking';
+  };
+
+  const handleReleaseHoldByStaff = async (holdId) => {
+    if (!holdId) return;
+    try {
+      const res = await releaseBookingHold(holdId);
+      if (res.ok && res.data?.success) {
+        toast.success('Temporary slot hold released!');
+        setActiveHolds((prev) => prev.filter((h) => String(h.holdId) !== String(holdId)));
+        setSelectedSlot(null);
+        fetchLiveStatus(false);
+      } else {
+        toast.error(res.data?.message || 'Unable to release hold');
+      }
+    } catch (err) {
+      toast.error('Error releasing hold');
+    }
+  };
+
   // Violations list computed from AI surveillance: wrong-slot, double-parking, unauthorized
   const violations = useMemo(() => {
     if (!Array.isArray(aiSlotStatuses)) return [];
@@ -377,6 +460,13 @@ export default function LiveGridMonitor() {
             {liveDataAvailable ? 'LIVE UPDATE' : 'LIVE DATA UNAVAILABLE'}
           </span>
         </div>
+
+        {activeHolds.length > 0 && (
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-500/15 border border-orange-500/40 text-orange-300 text-xs font-bold">
+            <Clock size={13} className="text-orange-400 animate-pulse" />
+            <span>{activeHolds.length} Held</span>
+          </div>
+        )}
 
         {/* Primary Action 1: AI Camera */}
         <button
@@ -548,22 +638,20 @@ export default function LiveGridMonitor() {
               <button
                 type="button"
                 onClick={() => setSlotTab('details')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold uppercase tracking-wider transition ${
-                  slotTab === 'details'
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold uppercase tracking-wider transition ${slotTab === 'details'
                     ? 'bg-amber-400 text-black shadow'
                     : 'text-slate-400 hover:text-white bg-white/5'
-                }`}
+                  }`}
               >
                 CURRENT DETAILS
               </button>
               <button
                 type="button"
                 onClick={() => setSlotTab('history')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 ${
-                  slotTab === 'history'
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 ${slotTab === 'history'
                     ? 'bg-amber-400 text-black shadow'
                     : 'text-slate-400 hover:text-white bg-white/5'
-                }`}
+                  }`}
               >
                 <History size={13} />
                 <span>SLOT HISTORY ({slotLogs.length})</span>
@@ -728,6 +816,127 @@ export default function LiveGridMonitor() {
                             💡 <strong>Safety Lock:</strong> Even if alerts are cleared or there is no active session on this slot, the physical occupied state stays locked so Kiosk/App cannot assign it to another vehicle.
                           </div>
                         </div>
+                      ) : selectedSlot.isHeld ? (
+                        (() => {
+                          const liveHold =
+                            activeHolds.find(
+                              (h) =>
+                                String(h.floorId) === String(selectedSlot.floorId) &&
+                                String(h.slotCode).toUpperCase() === String(selectedSlot.id).toUpperCase()
+                            ) || selectedSlot.holdInfo || null;
+                          const liveBooking = selectedSlot.booking || null;
+
+                          if (liveHold) {
+                            const remainingMs = Math.max(0, new Date(liveHold.expiresAt).getTime() - nowMs);
+                            const isExpiringSoon = remainingMs < 60000;
+                            const totalHoldSec = liveHold.createdAt
+                              ? Math.max(60, Math.round((new Date(liveHold.expiresAt).getTime() - new Date(liveHold.createdAt).getTime()) / 1000))
+                              : 300;
+                            const totalMins = Math.round(totalHoldSec / 60);
+
+                            return (
+                              <div className="flex flex-col gap-3">
+                                <div className={`rounded-xl p-3 flex flex-col items-center justify-center border ${isExpiringSoon ? 'bg-rose-950/30 border-rose-500/40' : 'bg-orange-900/20 border-orange-500/35'}`}>
+                                  <span className="text-[10px] text-orange-400 uppercase tracking-widest font-bold mb-0.5">Status</span>
+                                  <span className="text-base text-white font-black uppercase">Temporarily Held</span>
+                                  <div className={`mt-1.5 px-3 py-1 rounded-full font-mono text-sm font-black tracking-wider border ${isExpiringSoon ? 'bg-rose-500/20 text-rose-300 border-rose-400/40 animate-pulse' : 'bg-orange-500/20 text-orange-300 border-orange-400/40'}`}>
+                                    ⏳ {formatCountdown(liveHold.expiresAt)} remaining
+                                  </div>
+                                </div>
+
+                                <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                  <span className="text-slate-400 text-xs">Source</span>
+                                  <span className="px-2 py-0.5 rounded bg-orange-500/15 border border-orange-400/30 text-orange-300 text-xs font-bold">
+                                    {formatHoldSource(liveHold.bookingSource)}
+                                  </span>
+                                </div>
+
+                                <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                  <span className="text-slate-400 text-xs">Held By</span>
+                                  <span className="font-semibold text-white text-xs">
+                                    {liveHold.holderName || (String(liveHold.bookingSource || '').includes('KIOSK') ? 'Kiosk Driver' : 'Web Customer')}
+                                  </span>
+                                </div>
+
+                                {liveHold.holderPhone && (
+                                  <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                    <span className="text-slate-400 text-xs">Phone</span>
+                                    <span className="font-medium text-white text-xs">{liveHold.holderPhone}</span>
+                                  </div>
+                                )}
+
+                                {(liveHold.licensePlate || liveHold.maskedPlate) && (
+                                  <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                    <span className="text-slate-400 text-xs">License Plate</span>
+                                    <span className="font-mono text-sm font-semibold text-amber-300 bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700/50">
+                                      {formatLicensePlateDisplay(liveHold.licensePlate || liveHold.maskedPlate)}
+                                    </span>
+                                  </div>
+                                )}
+
+                                <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                  <span className="text-slate-400 text-xs">Hold Duration</span>
+                                  <span className="font-semibold text-slate-200 text-xs">{totalMins} min lock</span>
+                                </div>
+
+                                {liveHold.createdAt && (
+                                  <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                    <span className="text-slate-400 text-xs">Started At</span>
+                                    <span className="font-mono text-slate-300 text-xs">{new Date(liveHold.createdAt).toLocaleTimeString('en-US')}</span>
+                                  </div>
+                                )}
+
+                                <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                  <span className="text-slate-400 text-xs">Expires At</span>
+                                  <span className="font-mono font-bold text-orange-300 text-xs">{new Date(liveHold.expiresAt).toLocaleTimeString('en-US')}</span>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleReleaseHoldByStaff(liveHold.holdId)}
+                                  className="mt-2 w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-bold text-xs transition cursor-pointer"
+                                >
+                                  Release Temporary Hold
+                                </button>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div className="flex flex-col gap-3">
+                              <div className="bg-amber-900/20 border border-amber-500/30 rounded-xl p-3 flex flex-col items-center justify-center">
+                                <span className="text-[10px] text-amber-400 uppercase tracking-widest font-bold mb-0.5">Status</span>
+                                <span className="text-base text-white font-black uppercase">Booked / Reserved</span>
+                              </div>
+                              {liveBooking ? (
+                                <>
+                                  {liveBooking.licensePlate && (
+                                    <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                      <span className="text-slate-400 text-xs">License Plate</span>
+                                      <span className="font-mono text-sm font-semibold text-white bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700/50">
+                                        {formatLicensePlateDisplay(liveBooking.licensePlate)}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {liveBooking.startTime && (
+                                    <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                      <span className="text-slate-400 text-xs">Booking Start</span>
+                                      <span className="font-medium text-slate-300 text-xs">{new Date(liveBooking.startTime).toLocaleString('en-US')}</span>
+                                    </div>
+                                  )}
+                                  {liveBooking.endTime && (
+                                    <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                                      <span className="text-slate-400 text-xs">Booking End</span>
+                                      <span className="font-medium text-slate-300 text-xs">{new Date(liveBooking.endTime).toLocaleString('en-US')}</span>
+                                    </div>
+                                  )}
+                                </>
+                              ) : (
+                                <p className="text-xs text-orange-300 text-center mt-2">Slot is temporarily held or booked awaiting check-in.</p>
+                              )}
+                            </div>
+                          );
+                        })()
                       ) : selectedSlot.isReserved ? (
                         <div className="flex flex-col gap-3">
                           <div className="bg-purple-900/20 border border-purple-500/30 rounded-xl p-3 flex flex-col items-center justify-center">

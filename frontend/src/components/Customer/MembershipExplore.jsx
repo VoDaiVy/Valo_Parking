@@ -1,3 +1,4 @@
+import { packageDescription, packageParkingBenefits } from '../../utils/ticketPackageDisplay';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
 import { useState } from 'react';
 import { ArrowRight, CalendarDays } from 'lucide-react';
@@ -47,8 +48,8 @@ export default function MembershipExplore({ packages, onSelectPackage, buttonSta
               <h3 className="text-lg font-bold text-slate-900">{localizePackageCopy(pkg.name, t)}</h3>
               <p className="mt-5 text-2xl font-black text-slate-900">{Number(pkg.price).toLocaleString(locale)} <span className="text-sm">{t('common.currency')}</span></p>
               <p className="mt-1 text-sm text-slate-500">{t('membershipPage.durationPerSpace', { duration: getPackageDurationLabel(pkg, t) })}</p>
-              {pkg.description && <p className="mt-4 whitespace-pre-line text-sm leading-6 text-slate-600">{localizePackageCopy(pkg.description, t)}</p>}
-              {pkg.benefits?.length > 0 && <ul className="mt-4 space-y-2 text-sm text-slate-600">{pkg.benefits.map((benefit) => <li key={benefit}>{localizePackageCopy(benefit, t)}</li>)}</ul>}
+              <p className="mt-4 whitespace-pre-line text-sm leading-6 text-slate-600">{packageDescription(pkg, t)}</p>
+              {packageParkingBenefits(pkg, t).length > 0 && <ul className="mt-4 space-y-2 text-sm text-slate-600">{packageParkingBenefits(pkg, t).map((benefit) => <li key={benefit}>{localizePackageCopy(benefit, t)}</li>)}</ul>}
               <div className="mt-auto pt-6">
                 <button
                   type="button"

@@ -1348,10 +1348,35 @@ exports.createKioskSession = async (req, res, next) => {
       activeBooking = await Booking.findOne(bookingWindow).sort({ scheduledStart: 1 });
     }
 
-    // 2. Kiểm tra bãi đầy (TC7)
+    // 2. Kiểm tra bãi đầy (TC7) — miễn trừ nếu khách đã có Booking hợp lệ, đang giữ BookingHold cho chính ô này, hoặc có VIP entitlement
     const capacitySnapshot = await getParkingCapacitySnapshot(now);
-    if (capacitySnapshot.totalSlots === 0 || (capacitySnapshot.occupiedSlots >= capacitySnapshot.totalSlots && !activeBooking)) {
-      return res.status(400).json({ success: false, message: 'Bãi xe hiện đã đầy. Vui lòng quay lại sau.' });
+    const hasOwnHold = Boolean(
+      (req.body.holdId && await BookingHold.exists({ _id: req.body.holdId, status: 'active', expiresAt: { $gt: now } }))
+      || (req.body.floorId && req.body.parkingSlot && await BookingHold.exists({
+        floorId: req.body.floorId,
+        slotCode: String(req.body.parkingSlot).trim().toUpperCase(),
+        status: 'active',
+        expiresAt: { $gt: now },
+      }))
+    );
+    const hasActiveVipEntitlement = Boolean(
+      await MembershipSlotEntitlement.exists({
+        $or: [
+          ...(req.body.userId ? [{ userId: req.body.userId }] : []),
+          ...(req.body.floorId && req.body.parkingSlot ? [{
+            floorId: req.body.floorId,
+            slotCode: String(req.body.parkingSlot).trim().toUpperCase(),
+          }] : []),
+        ],
+        status: { $in: ['active', 'transfer_locked'] },
+        expireAt: { $gt: now },
+      })
+    );
+    if (
+      capacitySnapshot.totalSlots === 0
+      || (capacitySnapshot.occupiedSlots >= capacitySnapshot.totalSlots && !activeBooking && !hasOwnHold && !hasActiveVipEntitlement)
+    ) {
+      return res.status(400).json({ success: false, message: 'Parking lot is currently full. Please come back later.' });
     }
 
     // Tải ảnh biển số lên Cloudinary nếu có
