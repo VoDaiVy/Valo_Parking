@@ -1,9 +1,9 @@
 const mongoose = require('mongoose');
-const nodemailer = require('nodemailer');
 const NotificationRule = require('../models/NotificationRule');
 const User = require('../models/User');
 const notificationService = require('./notificationService');
 const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
+const { createTransporter } = require('../utils/emailUtils');
 
 const LOGO_URL =
   'https://res.cloudinary.com/dlelhpfjn/image/upload/v1780239706/valo_parking/assets/xrgz2v4wkd84qyipa9p4.png';
@@ -27,17 +27,6 @@ const PRIORITY_ACCENTS = {
   ERROR: '#ef4444',
   SYSTEM: '#FFDF00',
 };
-
-const createTransporter = () =>
-  nodemailer.createTransport({
-    host: process.env.EMAIL_HOST,
-    port: parseInt(process.env.EMAIL_PORT, 10) || 587,
-    secure: process.env.EMAIL_PORT === '465',
-    auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASS,
-    },
-  });
 
 const getActionUrl = (eventKey) => {
   const clientUrl = getPrimaryClientUrl();
@@ -152,7 +141,12 @@ const sendNotificationEmail = async (userId, eventKey, templateData = {}) => {
       return;
     }
 
-    if (!user.email || !user.isEmailVerified || user.status === false) return;
+    if (!user.email || !user.isEmailVerified || user.status === false) {
+      console.warn(
+        `[EmailNotif] ${eventKey} skipped for ${userId}: email=${Boolean(user.email)}, verified=${Boolean(user.isEmailVerified)}, active=${user.status !== false}`
+      );
+      return;
+    }
 
     await sendRenderedEmail(user, eventKey, payload, templateData);
   } catch (err) {

@@ -6,15 +6,22 @@ const { getPrimaryClientUrl } = require('./clientUrlUtils');
  * Create reusable transporter using env credentials
  */
 const createTransporter = (options = {}) => {
-  // Gmail displays App Passwords in groups separated by spaces. SMTP expects
-  // the 16-character token without formatting whitespace.
-  const smtpPassword = String(process.env.EMAIL_PASS || '').replace(/\s+/g, '');
+  // Gmail displays App Passwords in groups separated by spaces; Render env exports
+  // may also wrap spaced values in quotes. Strip both cleanly.
+  const smtpPassword = String(process.env.EMAIL_PASS || '')
+    .replace(/["']/g, '')
+    .replace(/\s+/g, '');
+  const port = parseInt(process.env.EMAIL_PORT, 10) || 587;
   return nodemailer.createTransport({
-    host: process.env.EMAIL_HOST,
-    port: parseInt(process.env.EMAIL_PORT) || 587,
-    secure: process.env.EMAIL_PORT === '465',
+    host: (process.env.EMAIL_HOST || 'smtp.gmail.com').trim(),
+    port,
+    secure: port === 465,
+    family: 4,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 20000,
     auth: {
-      user: process.env.EMAIL_USER,
+      user: String(process.env.EMAIL_USER || '').trim(),
       pass: smtpPassword,
     },
     ...options,
@@ -387,6 +394,7 @@ const sendSpendRewardEmail = async (toEmail, voucher) => {
 };
 
 module.exports = {
+  createTransporter,
   sendSpendRewardEmail,
   generateOTP, 
   sendOTPEmail, 
