@@ -31,6 +31,7 @@ import { getLiveMapData } from '../../services/parkingFloorService';
 import { getLiveParkingSlots, isLiveParkingSlotBookable } from '../../utils/aiParkingLookup';
 
 import AiBookingPanel from '../../components/Customer/AiBookingPanel';
+import { useSocket } from '../../hooks/useSocket';
 
 
 
@@ -815,6 +816,18 @@ export default function CreateBookingPage() {
   const [activeHolds, setActiveHolds] = useState([]);
   const [liveMapSlots, setLiveMapSlots] = useState(null);
   const showLiveMap = true;
+  const socket = useSocket();
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleRestriction = (restriction) => {
+      setProfile(prev => prev ? { ...prev, bookingRestriction: restriction } : prev);
+    };
+    socket.on('user:bookingRestriction', handleRestriction);
+    return () => {
+      socket.off('user:bookingRestriction', handleRestriction);
+    };
+  }, [socket]);
 
   const fetchLiveMapData = useCallback(async () => {
     try {
@@ -1815,6 +1828,7 @@ export default function CreateBookingPage() {
           mapActiveSessions={activeSessions}
           mapDbSlots={dbSlots}
           mapActiveHolds={activeHolds}
+          bookingRestriction={profile?.bookingRestriction}
         /> : <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 flex-1 lg:min-h-0">
           <section className="xl:col-span-4 flex flex-col gap-4 xl:overflow-y-auto time-scrollbar xl:pr-2 pb-4 h-full">
             <div ref={bookingEditorRef} className="rounded-3xl bg-white border border-gray-200 p-4 shadow-sm shrink-0 scroll-mt-28">

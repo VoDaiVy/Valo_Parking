@@ -1,5 +1,6 @@
+import PackageParkingBreakdown from '../../components/PackageParkingBreakdown';
 import { useState, useEffect, useRef } from 'react';
-import { Camera, X, Check, ArrowRight, Loader2, AlertCircle, ShieldAlert, Clock, PauseCircle, Wallet, CheckCircle2 } from 'lucide-react';
+import { Camera, X, Check, ArrowRight, Loader2, AlertCircle, ShieldAlert, Clock, PauseCircle, CheckCircle2 } from 'lucide-react';
 import { API_BASE } from '../../services/api';
 import StaffDropdown from './components/StaffDropdown.jsx';
 
@@ -11,10 +12,24 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
   const [cashReceivedAmount, setCashReceivedAmount] = useState('');
   const [completedCheckout, setCompletedCheckout] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
-  
+
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const reset = window.setTimeout(() => {
+      setStep('camera');
+      setInvoiceData(null);
+      setExitImageBase64(null);
+      setCashReceivedAmount('');
+      setCompletedCheckout(null);
+      setErrorMsg('');
+      setPaymentMethod('CASH');
+    }, 0);
+    return () => window.clearTimeout(reset);
+  }, [isOpen, session?._id]);
 
   async function startCamera() {
     try {
@@ -69,17 +84,18 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
       const token = localStorage.getItem("accessToken");
       const res = await fetch(`${API_BASE}/sessions/kiosk-exit-scan`, {
         method: 'POST',
-        headers: { 
+        headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
+          sessionId: session._id,
           licensePlate: session.licensePlate,
           exitImageBase64: imageOverride || exitImageBase64,
         })
       });
       const data = await res.json();
-      
+
       if (!data.success) {
         setErrorMsg(data.message || 'Failed to scan exit');
         setStep('camera');
@@ -116,12 +132,12 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
       const idempotencyKey = `staff-checkout:${session._id}:${paymentMethod}:${cashReceivedAmount || 'vietqr'}:${keepPaused ? 'paused' : 'ended'}`;
       const res = await fetch(`${API_BASE}/sessions/kiosk-checkout`, {
         method: 'POST',
-        headers: { 
+        headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
           'Idempotency-Key': idempotencyKey,
         },
-        body: JSON.stringify({ 
+        body: JSON.stringify({
           sessionId: session._id,
           exitImageBase64,
           paymentMethod: paymentMethod === 'CASH' ? 'cash' : paymentMethod === 'WALLET' ? 'wallet' : 'vietqr',
@@ -131,8 +147,15 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
         })
       });
       const data = await res.json();
-      
+
       if (!data.success) {
+        if (data.data?.pricingBreakdown) {
+          setInvoiceData((current) => ({
+            ...current,
+            ...data.data,
+            totalAmount: Number(data.data.amountToPay ?? current?.totalAmount ?? 0),
+          }));
+        }
         setErrorMsg(data.message || 'Failed to check out');
         setStep('invoice');
         return;
@@ -161,7 +184,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[999] flex items-center justify-center p-4">
       <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#ffd555]/15 bg-[#111111] shadow-2xl">
-        
+
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-white/10 bg-white/5">
           <div className="flex items-center gap-2">
@@ -170,7 +193,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
             </div>
             <div>
               <h3 className="text-white font-bold tracking-wide uppercase text-sm">Process Check-out</h3>
-              <p className="text-xs text-gray-400 font-mono">SLOT: {session.parkingSlot || '--'} • PLATE: {session.licensePlate}</p>
+              <p className="text-xs text-gray-400 font-mono">SLOT: {session.parkingSlot || '--'} â€¢ PLATE: {session.licensePlate}</p>
             </div>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-white bg-black/20 hover:bg-black/40 p-2 rounded-full transition-colors border border-white/5">
@@ -180,7 +203,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
 
         {/* Content */}
         <div className="p-6 relative min-h-[400px] flex flex-col">
-          
+
           {errorMsg && (
             <div className="mb-4 bg-red-500/10 border border-red-500/20 text-red-400 text-sm p-3 rounded-lg flex items-center gap-2">
               <AlertCircle size={16} />
@@ -199,7 +222,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
                   </span>
                 </div>
               </div>
-              <button 
+              <button
                 onClick={capturePhoto}
                 className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#ffd555] py-4 font-extrabold uppercase tracking-wider text-[#080808] shadow-[0_0_20px_rgba(255,213,85,0.18)] transition-all hover:bg-[#ffe58a] active:scale-[0.98]"
               >
@@ -280,7 +303,9 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
                   <span className="text-gray-400 text-sm">Duration</span>
                   <span className="text-white font-medium">{invoiceData.remainingHours || invoiceData.durationHours || 0} hours</span>
                 </div>
-                
+
+                <PackageParkingBreakdown pricing={invoiceData.pricingBreakdown} paymentStatus="unpaid" />
+
                 {invoiceData.isSubActive ? (
                    <div className="bg-purple-500/10 border border-purple-500/20 rounded-lg p-3 my-2 text-center">
                      <p className="text-purple-400 font-bold uppercase text-sm tracking-wider">VIP Subscription Active</p>
@@ -395,7 +420,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <button 
+                    <button
                       onClick={() => handleConfirmCheckout(true)}
                       disabled={paymentMethod === 'CASH' && invoiceData.totalAmount > 0 && Number(cashReceivedAmount) < Number(invoiceData.totalAmount)}
                       className="flex items-center justify-center gap-2 rounded-xl bg-cyan-500 py-3.5 font-extrabold uppercase tracking-wider text-[#080808] shadow-[0_0_20px_rgba(6,182,212,0.2)] transition-all hover:bg-cyan-400 active:scale-[0.98] disabled:opacity-50 text-xs"
@@ -403,7 +428,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
                       <PauseCircle size={16} />
                       Pause (Keep Slot)
                     </button>
-                    <button 
+                    <button
                       onClick={() => handleConfirmCheckout(false)}
                       disabled={paymentMethod === 'CASH' && invoiceData.totalAmount > 0 && Number(cashReceivedAmount) < Number(invoiceData.totalAmount)}
                       className="flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 py-3.5 font-extrabold uppercase tracking-wider text-white transition-all hover:bg-white/20 active:scale-[0.98] disabled:opacity-50 text-xs"
@@ -414,7 +439,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
                   </div>
                 </div>
               ) : (
-                <button 
+                <button
                   onClick={() => handleConfirmCheckout(false)}
                   disabled={paymentMethod === 'CASH' && invoiceData.totalAmount > 0 && Number(cashReceivedAmount) < Number(invoiceData.totalAmount)}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#ffd555] py-4 font-extrabold uppercase tracking-wider text-[#080808] shadow-[0_0_20px_rgba(255,213,85,0.18)] transition-all hover:bg-[#ffe58a] active:scale-[0.98] disabled:opacity-50"

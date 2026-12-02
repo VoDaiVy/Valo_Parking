@@ -16,6 +16,8 @@ const { seedRules } = require('./seeds/notificationRuleSeeder');
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config();
 
+const { generalApiLimiter } = require('./middlewares/rateLimiter');
+
 // Import routes
 const authRoutes = require('./routes/authRoutes');
 const profileRoutes = require('./routes/profileRoutes');
@@ -47,6 +49,9 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+// Apply general API rate limiter
+app.use('/api', generalApiLimiter);
 
 // Mount routes
 app.use('/api/feedbacks', require('./routes/publicFeedbackRoutes'));

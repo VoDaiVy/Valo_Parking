@@ -39,6 +39,7 @@
     "dejavu-fonts-ttf": "^2.37.3",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.7.5",
     "express-validator": "^7.2.1",
     "form-data": "^4.0.5",
     "gltf-pipeline": "^4.3.1",
@@ -48,9 +49,9 @@
     "multer": "^2.0.1",
     "nodemailer": "^8.0.8",
     "pdfkit": "^0.19.1",
+    "qrcode": "^1.5.4",
     "socket.io": "^4.8.3",
-    "streamifier": "^0.1.1",
-    "qrcode": "^1.5.4"
+    "streamifier": "^0.1.1"
   },
   "devDependencies": {
     "fast-check": "^4.10.2",

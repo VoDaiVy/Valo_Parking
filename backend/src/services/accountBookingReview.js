@@ -9,8 +9,11 @@ const NEAR_CUTOFF_ORDERS = 3;
 const REPEATED_CANCELLATIONS = 5;
 const REVIEW_WINDOW_MS = REVIEW_DAYS * 24 * 60 * 60_000;
 
-const meetsReviewCriteria = (orders, nearOrders) =>
-  orders.size >= REPEATED_CANCELLATIONS || nearOrders.size >= NEAR_CUTOFF_ORDERS;
+const meetsReviewCriteria = (orders, nearOrders, bookingsCount = 0, todayBookingsCount = 0) =>
+  orders.size >= REPEATED_CANCELLATIONS ||
+  nearOrders.size >= NEAR_CUTOFF_ORDERS ||
+  bookingsCount >= REPEATED_CANCELLATIONS ||
+  todayBookingsCount >= REPEATED_CANCELLATIONS;
 
 function updateOrderCount(counts, order, change) {
   const count = (counts.get(order) || 0) + change;
@@ -21,6 +24,7 @@ function updateOrderCount(counts, order, change) {
 function latestQualifyingCancellation(events) {
   const orders = new Map();
   const nearOrders = new Map();
+  let bookingCount = 0;
   let end = 0;
   // Events arrive newest first. Each cancellation enters and leaves the window once.
   for (const event of events) {
@@ -28,10 +32,12 @@ function latestQualifyingCancellation(events) {
       const next = events[end++];
       updateOrderCount(orders, next.order, 1);
       if (next.nearCutoff) updateOrderCount(nearOrders, next.order, 1);
+      bookingCount++;
     }
-    if (meetsReviewCriteria(orders, nearOrders)) return event.cancelledAt;
+    if (meetsReviewCriteria(orders, nearOrders, bookingCount, 0)) return event.cancelledAt;
     updateOrderCount(orders, event.order, -1);
     if (event.nearCutoff) updateOrderCount(nearOrders, event.order, -1);
+    bookingCount--;
   }
   return null;
 }
@@ -73,6 +79,9 @@ function cancellationEvidence(booking) {
 
 async function getBookingReviews(userId, now = Date.now()) {
   const since = new Date(now - REVIEW_WINDOW_MS);
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+
   const query = { status: 'CANCELLED', userId: userId || { $ne: null }, cancelledAt: { $lte: new Date(now) }, 'refundSettlements.eventType': 'cancellation' };
   const cursor = Booking.find(query)
     .select('userId bookingOrderId createdAt scheduledStart cancelledAt prepaidAmount paymentBreakdownSnapshot refundPolicySnapshot refundSettlements')
@@ -85,25 +94,37 @@ async function getBookingReviews(userId, now = Date.now()) {
     const current = accounts.get(key) || {
       userId: key, orders: new Set(), nearOrders: new Set(), allOrders: new Set(),
       allNearOrders: new Set(), events: [], samples: [],
+      bookingsCount: 0, todayBookingsCount: 0, allBookingsCount: 0,
     };
     // Bulk bookings now have an order ID. Group older bookings made in the
     // same minute conservatively so one multi-car cart is not a pattern.
     const createdMinute = booking.createdAt ? Math.floor(+new Date(booking.createdAt) / 60_000) : NaN;
     const order = String(booking.bookingOrderId || (Number.isFinite(createdMinute) ? createdMinute : booking._id));
     current.allOrders.add(order);
+    current.allBookingsCount++;
     if (evidence.nearCutoff) current.allNearOrders.add(order);
     current.events.push({ order, cancelledAt: evidence.cancelledAt, nearCutoff: evidence.nearCutoff });
     if (evidence.cancelledAt >= since) {
       current.orders.add(order);
+      current.bookingsCount++;
       if (evidence.nearCutoff) current.nearOrders.add(order);
+    }
+    if (evidence.cancelledAt >= todayStart) {
+      current.todayBookingsCount++;
     }
     if (userId && current.samples.length < 6) current.samples.push(evidence);
     accounts.set(key, current);
   }
   return [...accounts.values()].map(row => ({
-    userId: row.userId, cancelledOrders: row.orders.size, nearCutoffOrders: row.nearOrders.size,
-    flagged: meetsReviewCriteria(row.orders, row.nearOrders),
-    totalCancelledOrders: row.allOrders.size, totalNearCutoffOrders: row.allNearOrders.size,
+    userId: row.userId,
+    cancelledOrders: row.orders.size,
+    nearCutoffOrders: row.nearOrders.size,
+    cancelledBookings: row.bookingsCount,
+    todayCancelledBookings: row.todayBookingsCount,
+    totalCancelledBookings: row.allBookingsCount,
+    flagged: meetsReviewCriteria(row.orders, row.nearOrders, row.bookingsCount, row.todayBookingsCount),
+    totalCancelledOrders: row.allOrders.size,
+    totalNearCutoffOrders: row.allNearOrders.size,
     lastFlaggedAt: latestQualifyingCancellation(row.events),
     ...(userId ? { samples: row.samples } : {}),
   }));

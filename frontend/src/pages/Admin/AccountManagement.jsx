@@ -11,6 +11,8 @@ import {
 import { apiFetch } from '../../services/api';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
 import { useSearchParams } from 'react-router-dom';
+import { useSocket } from '../../hooks/useSocket';
+import { useViolationBadge } from '../../hooks/useViolationBadge';
 import AccountBookingReview from '../../components/Admin/AccountBookingReview';
 import './accountManagement.css';
 
@@ -160,6 +162,9 @@ export default function AccountManagement() {
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [sortOrder, setSortOrder] = useState('newest');
   const [toast, setToast] = useState(null);
+  const socket = useSocket();
+  const [realtimeAlert, setRealtimeAlert] = useState(null);
+  const { reviewCount: violationReviewCount, dismissReview: dismissViolationReview } = useViolationBadge('admin');
 
   const showToast = (msg, type = "success") => {
     setToast({ msg, type });
@@ -175,15 +180,33 @@ export default function AccountManagement() {
     const generation = ++userRequest.current;
     try {
       setLoading(true);
-      const res = await apiFetch('/admin/users', { cache: 'no-store', headers: authHeader });
+      const [resUsers, resReviews] = await Promise.all([
+        apiFetch('/admin/users', { cache: 'no-store', headers: authHeader }),
+        apiFetch('/admin/users/booking-review', { cache: 'no-store', headers: authHeader }).catch(() => null),
+      ]);
       if (generation !== userRequest.current) return;
-      if (res.ok && res.data?.success) {
-        setUsers(res.data.data);
-        setPanelUser(previous => previous ? res.data.data.find(user => user._id === previous._id) || null : null);
+      if (resUsers.ok && resUsers.data?.success) {
+        setUsers(resUsers.data.data);
+        setPanelUser(previous => previous ? resUsers.data.data.find(user => user._id === previous._id) || null : null);
+      }
+      if (resReviews?.ok && Array.isArray(resReviews.data?.data)) {
+        setBookingReviews(new Map(resReviews.data.data.map(row => [row.userId, row])));
       }
     } catch (e) { console.error(e); }
     finally { if (generation === userRequest.current) setLoading(false); }
   };
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleAbuseAlert = (alertData) => {
+      setRealtimeAlert(alertData);
+      fetchUsers();
+    };
+    socket.on('admin:abuseAlert', handleAbuseAlert);
+    return () => {
+      socket.off('admin:abuseAlert', handleAbuseAlert);
+    };
+  }, [socket]);
 
   const showBookingReviews = async () => {
     if (reviewRequest.current) return;
@@ -397,7 +420,7 @@ export default function AccountManagement() {
     const d = new Date(u.createdAt); const now = new Date();
     return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
   }).length;
-  const blockedCount = users.filter(u => !u.status).length;
+  const blockedCount = users.filter(u => !u.status || u.bookingRestriction?.blocked === true).length;
   const pendingCount = users.filter(u => u.emailVerified === false).length;
 
   let filtered = users.filter(u => {
@@ -405,7 +428,7 @@ export default function AccountManagement() {
     const name = `${u.profile?.firstName || ''} ${u.profile?.lastName || ''}`.toLowerCase();
     const matchSearch = !term || name.includes(term) || (u.email || '').toLowerCase().includes(term) || (u.profile?.phone || '').includes(term);
     const matchRole = filterRole === 'all' || u.role === filterRole;
-    const matchStatus = filterStatus === 'all' || (filterStatus === 'active' && u.status === true) || (filterStatus === 'blocked' && u.status === false);
+    const matchStatus = filterStatus === 'all' || (filterStatus === 'active' && u.status === true && !u.bookingRestriction?.blocked) || (filterStatus === 'blocked' && (!u.status || u.bookingRestriction?.blocked === true));
     return matchSearch && matchRole && matchStatus && (!reviewOnly || bookingReviews?.has(u._id) || u.bookingRestriction?.blocked);
   });
 
@@ -506,18 +529,71 @@ export default function AccountManagement() {
               <StatCard index={3} icon={Clock} label={t('accountManagement.stats.pendingVerify')} value={pendingCount} sub={pendingCount > 0 ? t('accountManagement.stats.awaitingAction') : t('accountManagement.stats.fullyVerified')} toneClass="bg-yellow-500/10 text-yellow-300" subTone={pendingCount > 0 ? "text-amber-400" : "text-emerald-300"} loading={loading} />
             </div>
           </div>
+
+          {/* -- Realtime Abuse Alert Banner -- */}
+          <AnimatePresence>
+            {realtimeAlert && (
+              <motion.div
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                className="mt-4 p-4 rounded-xl bg-gradient-to-r from-rose-950/90 via-red-900/70 to-rose-950/90 border border-rose-500/70 shadow-[0_0_25px_rgba(244,63,94,0.35)] flex items-center justify-between text-white"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-10 h-10 rounded-full bg-rose-500/20 border border-rose-500/50 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="text-rose-400 animate-pulse" size={20} />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-rose-500 text-black">
+                        INSTANT VIOLATION WARNING
+                      </span>
+                      <span className="text-xs text-rose-300 font-mono">
+                        {realtimeAlert.timestamp ? new Date(realtimeAlert.timestamp).toLocaleTimeString() : ''}
+                      </span>
+                    </div>
+                    <p className="text-sm font-semibold text-rose-100 mt-1">
+                      {realtimeAlert.reason}
+                    </p>
+                    <p className="text-xs text-white/60 mt-0.5">
+                      Target: <strong className="text-white">{realtimeAlert.userName}</strong>
+                      {realtimeAlert.licensePlate ? ` • Plate: ${realtimeAlert.licensePlate}` : ''}
+                      {realtimeAlert.slotCode ? ` • Slot: ${realtimeAlert.slotCode}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setRealtimeAlert(null)}
+                  className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                >
+                  <X size={16} />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* -- Controls Bar -- */}
         <div className="account-toolbar flex flex-wrap items-center gap-4 px-8 py-4 flex-shrink-0 bg-[#080808]">
-          <button type="button" disabled={reviewLoading} aria-pressed={reviewOnly} onClick={showBookingReviews}
+          <button type="button" disabled={reviewLoading} aria-pressed={reviewOnly}
+            onClick={() => {
+              dismissViolationReview();
+              showBookingReviews();
+            }}
             className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors disabled:cursor-wait disabled:opacity-60 ${reviewOnly ? 'border-amber-400/50 bg-amber-400/10 text-amber-300' : 'border-white/10 bg-[#111] text-white/70 hover:border-white/20 hover:text-white'}`}>
-            <AlertTriangle size={14} />
-            {reviewLoading
-              ? t('accountManagementExtra.loadingBookingReview', { defaultValue: 'Loading review…' })
-              : reviewOnly
-                ? t('accountManagementExtra.showAllAccounts', { defaultValue: 'Show all accounts' })
-                : t('accountManagementExtra.bookingReview', { defaultValue: 'Booking review' })}
+            <AlertTriangle size={14} className={violationReviewCount > 0 ? "text-rose-400 animate-pulse" : ""} />
+            <span>
+              {reviewLoading
+                ? t('accountManagementExtra.loadingBookingReview', { defaultValue: 'Loading review…' })
+                : reviewOnly
+                  ? t('accountManagementExtra.showAllAccounts', { defaultValue: 'Show all accounts' })
+                  : t('accountManagementExtra.bookingReview', { defaultValue: 'Booking review' })}
+            </span>
+            {violationReviewCount > 0 && (
+              <span className="ml-1 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-black bg-rose-500 text-white shadow-[0_0_10px_rgba(244,63,94,0.7)] animate-pulse">
+                {violationReviewCount > 9 ? '9+' : violationReviewCount}
+              </span>
+            )}
           </button>
           <div className="account-search relative flex-1 min-w-0">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
@@ -612,7 +688,7 @@ export default function AccountManagement() {
 
         {/* -- Table -- */}
         <div className="account-table-scroll flex-1 overflow-auto min-h-0" tabIndex={0} role="region" aria-label={t('accountManagementExtra.accountList', { defaultValue: 'Account list' })}>
-          <table className="w-full min-w-[800px] border-collapse">
+          <table className="w-full min-w-[1040px] border-collapse">
             <thead className="sticky top-0 z-20">
               <tr className="bg-[#171717] border-b border-white/10">
                 <th className="w-6"></th>
@@ -641,8 +717,12 @@ export default function AccountManagement() {
               {!loading && pageUsers.map(u => {
                 const isActive = panelUser?._id === u._id;
                 const review = bookingReviews?.get(u._id);
+                const isBlocked = u.bookingRestriction?.blocked === true;
+                const isFlagged = review?.flagged === true;
+                const hasPastFlag = !isFlagged && Boolean(review?.lastFlaggedAt);
+
                 return (
-                  <tr key={u._id} className={`account-row group border-b border-white/10 cursor-pointer hover:bg-[#171717] hover:-translate-y-[1px] hover:shadow-lg transition-all duration-200 ease-out ${isActive ? 'bg-[#ffd555]/[0.04]' : 'even:bg-white/[0.01]'}`}
+                  <tr key={u._id} className={`account-row group border-b border-white/10 cursor-pointer hover:bg-[#171717] hover:-translate-y-[1px] hover:shadow-lg transition-all duration-200 ease-out ${isBlocked ? 'border-l-4 border-l-rose-500 bg-rose-950/20 hover:bg-rose-900/30' : isFlagged ? 'border-l-4 border-l-amber-500 bg-amber-950/15' : isActive ? 'bg-[#ffd555]/[0.04]' : 'even:bg-white/[0.01]'}`}
                     onClick={() => openPanel(u)}>
                     <td className="w-4"></td>
                     <td className="px-4 py-3">
@@ -652,10 +732,10 @@ export default function AccountManagement() {
                             ? <img src={u.profile.avatar} alt="" className="w-9 h-9 rounded-full object-cover ring-2 ring-white/10" />
                             : <div className={`w-9 h-9 rounded-full bg-gradient-to-br ${avatarGrad(u)} flex items-center justify-center text-white text-sm font-bold shadow-lg`}>{initials(u)}</div>
                           }
-                          <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#080808] ${u.status ? 'bg-emerald-400' : 'bg-gray-600'}`} />
+                          <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#080808] ${isBlocked ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)] animate-pulse' : u.status ? 'bg-emerald-400' : 'bg-gray-600'}`} />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-[13px] font-semibold text-white truncate">{displayName(u)}</p>
+                          <p className={`text-[13px] font-semibold truncate ${isBlocked ? 'text-rose-200 font-bold' : 'text-white'}`}>{displayName(u)}</p>
                           <p className="text-[11px] text-white/40 truncate">{u.username || '-'}</p>
                         </div>
                       </div>
@@ -664,21 +744,60 @@ export default function AccountManagement() {
                     <td className="px-4 py-3 text-[13px] text-white/55">{u.profile?.phone || '-'}</td>
                     <td className="px-4 py-3"><RoleBadge role={u.role} /></td>
                     <td className="px-4 py-3">
-                      <StatusBadge status={u.status} />
-                      {u.bookingRestriction?.blocked && <span className="mt-1 block text-xs text-rose-300">{t('accountManagementExtra.bookingRestricted', { defaultValue: 'Booking restricted' })}</span>}
-                      {review?.flagged && <span className="mt-1 block text-xs text-amber-300">{t('accountManagementExtra.reviewSuggested', { defaultValue: 'Review suggested' })}</span>}
-                      {!review?.flagged && review?.lastFlaggedAt && <span className="mt-1 block text-xs text-amber-200">{t('accountManagementExtra.pastReviewFlag', { defaultValue: 'Past review flag' })}</span>}
-                      {reviewOnly && review?.totalCancelledOrders > 0 && (
-                        <span className="mt-1 block text-xs text-white/55">
-                          {t('accountManagementExtra.cancelledOrdersHistory', {
-                            defaultValue: '{{count}} cancelled {{orderLabel}} in history',
-                            count: review.totalCancelledOrders,
-                            orderLabel: review.totalCancelledOrders === 1 ? 'order' : 'orders',
-                          })}
-                        </span>
+                      {isBlocked ? (
+                        <div className="flex flex-col gap-1 items-start max-w-full min-w-0 overflow-hidden">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 border border-rose-500/60 text-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.35)] shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
+                            {t('accountManagementExtra.blockedViolation', { defaultValue: 'VIOLATION / RESTRICTED' })}
+                          </span>
+                          {u.bookingRestriction?.bannedUntil && (
+                            <span className="text-[10px] text-amber-300/90 font-mono">
+                              Banned until: {formatDate(u.bookingRestriction.bannedUntil)}
+                            </span>
+                          )}
+                          {u.bookingRestriction?.reason && (
+                            <div className="flex items-center gap-1 text-[11px] font-semibold text-rose-400 max-w-full min-w-0 overflow-hidden" title={u.bookingRestriction.reason}>
+                              <AlertTriangle size={11} className="shrink-0 text-rose-400" />
+                              <span className="truncate block min-w-0">{u.bookingRestriction.reason}</span>
+                            </div>
+                          )}
+                          {(review?.totalCancelledBookings > 0 || review?.totalCancelledOrders > 0) && (
+                            <span className="text-[11px] text-white/50 truncate block max-w-full">
+                              {review.totalCancelledBookings || review.totalCancelledOrders} lifetime cancellations
+                            </span>
+                          )}
+                        </div>
+                      ) : isFlagged ? (
+                        <div className="flex flex-col gap-1 items-start max-w-full min-w-0 overflow-hidden">
+                          <StatusBadge status={u.status} />
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 border border-amber-500/60 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.25)] shrink-0">
+                            <AlertTriangle size={11} className="shrink-0 text-amber-400" />
+                            {t('accountManagementExtra.reviewSuggested', { defaultValue: 'VIOLATION WARNING' })}
+                          </span>
+                          {review?.totalCancelledOrders > 0 && (
+                            <span className="text-[11px] text-amber-400 font-medium truncate block max-w-full">
+                              {review.totalCancelledOrders} abnormal cancellations
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1 items-start max-w-full min-w-0 overflow-hidden">
+                          <StatusBadge status={u.status} />
+                          {hasPastFlag && (
+                            <span className="text-[11px] text-amber-400/90 font-medium flex items-center gap-1 truncate block max-w-full">
+                              <AlertTriangle size={11} className="shrink-0 text-amber-400" />
+                              {t('accountManagementExtra.pastReviewFlag', { defaultValue: 'Past warning' })}
+                            </span>
+                          )}
+                          {reviewOnly && review?.totalCancelledOrders > 0 && (
+                            <span className="text-[11px] text-white/50 truncate block max-w-full">
+                              {review.totalCancelledOrders} lifetime cancellations
+                            </span>
+                          )}
+                        </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-[12px] text-white/35">{formatDate(u.createdAt)}</td>
+                    <td className="px-4 py-3 text-[12px] text-white/40 whitespace-nowrap">{formatDate(u.createdAt)}</td>
                     <td className="px-4 py-4" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-center">
                         <button onClick={(e) => { e.stopPropagation(); startEdit(u); }}
