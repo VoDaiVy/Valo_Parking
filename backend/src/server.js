@@ -28,6 +28,8 @@ const policyRoutes = require('./routes/policyRoutes');
 
 // Initialize express app
 const app = express();
+// Trust the first reverse proxy hop (Render/Vercel/Nginx) so req.ip reflects the real client IP
+app.set('trust proxy', 1);
 const httpServer = http.createServer(app);
 
 // CORS configuration

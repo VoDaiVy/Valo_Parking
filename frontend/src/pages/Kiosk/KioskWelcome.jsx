@@ -518,8 +518,13 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
     return true;
   };
 
+  const manualRequestedRef = useRef(false);
+
   const handleStart = async (isAuto = false) => {
     const isAutoScan = isAuto === true;
+    if (!isAutoScan) {
+      manualRequestedRef.current = true;
+    }
     if (isScanningRef.current) return;
     isScanningRef.current = true;
     setIsScanning(true);
@@ -557,8 +562,9 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
 
       if (candidateFrame) {
         const cameraLane = targetGate === 'EXIT_1' ? 'exit' : 'entry';
-        // Thực hiện tối đa 3 lần quét nhanh (cách nhau 250ms) nếu lần đầu xe đang tiến vào chưa lấy nét kịp
-        for (let attempt = 0; attempt < 3; attempt++) {
+        // Tự động quét: 1 lần/nhịp để nhẹ AI service; Bấm thủ công: tối đa 3 lần nếu xe đang tiến vào
+        const maxAttempts = isAutoScan ? 1 : 3;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
           const frameToScan = remoteFrameRef.current || candidateFrame;
           try {
             const controller = new AbortController();
@@ -599,39 +605,58 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         setShowFullModal(true);
         return;
       }
-      if (!isAutoScan) {
+      if (!isAutoScan || manualRequestedRef.current) {
         onStart(1);
       }
     } finally {
+      manualRequestedRef.current = false;
       isScanningRef.current = false;
       setIsScanning(false);
     }
   };
 
+  // Tự động quét biển số khi có frame camera (khách đến Kiosk không cần bấm Click to Start)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (isScanningRef.current || showFullModal || activeAlertModal) return;
+      const hasFrame = Boolean(remoteFrameRef.current || videoRef.current?.videoWidth);
+      if (hasFrame) {
+        handleStart(true);
+      }
+    }, 2500);
+    return () => clearInterval(interval);
+  });
+
+  const qrProcessingRef = useRef(false);
+
   // Quét mã QR trực tiếp từ mắt đọc GM65 (USB / UART) ngay tại màn hình Welcome
   const handleHardwareQrScan = async (qrPayload) => {
-    if (!qrPayload || isScanning) return;
+    if (!qrPayload || qrProcessingRef.current) return;
+    qrProcessingRef.current = true;
+    isScanningRef.current = true;
     setIsScanning(true);
     setScanMessage('Verifying QR Code & License Plate...');
 
     try {
-      // 1. Chụp ảnh nhanh từ camera nếu camera đang khả dụng
-      let entryImage = null;
-      try {
-        if (!videoRef.current?.videoWidth && !streamRef.current) {
-          const stream = await openCameraStream();
-          streamRef.current = stream;
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            await videoRef.current.play().catch(() => { });
+      // 1. Ưu tiên lấy frame mới nhất từ camera máy chủ (Socket) hoặc camera local
+      let entryImage = remoteFrameRef.current || remoteFrame || null;
+      if (!entryImage) {
+        try {
+          if (!videoRef.current?.videoWidth && !streamRef.current) {
+            const stream = await openCameraStream();
+            streamRef.current = stream;
+            if (videoRef.current) {
+              videoRef.current.srcObject = stream;
+              await videoRef.current.play().catch(() => { });
+            }
+            await wait(300);
           }
-          await wait(300);
+          if (videoRef.current && videoRef.current.videoWidth) {
+            entryImage = await buildScanImageBase64();
+          }
+        } catch (e) {
+          console.warn('Camera snapshot error:', e);
         }
-        if (videoRef.current && videoRef.current.videoWidth) {
-          entryImage = await buildScanImageBase64();
-        }
-      } catch (e) {
-        console.warn('Camera snapshot error:', e);
       }
 
       // 2. Xác thực mã QR và đối chiếu biển số xe thực tế qua API Backend
@@ -765,7 +790,14 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         entryImageBase64: entryImage,
         step3Mode: 'policy',
         isMonthly: verifyData?.isMonthly || false,
+        isVIP: Boolean(verifyData?.isVIP),
+        membershipType: verifyData?.membershipType || null,
         hasPreBooking: verifyData?.hasPreBooking || false,
+        isPausedResume: Boolean(verifyData?.isPausedResume),
+        reallocationReason: verifyData?.reallocationReason || null,
+        remainingHours: verifyData?.remainingHours,
+        remainingMinutes: verifyData?.remainingMinutes,
+        bookingEnd: verifyData?.bookingEnd || null,
         isVipReallocation: Boolean(verifyData?.vipSlotOccupiedByOther),
         isBookingReallocation: Boolean(verifyData?.isBookingReallocation),
         quotaExhausted: Boolean(verifyData?.quotaExhausted),
@@ -773,7 +805,10 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         upcomingBookingTooEarly: verifyData?.upcomingBookingTooEarly || null,
         selectedSlot: needsReallocation ? null : (verifyData?.assignedSlot || null),
         floorId: needsReallocation ? null : (verifyData?.assignedFloorId || null),
+        bookingFloorName: verifyData?.assignedFloorName || null,
         bookingId: verifyData?.bookingId || null,
+        ticketPackageId: verifyData?.bookingTicketPackageId || null,
+        bookingMode: verifyData?.bookingMode || 'hourly',
         durationHours: verifyData?.bookingDurationHours || 1,
       });
 
@@ -788,10 +823,13 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         title: 'Scanner Error',
         message: 'Error processing QR code from hardware scanner!',
       });
+    } finally {
+      qrProcessingRef.current = false;
+      isScanningRef.current = false;
     }
   };
 
-  useQrScannerListener(handleHardwareQrScan, !isScanning);
+  useQrScannerListener(handleHardwareQrScan, !showFullModal && !activeAlertModal);
 
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
