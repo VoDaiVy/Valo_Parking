@@ -1358,6 +1358,7 @@ export default function ParkingLots() {
       {/* Staff Checkout Modal */}
       {showCheckoutModal && (checkoutSessionData || selectedItem?.session) && (
         <StaffCheckoutModal 
+          cameraSource="staff"
           isOpen={showCheckoutModal}
           onClose={() => {
             setShowCheckoutModal(false);

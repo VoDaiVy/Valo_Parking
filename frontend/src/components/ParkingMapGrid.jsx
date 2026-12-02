@@ -1,5 +1,8 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { Car, Zap, Maximize, TreePine, ArrowRight, Accessibility, Navigation, Layers, MonitorSmartphone } from "lucide-react";
+import ParkingTrafficElement from './ParkingTrafficElement';
+import { getTrafficTool, orderMapElements } from './parkingTraffic.mjs';
+import { isDownRamp } from '../utils/parkingFloorRules.mjs';
 
 const SlotElement = React.memo(({ el, floorId, style, isHovered, session, isMaintenance, isReserved, isHeld, aiStatus, dbSlot, canViewLicensePlate, onMouseEnter, onMouseLeave, onClick }) => {
   const slotZ = 5;
@@ -343,7 +346,7 @@ export default function ParkingMapGrid({
 
   const renderDynamicElements = (elements, floorId) => {
     if (!elements) return null;
-    return elements.map(el => {
+    return orderMapElements(elements).map(el => {
       const style = {
         position: 'absolute',
         left: `${el.x}px`,
@@ -354,6 +357,9 @@ export default function ParkingMapGrid({
         transformStyle: 'preserve-3d'
       };
 
+      if (getTrafficTool(el.type)) {
+        return <div key={el.id} style={{ ...style, transform: `translateZ(${el.type === 'road-surface' ? 0 : 2}px) rotateZ(${el.rot || 0}deg)` }} className="pointer-events-none"><ParkingTrafficElement element={el} /></div>;
+      }
       if (el.type === 'zone') {
         const themeColor = el.color || 'purple';
         const borderColors = { purple: '#a855f7', emerald: '#10b981', blue: '#3b82f6', amber: '#f59e0b' };
@@ -498,9 +504,9 @@ export default function ParkingMapGrid({
       if (el.type === 'ramp') {
         return (
           <div key={el.id} style={{ ...style, transform: `translateZ(5px) rotateZ(${el.rot || 0}deg)`, backgroundImage: 'linear-gradient(to top, #94a3b8, #cbd5e1)' }} className="border-[2px] border-[#64748b] border-solid shadow-md flex items-center justify-center text-xs font-bold text-slate-700 rounded-sm overflow-hidden">
-            <div className="flex flex-col items-center gap-2">
-              <Navigation size={24} className="text-slate-600" />
-              <span>{el.name}</span>
+            <div className="flex flex-col items-center justify-center gap-2 w-full min-w-0 px-1 text-center">
+              <Navigation size={24} className="text-slate-600" style={{ transform: isDownRamp(el) ? 'rotate(180deg)' : undefined }} />
+              <span className="w-full leading-tight break-words">{el.name}</span>
             </div>
           </div>
         );
@@ -620,6 +626,7 @@ export default function ParkingMapGrid({
                         transform: `translate(-50%, -50%) translateZ(${targetZ}px)`,
                         width: floor.layoutData?.width || 1000,
                         height: floor.layoutData?.height || 600,
+                        boxSizing: 'content-box',
                         backgroundColor: isCurrent ? 'rgba(255, 255, 255, 0.95)' : 'rgba(255, 255, 255, 0.7)',
                         border: isCurrent ? '2px solid rgba(6,182,212,0.8)' : '1px solid rgba(255,255,255,0.5)',
                         borderRadius: '2rem',
@@ -648,8 +655,11 @@ export default function ParkingMapGrid({
                       <div className="absolute inset-0 rounded-[2rem] pointer-events-none opacity-20"
                         style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.1) 1px, transparent 1px)`, backgroundSize: '40px 40px' }} />
 
+                      <div className="absolute inset-0 pointer-events-none" style={{ clipPath: 'inset(0 round 2rem)' }}>
+                        {renderDynamicElements(floor.layoutData?.elements?.filter(el => getTrafficTool(el.type)), floor._id)}
+                      </div>
                       <div className="absolute inset-0" style={{ pointerEvents: !isCurrent ? 'none' : 'auto', transformStyle: 'preserve-3d' }}>
-                        {renderDynamicElements(floor.layoutData?.elements, floor._id)}
+                        {renderDynamicElements(floor.layoutData?.elements?.filter(el => !getTrafficTool(el.type)), floor._id)}
                       </div>
 
                       {floor.layoutData?.elements?.length === 0 && (

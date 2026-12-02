@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import { Camera, X, Check, ArrowRight, Loader2, AlertCircle, ShieldAlert, Clock, PauseCircle, Wallet, CheckCircle2 } from 'lucide-react';
+import { Camera, X, Check, ArrowRight, Loader2, AlertCircle, ShieldAlert, Clock, PauseCircle, CheckCircle2 } from 'lucide-react';
 import { API_BASE } from '../../services/api';
 import StaffDropdown from './components/StaffDropdown.jsx';
+import { useRemoteGateFrames, REMOTE_FRAME_MAX_AGE_MS } from '../../hooks/useRemoteGateFrames';
 
-export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess }) {
+export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess, cameraSource = 'local' }) {
   const [step, setStep] = useState('camera'); // 'camera', 'scanning', 'invoice', 'submitting', 'success'
   const [exitImageBase64, setExitImageBase64] = useState(null);
   const [invoiceData, setInvoiceData] = useState(null);
@@ -11,6 +12,14 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
   const [cashReceivedAmount, setCashReceivedAmount] = useState('');
   const [completedCheckout, setCompletedCheckout] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const selectedGate = 'EXIT_1';
+  const [loadedRemoteImage, setLoadedRemoteImage] = useState(null);
+  const remoteImageRef = useRef(null);
+  const isRemote = cameraSource === 'staff';
+  const remote = useRemoteGateFrames(isRemote && isOpen && step === 'camera');
+  const remoteFrame = remote.frames[selectedGate];
+  const remoteReady = Boolean(remote.connected && remoteFrame && remote.now - remoteFrame.receivedAt <= REMOTE_FRAME_MAX_AGE_MS);
+  const canCaptureRemote = remoteReady && loadedRemoteImage === remoteFrame?.frameBase64;
   
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -39,16 +48,26 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
 
   useEffect(() => {
     let cameraTimer;
-    if (isOpen && step === 'camera') {
+    if (isOpen && step === 'camera' && !isRemote) {
       cameraTimer = window.setTimeout(startCamera, 0);
     }
     return () => {
       if (cameraTimer) window.clearTimeout(cameraTimer);
       stopCamera();
     };
-  }, [isOpen, step]);
+  }, [isOpen, step, isRemote]);
 
   const capturePhoto = () => {
+    if (isRemote) {
+      const fresh = remote.getFreshFrame(selectedGate);
+      if (!fresh || loadedRemoteImage !== fresh.frameBase64 || !remoteImageRef.current?.naturalWidth) {
+        setErrorMsg('Staff camera is offline or the image is not ready. Keep Gate Control open at the parking station.');
+        return;
+      }
+      setExitImageBase64(fresh.frameBase64);
+      handleExitScan(fresh.frameBase64, selectedGate);
+      return;
+    }
     if (!videoRef.current || !canvasRef.current) return;
     const canvas = canvasRef.current;
     const video = videoRef.current;
@@ -62,7 +81,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
     handleExitScan(dataUrl);
   };
 
-  const handleExitScan = async (imageOverride = null) => {
+  const handleExitScan = async (imageOverride = null, gateOverride = 'EXIT_1') => {
     setStep('scanning');
     setErrorMsg('');
     try {
@@ -74,6 +93,8 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
+          sessionId: session._id,
+          gate: gateOverride,
           licensePlate: session.licensePlate,
           exitImageBase64: imageOverride || exitImageBase64,
         })
@@ -123,6 +144,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
         },
         body: JSON.stringify({ 
           sessionId: session._id,
+          exitGate: 'EXIT_1',
           exitImageBase64,
           paymentMethod: paymentMethod === 'CASH' ? 'cash' : paymentMethod === 'WALLET' ? 'wallet' : 'vietqr',
           cashReceivedAmount: paymentMethod === 'CASH' ? Number(cashReceivedAmount) : null,
@@ -190,8 +212,14 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
 
           {step === 'camera' && (
             <div className="flex flex-col flex-1">
+              {isRemote && <div className="mb-3 space-y-2">
+                <p className="text-xs font-bold text-gray-300">Camera at parking station · EXIT_1</p>
+                <p role="status" className={`text-xs ${remoteReady ? 'text-emerald-400' : 'text-amber-300'}`}>
+                  {remoteReady ? `Live staff camera · ${selectedGate}` : !remote.connected ? 'Camera connection offline.' : 'Waiting for a live exit camera. Keep Staff Gate Control open and check the lane mode.'}
+                </p>
+              </div>}
               <div className="relative flex-1 bg-black rounded-xl overflow-hidden border border-white/10 flex items-center justify-center min-h-[300px]">
-                <video ref={videoRef} autoPlay playsInline className="absolute inset-0 w-full h-full object-cover" />
+                {isRemote ? remoteReady ? <img ref={remoteImageRef} src={remoteFrame.frameBase64} alt={`Live exit camera ${selectedGate}`} onLoad={() => setLoadedRemoteImage(remoteFrame.frameBase64)} onError={() => setLoadedRemoteImage(null)} className="absolute inset-0 h-full w-full object-contain" /> : <p className="px-8 text-center text-sm text-gray-400">No fresh image from the staff camera. Capture is unavailable.</p> : <video ref={videoRef} autoPlay playsInline className="absolute inset-0 w-full h-full object-cover" />}
                 <div className="pointer-events-none absolute inset-0 m-8 rounded-xl border-2 border-dashed border-[#ffd555]/50" />
                 <div className="absolute bottom-4 left-0 right-0 text-center">
                   <span className="bg-black/60 backdrop-blur px-3 py-1.5 rounded-full text-xs font-bold text-white tracking-wider border border-white/10">
@@ -201,7 +229,8 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
               </div>
               <button 
                 onClick={capturePhoto}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#ffd555] py-4 font-extrabold uppercase tracking-wider text-[#080808] shadow-[0_0_20px_rgba(255,213,85,0.18)] transition-all hover:bg-[#ffe58a] active:scale-[0.98]"
+                disabled={isRemote && !canCaptureRemote}
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#ffd555] py-4 font-extrabold uppercase tracking-wider text-[#080808] shadow-[0_0_20px_rgba(255,213,85,0.18)] transition-all hover:bg-[#ffe58a] active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Camera size={20} />
                 Capture Photo
