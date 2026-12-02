@@ -7,6 +7,7 @@ const MembershipSlotEntitlement = require("../models/MembershipSlotEntitlement")
 const AdminActionLog = require("../models/AdminActionLog");
 const { getVipFloorAvailability } = require('../services/vipFloorAvailabilityService');
 const { getLiveParkingMap } = require('../services/liveParkingMapService');
+const { hasInvalidFloorElements } = require('../utils/parkingFloorRules');
 
 exports.getVipFloorAvailability = async (req, res) => {
   if (!require('mongoose').isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid floor ID' });
@@ -42,6 +43,9 @@ exports.createFloor = async (req, res) => {
     };
 
     const parsedFloorNumber = Number(floorNumber);
+    if (hasInvalidFloorElements(initialLayout, parsedFloorNumber)) {
+      return res.status(400).json({ success: false, message: 'Gate and kiosk are only allowed on Floor 1.' });
+    }
     if (isNaN(parsedFloorNumber) || parsedFloorNumber < 1) {
       return res.status(400).json({ success: false, message: "Số tầng không hợp lệ (phải là số nguyên dương >= 1)." });
     }
@@ -99,6 +103,9 @@ exports.updateFloorInfo = async (req, res) => {
       if (duplicate) {
         return res.status(400).json({ success: false, message: `Số tầng ${parsed} đã tồn tại.` });
       }
+      if (hasInvalidFloorElements(floor.layoutData, parsed) || hasInvalidFloorElements(floor.draftLayoutData, parsed)) {
+        return res.status(400).json({ success: false, message: 'Remove gate and kiosk before changing this floor number. They are only allowed on Floor 1.' });
+      }
       floor.floorNumber = parsed;
     }
 
@@ -127,6 +134,11 @@ exports.updateFloorLayout = async (req, res) => {
   try {
     const { id } = req.params;
     const { layoutData } = req.body;
+    const existingFloor = await ParkingFloor.findById(id);
+    if (!existingFloor) return res.status(404).json({ success: false, message: 'Floor not found.' });
+    if (hasInvalidFloorElements(layoutData, existingFloor.floorNumber)) {
+      return res.status(400).json({ success: false, message: 'Gate and kiosk are only allowed on Floor 1.' });
+    }
 
     // Validate layoutData
     if (layoutData && Array.isArray(layoutData.elements)) {

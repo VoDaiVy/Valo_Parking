@@ -89,7 +89,7 @@ export interface StaffSubscription {
     vehicleId?: string | null;
     purchasedTerms?: { name?: string; service?: string } | null;
     sourceSubscriptionId?: string;
-    floorId?: { _id?: string; name?: string; floorNumber?: number } | string;
+    floorId?: { _id?: string; name?: string; floorNumber?: number } | string | null;
     slotCode: string;
     status?: string;
     expireAt?: string;
@@ -124,6 +124,11 @@ export interface StaffMembershipTransitionPayload extends StaffBookingTransition
 }
 
 export interface TicketPackage {
+  durationMinutes?: number;
+  displayBenefits?: string[];
+  serviceBenefits?: Array<{ serviceId: string; serviceName: string; quantityPerSlot: number }>;
+  isRenewable?: boolean;
+  renewalWindowDays?: number;
   service?: 'RESERVED_FREE' | 'RESERVED_PAID';
   duration?: { unit: string; value: number };
   maxSlots?: number;

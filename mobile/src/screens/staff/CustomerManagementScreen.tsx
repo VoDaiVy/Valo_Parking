@@ -2,12 +2,14 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Image,
   Modal,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -66,6 +68,7 @@ export function CustomerManagementScreen({ navigation }: Props) {
   const [phone, setPhone] = useState('');
   const [saving, setSaving] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
+  const mutationLock = useRef(false);
 
   const load = useCallback(async () => {
     setError('');
@@ -123,7 +126,7 @@ export function CustomerManagementScreen({ navigation }: Props) {
   };
 
   const saveCustomer = async () => {
-    if (!selectedCustomer) return;
+    if (!selectedCustomer || mutationLock.current) return;
 
     const cleanedFirstName = firstName.trim();
     const cleanedLastName = lastName.trim();
@@ -138,6 +141,7 @@ export function CustomerManagementScreen({ navigation }: Props) {
       return;
     }
 
+    mutationLock.current = true;
     setSaving(true);
     try {
       const response = await staffService.updateCustomer(selectedCustomer._id, {
@@ -158,6 +162,7 @@ export function CustomerManagementScreen({ navigation }: Props) {
         saveError instanceof Error ? saveError.message : undefined,
       );
     } finally {
+      mutationLock.current = false;
       setSaving(false);
     }
   };
@@ -176,6 +181,8 @@ export function CustomerManagementScreen({ navigation }: Props) {
           text: active ? 'Block' : 'Restore',
           style: active ? 'destructive' : 'default',
           onPress: async () => {
+            if (mutationLock.current) return;
+            mutationLock.current = true;
             setStatusSaving(true);
             try {
               await staffService.updateCustomerStatus(customer._id, nextStatus);
@@ -193,6 +200,7 @@ export function CustomerManagementScreen({ navigation }: Props) {
                 statusError instanceof Error ? statusError.message : undefined,
               );
             } finally {
+              mutationLock.current = false;
               setStatusSaving(false);
             }
           },
@@ -302,7 +310,7 @@ export function CustomerManagementScreen({ navigation }: Props) {
         onChangePhone={setPhone}
         onClose={closeCustomer}
         onEdit={() => {
-          if (!selectedCustomer) return;
+          if (!selectedCustomer || mutationLock.current) return;
           fillEditor(selectedCustomer);
           setIsEditing(true);
         }}
@@ -358,28 +366,29 @@ function CustomerDetailSheet({
   return (
     <Modal
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={() => { if (!saving && !statusSaving) onClose(); }}
       statusBarTranslucent
       transparent
       visible={Boolean(customer)}
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.overlay}>
         <Pressable
           accessibilityLabel={translateUi("Close customer details")}
           accessibilityRole="button"
-          onPress={onClose}
+          onPress={() => { if (!saving && !statusSaving) onClose(); }}
           style={StyleSheet.absoluteFill}
         />
-        <SafeAreaView edges={['bottom']} style={styles.sheet}>
+        <SafeAreaView accessibilityViewIsModal edges={['bottom']} style={styles.sheet}>
           <View style={styles.sheetHandle} />
           <View style={styles.sheetHeader}>
             <Text style={styles.sheetTitle}>
-              {isEditing ? translateUi("Edit customer") : 'Customer detail'}
+              {translateUi(isEditing ? 'Edit customer' : 'Customer detail')}
             </Text>
             <TouchableOpacity
+              disabled={saving || statusSaving}
               accessibilityLabel={translateUi("Close customer details")}
               accessibilityRole="button"
-              onPress={onClose}
+              onPress={() => { if (!saving && !statusSaving) onClose(); }}
               style={styles.closeButton}
             >
               <Ionicons name="close" size={21} color={COLORS.textSecondary} />
@@ -486,6 +495,7 @@ function CustomerDetailSheet({
                     <Text style={styles.cardTitle}>{translateUi("Edit basic info")}</Text>
                     <Text style={styles.label}>{translateUi("First name")}</Text>
                     <TextInput
+                      editable={!saving && !statusSaving}
                       value={firstName}
                       onChangeText={onChangeFirstName}
                       style={styles.input}
@@ -494,6 +504,7 @@ function CustomerDetailSheet({
                     />
                     <Text style={styles.label}>{translateUi("Last name")}</Text>
                     <TextInput
+                      editable={!saving && !statusSaving}
                       value={lastName}
                       onChangeText={onChangeLastName}
                       style={styles.input}
@@ -502,6 +513,7 @@ function CustomerDetailSheet({
                     />
                     <Text style={styles.label}>{translateUi("Phone number")}</Text>
                     <TextInput
+                      editable={!saving && !statusSaving}
                       value={phone}
                       onChangeText={onChangePhone}
                       style={styles.input}
@@ -572,7 +584,7 @@ function CustomerDetailSheet({
                             !active && styles.restoreButtonText,
                           ]}
                         >
-                          {active ? 'Block customer' : 'Unblock customer'}
+                          {translateUi(active ? 'Block customer' : 'Unblock customer')}
                         </Text>
                       )}
                     </TouchableOpacity>
@@ -582,7 +594,7 @@ function CustomerDetailSheet({
             </>
           ) : null}
         </SafeAreaView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -744,7 +756,6 @@ const styles = StyleSheet.create({
     borderTopRightRadius: RADIUS.xl,
     borderWidth: 1,
     maxHeight: '92%',
-    minHeight: '72%',
     overflow: 'hidden',
   },
   sheetHandle: {
@@ -765,6 +776,8 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.sm,
   },
   sheetTitle: {
+    flex: 1,
+    minWidth: 0,
     color: COLORS.textPrimary,
     fontSize: FONT_SIZES.md,
     fontWeight: '800',
@@ -938,6 +951,7 @@ const styles = StyleSheet.create({
     borderTopColor: COLORS.border,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING.sm,
     padding: SPACING.md,
   },

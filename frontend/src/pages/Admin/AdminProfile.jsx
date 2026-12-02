@@ -403,7 +403,7 @@ export default function AdminProfile() {
     const { ok, data } = await apiResetPassword(profile.email, fpVerifiedOTP, fpNewPwd);
     setFpLoading(false);
     if (!ok) { setFpError(data?.message || "Reset failed. Please try again."); return; }
-    showToast("Password reset ✓", "success");
+    showToast("Password reset. All refresh sessions were revoked; please sign in again.", "success");
     closeCpModal();
   };
 
@@ -445,7 +445,7 @@ export default function AdminProfile() {
     });
     setCpLoading(false);
 
-    if (ok && data?.success) { showToast("Password updated ✓", "success"); closeCpModal(); }
+    if (ok && data?.success) { showToast("Password updated. All refresh sessions were revoked; please sign in again.", "success"); closeCpModal(); }
     else setCpErrors((p) => ({ ...p, current: data?.message || "Incorrect current password." }));
   };
 

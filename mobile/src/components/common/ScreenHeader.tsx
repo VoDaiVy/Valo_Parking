@@ -48,7 +48,7 @@ export function ScreenHeader({
   headerIconColor = accentColor,
   headerIconBackground,
   titleAlign = 'left',
-  titleNumberOfLines = 1,
+  titleNumberOfLines = 2,
   subtitleNumberOfLines = 2,
   progress,
   progressVariant,

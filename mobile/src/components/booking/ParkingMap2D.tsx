@@ -2,15 +2,21 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { LayoutChangeEvent, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Svg, { Defs, Ellipse, Pattern, Polygon, Rect } from 'react-native-svg';
 
-import { COLORS, SPACING } from '@/constants/theme';
+import { SPACING } from '@/constants/theme';
 import type { AvailableSlot, ParkingFloor } from '@/types/booking.types';
 import type { SubscriptionSlotSelection } from '@/types/subscription.types';
+import { parkingFloorService, type LiveParkingSlot } from '@/services/ParkingFloorService';
+import { ParkingMapDecoration } from './ParkingMapDecoration';
+import { parseParkingMapLayout, orderParkingMapElements, type ParkingMapElement } from '@/utils/parkingMapLayout';
 import {
   isParkingSlotSelectable,
   isVipParkingSlotLayoutName,
   type ParkingSlotVisualStatus,
   resolveParkingSlotStatus,
+  parkingStatusFromLiveReason,
+  parkingSlotAppearance,
 } from '@/utils/parkingSlotStatus';
 
 export interface ParkingSlotInspection {
@@ -69,15 +75,6 @@ interface ParkingMap2DProps {
   onInspectSlot?: (slot: ParkingSlotInspection) => void;
 }
 
-const SLOT_STATUS_COLOR: Record<string, string> = {
-  available: '#7EE8A2',
-  occupied: '#FF6B6B',
-  booked: COLORS.staffBlue,
-  reserved: '#FFD700', // Gold
-  held: '#FFA500', // Orange
-  maintenance: '#A0A0A0',
-};
-
 export const ParkingMap2D = ({
   floor,
   floorSlots,
@@ -96,24 +93,28 @@ export const ParkingMap2D = ({
   const { t: translateUi } = useLanguage();
   const { width: windowWidth } = useWindowDimensions();
   const [viewportWidth, setViewportWidth] = useState(0);
+  const [liveSlots, setLiveSlots] = useState<LiveParkingSlot[] | null>(null);
+  const [liveError, setLiveError] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const slots = await parkingFloorService.getLiveMap();
+        if (!cancelled) { setLiveSlots(slots); setLiveError(false); }
+      } catch {
+        if (!cancelled) setLiveError(true);
+      } finally { pending = false; }
+    };
+    void refresh();
+    const interval = setInterval(() => void refresh(), 15000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, []);
+  const liveSlotLookup = useMemo(() => liveSlots === null ? null : new Map(liveSlots.map(slot => [`${slot.floorId}:${String(slot.id).trim().toUpperCase()}`, slot])), [liveSlots]);
 
-  // Parse layout data safely
-  const layout = useMemo(() => {
-    let parsedLayout = { width: 1000, height: 600, elements: [] as any[] };
-    try {
-      if (typeof floor.layoutData === 'string') {
-        parsedLayout = JSON.parse(floor.layoutData);
-      } else if (floor.layoutData) {
-        parsedLayout = floor.layoutData;
-      } else if (floor.layout) {
-        parsedLayout = floor.layout as any;
-      }
-    } catch (e) {
-      console.warn('Failed to parse layout data', e);
-    }
-    parsedLayout.elements = Array.isArray(parsedLayout.elements) ? parsedLayout.elements : [];
-    return parsedLayout;
-  }, [floor.layout, floor.layoutData]);
+  const layout = useMemo(() => parseParkingMapLayout(floor.layoutData ?? floor.layout), [floor.layout, floor.layoutData]);
 
   // Create lookup for slots by name
   const slotLookup = useMemo(() => {
@@ -177,8 +178,7 @@ export const ParkingMap2D = ({
       return sessionFloorId === floorId && sessionSlotCode === normalizedSlotName;
     });
     const isMembershipMode = selectionMode === 'membership';
-    const isDbOccupied = dbSlot?.status === 'occupied'
-      || (interactionMode !== 'monitor' && dbSlot?.status === 'booked');
+    const isDbOccupied = dbSlot?.status === 'occupied';
     const slotData = isMembershipMode && dbSlot
       ? {
           id: String(dbSlot._id ?? `${floorId}-${normalizedSlotName}`),
@@ -187,7 +187,8 @@ export const ParkingMap2D = ({
           status: dbSlot.status ?? 'available',
         } as AvailableSlot
       : bookingSlotData;
-    const status = resolveParkingSlotStatus({
+    const liveSlot = liveSlotLookup?.get(`${floorId}:${normalizedSlotName}`);
+    const fallbackStatus = resolveParkingSlotStatus({
       hasAvailableSlot: interactionMode === 'monitor'
         ? true
         : isMembershipMode
@@ -195,13 +196,14 @@ export const ParkingMap2D = ({
           : Boolean(bookingSlotData),
       isMaintenance: dbSlot?.status === 'maintenance',
       isOccupied: isOccupied || isDbOccupied,
-      isHeld,
+      isHeld: isHeld || dbSlot?.status === 'booked',
       isReserved:
-        dbSlot?.status === 'booked'
-        || Boolean(dbSlot?.subscriptionType)
+        Boolean(dbSlot?.subscriptionType)
         || (isMembershipMode ? false : isVipLayoutSlot)
         || Boolean(dbSlot?.reservedFor),
     });
+    const status = liveSlotLookup !== null ? parkingStatusFromLiveReason(liveSlot?.availabilityReason || 'unknown') : fallbackStatus;
+    const liveAvailable = liveSlotLookup === null || liveSlot?.availabilityReason === 'available';
 
     return {
       activeSession,
@@ -210,9 +212,9 @@ export const ParkingMap2D = ({
       status,
       isSelectable: interactionMode === 'monitor'
         ? true
-        : isParkingSlotSelectable(status, Boolean(slotData)),
+        : isParkingSlotSelectable(status, Boolean(slotData)) && liveAvailable,
     };
-  }, [activeHolds, activeSessions, dbSlots, floorId, interactionMode, selectionMode, slotLookup]);
+  }, [activeHolds, activeSessions, dbSlots, floorId, interactionMode, selectionMode, slotLookup, liveSlotLookup]);
 
   useEffect(() => {
     if (selectionMode === 'membership' || !selectedSlot || String(selectedSlot.floorId) !== floorId) return;
@@ -246,7 +248,7 @@ export const ParkingMap2D = ({
     onInspectSlot,
   ]);
 
-  const renderElement = (el: any) => {
+  const renderElement = (el: ParkingMapElement): React.ReactNode => {
     const isSlot = el.type && el.type.startsWith('slot');
     const hasName = !!el.name && el.name.trim() !== '';
 
@@ -273,8 +275,8 @@ export const ParkingMap2D = ({
           ? inspectedSlotCode?.toUpperCase() === slotName
           : selectedSlot?.slotCode?.toUpperCase() === slotName && String(selectedSlot?.floorId) === floorId;
 
-      const color = isSelected ? COLORS.staffBlue : SLOT_STATUS_COLOR[status] || COLORS.textMuted;
-      const bgColor = isSelected ? 'rgba(96,180,255,0.2)' : `${color}18`;
+      const appearance = parkingSlotAppearance(status, el.type, isSelected);
+      const color = appearance.text;
 
       return (
         <Pressable
@@ -283,8 +285,9 @@ export const ParkingMap2D = ({
             baseStyle,
             styles.slotBox,
             {
-              backgroundColor: bgColor,
-              borderColor: color,
+              backgroundColor: appearance.background,
+              borderColor: appearance.border,
+              overflow: 'hidden',
             },
           ]}
           disabled={!isSelectable}
@@ -310,14 +313,9 @@ export const ParkingMap2D = ({
             }
           }}
         >
-          {status === 'held' || status === 'reserved' ? (
-            <Ionicons name="lock-closed" size={el.w < 40 ? 12 : 18} color={color} />
-          ) : status === 'maintenance' ? (
-            <Ionicons name="construct" size={el.w < 40 ? 12 : 18} color={color} />
-          ) : (
-            <Ionicons name={status === 'occupied' ? 'car' : 'car-outline'} size={el.w < 40 ? 14 : 20} color={color} />
-          )}
-          <Text style={[styles.slotBoxText, { color, fontSize: el.w < 40 ? 8 : 10 }]}>{el.name}</Text>
+          {status === 'maintenance' ? <Svg width="100%" height="100%" style={StyleSheet.absoluteFill} pointerEvents="none"><Defs><Pattern id={`maintenance-${el.id.replace(/[^a-zA-Z0-9]/g, '')}`} width={28} height={28} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><Rect width={14} height={28} fill="rgba(239,68,68,0.2)"/><Rect x={14} width={14} height={28} fill="rgba(127,29,29,0.3)"/></Pattern></Defs><Rect width="100%" height="100%" fill={`url(#maintenance-${el.id.replace(/[^a-zA-Z0-9]/g, '')})`}/></Svg> : null}
+          <Text style={[styles.slotBoxText, { color, fontSize: el.w < 40 ? 8 : 10, marginBottom: 4 }]}>{el.name}</Text>
+            <Ionicons name={status === 'occupied' ? 'car' : el.type === 'slot-ev' ? 'flash-outline' : el.type === 'slot-handicap' ? 'accessibility-outline' : el.type === 'slot-moto' ? 'bicycle-outline' : 'car-outline'} size={el.w < 40 ? 14 : 20} color={color} />
         </Pressable>
       );
     }
@@ -329,7 +327,12 @@ export const ParkingMap2D = ({
       const color = borderColors[themeColor] || '#a855f7';
 
       return (
-        <View key={el.id} style={[baseStyle, { backgroundColor: bgColors[themeColor] || 'rgba(168,85,247,0.1)', borderColor: color, borderWidth: 2, borderRadius: 12 }]} pointerEvents="none">
+        <View key={el.id} style={[baseStyle, { backgroundColor: el.shape === 'circle' || el.shape === 'triangle' ? 'transparent' : bgColors[themeColor] || 'rgba(168,85,247,0.1)', borderColor: color, borderWidth: el.shape === 'circle' || el.shape === 'triangle' ? 0 : 2, borderRadius: 12 }]} pointerEvents="none">
+          {el.shape === 'circle' || el.shape === 'triangle' ? <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
+            {el.shape === 'circle'
+              ? <Ellipse cx={el.w / 2} cy={el.h / 2} rx={Math.max(0, el.w / 2 - 1)} ry={Math.max(0, el.h / 2 - 1)} stroke={color} strokeWidth={2} fill={bgColors[themeColor] || bgColors.purple}/>
+              : <Polygon points={`${el.w / 2},1 1,${el.h - 1} ${el.w - 1},${el.h - 1}`} stroke={color} strokeWidth={2} fill={bgColors[themeColor] || bgColors.purple}/>}
+          </Svg> : null}
           {hasName && (
             <View style={{ position: 'absolute', top: -16, left: 16, backgroundColor: 'white', borderColor: color, borderWidth: 2, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 2 }}>
               <Text style={{ color, fontSize: 10, fontWeight: '900', textTransform: 'uppercase' }}>{el.name}</Text>
@@ -339,95 +342,24 @@ export const ParkingMap2D = ({
       );
     }
 
-    if (el.type === 'wall') {
-      return (
-        <View
-          key={el.id}
-          style={[baseStyle, { backgroundColor: '#475569', borderColor: '#334155', borderWidth: 2, borderRadius: 4 }]}
-          pointerEvents="none"
-        />
-      );
+    if (el.type === 'group') {
+      return <View key={el.id} style={baseStyle} pointerEvents="box-none">
+        {orderParkingMapElements(el.children || []).map(renderElement)}
+      </View>;
     }
+    return <ParkingMapDecoration key={el.id} element={el} translateLabel={translateUi} />;
 
-    if (el.type === 'door' || el.type === 'entry') {
-      return (
-        <View key={el.id} style={[baseStyle, { backgroundColor: 'rgba(52,211,153,0.2)', borderColor: 'rgba(52,211,153,0.5)', borderWidth: 1, borderRadius: 2 }]} pointerEvents="none">
-          <Text style={{ color: '#34d399', fontSize: 8, fontWeight: 'bold', letterSpacing: 2 }}>{translateUi("ENTRANCE")}</Text>
-        </View>
-      );
-    }
-
-    if (el.type === 'exit') {
-      return (
-        <View key={el.id} style={[baseStyle, { backgroundColor: 'rgba(248,113,113,0.2)', borderColor: 'rgba(248,113,113,0.5)', borderWidth: 1, borderRadius: 2 }]} pointerEvents="none">
-          <Text style={{ color: '#f87171', fontSize: 8, fontWeight: 'bold', letterSpacing: 2 }}>{translateUi("EXIT")}</Text>
-        </View>
-      );
-    }
-
-    if (el.type === 'gate') {
-      return (
-        <View key={el.id} style={[baseStyle, { backgroundColor: '#dcfce7', borderColor: '#22c55e', borderWidth: 2, borderRadius: 4 }]} pointerEvents="none">
-          <Text style={{ color: '#15803d', fontSize: 10, fontWeight: '900', letterSpacing: 1 }}>{el.name || 'GATE'}</Text>
-        </View>
-      );
-    }
-
-    if (el.type === 'road') {
-      return (
-        <View key={el.id} style={[baseStyle, { opacity: 0.6, flexDirection: 'row', gap: 8 }]} pointerEvents="none">
-          <Ionicons name="arrow-forward" size={24} color="#f59e0b" />
-          <Text style={{ color: '#f59e0b', fontSize: 18, fontWeight: '900', letterSpacing: 2, textTransform: 'uppercase' }}>{el.name}</Text>
-        </View>
-      );
-    }
-
-    if (el.type === 'pillar') {
-      return (
-        <View key={el.id} style={[baseStyle, { backgroundColor: '#cbd5e1', borderColor: '#94a3b8', borderWidth: 2, borderRadius: 2 }]} pointerEvents="none">
-          <Text style={{ color: '#475569', fontSize: 10, fontWeight: 'bold' }}>{el.name}</Text>
-        </View>
-      );
-    }
-
-    if (el.type === 'elevator') {
-      return (
-        <View key={el.id} style={[baseStyle, { backgroundColor: '#f8fafc', borderColor: '#cbd5e1', borderWidth: 4, borderStyle: 'dotted', borderRadius: 4 }]} pointerEvents="none">
-          <Ionicons name="layers-outline" size={20} color="#94a3b8" />
-          <Text style={{ color: '#64748b', fontSize: 10, fontWeight: 'bold' }}>{el.name}</Text>
-        </View>
-      );
-    }
-    
-    if (el.type === 'sign') {
-      return (
-        <View key={el.id} style={[baseStyle, { justifyContent: 'center', alignItems: 'center' }]} pointerEvents="none">
-          <View style={{ backgroundColor: '#ef4444', width: '100%', height: '100%', borderRadius: 100, borderColor: 'white', borderWidth: 3, justifyContent: 'center', alignItems: 'center', zIndex: 10 }}>
-            <Text style={{ color: 'white', fontWeight: '900', fontSize: el.w < 30 ? 6 : 10, textAlign: 'center' }}>{el.name}</Text>
-          </View>
-          <View style={{ width: 4, height: 32, backgroundColor: '#94a3b8', position: 'absolute', bottom: -24, zIndex: 0 }} />
-        </View>
-      );
-    }
-
-    if (el.type === 'ramp') {
-      return (
-        <View key={el.id} style={[baseStyle, { backgroundColor: '#cbd5e1', borderColor: '#64748b', borderWidth: 2, borderRadius: 2 }]} pointerEvents="none">
-          <Ionicons name="navigate-outline" size={20} color="#475569" />
-          <Text style={{ color: '#334155', fontSize: 10, fontWeight: 'bold' }}>{el.name}</Text>
-        </View>
-      );
-    }
-
-    return null; // Fallback for unsupported types
   };
 
   return (
     <View
+      testID="parking-map-viewport"
       onLayout={handleViewportLayout}
       style={[styles.viewport, { height: renderedHeight }]}
     >
+      {liveError ? <Text accessibilityLiveRegion="polite" style={{ position: 'absolute', top: 6, left: 8, zIndex: 5, color: '#b45309', backgroundColor: '#fffbeb', padding: 4, fontSize: 11 }}>{translateUi('Live status update failed. Retrying...')}</Text> : null}
       <View
+        testID="parking-map-floor"
         style={[
           styles.container,
           {
@@ -435,7 +367,9 @@ export const ParkingMap2D = ({
             top: mapTop,
             width: mapWidth,
             height: mapHeight,
-            backgroundColor: interactionMode === 'monitor' ? '#F2F4F7' : COLORS.surface,
+            backgroundColor: '#f3f4f6',
+            borderRadius: 32,
+            overflow: 'hidden',
             transform: [{ scale }],
           }
         ]}
@@ -446,7 +380,7 @@ export const ParkingMap2D = ({
               We'll stick to a solid color to maintain performance. */}
         </View>
 
-        {layout.elements.map((el: any) => renderElement(el))}
+        {orderParkingMapElements(layout.elements).map(renderElement)}
       </View>
     </View>
   );

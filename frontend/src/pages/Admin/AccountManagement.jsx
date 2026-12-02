@@ -367,6 +367,11 @@ export default function AccountManagement() {
       return;
     }
 
+    if (editForm.role === 'admin' && panelUser.role !== 'admin') {
+      showToast(t('accountManagementExtra.adminPromotionDisabled', { defaultValue: 'Promoting accounts to admin is disabled.' }), 'error');
+      return;
+    }
+
     setSaveState('saving');
     try {
       // Split the single full name into first and last right before API call
@@ -977,7 +982,7 @@ export default function AccountManagement() {
                                 portal
                                 anchor={{ to: 'bottom start', gap: 8, padding: 8 }}
                                 className="z-[100] w-[var(--button-width)] max-h-60 overflow-y-auto rounded-xl bg-black/90 backdrop-blur-md shadow-2xl shadow-black/60 border border-white/10 p-1 focus:outline-none">
-                                {['customer', 'staff', 'admin'].map((r) => (
+                                {['customer', 'staff'].map((r) => (
                                   <Menu.Item key={r}>
                                     {({ active }) => {
                                       const isSelected = editForm.role === r;
