@@ -7,6 +7,8 @@ const { processGlb } = require("gltf-pipeline");
 
 const User = require("../models/User");
 const UserDetail = require("../models/UserDetail");
+const notificationService = require('../services/notificationService');
+const { emitNotification } = require('../sockets/notificationSocket');
 const {
   getVehicleApprovalConfig,
   setVehicleApprovalEnabled,
@@ -407,6 +409,62 @@ exports.updateUserStatus = async (req, res, next) => {
       adminId: req.user._id
     });
 
+    // Notify user of account lock/unlock
+    try {
+      const io = req.app ? req.app.get('io') : null;
+      if (status === false) {
+        const notif = await notificationService.createForUser(
+          user._id,
+          {
+            title: 'Account Locked',
+            content: 'Your account has been locked by an administrator. Please contact support for assistance.',
+            type: 'ACCOUNT',
+            priority: 'ERROR',
+            metadata: {
+              eventType: 'ACCOUNT_LOCKED',
+              status: false,
+            },
+          },
+          req.user._id
+        );
+        if (io && notif) await emitNotification(io, user._id, notif);
+
+        // Send Email (Gmail) and Telegram alert to user
+        const { notifyUserBan } = require('../services/userBanNotificationService');
+        notifyUserBan({
+          userId: user._id,
+          reason: 'Your account has been locked by an administrator.',
+          banType: 'ACCOUNT_LOCKED',
+        }).catch(err => console.error('[AdminController] Ban email/telegram error:', err.message));
+      } else if (status === true) {
+        const notif = await notificationService.createForUser(
+          user._id,
+          {
+            title: 'Account Unlocked',
+            content: 'Your account has been unlocked by an administrator. You may now log in and continue using all services.',
+            type: 'ACCOUNT',
+            priority: 'SUCCESS',
+            metadata: {
+              eventType: 'ACCOUNT_UNLOCKED',
+              status: true,
+            },
+          },
+          req.user._id
+        );
+        if (io && notif) await emitNotification(io, user._id, notif);
+
+        // Send Email (Gmail) and Telegram unban notification to user
+        const { notifyUserUnban } = require('../services/userBanNotificationService');
+        notifyUserUnban({
+          userId: user._id,
+          reason: 'Your account has been unlocked by an administrator.',
+          unbanType: 'ADMIN_UNBLOCK_ACCOUNT',
+        }).catch(err => console.error('[AdminController] Unban email/telegram error:', err.message));
+      }
+    } catch (notifErr) {
+      console.error('[AdminController] Failed to send status notification:', notifErr.message);
+    }
+
     res.status(200).json({ success: true, data: user });
   } catch (err) {
     next(err);
@@ -468,6 +526,63 @@ exports.updateUser = async (req, res, next) => {
     if (role !== undefined) user.role = role;
     if (status !== undefined) user.status = status;
     await user.save();
+
+    if (status !== undefined && status !== prevStatus) {
+      try {
+        const io = req.app ? req.app.get('io') : null;
+        if (status === false) {
+          const notif = await notificationService.createForUser(
+            user._id,
+            {
+              title: 'Account Locked',
+              content: 'Your account has been locked by an administrator. Please contact support for assistance.',
+              type: 'ACCOUNT',
+              priority: 'ERROR',
+              metadata: {
+                eventType: 'ACCOUNT_LOCKED',
+                status: false,
+              },
+            },
+            req.user._id
+          );
+          if (io && notif) await emitNotification(io, user._id, notif);
+
+        // Send Email (Gmail) and Telegram alert to user
+        const { notifyUserBan } = require('../services/userBanNotificationService');
+        notifyUserBan({
+          userId: user._id,
+          reason: 'Your account has been locked by an administrator.',
+          banType: 'ACCOUNT_LOCKED',
+        }).catch(err => console.error('[AdminController] Ban email/telegram error:', err.message));
+        } else if (status === true) {
+          const notif = await notificationService.createForUser(
+            user._id,
+            {
+              title: 'Account Unlocked',
+              content: 'Your account has been unlocked by an administrator. You may now log in and continue using all services.',
+              type: 'ACCOUNT',
+              priority: 'SUCCESS',
+              metadata: {
+                eventType: 'ACCOUNT_UNLOCKED',
+                status: true,
+              },
+            },
+            req.user._id
+          );
+          if (io && notif) await emitNotification(io, user._id, notif);
+
+          // Send Email (Gmail) and Telegram unban notification to user
+          const { notifyUserUnban } = require('../services/userBanNotificationService');
+          notifyUserUnban({
+            userId: user._id,
+            reason: 'Your account has been unlocked by an administrator.',
+            unbanType: 'ADMIN_UNBLOCK_ACCOUNT',
+          }).catch(err => console.error('[AdminController] Unban email/telegram error:', err.message));
+        }
+      } catch (notifErr) {
+        console.error('[AdminController] Failed to send user status notification:', notifErr.message);
+      }
+    }
 
     let userDetail = await UserDetail.findOne({ userId: user._id });
     if (!userDetail) {

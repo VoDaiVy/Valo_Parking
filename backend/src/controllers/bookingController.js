@@ -11,6 +11,7 @@ const UserDetail = require('../models/UserDetail');
 const Vehicle = require('../models/Vehicle');
 const ParkingFloor = require('../models/ParkingFloor');
 const { assertPublishedSlot } = require('../services/publishedParkingSlotService');
+const { authorizeSlotReservation } = require('../services/slotReservationAuthorizationService');
 const Session = require('../models/Session');
 const MembershipSlotEntitlement = require('../models/MembershipSlotEntitlement');
 const Slot = require('../models/Slot');
@@ -21,6 +22,7 @@ const voucherService = require('../services/voucherService');
 const { queuePaidBookingRewards } = require('../services/spendRewardService');
 const notifTriggers = require('../services/notificationTriggers');
 const contractService = require('../services/contractService');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const bookingRefundService = require('../services/bookingRefundService');
 const { quoteBookingTimeModification } = require('../services/bookingTimeModificationService');
 const { notifyBookingPaidSafely, notifyBookingCancelledSafely, notifySessionCreatedSafely } = require('../services/aiCopilot/notificationEvents');
@@ -41,7 +43,10 @@ const { roundUpToBookingStep } = require('../utils/bookingTimePolicy');
 const {
   ACTIVE_BOOKING_STATUSES: BOOKING_STATUSES_THAT_BLOCK_SLOT,
   buildVehicleBookingOverlapQuery,
+  assertVehicleNotInLot,
 } = require('../utils/bookingVehicleOverlap');
+const MAX_PENDING_BOOKINGS_PER_USER = 3;
+const MAX_ACTIVE_BOOKINGS_PER_USER = 5;
 const { emitToUser } = require('../sockets/notificationSocket');
 const {
   buildBookingQrPayload,
@@ -454,9 +459,14 @@ const getUnavailableSlotKeys = async (
   ]);
 
   const unavailable = new Set();
+  const reasons = new Map();
+  const block = (key, reason) => {
+    unavailable.add(key);
+    reasons.set(key, reason);
+  };
 
   overlappingBookings.forEach((booking) => {
-    unavailable.add(buildSlotKey(booking.floorId, booking.parkingSlot));
+    block(buildSlotKey(booking.floorId, booking.parkingSlot), 'BOOKED');
   });
 
   activeSessions.forEach((parkingSession) => {
@@ -464,12 +474,8 @@ const getUnavailableSlotKeys = async (
       ? expectedSessionCheckout(parkingSession, now)
       : null;
     if (!allowExpectedSessionCheckout || !expectedCheckout || expectedCheckout > start) {
-      unavailable.add(buildSlotKey(parkingSession.floorId, parkingSession.parkingSlot));
+      block(buildSlotKey(parkingSession.floorId, parkingSession.parkingSlot), 'OCCUPIED');
     }
-  });
-
-  maintenanceSlots.forEach((slot) => {
-    unavailable.add(buildSlotKey(slot.floorID, slot.slotNumber));
   });
 
   // Keep physical occupancy protection unless an active session has a reliable
@@ -488,18 +494,20 @@ const getUnavailableSlotKeys = async (
         || Boolean(slot.aiObservation?.sessionId)
         || ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(slot.aiObservation?.violationType);
       if (isSlotActiveOrTransit && (!expectedCheckout || expectedCheckout > start)) {
-        unavailable.add(buildSlotKey(slot.floorID, slot.slotNumber));
+        block(buildSlotKey(slot.floorID, slot.slotNumber), 'OCCUPIED');
       }
     });
   }
 
   activeHolds.forEach((hold) => {
-    unavailable.add(buildSlotKey(hold.floorId, hold.slotCode));
+    const key = buildSlotKey(hold.floorId, hold.slotCode);
+    if (!unavailable.has(key)) block(key, 'HELD');
   });
 
-  dedicatedKeys.forEach((key) => unavailable.add(key));
+  maintenanceSlots.forEach((slot) => block(buildSlotKey(slot.floorID, slot.slotNumber), 'MAINTENANCE'));
+  dedicatedKeys.forEach((key) => block(key, 'VIP_PACKAGE_REQUIRED'));
 
-  return { unavailable, dedicatedKeys };
+  return { unavailable, dedicatedKeys, reasons };
 };
 
 const getAvailableSlotsForRange = async (start, end, userId = null, options = {}) => {
@@ -537,6 +545,12 @@ const getAvailableSlotsForRange = async (start, end, userId = null, options = {}
         slotType: slot.slotType,
         reason: 'VIP_PACKAGE_REQUIRED',
       })),
+    ...(options.withDiagnostics ? {
+      unavailableSlots: slots.flatMap(({ floorId, floorName, floorNumber, slotCode, slotType, zoneName }) => {
+        const reason = unavailableState.reasons.get(buildSlotKey(floorId, slotCode));
+        return reason ? [{ floorId, floorName, floorNumber, slotCode, slotType, zoneName, reason }] : [];
+      }),
+    } : {}),
   };
 };
 
@@ -685,6 +699,7 @@ exports.getAvailableSlots = async (req, res, next) => {
       allowExpectedSessionCheckout: true,
       includeOwnedDedicatedSlots: false,
       withRestrictions: true,
+      withDiagnostics: req.query.bookingSource === 'AI_QUICK',
     });
 
     res.status(200).json({
@@ -695,6 +710,7 @@ exports.getAvailableSlots = async (req, res, next) => {
         count: availability.slots.length,
         slots: availability.slots,
         restrictedSlots: availability.restrictedSlots,
+        ...(availability.unavailableSlots ? { unavailableSlots: availability.unavailableSlots } : {}),
       },
     });
   } catch (error) {
@@ -743,6 +759,30 @@ exports.createBooking = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Thiếu thông tin bắt buộc' });
     }
 
+    // Kiểm tra giới hạn số lượng đơn PENDING (chống spam đơn VietQR ảo)
+    const pendingBookingsCount = await Booking.countDocuments({ userId, status: 'PENDING' });
+    if (pendingBookingsCount >= MAX_PENDING_BOOKINGS_PER_USER) {
+      return res.status(400).json({
+        success: false,
+        code: 'TOO_MANY_PENDING_BOOKINGS',
+        message: `Bạn đang có ${pendingBookingsCount} đơn đặt chỗ chưa thanh toán. Vui lòng thanh toán hoặc hủy bớt trước khi tạo đơn mới.`,
+      });
+    }
+
+    // Kiểm tra giới hạn số lượng booking đang hoạt động/sắp tới (chống ôm chỗ)
+    const activeBookingsCount = await Booking.countDocuments({
+      userId,
+      status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
+      scheduledEnd: { $gt: new Date() },
+    });
+    if (activeBookingsCount >= MAX_ACTIVE_BOOKINGS_PER_USER) {
+      return res.status(400).json({
+        success: false,
+        code: 'MAX_ACTIVE_BOOKINGS_EXCEEDED',
+        message: `Bạn chỉ được có tối đa ${MAX_ACTIVE_BOOKINGS_PER_USER} lượt đặt chỗ đang hoạt động hoặc sắp tới cùng một lúc.`,
+      });
+    }
+
     await assertPublishedSlot(floorId, parkingSlot);
 
     // 1. Kiểm tra xe đăng ký
@@ -765,6 +805,21 @@ exports.createBooking = async (req, res, next) => {
 
     if (overlappingBooking) {
       return res.status(400).json({ success: false, message: 'This vehicle already has an overlapping booking' });
+    }
+
+    // 3.0. Kiểm tra xe có đang ở trong bãi không
+    try {
+      await assertVehicleNotInLot({
+        Session,
+        licensePlate: vehicle.licensePlate,
+        start,
+      });
+    } catch (vehicleLotErr) {
+      return res.status(vehicleLotErr.statusCode || 400).json({
+        success: false,
+        code: vehicleLotErr.code || 'VEHICLE_CURRENTLY_PARKED',
+        message: vehicleLotErr.message,
+      });
     }
 
     // 3.1. Kiểm tra VIP
@@ -794,6 +849,12 @@ exports.createBooking = async (req, res, next) => {
         return res.status(400).json({ success: false, message: 'Only approved vehicles can book your VIP slot.' });
       }
     }
+    if (subscriptionInfo?.vehicleId) {
+      return res.status(409).json({
+        success: false,
+        message: 'Use the vehicle-bound membership check-in for this reserved space; advance booking coverage is not supported.',
+      });
+    }
 
     // 3.6. Kiểm tra ô đỗ có bị người khác Booking trùng giờ không
     const slotOverlapBooking = await Booking.findOne({
@@ -807,11 +868,36 @@ exports.createBooking = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'This slot is already booked for your selected time.' });
     }
 
+    // 3.7. Kiểm tra ô đỗ có đang có xe thực tế đỗ và chưa rời bãi không
+    const activeSlotSession = await Session.findOne({
+      floorId,
+      parkingSlot: normalizeSlotCode(parkingSlot),
+      status: 'active',
+    });
+    if (activeSlotSession) {
+      const slotExit = expectedSessionCheckout(activeSlotSession, new Date());
+      if (!slotExit || slotExit > start) {
+        return res.status(400).json({ success: false, message: 'This slot is currently occupied or unavailable.' });
+      }
+    }
+
+    await authorizeSlotReservation({
+      floorId,
+      slotCode: parkingSlot,
+      userId,
+      vehicleId: vehicle._id,
+      licensePlate: vehicle.licensePlate,
+      at: start,
+      end,
+      purpose: 'booking',
+    });
+
     // 4. Tính toán phí trước dựa trên pricingEngine
     const pricing = await pricingEngine.calculatePrice(start, end);
     let prepaidAmount = pricing.finalTotal;
 
-    if (subscriptionInfo && subscriptionInfo.ownerId.toString() === userId.toString()) {
+    if (subscriptionInfo && !subscriptionInfo.vehicleId
+      && subscriptionInfo.ownerId.toString() === userId.toString()) {
       prepaidAmount = 0;
     }
 
@@ -871,6 +957,17 @@ exports.createBooking = async (req, res, next) => {
       try {
         paymentSession.startTransaction();
         await assertPublishedSlot(floorId, parkingSlot, paymentSession);
+        await authorizeSlotReservation({
+          floorId,
+          slotCode: parkingSlot,
+          userId,
+          vehicleId: vehicle._id,
+          licensePlate: vehicle.licensePlate,
+          at: start,
+          end,
+          purpose: 'booking',
+          session: paymentSession,
+        });
         if (voucherId) {
           await voucherService.validateAndApplyVoucher({
             voucherId,
@@ -927,6 +1024,17 @@ exports.createBooking = async (req, res, next) => {
       if (!voucherId) {
         await mongoose.connection.transaction(async (reservationSession) => {
           await assertPublishedSlot(floorId, parkingSlot, reservationSession);
+          await authorizeSlotReservation({
+            floorId,
+            slotCode: parkingSlot,
+            userId,
+            vehicleId: vehicle._id,
+            licensePlate: vehicle.licensePlate,
+            at: start,
+            end,
+            purpose: 'booking',
+            session: reservationSession,
+          });
           await persistServices(reservationSession);
           await newBooking.save({ session: reservationSession });
         });
@@ -936,6 +1044,17 @@ exports.createBooking = async (req, res, next) => {
         try {
           voucherSession.startTransaction();
           await assertPublishedSlot(floorId, parkingSlot, voucherSession);
+          await authorizeSlotReservation({
+            floorId,
+            slotCode: parkingSlot,
+            userId,
+            vehicleId: vehicle._id,
+            licensePlate: vehicle.licensePlate,
+            at: start,
+            end,
+            purpose: 'booking',
+            session: voucherSession,
+          });
           await voucherService.validateAndApplyVoucher({
             voucherId,
             booking: newBooking,
@@ -968,12 +1087,13 @@ exports.createBooking = async (req, res, next) => {
           `${Date.now().toString().slice(-8)}${Math.floor(Math.random() * 100).toString().padStart(2, '0')}`
         );
 
+        const clientUrl = getPrimaryClientUrl();
         const paymentData = {
           orderCode,
           amount: prepaidAmount,
           description: `VALO Booking`,
-          returnUrl: process.env.CLIENT_URL || 'http://localhost:5173/customer/bookings',
-          cancelUrl: process.env.CLIENT_URL || 'http://localhost:5173/customer/bookings?cancel=true',
+          returnUrl: `${clientUrl}/customer/booking`,
+          cancelUrl: `${clientUrl}/customer/booking?cancel=true`,
           items: [
             {
               name: `Booking Slot ${parkingSlot} Vehicle ${vehicle.licensePlate}`,
@@ -1217,6 +1337,12 @@ exports.cancelBooking = async (req, res, next) => {
     });
 
     booking.status = 'CANCELLED';
+
+    // Kiểm tra lạm dụng hủy đặt chỗ liên tục (> 5 lần/ngày)
+    const abuseDetectionService = require('../services/abuseDetectionService');
+    abuseDetectionService.checkCancellationAbuse(req.user._id, req.app).catch(err => {
+      console.error('[AbuseDetection] Error checking cancellation abuse:', err.message);
+    });
 
     // Gửi thông báo hủy thành công
     notifTriggers.notifyBookingCancelled(req.app, req.user._id, {
@@ -1497,6 +1623,12 @@ exports.modifyBookingTime = async (req, res, next) => {
     });
     if (subscriptionInfo && subscriptionInfo.ownerId.toString() !== booking.userId.toString()) {
       return res.status(400).json({ success: false, message: 'This slot is registered under a fixed subscription, cannot change to this time.' });
+    }
+    if (subscriptionInfo?.vehicleId) {
+      return res.status(409).json({
+        success: false,
+        message: 'Use membership check-in for this vehicle-bound reserved space.',
+      });
     }
 
     const slotOverlap = await Booking.findOne({
@@ -1834,6 +1966,14 @@ exports.checkInBooking = async (req, res, next) => {
     const cleanPlate = normalizeLicensePlate(booking.licensePlate);
     const activeSession = await Session.findOne({ licensePlate: cleanPlate, status: 'active' });
     if (activeSession) {
+      const abuseDetectionService = require('../services/abuseDetectionService');
+      abuseDetectionService.recordCheckInViolation({
+        type: 'DUPLICATE_CHECKIN_IN_LOT',
+        userId: booking.userId,
+        licensePlate: cleanPlate,
+        reason: `Xe ${cleanPlate} cố tình check-in khi đang có phiên đỗ hoạt động trong bãi!`,
+        app: req.app,
+      }).catch(() => {});
       return res.status(400).json({ success: false, message: 'This vehicle currently has an active parking session' });
     }
 
@@ -1844,6 +1984,15 @@ exports.checkInBooking = async (req, res, next) => {
     });
 
     if (occupiedSlot) {
+      const abuseDetectionService = require('../services/abuseDetectionService');
+      abuseDetectionService.recordCheckInViolation({
+        type: 'WRONG_SLOT_CHECKIN',
+        userId: booking.userId,
+        licensePlate: cleanPlate,
+        slotCode: booking.parkingSlot,
+        reason: `Xe ${cleanPlate} check-in vào ô ${booking.parkingSlot} đang bị chiếm bởi xe khác!`,
+        app: req.app,
+      }).catch(() => {});
       return res.status(400).json({ success: false, message: 'This slot is currently occupied by another vehicle. Vui lòng liên hệ nhân viên để đổi ô.' });
     }
 
@@ -2390,6 +2539,21 @@ exports.createBookingHold = async (req, res, next) => {
       if (vehicleOverlap) {
         return res.status(400).json({ success: false, message: `Vehicle ${licensePlate} already has another booking overlapping with this time period` });
       }
+
+      try {
+        await assertVehicleNotInLot({
+          Session,
+          licensePlate: normalizedPlate,
+          start,
+          isAiQuickRequest,
+        });
+      } catch (lotErr) {
+        return res.status(lotErr.statusCode || 400).json({
+          success: false,
+          code: lotErr.code || 'VEHICLE_CURRENTLY_PARKED',
+          message: lotErr.message,
+        });
+      }
     }
 
     // Cho phép người dùng giữ nhiều ô đỗ cùng lúc (tối đa 5 ô) để hỗ trợ Bulk Booking
@@ -2418,6 +2582,47 @@ exports.createBookingHold = async (req, res, next) => {
     const holdDurationMs = 5 * 60 * 1000; // 5 phút
     const newHold = await mongoose.connection.transaction(async (holdSession) => {
       await assertPublishedSlot(floorId, slotCode, holdSession);
+      await authorizeSlotReservation({
+        floorId,
+        slotCode,
+        userId: req.user?._id,
+        licensePlate: normalizedPlate,
+        at: start,
+        end,
+        purpose: 'booking',
+        session: holdSession,
+      });
+      const booked = await Booking.exists({
+        ...(reallocateBookingId ? { _id: { $ne: reallocateBookingId } } : {}),
+        floorId,
+        parkingSlot: slotCode,
+        status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
+        scheduledStart: { $lt: end },
+        scheduledEnd: { $gt: start },
+      }).session(holdSession);
+      if (booked) {
+        throw Object.assign(new Error('This slot is already booked.'), { statusCode: 409 });
+      }
+      const parked = await Session.findOne({ floorId, parkingSlot: slotCode, status: 'active' }).session(holdSession);
+      const expectedExit = parked ? expectedSessionCheckout(parked, new Date()) : null;
+      const physical = await Slot.findOne({ floorID: floorId, slotNumber: slotCode }).session(holdSession);
+      if ((parked && (!expectedExit || expectedExit > start)) || physical?.status === 'maintenance'
+        || ((physical?.status === 'occupied' || physical?.aiObservation?.occupied)
+          && start <= new Date(Date.now() + 2 * 60 * 60 * 1000) && !expectedExit)) {
+        throw Object.assign(new Error('This slot is currently occupied or unavailable.'), { statusCode: 409 });
+      }
+      const overlappingHold = await BookingHold.exists({
+        floorId,
+        slotCode,
+        status: 'active',
+        expiresAt: { $gt: new Date() },
+        startTime: { $lt: end },
+        endTime: { $gt: start },
+        ...(replacementHold ? { _id: { $ne: replacementHold._id } } : {}),
+      }).session(holdSession);
+      if (overlappingHold) {
+        throw Object.assign(new Error('This slot is temporarily held.'), { statusCode: 409 });
+      }
       const [created] = await BookingHold.create([{
         userId: req.user ? req.user._id : undefined,
         floorId,
@@ -2603,6 +2808,17 @@ exports.quoteBulkBooking = async (req, res, next) => {
         }
         if (!vehicle) throw new Error(`Không tìm thấy xe hợp lệ cho ô đỗ ${parkingSlot}`);
 
+        await authorizeSlotReservation({
+          floorId,
+          slotCode: parkingSlot,
+          userId,
+          vehicleId: vehicle._id,
+          licensePlate: vehicle.licensePlate,
+          at: start,
+          end,
+          purpose: 'booking',
+        });
+
         // Check VIP Restriction
         if (vehicle.licensePlate) {
           const restriction = await findVipRegisteredVehicleBookingRestriction({
@@ -2634,6 +2850,14 @@ exports.quoteBulkBooking = async (req, res, next) => {
           });
         }
 
+        // Check if vehicle is currently inside the parking lot
+        await assertVehicleNotInLot({
+          Session: require('../models/Session'),
+          licensePlate: vehicle.licensePlate || normalized,
+          start,
+          isAiQuickRequest,
+        });
+
         // Check slot occupation
         const slotOverlapBooking = await Booking.findOne({
           floorId,
@@ -2652,6 +2876,12 @@ exports.quoteBulkBooking = async (req, res, next) => {
         });
         if (subscriptionInfo && subscriptionInfo.ownerId.toString() !== userId.toString()) {
           throw new Error(`Ô đỗ ${parkingSlot} thuộc gói thuê cố định.`);
+        }
+        if (subscriptionInfo?.vehicleId) {
+          throw Object.assign(
+            new Error('Use membership check-in for this vehicle-bound reserved space.'),
+            { statusCode: 409 },
+          );
         }
         if (isAiQuickRequest && subscriptionInfo) {
           throw Object.assign(
@@ -2769,6 +2999,28 @@ exports.createBulkBooking = async (req, res, next) => {
       }
     }
 
+    // Check pending bookings count
+    const pendingBookingsCount = await Booking.countDocuments({ userId, status: 'PENDING' }).session(session);
+    if (pendingBookingsCount >= MAX_PENDING_BOOKINGS_PER_USER) {
+      throw Object.assign(new Error(`Bạn đang có ${pendingBookingsCount} đơn đặt chỗ chưa thanh toán. Vui lòng thanh toán hoặc hủy bớt trước khi tạo đơn mới.`), {
+        code: 'TOO_MANY_PENDING_BOOKINGS',
+        statusCode: 400,
+      });
+    }
+
+    // Check active bookings count
+    const activeBookingsCount = await Booking.countDocuments({
+      userId,
+      status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
+      scheduledEnd: { $gt: new Date() },
+    }).session(session);
+    if (activeBookingsCount + items.length > MAX_ACTIVE_BOOKINGS_PER_USER) {
+      throw Object.assign(new Error(`Số lượng đặt chỗ vượt quá giới hạn cho phép (${MAX_ACTIVE_BOOKINGS_PER_USER} đơn cùng lúc). Bạn hiện đang có ${activeBookingsCount} đơn.`), {
+        code: 'MAX_ACTIVE_BOOKINGS_EXCEEDED',
+        statusCode: 400,
+      });
+    }
+
     let grandTotal = 0;
     const bookingsToCreate = [];
 
@@ -2881,27 +3133,25 @@ exports.createBulkBooking = async (req, res, next) => {
       if (slotOverlapBooking) throw new Error(`Ô đỗ ${parkingSlot} đã có người đặt trong khung giờ đã chọn.`);
 
       // Check if vehicle is currently inside the parking lot (active Session)
-      const Session = require('../models/Session');
-      const activeSession = await Session.findOne({
-        licensePlate: vehicle.licensePlate ? vehicle.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : normalizedItemPlate,
-        status: 'active'
-      }).session(session);
+      await assertVehicleNotInLot({
+        Session: require('../models/Session'),
+        licensePlate: vehicle.licensePlate || normalizedItemPlate,
+        start,
+        session,
+        isAiQuickRequest,
+      });
 
-      if (activeSession) {
-        let effectiveCheckoutTime;
-        if (isAiQuickRequest) {
-          effectiveCheckoutTime = expectedSessionCheckout(activeSession);
-        } else {
-          const expectedCheckoutTime = new Date(activeSession.checkInTime);
-          expectedCheckoutTime.setHours(
-            expectedCheckoutTime.getHours() + (activeSession.expectedDurationHours || 1)
-          );
-          effectiveCheckoutTime = new Date(Math.max(expectedCheckoutTime.getTime(), Date.now()));
-        }
-        if (!effectiveCheckoutTime || start < effectiveCheckoutTime) {
-          throw new Error(`Xe ${vehicle.licensePlate} đang đỗ trong bãi và chưa ra. Chưa thể tạo lượt đặt chỗ mới trong khung giờ này.`);
-        }
-      }
+      await authorizeSlotReservation({
+        floorId,
+        slotCode: parkingSlot,
+        userId,
+        vehicleId: vehicle._id,
+        licensePlate: vehicle.licensePlate,
+        at: start,
+        end,
+        purpose: 'booking',
+        session,
+      });
 
       // Check subscription
       const subscriptionInfo = await findActiveSlotOwnership({
@@ -2912,6 +3162,12 @@ exports.createBulkBooking = async (req, res, next) => {
       });
       if (subscriptionInfo && subscriptionInfo.ownerId.toString() !== userId.toString()) {
         throw new Error(`Ô đỗ ${parkingSlot} thuộc gói thuê cố định.`);
+      }
+      if (subscriptionInfo?.vehicleId) {
+        throw Object.assign(
+          new Error('Use membership check-in for this vehicle-bound reserved space.'),
+          { statusCode: 409 },
+        );
       }
       if (isAiQuickRequest && subscriptionInfo) {
         throw Object.assign(

@@ -109,6 +109,7 @@ const getProfile = async (req, res, next) => {
         status: user.status,
         isGoogleUser: !!user.googleId && !user.password,
         createdAt: user.createdAt,
+        bookingRestriction: user.bookingRestriction || { blocked: false },
         profile: {
           firstName: userDetail?.firstName || "",
           lastName: userDetail?.lastName || "",

@@ -46,6 +46,7 @@ const userSchema = new mongoose.Schema(
       reason: { type: String, maxlength: 500 },
       changedAt: Date,
       changedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      bannedUntil: { type: Date, default: null },
     },
     membership: {
       isVip: { type: Boolean, default: false },

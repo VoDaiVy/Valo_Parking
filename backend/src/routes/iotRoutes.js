@@ -61,7 +61,7 @@ const toPublicGateState = (state) => ({
 const canViewGateDetails = (req) => ['staff', 'admin'].includes(req.user?.role);
 
 const hasValidBridgeToken = (req) => {
-  const configuredToken = process.env.IOT_BRIDGE_TOKEN || 'VALO_IOT_INTERNAL_BRIDGE_DEFAULT_TOKEN';
+  const configuredToken = process.env.IOT_BRIDGE_TOKEN || '';
   const receivedToken = req.get('x-bridge-token') || '';
   if (!receivedToken) return false;
 
@@ -78,10 +78,8 @@ const hasValidBridgeToken = (req) => {
     }
   };
 
-  return (
-    isMatch(configuredToken, receivedToken) ||
-    isMatch('VALO_IOT_INTERNAL_BRIDGE_DEFAULT_TOKEN', receivedToken) ||
-    isMatch('valo_parking_jwt_secret_key_2026_super_secure', receivedToken) ||
+  return Boolean(
+    (configuredToken && isMatch(configuredToken, receivedToken)) ||
     (isLocalRequest && isMatch('VALO_IOT_INTERNAL_BRIDGE_DEFAULT_TOKEN', receivedToken)) ||
     (process.env.JWT_SECRET && isMatch(process.env.JWT_SECRET, receivedToken))
   );

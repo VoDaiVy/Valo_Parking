@@ -1,9 +1,13 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const review = require('../services/accountBookingReview');
+const notificationService = require('../services/notificationService');
+const { emitNotification, emitToUser } = require('../sockets/notificationSocket');
 
 exports.list = async (req, res, next) => {
   try {
+    const abuseDetectionService = require('../services/abuseDetectionService');
+    await abuseDetectionService.scanAndAutoBlockAbuse(req.app).catch(err => console.error('[ReviewList] Scan error:', err.message));
     const rows = await review.getBookingReviews();
     res.json({ success: true, data: rows });
   } catch (error) { next(error); }
@@ -12,6 +16,8 @@ exports.list = async (req, res, next) => {
 exports.detail = async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Customer not found.' });
+    const abuseDetectionService = require('../services/abuseDetectionService');
+    await abuseDetectionService.scanAndAutoBlockAbuse(req.app).catch(err => console.error('[ReviewDetail] Scan error:', err.message));
     const user = await User.findOne({ _id: req.params.id, role: 'customer' }).select('bookingRestriction').lean();
     if (!user) return res.status(404).json({ success: false, message: 'Customer not found.' });
     const [activity] = await review.getBookingReviews(user._id);
@@ -31,15 +37,100 @@ exports.detail = async (req, res, next) => {
 
 exports.setRestriction = async (req, res, next) => {
   try {
-    const { blocked, reason } = req.body || {};
+    const { blocked, reason, durationDays } = req.body || {};
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Customer not found.' });
     if (typeof blocked !== 'boolean' || typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500) {
       return res.status(400).json({ success: false, message: 'Enter a reason of 1 to 500 characters.' });
     }
-    const restriction = { blocked, reason: reason.trim(), changedAt: new Date(), changedBy: req.user._id };
+    let bannedUntil = null;
+    if (blocked && durationDays && Number(durationDays) > 0) {
+      bannedUntil = new Date(Date.now() + Number(durationDays) * 24 * 60 * 60 * 1000);
+    }
+    const restriction = {
+      blocked,
+      reason: reason.trim(),
+      changedAt: new Date(),
+      changedBy: req.user._id,
+      bannedUntil,
+    };
     const user = await User.findOneAndUpdate({ _id: req.params.id, role: 'customer' },
       { $set: { bookingRestriction: restriction } }, { new: true, runValidators: true }).select('bookingRestriction').lean();
     if (!user) return res.status(404).json({ success: false, message: 'Customer not found.' });
+
+    // Send in-app & socket notification to customer
+    try {
+      const io = req.app ? req.app.get('io') : null;
+      const targetUserId = req.params.id;
+      if (blocked) {
+        let durationText = 'Duration: Permanent (until unlocked by Administrator).';
+        if (durationDays && Number(durationDays) > 0 && bannedUntil) {
+          const formattedDate = bannedUntil.toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' });
+          durationText = `Duration: Temporary restriction for ${durationDays} days (until ${formattedDate}).`;
+        }
+        const notif = await notificationService.createForUser(
+          targetUserId,
+          {
+            title: 'Booking Restricted',
+            content: `Your booking privileges have been restricted by an administrator. Reason: ${reason.trim()}. ${durationText} Please contact support if you need assistance.`,
+            type: 'ACCOUNT',
+            priority: 'ERROR',
+            metadata: {
+              eventType: 'BOOKING_RESTRICTION_APPLIED',
+              blocked: true,
+              reason: reason.trim(),
+              durationDays: Number(durationDays) || 0,
+              bannedUntil,
+            },
+          },
+          req.user._id
+        );
+        if (io && notif) {
+          await emitNotification(io, targetUserId, notif);
+          emitToUser(io, targetUserId, 'user:bookingRestriction', restriction);
+        }
+
+        // Send Email (Gmail) and Telegram alert to user
+        const { notifyUserBan } = require('../services/userBanNotificationService');
+        notifyUserBan({
+          userId: targetUserId,
+          reason: reason.trim(),
+          durationDays: Number(durationDays) || 0,
+          bannedUntil,
+          banType: 'BOOKING_RESTRICTION',
+        }).catch(err => console.error('[AccountBookingReview] Ban email/telegram error:', err.message));
+      } else {
+        const notif = await notificationService.createForUser(
+          targetUserId,
+          {
+            title: 'Booking Restored',
+            content: `Your booking privileges have been restored by an administrator. You can now create new bookings normally. Reason: ${reason.trim()}.`,
+            type: 'ACCOUNT',
+            priority: 'SUCCESS',
+            metadata: {
+              eventType: 'BOOKING_RESTRICTION_REMOVED',
+              blocked: false,
+              reason: reason.trim(),
+            },
+          },
+          req.user._id
+        );
+        if (io && notif) {
+          await emitNotification(io, targetUserId, notif);
+          emitToUser(io, targetUserId, 'user:bookingRestriction', restriction);
+        }
+
+        // Send Email (Gmail) and Telegram unban notification to user
+        const { notifyUserUnban } = require('../services/userBanNotificationService');
+        notifyUserUnban({
+          userId: targetUserId,
+          reason: reason.trim(),
+          unbanType: 'ADMIN_UNBLOCK_BOOKING',
+        }).catch(err => console.error('[AccountBookingReview] Unban email/telegram error:', err.message));
+      }
+    } catch (notifErr) {
+      console.error('[AccountBookingReview] Failed to deliver user notification:', notifErr.message);
+    }
+
     res.json({ success: true, data: user.bookingRestriction });
   } catch (error) { next(error); }
 };

@@ -3,6 +3,7 @@ const payos = require('../config/payos');
 const walletService = require('../services/walletService');
 const WalletTransaction = require('../models/WalletTransaction');
 const notifTriggers = require('../services/notificationTriggers');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 
 /**
  * @desc    Get wallet info (balance, totals)
@@ -41,7 +42,7 @@ const createTopUp = async (req, res, next) => {
 
     const { amount } = req.body;
     const userId = req.user._id;
-    const clientUrl = String(process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+    const clientUrl = getPrimaryClientUrl();
 
     // Generate unique order code (timestamp-based + random)
     const orderCode = Number(
