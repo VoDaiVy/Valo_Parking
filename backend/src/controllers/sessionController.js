@@ -1664,7 +1664,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           code: 'EARLY_OCCUPIED',
-          message: 'Ô đỗ đặt trước của bạn hiện chưa trống. Vui lòng chọn ô khác trên bản đồ hoặc liên hệ nhân viên.'
+          message: 'Your reserved parking slot is currently occupied. Please select another slot on the map or contact staff.'
         });
       }
 
