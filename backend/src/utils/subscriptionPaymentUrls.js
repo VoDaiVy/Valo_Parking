@@ -1,4 +1,4 @@
-const DEFAULT_CLIENT_URL = 'http://localhost:5173';
+const { getPrimaryClientUrl } = require('./clientUrlUtils');
 
 const appendPaymentParams = (baseUrl, orderCode, { cancelled = false } = {}) => {
   const url = new URL(baseUrl);
@@ -12,7 +12,7 @@ const appendPaymentParams = (baseUrl, orderCode, { cancelled = false } = {}) => 
 };
 
 const buildSubscriptionPaymentUrls = (orderCode, env = process.env) => {
-  const clientUrl = String(env.CLIENT_URL || DEFAULT_CLIENT_URL).replace(/\/+$/, '');
+  const clientUrl = getPrimaryClientUrl(env);
   const returnBaseUrl =
     env.PAYOS_SUBSCRIPTION_RETURN_URL || `${clientUrl}/membership`;
   const cancelBaseUrl =
