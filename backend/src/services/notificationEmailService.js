@@ -10,6 +10,8 @@ const LOGO_URL =
 
 const EVENT_TEMPLATE_MAP = {
   'account.registered': 'REGISTRATION_SUCCESS',
+  'account.email_verified': 'EMAIL_VERIFIED',
+  'account.password_changed': 'PASSWORD_CHANGED',
   'wallet.topup_success': 'TOPUP_SUCCESS',
   'wallet.topup_failed': 'TOPUP_FAILED',
   'wallet.payment_success': 'PAYMENT_SUCCESS',

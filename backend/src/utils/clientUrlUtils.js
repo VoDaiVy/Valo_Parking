@@ -11,6 +11,15 @@ const getAllowedClientUrls = (env = process.env) => {
   return urls.length ? urls : [DEFAULT_CLIENT_URL];
 };
 
+const isLocalClientUrl = (value) => {
+  try {
+    const { hostname } = new URL(value);
+    return ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+  } catch {
+    return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(String(value || '').trim());
+  }
+};
+
 /**
  * Resolve a single primary frontend URL (safe for payment returnUrl/cancelUrl and email links).
  */
@@ -19,7 +28,8 @@ const getPrimaryClientUrl = (env = process.env) => {
     .trim()
     .replace(/\/+$/, '');
   if (explicit) return explicit;
-  return getAllowedClientUrls(env)[0];
+  const allowed = getAllowedClientUrls(env);
+  return allowed.find((url) => !isLocalClientUrl(url)) || allowed[0];
 };
 
 module.exports = {

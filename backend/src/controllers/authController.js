@@ -398,10 +398,14 @@ const googleLogin = async (req, res, next) => {
 
     if (user) {
       // Link googleId if not already linked
-      if (!user.googleId) {
-        user.googleId = googleId;
+      const wasEmailVerified = Boolean(user.isEmailVerified);
+      if (!user.googleId || !wasEmailVerified) {
+        user.googleId = user.googleId || googleId;
         user.isEmailVerified = true;
         await user.save();
+        if (!wasEmailVerified) {
+          notifTriggers.notifyEmailVerified(req.app, user._id);
+        }
       }
 
       if (!user.status) {
@@ -469,6 +473,7 @@ const googleLogin = async (req, res, next) => {
         lastName,
         avatar: picture || '',
       });
+      notifTriggers.notifyRegistrationSuccess(req.app, user._id);
       aiNotificationEvents.notifyUserRegisteredSafely(user, req.app);
     }
 
