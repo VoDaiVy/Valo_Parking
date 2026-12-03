@@ -6,7 +6,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Outlet, NavLink, useNavigate } from "react-router-dom";
 import { apiFetch } from "../services/api";
 import { logoutUser } from "../services/authService";
-import { clearAuthSession, notifyAuthChange } from "../services/authStorage";
+import { clearAuthSession, getStoredUser, setStoredUser } from "../services/authStorage";
 import logoImg from "../assets/images/logo.png";
 import { useNotifications } from "../hooks/useNotifications";
 import { useViolationBadge } from "../hooks/useViolationBadge";
@@ -255,9 +255,7 @@ export default function DashboardLayout() {
   const { t } = useLanguage();
   const copilotContentRef = useRef(null);
   const navigate = useNavigate();
-  const [user, setUser] = useState(() =>
-    JSON.parse(sessionStorage.getItem("valo_user") || "{}"),
-  );
+  const [user, setUser] = useState(() => getStoredUser() || {});
   const [collapsed, setCollapsed] = useState(false);
   const [staffDrawerOpen, setStaffDrawerOpen] = useState(false);
   const staffDrawerRef = useRef(null);
@@ -348,14 +346,17 @@ export default function DashboardLayout() {
     };
   }, [densityClass]);
 
-  // Listen for auth changes (including profile updates)
+  // Listen for auth changes (including profile updates and cross-tab storage updates)
   useEffect(() => {
     const handleAuthChange = () => {
-      setUser(JSON.parse(sessionStorage.getItem("valo_user") || "{}"));
+      setUser(getStoredUser() || {});
     };
     window.addEventListener("valo_auth_change", handleAuthChange);
-    return () =>
+    window.addEventListener("storage", handleAuthChange);
+    return () => {
       window.removeEventListener("valo_auth_change", handleAuthChange);
+      window.removeEventListener("storage", handleAuthChange);
+    };
   }, []);
 
   // Fetch profile if avatar or membership metadata is missing
@@ -380,9 +381,8 @@ export default function DashboardLayout() {
             avatar: freshAvatar,
             avatarUrl: freshAvatar,
           };
-          sessionStorage.setItem("valo_user", JSON.stringify(updatedUser));
+          setStoredUser(updatedUser, { emit: true });
           setUser(updatedUser);
-          notifyAuthChange();
         }
       } catch (err) {
         console.error("Failed fetching profile for avatar sync", err);
