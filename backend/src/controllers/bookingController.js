@@ -24,6 +24,7 @@ const notifTriggers = require('../services/notificationTriggers');
 const contractService = require('../services/contractService');
 const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const bookingRefundService = require('../services/bookingRefundService');
+const { reserveBookingCreation, sendBookingCreationLimit } = require('../services/bookingCreationLimitService');
 const { quoteBookingTimeModification } = require('../services/bookingTimeModificationService');
 const { notifyBookingPaidSafely, notifyBookingCancelledSafely, notifySessionCreatedSafely } = require('../services/aiCopilot/notificationEvents');
 const {
@@ -193,6 +194,24 @@ exports.getPricingConfig = async (req, res, next) => {
     res.status(200).json({ success: true, data: config });
   } catch (err) {
     next(err);
+  }
+};
+
+exports.quoteBooking = async (req, res, next) => {
+  try {
+    const { startTime, endTime } = req.body || {};
+    const { start, end } = validateBookingTimeRange(startTime, endTime);
+    const price = await pricingEngine.calculatePrice(start, end);
+    res.json({
+      success: true,
+      data: {
+        totalAmount: price.finalTotal,
+        capHours: price.capApplied === 'CAP_12H' ? 12 : price.capApplied === 'CAP_24H' ? 24 : null,
+        appliedPolicies: price.appliedPolicies,
+      },
+    });
+  } catch (error) {
+    next(error);
   }
 };
 
@@ -956,6 +975,11 @@ exports.createBooking = async (req, res, next) => {
       const paymentSession = await mongoose.startSession();
       try {
         paymentSession.startTransaction();
+        const blockedUntil = await reserveBookingCreation(req.user, paymentSession);
+        if (blockedUntil) {
+          await paymentSession.commitTransaction();
+          return sendBookingCreationLimit(res, blockedUntil);
+        }
         await assertPublishedSlot(floorId, parkingSlot, paymentSession);
         await authorizeSlotReservation({
           floorId,
@@ -1022,7 +1046,9 @@ exports.createBooking = async (req, res, next) => {
 
     } else if (paymentMethod === 'vietqr') {
       if (!voucherId) {
-        await mongoose.connection.transaction(async (reservationSession) => {
+        const blockedUntil = await mongoose.connection.transaction(async (reservationSession) => {
+          const retryAt = await reserveBookingCreation(req.user, reservationSession);
+          if (retryAt) return retryAt;
           await assertPublishedSlot(floorId, parkingSlot, reservationSession);
           await authorizeSlotReservation({
             floorId,
@@ -1037,12 +1063,19 @@ exports.createBooking = async (req, res, next) => {
           });
           await persistServices(reservationSession);
           await newBooking.save({ session: reservationSession });
+          return null;
         });
+        if (blockedUntil) return sendBookingCreationLimit(res, blockedUntil);
       }
       if (voucherId) {
         const voucherSession = await mongoose.startSession();
         try {
           voucherSession.startTransaction();
+          const blockedUntil = await reserveBookingCreation(req.user, voucherSession);
+          if (blockedUntil) {
+            await voucherSession.commitTransaction();
+            return sendBookingCreationLimit(res, blockedUntil);
+          }
           await assertPublishedSlot(floorId, parkingSlot, voucherSession);
           await authorizeSlotReservation({
             floorId,
@@ -1177,6 +1210,10 @@ exports.createBooking = async (req, res, next) => {
           data: { booking: existingBooking },
         });
       }
+    }
+    if (error.hasErrorLabel?.('TransientTransactionError')) {
+      error.statusCode = 409;
+      error.message = 'Booking availability changed concurrently. Please retry.';
     }
     console.error('Error in createBooking:', error);
     next(error);
@@ -2434,20 +2471,38 @@ exports.createBookingHold = async (req, res, next) => {
       }
     }
 
+    const normalizedPlate = licensePlate ? licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
+    const isKioskHoldRequest = /^KIOSK_/i.test(String(bookingSource || '').trim());
+
     await assertPublishedSlot(floorId, slotCode);
     const BookingHold = require('../models/BookingHold');
     const Session = require('../models/Session');
     const now = new Date();
     let replacementHold = null;
     if (replaceHoldId) {
-      replacementHold = await BookingHold.findOne({
-        _id: replaceHoldId,
-        userId: req.user?._id,
-        status: 'active',
-        expiresAt: { $gt: now },
-      });
-      if (!replacementHold) {
-        return res.status(400).json({ success: false, message: 'The booking item being edited no longer has a valid hold.' });
+      if (req.user?._id) {
+        replacementHold = await BookingHold.findOne({
+          _id: replaceHoldId,
+          userId: req.user._id,
+          status: 'active',
+          expiresAt: { $gt: now },
+        });
+        if (!replacementHold) {
+          return res.status(400).json({ success: false, message: 'The booking item being edited no longer has a valid hold.' });
+        }
+      } else if (isKioskHoldRequest && mongoose.isValidObjectId(replaceHoldId)) {
+        const candidateHold = await BookingHold.findOne({
+          _id: replaceHoldId,
+          status: 'active',
+          expiresAt: { $gt: now },
+          bookingSource: /^KIOSK_/i,
+        });
+        if (
+          candidateHold &&
+          (!candidateHold.licensePlate || !normalizedPlate || candidateHold.licensePlate === normalizedPlate)
+        ) {
+          replacementHold = candidateHold;
+        }
       }
     }
 
@@ -2501,8 +2556,6 @@ exports.createBookingHold = async (req, res, next) => {
     if (overlappingBooking) {
       return res.status(400).json({ success: false, message: 'This slot is already booked. Please select another slot.' });
     }
-
-    const normalizedPlate = licensePlate ? licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
 
     if (normalizedPlate) {
       if (isAiQuickRequest && req.user) {
@@ -2563,21 +2616,12 @@ exports.createBookingHold = async (req, res, next) => {
     }
 
     // Cho phép người dùng giữ nhiều ô đỗ cùng lúc (tối đa 5 ô) để hỗ trợ Bulk Booking
-    if (req.user) {
-      const activeHoldsCount = await BookingHold.countDocuments({
-        userId: req.user._id,
-        status: 'active',
-        expiresAt: { $gt: now },
-        ...(replacementHold ? { _id: { $ne: replacementHold._id } } : {}),
-      });
-      if (activeHoldsCount >= 5) {
-        return res.status(400).json({ success: false, message: 'You can only hold a maximum of 5 slots at a time. Please pay or cancel some of your selected slots.' });
-      }
-    } else if (normalizedPlate) {
+    if (!req.user && normalizedPlate) {
       const activeHoldsCount = await BookingHold.countDocuments({
         licensePlate: normalizedPlate,
         status: 'active',
-        expiresAt: { $gt: now }
+        expiresAt: { $gt: now },
+        ...(replacementHold ? { _id: { $ne: replacementHold._id } } : {}),
       });
       if (activeHoldsCount >= 5) {
         return res.status(400).json({ success: false, message: 'This license plate is holding too many slots. Please try again later.' });
@@ -2586,7 +2630,9 @@ exports.createBookingHold = async (req, res, next) => {
 
     // Tạo hold mới
     const holdDurationMs = 5 * 60 * 1000; // 5 phút
-    const newHold = await mongoose.connection.transaction(async (holdSession) => {
+    const { newHold, blockedUntil } = await mongoose.connection.transaction(async (holdSession) => {
+      const retryAt = await reserveBookingCreation(req.user, holdSession);
+      if (retryAt) return { blockedUntil: retryAt };
       await assertPublishedSlot(floorId, slotCode, holdSession);
       await authorizeSlotReservation({
         floorId,
@@ -2629,6 +2675,17 @@ exports.createBookingHold = async (req, res, next) => {
       if (overlappingHold) {
         throw Object.assign(new Error('This slot is temporarily held.'), { statusCode: 409 });
       }
+      if (req.user && await BookingHold.countDocuments({
+        userId: req.user._id,
+        status: 'active',
+        expiresAt: { $gt: new Date() },
+        ...(replacementHold ? { _id: { $ne: replacementHold._id } } : {}),
+      }).session(holdSession) >= 5) {
+        throw Object.assign(
+          new Error('You can only hold a maximum of 5 slots at a time. Please pay or cancel some of your selected slots.'),
+          { statusCode: 400 }
+        );
+      }
       const [created] = await BookingHold.create([{
         userId: req.user ? req.user._id : undefined,
         floorId,
@@ -2646,16 +2703,24 @@ exports.createBookingHold = async (req, res, next) => {
           { $set: { status: 'released' } },
           { session: holdSession },
         );
-        if (replacementResult.modifiedCount !== 1) {
+        if (replacementResult.modifiedCount !== 1 && !isKioskHoldRequest) {
           throw Object.assign(new Error('The previous hold changed while this item was being updated. Please try again.'), { statusCode: 409 });
         }
       }
-      return created;
+      return { newHold: created };
     });
+    if (blockedUntil) return sendBookingCreationLimit(res, blockedUntil);
 
     // Gửi tín hiệu realtime qua Socket.IO để các màn hình Kiosk & Live Grid cập nhật ô Hold ngay lập tức
     const io = req.app.get('io');
     if (io) {
+      if (replacementHold) {
+        io.emit('booking:hold_released', {
+          holdId: replacementHold._id,
+          floorId: replacementHold.floorId,
+          slotCode: replacementHold.slotCode,
+        });
+      }
       io.emit('booking:hold_created', {
         holdId: newHold._id,
         floorId: newHold.floorId,
@@ -2664,6 +2729,7 @@ exports.createBookingHold = async (req, res, next) => {
         createdAt: newHold.createdAt,
         bookingSource: newHold.bookingSource || 'WEB_BOOKING',
         licensePlate: newHold.licensePlate || '',
+        clientRequestId: typeof req.body?.clientRequestId === 'string' ? req.body.clientRequestId.slice(0, 64) : '',
         holderName: req.user?.fullName || req.user?.username || (String(newHold.bookingSource || '').includes('KIOSK') ? 'Kiosk Driver' : 'Web Customer'),
       });
       io.emit('parking:slots_updated');
@@ -2934,6 +3000,7 @@ exports.quoteBulkBooking = async (req, res, next) => {
           clientItemId,
           parkingSlot,
           vehicleId,
+          baseTotalAmount: baseItemTotal,
           totalAmount: itemTotal,
           pricingPreview: {
             ...pricing,

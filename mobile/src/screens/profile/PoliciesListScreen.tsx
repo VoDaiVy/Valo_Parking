@@ -28,6 +28,7 @@ const CATEGORY_LABELS: Record<PolicyCategory, string> = {
   privacy: 'Privacy',
   refund: 'Refunds',
   parking_rules: 'Parking rules',
+  booking_limits: 'Booking limits',
   safety: 'Safety',
   other: 'Other',
 };
@@ -37,6 +38,7 @@ const CATEGORY_ICON: Record<PolicyCategory, React.ComponentProps<typeof Ionicons
   privacy: 'shield-checkmark-outline',
   refund: 'refresh-circle-outline',
   parking_rules: 'car-outline',
+  booking_limits: 'timer-outline',
   safety: 'warning-outline',
   other: 'reader-outline',
 };

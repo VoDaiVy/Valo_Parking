@@ -1,6 +1,11 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
+const bookingCreationStateSchema = new mongoose.Schema(
+  { acceptedAt: [Number], blockedUntil: Number },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
     username: {
@@ -48,6 +53,7 @@ const userSchema = new mongoose.Schema(
       changedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
       bannedUntil: { type: Date, default: null },
     },
+    bookingCreationState: { type: bookingCreationStateSchema, select: false },
     membership: {
       isVip: { type: Boolean, default: false },
       expireAt: { type: Date, default: null },
@@ -84,6 +90,7 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
 userSchema.methods.toJSON = function () {
   const user = this.toObject();
   delete user.password;
+  delete user.bookingCreationState;
   return user;
 };
 

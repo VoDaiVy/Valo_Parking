@@ -106,14 +106,14 @@ const NAV_CONFIG = {
       icon: <Car size={18} />,
       to: "/admin/vehicle-models",
     },
+    { label: "Vouchers", icon: <Gift size={18} />, to: "/admin/vouchers" },
+    { label: "Customer Feedback", icon: <BookOpen size={18} />, to: "/admin/feedbacks" },
+    { label: "Notifications", icon: <Bell size={18} />, to: "/admin/notifications" },
     {
       label: "Revenue Analytics",
       icon: <BarChart2 size={18} />,
       to: "/admin/revenue",
     },
-    { label: "Vouchers", icon: <Gift size={18} />, to: "/admin/vouchers" },
-    { label: "Customer Feedback", icon: <BookOpen size={18} />, to: "/admin/feedbacks" },
-    { label: "Notifications", icon: <Bell size={18} />, to: "/admin/notifications" },
   ],
   staff: [
     {

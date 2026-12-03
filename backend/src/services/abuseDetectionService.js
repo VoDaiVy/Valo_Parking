@@ -3,10 +3,21 @@ const Booking = require('../models/Booking');
 const AIAuditLog = require('../models/AIAuditLog');
 const Notification = require('../models/Notification');
 const notificationService = require('./notificationService');
+const bookingRestrictionPolicyService = require('./bookingRestrictionPolicyService');
 const { emitToAdmins, emitNotification, emitToUser } = require('../sockets/notificationSocket');
 
-const DAILY_CANCELLATION_LIMIT = 5;
+const DAILY_CANCELLATION_LIMIT = bookingRestrictionPolicyService.DEFAULT_DAILY_CANCELLATION_LIMIT;
 const UNPAID_ABANDONED_LIMIT = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+async function getBookingRestrictionRules() {
+  try {
+    return await bookingRestrictionPolicyService.getBookingRestrictionRules();
+  } catch (error) {
+    console.error('[AbuseDetection] Error loading booking cancellation policy, using default:', error.message);
+    return bookingRestrictionPolicyService.DEFAULT_BOOKING_RESTRICTION_RULES;
+  }
+}
 
 /**
  * Record an abuse incident, auto-block if required, log to AIAuditLog and alert admins.
@@ -19,6 +30,7 @@ async function recordAbuseIncident({
   slotCode = null,
   reason,
   forceBlock = false,
+  banDays = null,
   app = null,
   metadata = {},
 }) {
@@ -31,10 +43,12 @@ async function recordAbuseIncident({
 
   // Auto-block the account if forceBlock is true and user not yet blocked
   if (user && forceBlock && !user.bookingRestriction?.blocked) {
+    const changedAt = new Date();
     user.bookingRestriction = {
       blocked: true,
       reason,
-      changedAt: new Date(),
+      changedAt,
+      bannedUntil: banDays ? new Date(changedAt.getTime() + banDays * DAY_MS) : null,
     };
     await user.save();
     blocked = true;
@@ -94,6 +108,10 @@ async function recordAbuseIncident({
   // 2b. Create in-app Notification and deliver to User if they were blocked
   if (userId && blocked) {
     try {
+      const { bannedUntil, changedAt } = user.bookingRestriction;
+      const durationDays = bannedUntil && changedAt
+        ? Math.ceil((new Date(bannedUntil) - new Date(changedAt)) / DAY_MS)
+        : null;
       const userNotification = await notificationService.createForUser(
         userId,
         {
@@ -106,6 +124,7 @@ async function recordAbuseIncident({
             reason,
             type,
             blocked: true,
+            bannedUntil,
           },
         }
       );
@@ -115,7 +134,8 @@ async function recordAbuseIncident({
         emitToUser(io, userId, 'user:bookingRestriction', {
           blocked: true,
           reason,
-          changedAt: new Date(),
+          changedAt,
+          bannedUntil,
         });
       }
 
@@ -124,6 +144,8 @@ async function recordAbuseIncident({
       notifyUserBan({
         userId,
         reason,
+        durationDays,
+        bannedUntil,
         banType: 'AUTO_BOOKING_RESTRICTION',
       }).catch(err => console.error('[AbuseDetection] Ban email/telegram error:', err.message));
     } catch (userNotifErr) {
@@ -157,6 +179,7 @@ async function recordAbuseIncident({
  */
 async function checkCancellationAbuse(userId, app = null) {
   if (!userId) return false;
+  const { cancellationLimit, banDays } = await getBookingRestrictionRules();
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
 
@@ -175,14 +198,15 @@ async function checkCancellationAbuse(userId, app = null) {
     cancelledAt: { $gte: effectiveSince },
   });
 
-  if (cancellationsCount >= DAILY_CANCELLATION_LIMIT) {
+  if (cancellationsCount >= cancellationLimit) {
     await recordAbuseIncident({
       type: 'EXCESSIVE_CANCELLATIONS',
       userId,
-      reason: `System auto-restriction: User repeatedly cancelled bookings >= ${DAILY_CANCELLATION_LIMIT} times today (${cancellationsCount} times).`,
+      reason: `System auto-restriction: User repeatedly cancelled bookings >= ${cancellationLimit} times today (${cancellationsCount} times).`,
       forceBlock: true,
+      banDays,
       app,
-      metadata: { cancellationsCount },
+      metadata: { cancellationsCount, cancellationLimit, banDays },
     });
     return true;
   }
@@ -263,6 +287,7 @@ async function recordCheckInViolation({ type, userId = null, licensePlate = null
  */
 async function scanAndAutoBlockAbuse(app = null) {
   const now = new Date();
+  const { cancellationLimit, banDays } = await getBookingRestrictionRules();
   const stats = {
     unblockedExpired: 0,
     blockedCancellations: 0,
@@ -339,7 +364,7 @@ async function scanAndAutoBlockAbuse(app = null) {
     const cancellationsToday = await Booking.aggregate([
       { $match: { status: 'CANCELLED', cancelledAt: { $gte: startOfToday }, userId: { $ne: null } } },
       { $group: { _id: '$userId', count: { $sum: 1 } } },
-      { $match: { count: { $gte: DAILY_CANCELLATION_LIMIT } } },
+      { $match: { count: { $gte: cancellationLimit } } },
     ]);
 
     for (const item of (cancellationsToday || [])) {
@@ -355,14 +380,15 @@ async function scanAndAutoBlockAbuse(app = null) {
           });
         }
 
-        if (countAfterUnblock >= DAILY_CANCELLATION_LIMIT) {
+        if (countAfterUnblock >= cancellationLimit) {
           await recordAbuseIncident({
             type: 'EXCESSIVE_CANCELLATIONS',
             userId: item._id,
-            reason: `System auto-restriction: User repeatedly cancelled bookings >= ${DAILY_CANCELLATION_LIMIT} times today (${countAfterUnblock} times).`,
+            reason: `System auto-restriction: User repeatedly cancelled bookings >= ${cancellationLimit} times today (${countAfterUnblock} times).`,
             forceBlock: true,
+            banDays,
             app,
-            metadata: { cancellationsCount: countAfterUnblock },
+            metadata: { cancellationsCount: countAfterUnblock, cancellationLimit, banDays },
           });
           stats.blockedCancellations++;
         }

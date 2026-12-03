@@ -30,6 +30,7 @@ const CATEGORY_LABELS: Record<PolicyCategory, string> = {
   terms: 'Terms of use',
   privacy: 'Privacy policy',
   refund: 'Refund policy',
+  booking_limits: 'Booking limits',
   parking_rules: 'Parking rules',
   safety: 'Safety policy',
   other: 'VALO policy',

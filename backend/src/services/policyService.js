@@ -5,6 +5,11 @@ const PolicyAcceptance = require('../models/PolicyAcceptance');
 const RefundRuleVersion = require('../models/RefundRuleVersion');
 const { cloneLegacyRefundRule } = require('./refundLegacyDefaults');
 const { normalizeRule } = require('./refundEngine');
+const { BOOKING_LIMIT_CATEGORY, normalizeBookingCreationLimits } = require('../utils/bookingCreationLimits');
+const {
+  DEFAULT_DAILY_CANCELLATION_LIMIT,
+  normalizeCancellationLimit,
+} = require('./bookingRestrictionPolicyService');
 
 const normalizeSlug = Policy.normalizeSlug;
 
@@ -55,6 +60,35 @@ const validateRefundDesignation = (payload) => {
   return controlsBookingRefunds;
 };
 
+const validateBookingRestrictionDesignation = (payload) => {
+  const controlsBookingRestrictions = sanitizeBoolean(payload.controlsBookingRestrictions);
+  if (controlsBookingRestrictions && payload.category !== 'booking') {
+    throw Object.assign(
+      new Error('A booking restriction policy must use the booking category'),
+      { statusCode: 400 }
+    );
+  }
+  return controlsBookingRestrictions;
+};
+
+const bookingRestrictionValue = (value, label, fallback = null) => {
+  if (value == null) return fallback;
+  const normalized = normalizeCancellationLimit(value, null);
+  if (normalized == null) {
+    throw Object.assign(
+      new Error(`${label} must be a whole number from 1 to 1000`),
+      { statusCode: 400 }
+    );
+  }
+  return normalized;
+};
+
+const bookingCancellationLimitFor = (payload, fallback) =>
+  bookingRestrictionValue(payload.bookingCancellationLimit, 'Booking cancellation limit', fallback);
+
+const bookingBanDaysFor = (payload, fallback) =>
+  bookingRestrictionValue(payload.bookingBanDays, 'Booking ban duration', fallback);
+
 const createRefundRuleDraft = async ({
   policy,
   policyVersion,
@@ -97,6 +131,7 @@ const createPolicyWithDraft = async (payload, userId) => {
   }
 
   const controlsBookingRefunds = validateRefundDesignation(payload);
+  const controlsBookingRestrictions = validateBookingRestrictionDesignation(payload);
   const policy = await Policy.create({
     title,
     slug,
@@ -104,6 +139,7 @@ const createPolicyWithDraft = async (payload, userId) => {
     description: payload.description || '',
     requiresAcceptance: sanitizeBoolean(payload.requiresAcceptance),
     controlsBookingRefunds,
+    controlsBookingRestrictions,
     status: 'draft',
     createdBy: userId,
     updatedBy: userId,
@@ -120,6 +156,13 @@ const createPolicyWithDraft = async (payload, userId) => {
       content,
       effectiveDate: parseDate(payload.effectiveDate),
       changeNote: payload.changeNote || '',
+      bookingCancellationLimit: controlsBookingRestrictions
+        ? bookingCancellationLimitFor(payload, DEFAULT_DAILY_CANCELLATION_LIMIT)
+        : null,
+      bookingBanDays: controlsBookingRestrictions ? bookingBanDaysFor(payload) : null,
+      bookingCreationLimits: policy.category === BOOKING_LIMIT_CATEGORY
+        ? normalizeBookingCreationLimits(payload.bookingCreationLimits)
+        : null,
       createdBy: userId,
       updatedBy: userId,
     });
@@ -284,13 +327,26 @@ const updatePolicyMetadata = async (policyId, payload, userId) => {
   }
 
   const nextCategory = payload.category ?? currentPolicy.category;
+  const changesBookingLimitCategory = nextCategory !== currentPolicy.category &&
+    [nextCategory, currentPolicy.category].includes(BOOKING_LIMIT_CATEGORY);
+  if (currentPolicy.currentVersionId && changesBookingLimitCategory) {
+    throw Object.assign(new Error('A published policy cannot be moved into or out of Booking Limits'), { statusCode: 409 });
+  }
   const nextControls =
     payload.controlsBookingRefunds === undefined
       ? currentPolicy.controlsBookingRefunds
       : sanitizeBoolean(payload.controlsBookingRefunds);
+  const nextBookingRestrictionControls =
+    payload.controlsBookingRestrictions === undefined
+      ? currentPolicy.controlsBookingRestrictions
+      : sanitizeBoolean(payload.controlsBookingRestrictions);
   validateRefundDesignation({
     category: nextCategory,
     controlsBookingRefunds: nextControls,
+  });
+  validateBookingRestrictionDesignation({
+    category: nextCategory,
+    controlsBookingRestrictions: nextBookingRestrictionControls,
   });
 
   const updateData = pickDefined(payload, [
@@ -300,6 +356,7 @@ const updatePolicyMetadata = async (policyId, payload, userId) => {
     'description',
     'requiresAcceptance',
     'controlsBookingRefunds',
+    'controlsBookingRestrictions',
   ]);
   if (updateData.slug !== undefined) updateData.slug = normalizeSlug(updateData.slug);
   if (updateData.requiresAcceptance !== undefined) {
@@ -308,15 +365,25 @@ const updatePolicyMetadata = async (policyId, payload, userId) => {
   if (updateData.controlsBookingRefunds !== undefined) {
     updateData.controlsBookingRefunds = sanitizeBoolean(updateData.controlsBookingRefunds);
   }
+  if (updateData.controlsBookingRestrictions !== undefined) {
+    updateData.controlsBookingRestrictions = sanitizeBoolean(updateData.controlsBookingRestrictions);
+  }
   updateData.updatedBy = userId;
 
   const policy = await Policy.findOneAndUpdate(
-    { _id: policyId, deletedAt: null },
+    {
+      _id: policyId,
+      deletedAt: null,
+      ...(changesBookingLimitCategory ? { currentVersionId: null, category: currentPolicy.category } : {}),
+    },
     updateData,
     { new: true, runValidators: true }
   ).populate('currentVersionId');
 
   if (!policy) {
+    if (changesBookingLimitCategory) {
+      throw Object.assign(new Error('Policy changed while editing its category. Reload and try again.'), { statusCode: 409 });
+    }
     throw Object.assign(new Error('Policy not found'), { statusCode: 404 });
   }
 
@@ -360,7 +427,21 @@ const updateDraftVersion = async (policyId, versionId, payload, userId) => {
     throw Object.assign(new Error('Editable draft version not found'), { statusCode: 404 });
   }
 
-  const updateData = pickDefined(payload, ['title', 'summary', 'content', 'effectiveDate', 'changeNote']);
+  const updateData = pickDefined(payload, ['title', 'summary', 'content', 'effectiveDate', 'changeNote', 'bookingCancellationLimit']);
+  if (policy?.controlsBookingRestrictions && updateData.bookingCancellationLimit !== undefined) {
+    updateData.bookingCancellationLimit = bookingCancellationLimitFor(payload);
+  } else if (!policy?.controlsBookingRestrictions) {
+    delete updateData.bookingCancellationLimit;
+  }
+  if (policy?.controlsBookingRestrictions && payload.bookingBanDays !== undefined) {
+    updateData.bookingBanDays = bookingBanDaysFor(payload);
+  }
+  if (policy?.category === BOOKING_LIMIT_CATEGORY && payload.bookingCreationLimits !== undefined) {
+    updateData.bookingCreationLimits = normalizeBookingCreationLimits({
+      ...version.bookingCreationLimits?.toObject(),
+      ...payload.bookingCreationLimits,
+    });
+  }
   if (updateData.effectiveDate !== undefined) {
     updateData.effectiveDate = parseDate(updateData.effectiveDate, version.effectiveDate);
   }
@@ -430,6 +511,18 @@ const createNextDraftVersion = async (policyId, payload, userId) => {
     content: payload.content || latestVersion?.content || '',
     effectiveDate: parseDate(payload.effectiveDate, latestVersion?.effectiveDate || new Date()),
     changeNote: payload.changeNote || '',
+    bookingCancellationLimit: policy.controlsBookingRestrictions
+      ? bookingCancellationLimitFor(
+          payload,
+          latestVersion?.bookingCancellationLimit ?? DEFAULT_DAILY_CANCELLATION_LIMIT
+        )
+      : null,
+    bookingBanDays: policy.controlsBookingRestrictions
+      ? bookingBanDaysFor(payload, latestVersion?.bookingBanDays)
+      : null,
+    bookingCreationLimits: policy.category === BOOKING_LIMIT_CATEGORY
+      ? normalizeBookingCreationLimits({ ...latestVersion?.bookingCreationLimits, ...payload.bookingCreationLimits })
+      : null,
     createdBy: userId,
     updatedBy: userId,
   });
@@ -506,6 +599,30 @@ const publishVersion = async (policyId, versionId, userId) => {
       }
       normalizeRule(refundRule);
     }
+    if (policy.controlsBookingRestrictions) {
+      if (policy.category !== 'booking') {
+        throw Object.assign(new Error('The designated booking restriction policy must use booking category'), {
+          statusCode: 400,
+        });
+      }
+      version.bookingCancellationLimit = bookingCancellationLimitFor(
+        version,
+        DEFAULT_DAILY_CANCELLATION_LIMIT
+      );
+    }
+
+    if (policy.category === BOOKING_LIMIT_CATEGORY) {
+      const activePolicy = await Policy.exists({
+        _id: { $ne: policy._id },
+        category: BOOKING_LIMIT_CATEGORY,
+        status: 'published',
+        deletedAt: null,
+      }).session(session);
+      if (activePolicy) {
+        throw Object.assign(new Error('Only one Booking Limits policy can be published at a time'), { statusCode: 409 });
+      }
+      version.bookingCreationLimits = normalizeBookingCreationLimits(version.bookingCreationLimits?.toObject());
+    }
 
     const publishedAt = new Date();
     version.status = 'published';
@@ -549,6 +666,7 @@ const archivePolicy = async (policyId, userId) => {
       status: 'archived',
       archivedAt: new Date(),
       controlsBookingRefunds: false,
+      controlsBookingRestrictions: false,
       updatedBy: userId,
     },
     { new: true, runValidators: true }

@@ -33,7 +33,7 @@ const plateFingerprint = (plate) => {
   return `${clean.slice(0, 4)}-${clean.slice(-4)}`;
 };
 
-export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1' }) {
+export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
   const socket = useSocket();
   const [remoteFrame, setRemoteFrame] = useState(null);
   const remoteFrameRef = useRef(null);
@@ -172,10 +172,6 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const lastAiScanAtRef = useRef(0);
   const isScanningRef = useRef(false);
 
-  useEffect(() => {
-    isScanningRef.current = isScanning;
-  }, [isScanning]);
-
   // Lắng nghe luồng ảnh trực tiếp từ đúng trạm camera của Staff qua Socket
   // Ghép nối 1:1 chính xác theo targetGate ('ENTRY_1' hoặc 'EXIT_1')
   useEffect(() => {
@@ -195,7 +191,11 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       }
     };
     socket.on('gate:live_frame', handleRemoteFrame);
-    return () => socket.off('gate:live_frame', handleRemoteFrame);
+    return () => {
+      socket.off('gate:live_frame', handleRemoteFrame);
+      remoteFrameRef.current = null;
+      setRemoteFrame(null);
+    };
   }, [socket, targetGate]);
 
   useEffect(() => {
@@ -518,12 +518,18 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
     return true;
   };
 
+  const manualRequestedRef = useRef(false);
+
   const handleStart = async (isAuto = false) => {
     const isAutoScan = isAuto === true;
+    if (!isAutoScan) {
+      if (qrProcessingRef.current) return;
+      manualRequestedRef.current = true;
+      setIsScanning(true);
+      setScanMessage('Scanning Plate...');
+    }
     if (isScanningRef.current) return;
     isScanningRef.current = true;
-    setIsScanning(true);
-    setScanMessage('Scanning Plate...');
 
     try {
       const checkFullPromise = fetch(`${API_BASE}/sessions/check-full`)
@@ -557,8 +563,8 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
 
       if (candidateFrame) {
         const cameraLane = targetGate === 'EXIT_1' ? 'exit' : 'entry';
-        // Thực hiện tối đa 3 lần quét nhanh (cách nhau 250ms) nếu lần đầu xe đang tiến vào chưa lấy nét kịp
-        for (let attempt = 0; attempt < 3; attempt++) {
+        // Quét ngầm: 1 lần/nhịp và giữ nguyên nút Click to start; Bấm thủ công (hoặc đang quét ngầm mà khách bấm): quét tiếp tới 3 lần
+        for (let attempt = 0; attempt < (isAutoScan && !manualRequestedRef.current ? 1 : 3); attempt++) {
           const frameToScan = remoteFrameRef.current || candidateFrame;
           try {
             const controller = new AbortController();
@@ -599,46 +605,70 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         setShowFullModal(true);
         return;
       }
-      if (!isAutoScan) {
+      if (!isAutoScan || manualRequestedRef.current) {
         onStart(1);
       }
     } finally {
+      manualRequestedRef.current = false;
       isScanningRef.current = false;
       setIsScanning(false);
     }
   };
 
+  const modalOpenRef = useRef(false);
+  useEffect(() => {
+    modalOpenRef.current = Boolean(showFullModal || showAlreadyInsideModal || inlineNotice || mismatchData);
+  }, [showFullModal, showAlreadyInsideModal, inlineNotice, mismatchData]);
+
+  // Tự động quét biển số khi có frame camera (khách đến Kiosk không cần bấm Click to Start)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (isScanningRef.current || qrProcessingRef.current || modalOpenRef.current) return;
+      const hasFrame = Boolean(remoteFrameRef.current || videoRef.current?.videoWidth);
+      if (hasFrame) {
+        handleStart(true);
+      }
+    }, 2500);
+    return () => clearInterval(interval);
+  }, []);
+
+  const qrProcessingRef = useRef(false);
+
   // Quét mã QR trực tiếp từ mắt đọc GM65 (USB / UART) ngay tại màn hình Welcome
   const handleHardwareQrScan = async (qrPayload) => {
-    if (!qrPayload || isScanning) return;
+    if (!qrPayload || qrProcessingRef.current) return;
+    qrProcessingRef.current = true;
+    isScanningRef.current = true;
     setIsScanning(true);
     setScanMessage('Verifying QR Code & License Plate...');
 
     try {
-      // 1. Chụp ảnh nhanh từ camera nếu camera đang khả dụng
-      let entryImage = null;
-      try {
-        if (!videoRef.current?.videoWidth && !streamRef.current) {
-          const stream = await openCameraStream();
-          streamRef.current = stream;
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            await videoRef.current.play().catch(() => { });
+      // 1. Ưu tiên lấy frame mới nhất từ camera máy chủ (Socket) hoặc camera local
+      let entryImage = remoteFrameRef.current || remoteFrame || null;
+      if (!entryImage) {
+        try {
+          if (!videoRef.current?.videoWidth && !streamRef.current) {
+            const stream = await openCameraStream();
+            streamRef.current = stream;
+            if (videoRef.current) {
+              videoRef.current.srcObject = stream;
+              await videoRef.current.play().catch(() => { });
+            }
+            await wait(300);
           }
-          await wait(300);
+          if (videoRef.current && videoRef.current.videoWidth) {
+            entryImage = await buildScanImageBase64();
+          }
+        } catch (e) {
+          console.warn('Camera snapshot error:', e);
         }
-        if (videoRef.current && videoRef.current.videoWidth) {
-          entryImage = await buildScanImageBase64();
-        }
-      } catch (e) {
-        console.warn('Camera snapshot error:', e);
       }
 
       // 2. Xác thực mã QR và đối chiếu biển số xe thực tế qua API Backend
       const response = await fetch(`${API_BASE}/sessions/kiosk-verify-qr`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qrPayload, entryImageBase64: entryImage }),
+        body: JSON.stringify({ qrPayload, entryImageBase64: entryImage, gate: targetGate || 'ENTRY_1' }),
       });
       const qrData = await response.json();
 
@@ -649,6 +679,16 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
           title: 'QR Verification Failed',
           message: qrData.message || 'Invalid QR code!',
         });
+        return;
+      }
+
+      if (
+        String(qrPayload).trim().startsWith('VALO_SESSION_EXIT:') ||
+        (Array.isArray(qrData.allowedActions) && qrData.allowedActions.includes('CHECK_OUT') && !qrData.allowedActions.includes('CHECK_IN'))
+      ) {
+        setIsScanning(false);
+        setScanMessage('Scanning Plate...');
+        setShowAlreadyInsideModal(true);
         return;
       }
 
@@ -672,7 +712,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       const verifyRes = await fetch(`${API_BASE}/sessions/verify-plate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ licensePlate: cleanPlate }),
+        body: JSON.stringify({ licensePlate: cleanPlate, gate: targetGate || 'ENTRY_1' }),
       });
       const verifyJson = await verifyRes.json();
       const verifyData = verifyJson.success ? verifyJson.data : null;
@@ -765,7 +805,14 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         entryImageBase64: entryImage,
         step3Mode: 'policy',
         isMonthly: verifyData?.isMonthly || false,
+        isVIP: Boolean(verifyData?.isVIP),
+        membershipType: verifyData?.membershipType || null,
         hasPreBooking: verifyData?.hasPreBooking || false,
+        isPausedResume: Boolean(verifyData?.isPausedResume),
+        reallocationReason: verifyData?.reallocationReason || null,
+        remainingHours: verifyData?.remainingHours,
+        remainingMinutes: verifyData?.remainingMinutes,
+        bookingEnd: verifyData?.bookingEnd || null,
         isVipReallocation: Boolean(verifyData?.vipSlotOccupiedByOther),
         isBookingReallocation: Boolean(verifyData?.isBookingReallocation),
         quotaExhausted: Boolean(verifyData?.quotaExhausted),
@@ -773,7 +820,10 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         upcomingBookingTooEarly: verifyData?.upcomingBookingTooEarly || null,
         selectedSlot: needsReallocation ? null : (verifyData?.assignedSlot || null),
         floorId: needsReallocation ? null : (verifyData?.assignedFloorId || null),
+        bookingFloorName: verifyData?.assignedFloorName || null,
         bookingId: verifyData?.bookingId || null,
+        ticketPackageId: verifyData?.bookingTicketPackageId || null,
+        bookingMode: verifyData?.bookingMode || 'hourly',
         durationHours: verifyData?.bookingDurationHours || 1,
       });
 
@@ -788,10 +838,14 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         title: 'Scanner Error',
         message: 'Error processing QR code from hardware scanner!',
       });
+    } finally {
+      qrProcessingRef.current = false;
+      isScanningRef.current = false;
+      setIsScanning(false);
     }
   };
 
-  useQrScannerListener(handleHardwareQrScan, !isScanning);
+  useQrScannerListener(handleHardwareQrScan, !showFullModal && !showAlreadyInsideModal && !inlineNotice && !mismatchData);
 
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
@@ -853,7 +907,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         isOpen={showFullModal}
         onClose={() => {
           setShowFullModal(false);
-          window.location.replace('/kiosk');
+          window.location.replace(basePath);
         }}
       />
 
@@ -863,7 +917,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         message="This vehicle is already inside the parking lot!"
         onClose={() => {
           setShowAlreadyInsideModal(false);
-          window.location.replace('/kiosk');
+          window.location.replace(basePath);
         }}
       />
 

@@ -95,7 +95,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
 
     // Initial check immediately
     checkBarrier();
-    const interval = setInterval(checkBarrier, 300);
+    const interval = setInterval(checkBarrier, 1000);
 
     // Bộ đếm an toàn 35s chỉ kích hoạt nếu ESP32 mất kết nối hoàn toàn
     const maxTimeoutTimer = setTimeout(() => {
