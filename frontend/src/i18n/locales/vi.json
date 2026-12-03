@@ -1,4 +1,17 @@
 {
+  "accountBookingRestriction": {
+    "clearCooldown": "Gỡ hạn chế đặt chỗ",
+    "clearReason": "Lý do gỡ hạn chế",
+    "confirmClear": "Xác nhận gỡ hạn chế",
+    "blockedOrRestricted": "Tài khoản bị khóa hoặc hạn chế",
+    "cooldown": "Đang chờ do giới hạn đặt chỗ",
+    "cooldownReason": "Lý do: Đã đạt giới hạn số lượt tạo đặt chỗ",
+    "automatic": "Tự động hạn chế đặt chỗ",
+    "restricted": "Đang bị hạn chế đặt chỗ",
+    "appliedAt": "Ngày hạn chế: {{date}}",
+    "endsAt": "Hạn chế đến {{date}}",
+    "reason": "Lý do: {{reason}}"
+  },
   "common": {
     "language": "Ngôn ngữ",
     "english": "Tiếng Anh",

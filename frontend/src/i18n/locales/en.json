@@ -1,4 +1,17 @@
 {
+  "accountBookingRestriction": {
+    "clearCooldown": "Lift booking cooldown",
+    "clearReason": "Reason for lifting the cooldown",
+    "confirmClear": "Confirm removal",
+    "blockedOrRestricted": "Blocked or Restricted Accounts",
+    "cooldown": "Booking limit cooldown",
+    "cooldownReason": "Reason: Booking creation limit reached",
+    "automatic": "Automatically restricted from booking",
+    "restricted": "Booking restricted",
+    "appliedAt": "Restricted on {{date}}",
+    "endsAt": "Restricted until {{date}}",
+    "reason": "Reason: {{reason}}"
+  },
   "common": {
     "language": "Language",
     "english": "English",
