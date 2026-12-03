@@ -785,6 +785,15 @@ router.post('/camera-live-frame', (req, res) => {
   return res.json({ success: true });
 });
 
+// Kiểm tra trạng thái Staff có đang bật Camera Gate Control hay không (khóa/mở Kiosk)
+router.get('/kiosk-lock-status', (req, res) => {
+  const getKioskGateStatus = req.app.get('getKioskGateStatus');
+  const status = typeof getKioskGateStatus === 'function'
+    ? getKioskGateStatus()
+    : { unlocked: false, activeStaffCount: 0 };
+  return res.json({ success: true, ...status });
+});
+
 module.exports = {
   router,
   triggerBarrierOpen

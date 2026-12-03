@@ -2026,7 +2026,7 @@ exports.createKioskSession = async (req, res, next) => {
             { session: entryDbSession }
           );
           if (consumedHold.modifiedCount !== 1) {
-            throw Object.assign(new Error('Giữ ô đã được xử lý bởi request khác'), {
+            throw Object.assign(new Error('Slot hold was already consumed by another request.'), {
               statusCode: 409,
               code: 'HOLD_ALREADY_USED',
             });

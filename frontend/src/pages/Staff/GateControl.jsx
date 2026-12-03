@@ -27,6 +27,7 @@ import BarrierAuditLogsModal from './components/BarrierAuditLogsModal';
 import { EntryLaneConsole, ExitLaneConsole } from './components/GateLaneConsoles';
 import { useEntryLaneController, useExitLaneController } from './components/useGateLaneControllers';
 import { STAFF_THEME } from './components/staffTheme';
+import { useStaffCamera } from '../../contexts/StaffCameraContext';
 
 export default function GateControl() {
   const { t } = useTranslation();
@@ -49,6 +50,7 @@ export default function GateControl() {
   const [activeSessionsList, setActiveSessionsList] = useState([]);
 
   // ─── CAMERA SNAPSHOT & STREAM STATE ───
+  const staffCamera = useStaffCamera();
   const [entrySnapshot, setEntrySnapshot] = useState(null);
   const [entryCameraActive, setEntryCameraActive] = useState(true);
   const [exitSnapshot, setExitSnapshot] = useState(null);
@@ -582,11 +584,71 @@ export default function GateControl() {
   }, [camerasReady, entryDeviceId, exitDeviceId, startCamera]);
 
   useEffect(() => {
+    staffCamera?.markForegroundActive?.(entryCameraActive || exitCameraActive);
+  }, [staffCamera, entryCameraActive, exitCameraActive]);
+
+  useEffect(() => {
+    staffCamera?.registerGateMeta?.({
+      entryDeviceId,
+      exitDeviceId,
+      cameraConfig: cameraConfigRef.current,
+      leftRole,
+      rightRole,
+      onForegroundToggle: async (enable) => {
+        if (enable) {
+          await startCamera('entry', entryDeviceId);
+          await startCamera('exit', exitDeviceId);
+        } else {
+          Object.values(streamPoolRef.current).forEach((s) => {
+            s?.getTracks?.().forEach((t) => t.stop());
+          });
+          streamPoolRef.current = {};
+          entryStreamRef.current = null;
+          exitStreamRef.current = null;
+          if (entryVideoRef.current) entryVideoRef.current.srcObject = null;
+          if (exitVideoRef.current) exitVideoRef.current.srcObject = null;
+          setEntryCameraActive(false);
+          setExitCameraActive(false);
+          staffCamera?.stopAllCameras?.();
+        }
+      },
+    });
+  }, [staffCamera, entryDeviceId, exitDeviceId, leftRole, rightRole, startCamera]);
+
+  useEffect(() => {
+    const claimed = staffCamera?.claimFromBackground?.();
+    if (claimed?.entryStream) {
+      entryStreamRef.current = claimed.entryStream;
+      if (entryVideoRef.current) {
+        entryVideoRef.current.srcObject = claimed.entryStream;
+        entryVideoRef.current.play().catch(() => {});
+      }
+      setEntryCameraActive(true);
+    }
+    if (claimed?.exitStream) {
+      exitStreamRef.current = claimed.exitStream;
+      if (exitVideoRef.current) {
+        exitVideoRef.current.srcObject = claimed.exitStream;
+        exitVideoRef.current.play().catch(() => {});
+      }
+      setExitCameraActive(true);
+    }
+
     const pool = streamPoolRef.current;
     return () => {
-      Object.values(pool).forEach((s) => {
-        s?.getTracks?.().forEach((t) => t.stop());
-      });
+      if (staffCamera?.handoffToBackground && (entryStreamRef.current || exitStreamRef.current)) {
+        staffCamera.handoffToBackground({
+          entryStream: entryStreamRef.current,
+          exitStream: exitStreamRef.current,
+          cameraConfig: cameraConfigRef.current,
+          leftRole,
+          rightRole,
+        });
+      } else {
+        Object.values(pool).forEach((s) => {
+          s?.getTracks?.().forEach((t) => t.stop());
+        });
+      }
     };
   }, []);
 

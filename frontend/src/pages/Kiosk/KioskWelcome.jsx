@@ -513,8 +513,8 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       bookingMode: 'hourly',
       membershipType: verifyData.membershipType || null,
     });
-    // Biển số xe vãng lai đã quét thành công -> Tự động chuyển thẳng sang Bước 2 (Chọn vị trí đỗ)
-    onStart(2);
+    // Chỉ nhảy thẳng sang Step 2 nếu hệ thống đã có sẵn SĐT của xe; nếu chưa có SĐT thì vào Step 1 để nhập SĐT trước
+    onStart(verifyData.phone ? 2 : 1);
     return true;
   };
 
