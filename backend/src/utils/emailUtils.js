@@ -42,13 +42,13 @@ const normalizeAttachments = (attachments = []) => {
 };
 
 const getActiveEmailTransportMode = () => {
-  if (String(process.env.RESEND_API_KEY || '').trim()) return 'resend';
-  if (String(process.env.BREVO_API_KEY || '').trim()) return 'brevo';
+  if (String(process.env.RESEND_API_KEY || '').replace(/["'\s]+/g, '')) return 'resend';
+  if (String(process.env.BREVO_API_KEY || '').replace(/["'\s]+/g, '')) return 'brevo';
   return 'smtp';
 };
 
 const sendViaResend = async (mailOptions = {}) => {
-  const apiKey = String(process.env.RESEND_API_KEY || '').trim();
+  const apiKey = String(process.env.RESEND_API_KEY || '').replace(/["'\s]+/g, '');
   const configuredFrom = String(process.env.EMAIL_FROM || '').trim();
   const requestedFrom = parseEmailAddress(mailOptions.from, 'VALO Parking', process.env.EMAIL_USER);
   const sender = configuredFrom
@@ -89,7 +89,7 @@ const sendViaResend = async (mailOptions = {}) => {
 };
 
 const sendViaBrevo = async (mailOptions = {}) => {
-  const apiKey = String(process.env.BREVO_API_KEY || '').trim();
+  const apiKey = String(process.env.BREVO_API_KEY || '').replace(/["'\s]+/g, '');
   const configuredFrom = String(process.env.EMAIL_FROM || '').trim();
   const sender = configuredFrom
     ? parseEmailAddress(configuredFrom, parseEmailAddress(mailOptions.from).name)
