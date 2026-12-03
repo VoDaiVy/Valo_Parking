@@ -40,5 +40,29 @@ export const resolvePostLoginDestination = (role, returnUrl = '') => {
   return '/';
 };
 
+export const resolveCrossTabRoute = ({ role, pathname, search = '' }) => {
+  if (!role || /^\/(?:kiosk|kiosk-out|kiost|kiost-out|oauth\/callback)(?:\/|$)/i.test(pathname)) {
+    return null;
+  }
+
+  if (role === 'admin') {
+    return /^\/admin(?:\/|$)/i.test(pathname) ? null : '/admin/dashboard';
+  }
+
+  if (role === 'staff') {
+    return /^\/staff(?:\/|$)/i.test(pathname) ? null : '/staff/dashboard';
+  }
+
+  if (role === 'customer') {
+    if (/^\/(?:admin|staff|unauthorized|login)(?:\/|$)/i.test(pathname)) {
+      const returnUrl = pathname === '/login' ? getSafeReturnUrl(search) : '';
+      return resolvePostLoginDestination('customer', returnUrl);
+    }
+    return null;
+  }
+
+  return null;
+};
+
 export const findRequestedService = (services = [], serviceId = '') =>
   services.find((service) => String(service?._id) === String(serviceId)) || null;
