@@ -2032,7 +2032,7 @@ exports.checkInBooking = async (req, res, next) => {
             ? {
               entryImage_url: evidenceImageUrl,
               entryCamera: 'staff_mobile',
-              entryGate: 'manual_override',
+              entryGate: 'ENTRY_1',
             }
             : {}),
         }], { session: mongoSession });
@@ -2068,6 +2068,9 @@ exports.checkInBooking = async (req, res, next) => {
       evidenceImageUrl,
     });
 
+    if (req.staffBookingAction) {
+      require('../routes/iotRoutes').triggerBarrierOpen(session.licensePlate || booking.licensePlate, session.parkingSlot || 'N/A', 'ENTRY_1', req.app);
+    }
     emitBookingChanged(req.app, booking, { action: 'checked-in' });
     notifTriggers.notifyVehicleEntry(
       req.app,
@@ -2154,7 +2157,7 @@ exports.checkOutBooking = async (req, res, next) => {
               ? {
                 exitImage_url: evidenceImageUrl,
                 exitCamera: 'staff_mobile',
-                exitGate: 'manual_override',
+                exitGate: 'EXIT_1',
               }
               : {}),
           },
@@ -2179,7 +2182,7 @@ exports.checkOutBooking = async (req, res, next) => {
     if (evidenceImageUrl) {
       session.exitImage_url = evidenceImageUrl;
       session.exitCamera = 'staff_mobile';
-      session.exitGate = 'manual_override';
+      session.exitGate = 'EXIT_1';
     }
 
     try {
@@ -2217,6 +2220,9 @@ exports.checkOutBooking = async (req, res, next) => {
     });
 
 
+    if (req.staffBookingAction) {
+      require('../routes/iotRoutes').triggerBarrierOpen(session.licensePlate || booking.licensePlate, session.parkingSlot || 'N/A', 'EXIT_1', req.app);
+    }
     emitBookingChanged(req.app, booking, { action: 'checked-out' });
     notifTriggers.notifyVehicleExit(
       req.app,
