@@ -42,20 +42,20 @@ const normalizeAttachments = (attachments = []) => {
 };
 
 const getActiveEmailTransportMode = () => {
-  if (String(process.env.RESEND_API_KEY || '').trim()) return 'resend';
-  if (String(process.env.BREVO_API_KEY || '').trim()) return 'brevo';
+  if (String(process.env.RESEND_API_KEY || '').replace(/["'\s]+/g, '')) return 'resend';
+  if (String(process.env.BREVO_API_KEY || '').replace(/["'\s]+/g, '')) return 'brevo';
   return 'smtp';
 };
 
 const sendViaResend = async (mailOptions = {}) => {
-  const apiKey = String(process.env.RESEND_API_KEY || '').trim();
+  const apiKey = String(process.env.RESEND_API_KEY || '').replace(/["'\s]+/g, '');
   const configuredFrom = String(process.env.EMAIL_FROM || '').trim();
   const requestedFrom = parseEmailAddress(mailOptions.from, 'VALO Parking', process.env.EMAIL_USER);
   const sender = configuredFrom
     ? parseEmailAddress(configuredFrom, requestedFrom.name)
     : (!requestedFrom.email || /@(gmail|googlemail|yahoo|outlook|hotmail)\./i.test(requestedFrom.email)
-        ? { name: requestedFrom.name || 'VALO Parking', email: 'onboarding@resend.dev' }
-        : requestedFrom);
+      ? { name: requestedFrom.name || 'VALO Parking', email: 'onboarding@resend.dev' }
+      : requestedFrom);
 
   const to = normalizeRecipients(mailOptions.to);
   if (!to.length) {
@@ -89,7 +89,7 @@ const sendViaResend = async (mailOptions = {}) => {
 };
 
 const sendViaBrevo = async (mailOptions = {}) => {
-  const apiKey = String(process.env.BREVO_API_KEY || '').trim();
+  const apiKey = String(process.env.BREVO_API_KEY || '').replace(/["'\s]+/g, '');
   const configuredFrom = String(process.env.EMAIL_FROM || '').trim();
   const sender = configuredFrom
     ? parseEmailAddress(configuredFrom, parseEmailAddress(mailOptions.from).name)
@@ -246,7 +246,7 @@ const sendResetPasswordEmail = async (toEmail, otp) => {
 const sendBookingConfirmationEmail = async (toEmail, bookingDetails) => {
   const transporter = createTransporter();
   const { bookingId, arrivalTime, parkingSlot, licensePlate } = bookingDetails;
-  
+
   await transporter.sendMail({
     from: `"VALO Parking" <${process.env.EMAIL_USER}>`,
     to: toEmail,
@@ -289,7 +289,7 @@ const sendBookingConfirmationEmail = async (toEmail, bookingDetails) => {
 const sendBookingReminderEmail = async (toEmail, bookingDetails) => {
   const transporter = createTransporter();
   const { bookingId, arrivalTime, parkingSlot } = bookingDetails;
-  
+
   await transporter.sendMail({
     from: `"VALO Parking" <${process.env.EMAIL_USER}>`,
     to: toEmail,
@@ -324,7 +324,7 @@ const sendBookingReminderEmail = async (toEmail, bookingDetails) => {
 const sendBookingCancellationEmail = async (toEmail, bookingDetails) => {
   const transporter = createTransporter();
   const { bookingId, cancellationTime } = bookingDetails;
-  
+
   await transporter.sendMail({
     from: `"VALO Parking" <${process.env.EMAIL_USER}>`,
     to: toEmail,
@@ -357,7 +357,7 @@ const sendBookingCancellationEmail = async (toEmail, bookingDetails) => {
 const sendKioskCheckInEmail = async (toEmail, checkInDetails) => {
   const transporter = createTransporter();
   const { sessionId, checkInTime, expectedCheckoutTime, duration, parkingSlot, licensePlate, vehicleType } = checkInDetails;
-  
+
   await transporter.sendMail({
     from: `"VALO Parking" <${process.env.EMAIL_USER}>`,
     to: toEmail,
@@ -443,7 +443,7 @@ const sendKioskCheckInEmail = async (toEmail, checkInDetails) => {
 const sendCheckoutEmail = async (toEmail, checkoutDetails) => {
   const transporter = createTransporter();
   const { sessionId, checkInTime, checkOutTime, duration, parkingSlot, licensePlate, vehicleType, totalPrice } = checkoutDetails;
-  
+
   await transporter.sendMail({
     from: `"VALO Parking" <${process.env.EMAIL_USER}>`,
     to: toEmail,
@@ -546,8 +546,8 @@ module.exports = {
   parseEmailAddress,
   getActiveEmailTransportMode,
   sendSpendRewardEmail,
-  generateOTP, 
-  sendOTPEmail, 
+  generateOTP,
+  sendOTPEmail,
   sendResetPasswordEmail,
   sendBookingConfirmationEmail,
   sendBookingReminderEmail,
