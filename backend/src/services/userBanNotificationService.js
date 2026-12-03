@@ -1,28 +1,18 @@
-const nodemailer = require('nodemailer');
 const User = require('../models/User');
 const UserDetail = require('../models/UserDetail');
 const TelegramLink = require('../models/TelegramLink');
 const TelegramPhoneRecipient = require('../models/TelegramPhoneRecipient');
 const telegramClient = require('./telegramClient');
+const { createTransporter: createUnifiedTransporter } = require('../utils/emailUtils');
 
 const LOGO_URL =
   'https://res.cloudinary.com/dlelhpfjn/image/upload/v1780239706/valo_parking/assets/xrgz2v4wkd84qyipa9p4.png';
 
 /**
- * Create Nodemailer transporter with Gmail credentials
+ * Create email transporter (HTTPS API when configured on Render, SMTP otherwise)
  */
 function createTransporter(options = {}) {
-  const smtpPassword = String(process.env.EMAIL_PASS || '').replace(/\s+/g, '');
-  return nodemailer.createTransport({
-    host: process.env.EMAIL_HOST || 'smtp.gmail.com',
-    port: parseInt(process.env.EMAIL_PORT, 10) || 587,
-    secure: process.env.EMAIL_PORT === '465',
-    auth: {
-      user: process.env.EMAIL_USER,
-      pass: smtpPassword,
-    },
-    ...options,
-  });
+  return createUnifiedTransporter(options);
 }
 
 /**
