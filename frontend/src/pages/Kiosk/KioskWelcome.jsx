@@ -33,7 +33,7 @@ const plateFingerprint = (plate) => {
   return `${clean.slice(0, 4)}-${clean.slice(-4)}`;
 };
 
-export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1' }) {
+export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
   const socket = useSocket();
   const [remoteFrame, setRemoteFrame] = useState(null);
   const remoteFrameRef = useRef(null);
@@ -191,7 +191,11 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       }
     };
     socket.on('gate:live_frame', handleRemoteFrame);
-    return () => socket.off('gate:live_frame', handleRemoteFrame);
+    return () => {
+      socket.off('gate:live_frame', handleRemoteFrame);
+      remoteFrameRef.current = null;
+      setRemoteFrame(null);
+    };
   }, [socket, targetGate]);
 
   useEffect(() => {
@@ -903,7 +907,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         isOpen={showFullModal}
         onClose={() => {
           setShowFullModal(false);
-          window.location.replace('/kiosk');
+          window.location.replace(basePath);
         }}
       />
 
@@ -913,7 +917,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         message="This vehicle is already inside the parking lot!"
         onClose={() => {
           setShowAlreadyInsideModal(false);
-          window.location.replace('/kiosk');
+          window.location.replace(basePath);
         }}
       />
 
