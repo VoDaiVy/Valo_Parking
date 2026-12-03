@@ -17,12 +17,31 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
   const [activeHolds, setActiveHolds] = useState([]);
   const [isLockingSlot, setIsLockingSlot] = useState(false);
   const holdPromiseRef = useRef(null);
+  const holdQueueRef = useRef(Promise.resolve(true));
   const isLockingSlotRef = useRef(false);
+  const activeHoldRef = useRef(
+    formData.bookingHoldId
+      ? {
+          holdId: formData.bookingHoldId,
+          floorId: formData.bookingHoldFloorId || formData.floorId || null,
+          slotCode: formData.bookingHoldSlot || formData.selectedSlot || null,
+        }
+      : null,
+  );
+  const desiredSlotRef = useRef(
+    formData.selectedSlot && formData.floorId
+      ? {
+          floorId: formData.floorId,
+          slotCode: String(formData.selectedSlot).trim().toUpperCase(),
+        }
+      : null,
+  );
+  const pendingRequestIdsRef = useRef(new Set());
 
   const bookingMode = formData.bookingMode || 'hourly';
   const [pricingConfig, setPricingConfig] = useState(null);
 
-  // Phát sóng sự kiện Hold ô đỗ realtime qua BroadcastChannel (nội bộ thiết bị) và Socket.IO (toàn mạng)
+  // Đồng bộ sự kiện Hold nội bộ giữa các tab cùng thiết bị (Socket.IO đã do Backend phát trực tiếp)
   const broadcastHoldEvent = useCallback((payload) => {
     if (typeof BroadcastChannel !== 'undefined') {
       try {
@@ -31,31 +50,58 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
         ch.close();
       } catch (_) { }
     }
-    if (socket) {
-      socket.emit('kiosk:slot_hold_changed', payload);
-    }
-  }, [socket]);
+  }, []);
 
   // Lắng nghe realtime các sự kiện Hold và Release từ Kiosk khác
   useEffect(() => {
+    const cleanOwnPlate = formData.licensePlate
+      ? formData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
+      : '';
+
     const handleRemoteHoldCreated = (data) => {
       if (!data?.slotCode) return;
+      const incomingHoldId = String(data.holdId || data._id || '');
+      const incomingFloorId = String(data.floorId || '');
+      const incomingSlotCode = String(data.slotCode || '').trim().toUpperCase();
+      const incomingPlate = data.licensePlate
+        ? String(data.licensePlate).replace(/[^A-Z0-9]/gi, '').toUpperCase()
+        : '';
+
+      const isOwnEvent = Boolean(
+        (data.clientRequestId && pendingRequestIdsRef.current.has(data.clientRequestId)) ||
+        (activeHoldRef.current?.holdId && incomingHoldId && String(activeHoldRef.current.holdId) === incomingHoldId) ||
+        (cleanOwnPlate && incomingPlate && cleanOwnPlate === incomingPlate)
+      );
+
       setActiveHolds((prev) => {
         const exists = prev.some(
-          h => String(h.floorId) === String(data.floorId) && String(h.slotCode).toUpperCase() === String(data.slotCode).toUpperCase()
+          h => String(h.floorId) === incomingFloorId && String(h.slotCode).toUpperCase() === incomingSlotCode
         );
         if (exists) return prev;
         return [...prev, data];
       });
 
-      // Nếu Kiosk này đang mở panel của đúng ô này mà không phải do mình hold
+      if (isOwnEvent) return;
+
+      // Chỉ huỷ lựa chọn nếu thực sự Kiosk / khách KHÁC vừa chiếm đúng ô mình đang chọn
+      const currentDesired = desiredSlotRef.current;
       if (
-        formData.selectedSlot === data.slotCode &&
-        formData.floorId === data.floorId &&
-        formData.bookingHoldSlot !== data.slotCode
+        currentDesired &&
+        String(currentDesired.floorId) === incomingFloorId &&
+        String(currentDesired.slotCode).toUpperCase() === incomingSlotCode
       ) {
-        updateFormData({ selectedSlot: null, floorId: null });
-        setError(`Slot ${data.slotCode} was just selected by another customer.`);
+        desiredSlotRef.current = null;
+        if (activeHoldRef.current && String(activeHoldRef.current.slotCode).toUpperCase() === incomingSlotCode) {
+          activeHoldRef.current = null;
+        }
+        updateFormData({
+          selectedSlot: null,
+          floorId: null,
+          bookingHoldId: null,
+          bookingHoldSlot: null,
+          bookingHoldFloorId: null,
+        });
+        setError(`Slot ${incomingSlotCode} was just selected by another customer.`);
       }
     };
 
@@ -81,14 +127,16 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
       } catch (_) { }
     }
 
+    const handleSlotsUpdated = () => {
+      getActiveHolds().then(res => {
+        if (res.ok && res.data?.data) setActiveHolds(res.data.data);
+      }).catch(() => { });
+    };
+
     if (socket) {
       socket.on('booking:hold_created', handleRemoteHoldCreated);
       socket.on('booking:hold_released', handleRemoteHoldReleased);
-      socket.on('parking:slots_updated', () => {
-        getActiveHolds().then(res => {
-          if (res.ok && res.data?.data) setActiveHolds(res.data.data);
-        }).catch(() => { });
-      });
+      socket.on('parking:slots_updated', handleSlotsUpdated);
     }
 
     return () => {
@@ -96,10 +144,10 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
       if (socket) {
         socket.off('booking:hold_created', handleRemoteHoldCreated);
         socket.off('booking:hold_released', handleRemoteHoldReleased);
-        socket.off('parking:slots_updated');
+        socket.off('parking:slots_updated', handleSlotsUpdated);
       }
     };
-  }, [socket, formData.selectedSlot, formData.floorId, formData.bookingHoldSlot, updateFormData]);
+  }, [socket, formData.licensePlate, updateFormData]);
 
   const calculateCurrentHourlyRate = () => {
     if (!pricingConfig || !pricingConfig.timeBlocks) return 10000;
@@ -227,26 +275,45 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
     fetchAvailable();
   }, [formData.durationHours, bookingMode]);
 
-  // Khóa ô đỗ (Hold) NGAY KHI KHÁCH CLICK VÀO Ô ĐỖ trên bản đồ 2D (Optimistic, mượt mà không load đen màn hình)
+  // Khóa ô đỗ (Hold) tuần tự khi khách chọn ô trên bản đồ 2D, chống race condition khi bấm nhanh hoặc mạng deploy trễ
   const handleSlotSelect = async (slot, floorId) => {
-    const slotCode = slot?.id || slot;
+    const rawSlotCode = slot?.id || slot;
+    const slotCode = rawSlotCode ? String(rawSlotCode).trim().toUpperCase() : '';
     if (!slotCode || !floorId) return;
 
-    // Nếu bấm lại vào đúng ô đang chọn thì không xử lý lại
-    if (formData.selectedSlot === slotCode && formData.floorId === floorId && formData.bookingHoldId) {
+    // Nếu đang giữ hoặc đang xử lý đúng ô này rồi thì bỏ qua (tránh bấm đúp tự va chạm chính mình)
+    if (
+      desiredSlotRef.current &&
+      String(desiredSlotRef.current.floorId) === String(floorId) &&
+      String(desiredSlotRef.current.slotCode).toUpperCase() === slotCode
+    ) {
       return;
     }
 
-    // Kiểm tra nhanh xem ô này có đang bị người khác Hold hoặc Occupied không
-    const isCurrentlyHeld = activeHolds.some(
-      h => String(h.floorId) === String(floorId) && String(h.slotCode).toUpperCase() === String(slotCode).toUpperCase()
+    const ownHoldId = activeHoldRef.current?.holdId ? String(activeHoldRef.current.holdId) : '';
+    const isOwnSlot = Boolean(
+      activeHoldRef.current &&
+      String(activeHoldRef.current.floorId) === String(floorId) &&
+      String(activeHoldRef.current.slotCode).toUpperCase() === slotCode
     );
-    if (isCurrentlyHeld && formData.bookingHoldSlot !== slotCode) {
+
+    // Kiểm tra nhanh xem ô này có đang bị người/Kiosk khác Hold không
+    const isHeldByOther = activeHolds.some((h) => {
+      const sameSlot =
+        String(h.floorId) === String(floorId) &&
+        String(h.slotCode).toUpperCase() === slotCode;
+      if (!sameSlot) return false;
+      const itemHoldId = String(h.holdId || h._id || '');
+      if (ownHoldId && itemHoldId && ownHoldId === itemHoldId) return false;
+      return !isOwnSlot;
+    });
+    if (isHeldByOther) {
       setError(`Slot ${slotCode} is currently held by another vehicle. Please choose another slot.`);
       return;
     }
 
-    // Hiển thị ngay lập tức panel và ô đã chọn (Optimistic UI - không ngắt quãng màn hình)
+    // Hiển thị ngay lập tức panel và ô đã chọn (Optimistic UI)
+    desiredSlotRef.current = { floorId, slotCode };
     updateFormData({
       selectedSlot: slotCode,
       floorId,
@@ -255,103 +322,181 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
     isLockingSlotRef.current = true;
     setError(null);
 
-    const holdPromise = (async () => {
-      try {
-        // 1. Giải phóng ô hold cũ (nếu có đổi từ ô khác sang)
-        if (formData.bookingHoldId) {
-          const prevPlate = formData.licensePlate ? formData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
-          releaseBookingHold(formData.bookingHoldId, {
-            licensePlate: prevPlate,
-            floorId: formData.bookingHoldFloorId,
-            slotCode: formData.bookingHoldSlot,
-          }).catch(() => null);
-
-          broadcastHoldEvent({
-            type: 'HOLD_RELEASED',
-            holdId: formData.bookingHoldId,
-            floorId: formData.bookingHoldFloorId,
-            slotCode: formData.bookingHoldSlot,
-          });
-        }
-
-        // 2. Khóa tạm thời ô mới này NGAY LẬP TỨC trên máy chủ
-        const cleanPlate = formData.licensePlate ? formData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
-        const now = new Date();
-        const endTime = new Date(now.getTime() + 60 * 60 * 1000);
-
-        const res = await createBookingHold({
-          floorId,
-          slotCode,
-          licensePlate: cleanPlate,
-          startTime: now.toISOString(),
-          endTime: endTime.toISOString(),
-          ...(formData.isBookingReallocation && formData.bookingId
-            ? { bookingSource: 'KIOSK_REALLOCATION', reallocateBookingId: formData.bookingId }
-            : { bookingSource: 'KIOSK_WALK_IN' }),
-        }, { anonymous: true });
-
-        if (!res.ok) {
-          setError(res.data?.message || `Slot ${slotCode} was just selected by someone else. Please choose another slot!`);
-          updateFormData({
-            selectedSlot: null,
-            floorId: null,
-            bookingHoldId: null,
-            bookingHoldSlot: null,
-            bookingHoldFloorId: null,
-          });
-          const refreshed = await getActiveHolds();
-          if (refreshed.ok && refreshed.data?.data) setActiveHolds(refreshed.data.data);
+    const taskPromise = holdQueueRef.current
+      .catch(() => false)
+      .then(async () => {
+        const currentDesired = desiredSlotRef.current;
+        if (
+          !currentDesired ||
+          String(currentDesired.floorId) !== String(floorId) ||
+          String(currentDesired.slotCode).toUpperCase() !== slotCode
+        ) {
           return false;
         }
 
-        const holdData = res.data?.data;
-        const newHoldId = holdData?._id;
+        const cleanPlate = formData.licensePlate ? formData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
+        const clientRequestId = `kiosk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        pendingRequestIdsRef.current.add(clientRequestId);
+        if (pendingRequestIdsRef.current.size > 30) {
+          const oldest = pendingRequestIdsRef.current.values().next().value;
+          pendingRequestIdsRef.current.delete(oldest);
+        }
 
-        // 3. Cập nhật state formData với bookingHoldId
-        updateFormData({
-          selectedSlot: slotCode,
-          floorId,
-          bookingHoldId: newHoldId,
-          bookingHoldSlot: slotCode,
-          bookingHoldFloorId: floorId,
-        });
+        try {
+          const prevHold = activeHoldRef.current;
+          const now = new Date();
+          const endTime = new Date(now.getTime() + 60 * 60 * 1000);
 
-        // 4. Cập nhật ngay lập tức vào activeHolds local & phát sóng realtime cho Kiosk khác
-        const newHoldItem = {
-          holdId: newHoldId,
-          floorId,
-          slotCode,
-          expiresAt: holdData?.expiresAt || new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-        };
-        setActiveHolds(prev => [
-          ...prev.filter(h => !(String(h.floorId) === String(floorId) && String(h.slotCode).toUpperCase() === String(slotCode).toUpperCase())),
-          newHoldItem,
-        ]);
+          const res = await createBookingHold({
+            floorId,
+            slotCode,
+            licensePlate: cleanPlate,
+            startTime: now.toISOString(),
+            endTime: endTime.toISOString(),
+            ...(prevHold?.holdId ? { replaceHoldId: prevHold.holdId } : {}),
+            clientRequestId,
+            ...(formData.isBookingReallocation && formData.bookingId
+              ? { bookingSource: 'KIOSK_REALLOCATION', reallocateBookingId: formData.bookingId }
+              : { bookingSource: 'KIOSK_WALK_IN' }),
+          }, { anonymous: true });
 
-        broadcastHoldEvent({
-          type: 'HOLD_CREATED',
-          ...newHoldItem,
-        });
-        setError(null);
-        return true;
-      } catch (err) {
-        console.error('Error holding slot immediately:', err);
-        setError('Failed to hold this slot. Please try another.');
-        return false;
-      } finally {
-        setIsLockingSlot(false);
-        isLockingSlotRef.current = false;
-      }
-    })();
+          if (!res.ok) {
+            const latestDesired = desiredSlotRef.current;
+            const stillSameTarget = Boolean(
+              latestDesired &&
+              String(latestDesired.floorId) === String(floorId) &&
+              String(latestDesired.slotCode).toUpperCase() === slotCode
+            );
 
-    holdPromiseRef.current = holdPromise;
+            if (stillSameTarget) {
+              desiredSlotRef.current = null;
+              setError(res.data?.message || `Slot ${slotCode} was just selected by someone else. Please choose another slot!`);
+              if (prevHold?.holdId) {
+                activeHoldRef.current = null;
+                releaseBookingHold(prevHold.holdId, {
+                  licensePlate: cleanPlate,
+                  floorId: prevHold.floorId,
+                  slotCode: prevHold.slotCode,
+                }).catch(() => null);
+              }
+              updateFormData({
+                selectedSlot: null,
+                floorId: null,
+                bookingHoldId: null,
+                bookingHoldSlot: null,
+                bookingHoldFloorId: null,
+              });
+            }
+
+            const refreshed = await getActiveHolds();
+            if (refreshed.ok && refreshed.data?.data) setActiveHolds(refreshed.data.data);
+            return false;
+          }
+
+          const holdData = res.data?.data;
+          const newHoldId = holdData?._id;
+          activeHoldRef.current = newHoldId ? { holdId: newHoldId, floorId, slotCode } : null;
+
+          const newHoldItem = {
+            holdId: newHoldId,
+            floorId,
+            slotCode,
+            expiresAt: holdData?.expiresAt || new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+          };
+          setActiveHolds(prev => [
+            ...prev.filter(h =>
+              !(String(h.floorId) === String(floorId) && String(h.slotCode).toUpperCase() === slotCode) &&
+              !(prevHold?.holdId && (String(h.holdId) === String(prevHold.holdId) || String(h._id) === String(prevHold.holdId)))
+            ),
+            newHoldItem,
+          ]);
+
+          if (prevHold?.holdId) {
+            broadcastHoldEvent({
+              type: 'HOLD_RELEASED',
+              holdId: prevHold.holdId,
+              floorId: prevHold.floorId,
+              slotCode: prevHold.slotCode,
+            });
+          }
+          broadcastHoldEvent({
+            type: 'HOLD_CREATED',
+            ...newHoldItem,
+            clientRequestId,
+          });
+
+          const latestDesired = desiredSlotRef.current;
+          if (!latestDesired) {
+            // Khách đã bấm đóng panel trong lúc request đang chạy -> giải phóng ngay
+            if (newHoldId) {
+              activeHoldRef.current = null;
+              await releaseBookingHold(newHoldId, {
+                licensePlate: cleanPlate,
+                floorId,
+                slotCode,
+              }).catch(() => null);
+            }
+            return false;
+          }
+
+          if (String(latestDesired.floorId) === String(floorId) && String(latestDesired.slotCode).toUpperCase() === slotCode) {
+            updateFormData({
+              selectedSlot: slotCode,
+              floorId,
+              bookingHoldId: newHoldId,
+              bookingHoldSlot: slotCode,
+              bookingHoldFloorId: floorId,
+            });
+            setError(null);
+          }
+          return true;
+        } catch (err) {
+          console.error('Error holding slot immediately:', err);
+          if (
+            desiredSlotRef.current &&
+            String(desiredSlotRef.current.floorId) === String(floorId) &&
+            String(desiredSlotRef.current.slotCode).toUpperCase() === slotCode
+          ) {
+            desiredSlotRef.current = null;
+            setError('Failed to hold this slot. Please try another.');
+            updateFormData({
+              selectedSlot: null,
+              floorId: null,
+              bookingHoldId: null,
+              bookingHoldSlot: null,
+              bookingHoldFloorId: null,
+            });
+          }
+          return false;
+        } finally {
+          if (holdPromiseRef.current === taskPromise) {
+            setIsLockingSlot(false);
+            isLockingSlotRef.current = false;
+          }
+        }
+      });
+
+    holdPromiseRef.current = taskPromise;
+    holdQueueRef.current = taskPromise;
   };
 
   const handleNextStep = async () => {
-    if (isLockingSlotRef.current && holdPromiseRef.current) {
+    if (isLockingSlotRef.current && holdQueueRef.current) {
       setIsLockingSlot(true);
-      const ok = await holdPromiseRef.current;
+      const ok = await holdQueueRef.current;
       if (!ok) return;
+    }
+    const confirmedHold = activeHoldRef.current;
+    const currentDesired = desiredSlotRef.current;
+    if (confirmedHold?.holdId && currentDesired && String(confirmedHold.slotCode).toUpperCase() === String(currentDesired.slotCode).toUpperCase()) {
+      onNext({
+        selectedSlot: confirmedHold.slotCode,
+        floorId: confirmedHold.floorId,
+        bookingHoldId: confirmedHold.holdId,
+        bookingHoldSlot: confirmedHold.slotCode,
+        bookingHoldFloorId: confirmedHold.floorId,
+      });
+      return;
     }
     if (formData.selectedSlot) {
       onNext();
@@ -359,24 +504,32 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
   };
 
   const closePanel = async () => {
-    if (formData.bookingHoldId) {
+    desiredSlotRef.current = null;
+    await holdQueueRef.current.catch(() => false);
+    const currentHold = activeHoldRef.current;
+    const holdIdToRelease = currentHold?.holdId || formData.bookingHoldId;
+    const holdFloorToRelease = currentHold?.floorId || formData.bookingHoldFloorId;
+    const holdSlotToRelease = currentHold?.slotCode || formData.bookingHoldSlot;
+
+    if (holdIdToRelease) {
       const prevPlate = formData.licensePlate ? formData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
-      await releaseBookingHold(formData.bookingHoldId, {
+      activeHoldRef.current = null;
+      await releaseBookingHold(holdIdToRelease, {
         licensePlate: prevPlate,
-        floorId: formData.bookingHoldFloorId,
-        slotCode: formData.bookingHoldSlot,
+        floorId: holdFloorToRelease,
+        slotCode: holdSlotToRelease,
       }).catch(() => null);
 
       broadcastHoldEvent({
         type: 'HOLD_RELEASED',
-        holdId: formData.bookingHoldId,
-        floorId: formData.bookingHoldFloorId,
-        slotCode: formData.bookingHoldSlot,
+        holdId: holdIdToRelease,
+        floorId: holdFloorToRelease,
+        slotCode: holdSlotToRelease,
       });
 
       setActiveHolds(prev => prev.filter(h =>
-        !(String(h.floorId) === String(formData.bookingHoldFloorId) && String(h.slotCode).toUpperCase() === String(formData.bookingHoldSlot).toUpperCase()) &&
-        !(String(h.holdId) === String(formData.bookingHoldId) || String(h._id) === String(formData.bookingHoldId))
+        !(String(h.floorId) === String(holdFloorToRelease) && String(h.slotCode).toUpperCase() === String(holdSlotToRelease).toUpperCase()) &&
+        !(String(h.holdId) === String(holdIdToRelease) || String(h._id) === String(holdIdToRelease))
       ));
     }
     updateFormData({
