@@ -1,11 +1,159 @@
+const axios = require('axios');
 const nodemailer = require('nodemailer');
 const { buildWebOtpLine } = require('./otpAutofillUtils');
 const { getPrimaryClientUrl } = require('./clientUrlUtils');
 
+const parseEmailAddress = (raw, fallbackName = 'VALO Parking', fallbackEmail = '') => {
+  const input = String(raw || '').trim();
+  const angleMatch = input.match(/^(?:"?([^"]*?)"?\s*)?<([^<>\s]+@[^<>\s]+)>$/);
+  if (angleMatch) {
+    return {
+      name: String(angleMatch[1] || '').trim() || fallbackName,
+      email: angleMatch[2].trim(),
+    };
+  }
+  if (/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(input)) {
+    return { name: fallbackName, email: input };
+  }
+  return { name: fallbackName, email: String(fallbackEmail || '').trim() };
+};
+
+const normalizeRecipients = (to) => {
+  const list = Array.isArray(to) ? to : String(to || '').split(',');
+  return list
+    .map((entry) => parseEmailAddress(entry).email)
+    .filter(Boolean);
+};
+
+const normalizeAttachments = (attachments = []) => {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  return attachments
+    .map((item) => {
+      if (!item || !item.content) return null;
+      const content = Buffer.isBuffer(item.content)
+        ? item.content.toString('base64')
+        : Buffer.from(String(item.content), item.encoding || 'utf8').toString('base64');
+      return {
+        filename: item.filename || item.name || 'attachment',
+        content,
+      };
+    })
+    .filter(Boolean);
+};
+
+const getActiveEmailTransportMode = () => {
+  if (String(process.env.RESEND_API_KEY || '').trim()) return 'resend';
+  if (String(process.env.BREVO_API_KEY || '').trim()) return 'brevo';
+  return 'smtp';
+};
+
+const sendViaResend = async (mailOptions = {}) => {
+  const apiKey = String(process.env.RESEND_API_KEY || '').trim();
+  const configuredFrom = String(process.env.EMAIL_FROM || '').trim();
+  const requestedFrom = parseEmailAddress(mailOptions.from, 'VALO Parking', process.env.EMAIL_USER);
+  const sender = configuredFrom
+    ? parseEmailAddress(configuredFrom, requestedFrom.name)
+    : (!requestedFrom.email || /@(gmail|googlemail|yahoo|outlook|hotmail)\./i.test(requestedFrom.email)
+        ? { name: requestedFrom.name || 'VALO Parking', email: 'onboarding@resend.dev' }
+        : requestedFrom);
+
+  const to = normalizeRecipients(mailOptions.to);
+  if (!to.length) {
+    throw new Error('Recipient email address is required');
+  }
+
+  const attachments = normalizeAttachments(mailOptions.attachments);
+  const payload = {
+    from: `${sender.name} <${sender.email}>`,
+    to,
+    subject: mailOptions.subject || '(No subject)',
+    ...(mailOptions.html ? { html: mailOptions.html } : {}),
+    ...(mailOptions.text ? { text: mailOptions.text } : {}),
+    ...(mailOptions.replyTo ? { reply_to: parseEmailAddress(mailOptions.replyTo).email } : {}),
+    ...(attachments.length ? { attachments } : {}),
+  };
+
+  try {
+    const response = await axios.post('https://api.resend.com/emails', payload, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      timeout: 10000,
+    });
+    return { messageId: response.data?.id || null, provider: 'resend' };
+  } catch (err) {
+    const providerMsg = err?.response?.data?.message || err?.response?.data?.error || err.message;
+    throw new Error(`Resend API error: ${providerMsg}`);
+  }
+};
+
+const sendViaBrevo = async (mailOptions = {}) => {
+  const apiKey = String(process.env.BREVO_API_KEY || '').trim();
+  const configuredFrom = String(process.env.EMAIL_FROM || '').trim();
+  const sender = configuredFrom
+    ? parseEmailAddress(configuredFrom, parseEmailAddress(mailOptions.from).name)
+    : parseEmailAddress(mailOptions.from, 'VALO Parking', process.env.EMAIL_USER);
+
+  if (!sender.email) {
+    throw new Error('Brevo sender email is missing (set EMAIL_FROM or EMAIL_USER)');
+  }
+
+  const to = normalizeRecipients(mailOptions.to).map((email) => ({ email }));
+  if (!to.length) {
+    throw new Error('Recipient email address is required');
+  }
+
+  const attachments = normalizeAttachments(mailOptions.attachments).map((att) => ({
+    name: att.filename,
+    content: att.content,
+  }));
+
+  const payload = {
+    sender,
+    to,
+    subject: mailOptions.subject || '(No subject)',
+    ...(mailOptions.html ? { htmlContent: mailOptions.html } : {}),
+    ...(mailOptions.text ? { textContent: mailOptions.text } : {}),
+    ...(mailOptions.replyTo ? { replyTo: parseEmailAddress(mailOptions.replyTo) } : {}),
+    ...(attachments.length ? { attachment: attachments } : {}),
+  };
+
+  try {
+    const response = await axios.post('https://api.brevo.com/v3/smtp/email', payload, {
+      headers: {
+        'api-key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      timeout: 10000,
+    });
+    return { messageId: response.data?.messageId || null, provider: 'brevo' };
+  } catch (err) {
+    const providerMsg = err?.response?.data?.message || err?.response?.data?.code || err.message;
+    throw new Error(`Brevo API error: ${providerMsg}`);
+  }
+};
+
 /**
- * Create reusable transporter using env credentials
+ * Create reusable transporter: uses HTTPS port 443 APIs (Resend/Brevo) when configured
+ * so cloud hosts that block outbound SMTP (like Render Free) deliver reliably,
+ * and falls back to Nodemailer SMTP locally or on paid instances.
  */
 const createTransporter = (options = {}) => {
+  const mode = getActiveEmailTransportMode();
+  if (mode === 'resend') {
+    return {
+      sendMail: sendViaResend,
+      verify: async () => true,
+    };
+  }
+  if (mode === 'brevo') {
+    return {
+      sendMail: sendViaBrevo,
+      verify: async () => true,
+    };
+  }
+
   // Gmail displays App Passwords in groups separated by spaces; Render env exports
   // may also wrap spaced values in quotes. Strip both cleanly.
   const smtpPassword = String(process.env.EMAIL_PASS || '')
@@ -395,6 +543,8 @@ const sendSpendRewardEmail = async (toEmail, voucher) => {
 
 module.exports = {
   createTransporter,
+  parseEmailAddress,
+  getActiveEmailTransportMode,
   sendSpendRewardEmail,
   generateOTP, 
   sendOTPEmail, 

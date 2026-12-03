@@ -538,6 +538,11 @@ async function createDirectBookingNotification(
 ) {
   if (!userId || !bookingDetails?.bookingId) return null;
 
+  const recipientExists = await User.exists({ _id: userId, status: { $ne: false } });
+  if (!recipientExists) {
+    return null;
+  }
+
   const notification = await notificationService.createAutoNotification(
     eventType,
     `booking_${bookingDetails.bookingId}_${referenceSuffix}`,
