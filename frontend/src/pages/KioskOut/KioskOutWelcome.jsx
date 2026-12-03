@@ -356,11 +356,30 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
     qrScanningRef.current = true;
     setShowQrModal(false); setErrorMessage(''); setAlarmState(false);
     try {
-      const captured = await captureAndAnalyze();
-      const exitImg = captured?.imageBase64 || captureFrameBase64();
+      const currentRemoteFrame = remoteFrameRef.current || remoteFrame || null;
+      let captured = null;
+      if (currentRemoteFrame) {
+        try {
+          const aiRes = await fetch(`${API_BASE}/ai/scan-plate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image: currentRemoteFrame, lane: cameraLane, gate: targetGate || 'EXIT_1' }),
+          });
+          const aiData = await aiRes.json();
+          const rawPlate = aiData?.plate || aiData?.licensePlate || aiData?.data?.licensePlate || aiData?.data?.plate;
+          const normalized = normalizeLicensePlate(rawPlate);
+          if (aiRes.ok && aiData?.success && isLikelyVietnamesePlate(normalized)) {
+            captured = { plate: normalized, imageBase64: currentRemoteFrame };
+          }
+        } catch (_) {}
+      }
+      if (!captured) {
+        captured = await captureAndAnalyze();
+      }
+      const exitImg = captured?.imageBase64 || currentRemoteFrame || captureFrameBase64();
       const payload = captured?.plate
-        ? { qrPayload, licensePlate: captured.plate, detectedPlate: captured.plate, exitImageBase64: exitImg }
-        : { qrPayload, exitImageBase64: exitImg };
+        ? { qrPayload, licensePlate: captured.plate, detectedPlate: captured.plate, exitImageBase64: exitImg, gate: targetGate || 'EXIT_1', lane: cameraLane }
+        : { qrPayload, exitImageBase64: exitImg, gate: targetGate || 'EXIT_1', lane: cameraLane };
       const response = await fetch(`${API_BASE}/sessions/kiosk-exit-scan`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

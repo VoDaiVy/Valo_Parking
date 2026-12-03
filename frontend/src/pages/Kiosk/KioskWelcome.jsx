@@ -615,17 +615,22 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
     }
   };
 
+  const modalOpenRef = useRef(false);
+  useEffect(() => {
+    modalOpenRef.current = Boolean(showFullModal || showAlreadyInsideModal || inlineNotice || mismatchData);
+  }, [showFullModal, showAlreadyInsideModal, inlineNotice, mismatchData]);
+
   // Tự động quét biển số khi có frame camera (khách đến Kiosk không cần bấm Click to Start)
   useEffect(() => {
     const interval = setInterval(() => {
-      if (isScanningRef.current || showFullModal || activeAlertModal) return;
+      if (isScanningRef.current || qrProcessingRef.current || modalOpenRef.current) return;
       const hasFrame = Boolean(remoteFrameRef.current || videoRef.current?.videoWidth);
       if (hasFrame) {
         handleStart(true);
       }
     }, 2500);
     return () => clearInterval(interval);
-  });
+  }, []);
 
   const qrProcessingRef = useRef(false);
 
@@ -663,7 +668,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       const response = await fetch(`${API_BASE}/sessions/kiosk-verify-qr`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qrPayload, entryImageBase64: entryImage }),
+        body: JSON.stringify({ qrPayload, entryImageBase64: entryImage, gate: targetGate || 'ENTRY_1' }),
       });
       const qrData = await response.json();
 
@@ -674,6 +679,16 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
           title: 'QR Verification Failed',
           message: qrData.message || 'Invalid QR code!',
         });
+        return;
+      }
+
+      if (
+        String(qrPayload).trim().startsWith('VALO_SESSION_EXIT:') ||
+        (Array.isArray(qrData.allowedActions) && qrData.allowedActions.includes('CHECK_OUT') && !qrData.allowedActions.includes('CHECK_IN'))
+      ) {
+        setIsScanning(false);
+        setScanMessage('Scanning Plate...');
+        setShowAlreadyInsideModal(true);
         return;
       }
 
@@ -697,7 +712,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       const verifyRes = await fetch(`${API_BASE}/sessions/verify-plate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ licensePlate: cleanPlate }),
+        body: JSON.stringify({ licensePlate: cleanPlate, gate: targetGate || 'ENTRY_1' }),
       });
       const verifyJson = await verifyRes.json();
       const verifyData = verifyJson.success ? verifyJson.data : null;
@@ -829,7 +844,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
     }
   };
 
-  useQrScannerListener(handleHardwareQrScan, !showFullModal && !activeAlertModal);
+  useQrScannerListener(handleHardwareQrScan, !showFullModal && !showAlreadyInsideModal && !inlineNotice && !mismatchData);
 
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">

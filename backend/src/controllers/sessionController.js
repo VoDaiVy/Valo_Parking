@@ -2284,16 +2284,17 @@ exports.kioskExitScan = async (req, res, next) => {
         } catch (e) { }
       }
 
-      // 3. Biển số trực tiếp chỉ dùng cho camera/nhân viên, không coi là credential QR.
+      // 3. Nếu có qrPayload được gửi lên từ máy quét QR nhưng không khớp bất kỳ định dạng vé hợp lệ nào -> từ chối ngay, không fallback sang biển số camera!
       if (!session) {
-        const cleanPlate = normalizeLicensePlate(trimmedPayload);
-        if (cleanPlate && cleanPlate.length >= 6 && cleanPlate.length <= 12) {
-          session = await Session.findOne({ licensePlate: cleanPlate, status: 'active' });
-        }
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_EXIT_QR',
+          message: 'Invalid or unrecognized Valo Parking QR code.',
+        });
       }
     }
 
-    if (!session && licensePlate) {
+    if (!session && !trimmedPayload && licensePlate) {
       const cleanPlate = normalizeLicensePlate(licensePlate);
       session = await Session.findOne({ licensePlate: cleanPlate, status: 'active' });
     }
