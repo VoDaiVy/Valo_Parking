@@ -2465,20 +2465,38 @@ exports.createBookingHold = async (req, res, next) => {
       }
     }
 
+    const normalizedPlate = licensePlate ? licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
+    const isKioskHoldRequest = /^KIOSK_/i.test(String(bookingSource || '').trim());
+
     await assertPublishedSlot(floorId, slotCode);
     const BookingHold = require('../models/BookingHold');
     const Session = require('../models/Session');
     const now = new Date();
     let replacementHold = null;
     if (replaceHoldId) {
-      replacementHold = await BookingHold.findOne({
-        _id: replaceHoldId,
-        userId: req.user?._id,
-        status: 'active',
-        expiresAt: { $gt: now },
-      });
-      if (!replacementHold) {
-        return res.status(400).json({ success: false, message: 'The booking item being edited no longer has a valid hold.' });
+      if (req.user?._id) {
+        replacementHold = await BookingHold.findOne({
+          _id: replaceHoldId,
+          userId: req.user._id,
+          status: 'active',
+          expiresAt: { $gt: now },
+        });
+        if (!replacementHold) {
+          return res.status(400).json({ success: false, message: 'The booking item being edited no longer has a valid hold.' });
+        }
+      } else if (isKioskHoldRequest && mongoose.isValidObjectId(replaceHoldId)) {
+        const candidateHold = await BookingHold.findOne({
+          _id: replaceHoldId,
+          status: 'active',
+          expiresAt: { $gt: now },
+          bookingSource: /^KIOSK_/i,
+        });
+        if (
+          candidateHold &&
+          (!candidateHold.licensePlate || !normalizedPlate || candidateHold.licensePlate === normalizedPlate)
+        ) {
+          replacementHold = candidateHold;
+        }
       }
     }
 
@@ -2532,8 +2550,6 @@ exports.createBookingHold = async (req, res, next) => {
     if (overlappingBooking) {
       return res.status(400).json({ success: false, message: 'This slot is already booked. Please select another slot.' });
     }
-
-    const normalizedPlate = licensePlate ? licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
 
     if (normalizedPlate) {
       if (isAiQuickRequest && req.user) {
@@ -2598,7 +2614,8 @@ exports.createBookingHold = async (req, res, next) => {
       const activeHoldsCount = await BookingHold.countDocuments({
         licensePlate: normalizedPlate,
         status: 'active',
-        expiresAt: { $gt: now }
+        expiresAt: { $gt: now },
+        ...(replacementHold ? { _id: { $ne: replacementHold._id } } : {}),
       });
       if (activeHoldsCount >= 5) {
         return res.status(400).json({ success: false, message: 'This license plate is holding too many slots. Please try again later.' });
@@ -2680,7 +2697,7 @@ exports.createBookingHold = async (req, res, next) => {
           { $set: { status: 'released' } },
           { session: holdSession },
         );
-        if (replacementResult.modifiedCount !== 1) {
+        if (replacementResult.modifiedCount !== 1 && !isKioskHoldRequest) {
           throw Object.assign(new Error('The previous hold changed while this item was being updated. Please try again.'), { statusCode: 409 });
         }
       }
@@ -2691,6 +2708,13 @@ exports.createBookingHold = async (req, res, next) => {
     // Gửi tín hiệu realtime qua Socket.IO để các màn hình Kiosk & Live Grid cập nhật ô Hold ngay lập tức
     const io = req.app.get('io');
     if (io) {
+      if (replacementHold) {
+        io.emit('booking:hold_released', {
+          holdId: replacementHold._id,
+          floorId: replacementHold.floorId,
+          slotCode: replacementHold.slotCode,
+        });
+      }
       io.emit('booking:hold_created', {
         holdId: newHold._id,
         floorId: newHold.floorId,
@@ -2699,6 +2723,7 @@ exports.createBookingHold = async (req, res, next) => {
         createdAt: newHold.createdAt,
         bookingSource: newHold.bookingSource || 'WEB_BOOKING',
         licensePlate: newHold.licensePlate || '',
+        clientRequestId: typeof req.body?.clientRequestId === 'string' ? req.body.clientRequestId.slice(0, 64) : '',
         holderName: req.user?.fullName || req.user?.username || (String(newHold.bookingSource || '').includes('KIOSK') ? 'Kiosk Driver' : 'Web Customer'),
       });
       io.emit('parking:slots_updated');
