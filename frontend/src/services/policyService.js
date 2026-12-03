@@ -5,6 +5,13 @@ const authHeader = () => {
   return token ? { Authorization: `Bearer ${token}` } : {};
 };
 
+export const DEFAULT_BOOKING_CANCELLATION_LIMIT = 5;
+
+export const validateBookingCancellationLimit = (value) => {
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 1 && number <= 1000;
+};
+
 export const createDefaultRefundRule = () => ({
   cancellationTiers: [
     { minimumMinutesBeforeStart: 60, refundPercent: 100 },

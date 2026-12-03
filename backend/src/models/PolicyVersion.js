@@ -1,7 +1,14 @@
 const mongoose = require('mongoose');
+const { BOOKING_LIMIT_FIELDS } = require('../utils/bookingCreationLimits');
 
 const POLICY_VERSION_STATUSES = ['draft', 'published'];
-const IMMUTABLE_FIELDS = ['title', 'summary', 'content', 'effectiveDate', 'changeNote', 'versionNumber', 'policyId'];
+const IMMUTABLE_FIELDS = ['title', 'summary', 'content', 'effectiveDate', 'changeNote', 'bookingCancellationLimit', 'bookingBanDays', 'bookingCreationLimits', 'versionNumber', 'policyId'];
+const bookingCreationLimitsSchema = new mongoose.Schema(
+  Object.fromEntries(Object.entries(BOOKING_LIMIT_FIELDS).map(([key, { max }]) => [
+    key, { type: Number, required: true, min: 1, max, validate: Number.isInteger },
+  ])),
+  { _id: false }
+);
 
 const policyVersionSchema = new mongoose.Schema(
   {
@@ -49,6 +56,27 @@ const policyVersionSchema = new mongoose.Schema(
       maxlength: [1000, 'Change note must not exceed 1000 characters'],
       default: '',
     },
+    bookingCancellationLimit: {
+      type: Number,
+      default: null,
+      min: [1, 'Booking cancellation limit must be at least 1'],
+      max: [1000, 'Booking cancellation limit must not exceed 1000'],
+      validate: {
+        validator: (value) => value == null || Number.isInteger(value),
+        message: 'Booking cancellation limit must be an integer',
+      },
+    },
+    bookingBanDays: {
+      type: Number,
+      default: null,
+      min: 1,
+      max: 1000,
+      validate: {
+        validator: (value) => value == null || Number.isInteger(value),
+        message: 'Booking ban duration must be a whole number of days',
+      },
+    },
+    bookingCreationLimits: { type: bookingCreationLimitsSchema, default: null },
     publishedAt: {
       type: Date,
       default: null,

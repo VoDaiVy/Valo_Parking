@@ -27,6 +27,7 @@ import AdminSelect from '../../components/Admin/AdminSelect';
 import ConfirmModal from '../../components/Admin/ConfirmModal';
 import {
   createDefaultRefundRule,
+  DEFAULT_BOOKING_CANCELLATION_LIMIT,
   createPolicy,
   createPolicyVersion,
   deletePolicy,
@@ -38,6 +39,7 @@ import {
   updatePolicy,
   updatePolicyVersion,
   validateRefundRule,
+  validateBookingCancellationLimit,
 } from '../../services/policyService';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
 
@@ -45,10 +47,32 @@ const categories = [
   ['terms', 'Terms'],
   ['privacy', 'Privacy'],
   ['refund', 'Refund'],
+  ['booking', 'Booking'],
+  ['booking_limits', 'Booking Limits'],
   ['parking_rules', 'Parking rules'],
   ['safety', 'Safety'],
   ['other', 'Other'],
 ];
+
+const DEFAULT_BOOKING_BAN_DAYS = 1;
+const BOOKING_LIMIT_FIELDS = [
+  ['maxRequests', 10, 1000],
+  ['windowMinutes', 120, 10080],
+  ['cooldownMinutes', 30, 10080],
+];
+const DEFAULT_BOOKING_LIMITS = Object.fromEntries(
+  BOOKING_LIMIT_FIELDS.map(([key, defaultValue]) => [key, defaultValue])
+);
+const validBookingLimits = (limits) => BOOKING_LIMIT_FIELDS.every(([key, , max]) => {
+  const value = Number(limits?.[key]);
+  return Number.isInteger(value) && value >= 1 && value <= max;
+});
+
+const bookingRestrictionError = ({ bookingCancellationLimit, bookingBanDays }) => {
+  if (!validateBookingCancellationLimit(bookingCancellationLimit)) return 'policyUi.errors.bookingCancellationLimit';
+  if (!validateBookingCancellationLimit(bookingBanDays)) return 'policyUi.booking.banDaysError';
+  return null;
+};
 
 const emptyCreateForm = {
   title: '',
@@ -57,6 +81,10 @@ const emptyCreateForm = {
   description: '',
   requiresAcceptance: true,
   controlsBookingRefunds: false,
+  controlsBookingRestrictions: false,
+  bookingCancellationLimit: DEFAULT_BOOKING_CANCELLATION_LIMIT,
+  bookingBanDays: DEFAULT_BOOKING_BAN_DAYS,
+  bookingCreationLimits: DEFAULT_BOOKING_LIMITS,
   summary: '',
   content: '',
   effectiveDate: '',
@@ -84,6 +112,17 @@ const formatDateTime = (value) =>
       })
     : '-';
 
+const toDateInputValue = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+};
+
+const responseMessage = (res, fallback) =>
+  typeof res?.data?.message === 'string' && res.data.message.trim()
+    ? res.data.message
+    : fallback;
+
 const statusClass = (status) => {
   if (status === 'published') return 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300';
   if (status === 'archived') return 'border-gray-500/20 bg-gray-500/10 text-gray-300';
@@ -97,6 +136,8 @@ const inputClass =
   'w-full border border-white/[0.08] bg-black/45 px-4 py-3 text-sm text-white outline-none transition placeholder:text-gray-600 focus:border-yellow-400/60 focus:bg-black/70';
 const labelClass =
   'mb-2 block text-[11px] font-black uppercase tracking-[0.18em] text-gray-500';
+const policyRuleCardClass = 'rounded-[14px] border border-yellow-400/20 bg-yellow-400/[0.04] p-4';
+const policyRuleToggleClass = 'flex cursor-pointer items-start gap-3 text-sm font-bold text-gray-200';
 const scrollbarClass =
   '[&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-button]:hidden [&::-webkit-scrollbar-button]:h-0 [&::-webkit-scrollbar-button]:w-0 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/10 hover:[&::-webkit-scrollbar-thumb]:bg-yellow-400/40';
 
@@ -181,6 +222,7 @@ function InfoLine({ label, value, children }) {
 }
 
 export default function PolicyManagement() {
+  const detailRef = useRef(null);
   const { t } = useLanguage();
   const [policies, setPolicies] = useState([]);
   const [selectedId, setSelectedId] = useState('');
@@ -231,12 +273,16 @@ export default function PolicyManagement() {
   const aiRefreshGeneration = useRef(0);
   const fetchPolicies = async () => {
     const generation = ++aiRefreshGeneration.current;
-    const res = await getAdminPolicies();
+    try {
+      const res = await getAdminPolicies();
       if (generation !== aiRefreshGeneration.current) return;
-    if (res.ok && res.data?.success) {
-      setPolicies(res.data.data || []);
-    } else {
-      setError(res.data?.message || t('policyUi.errors.loadPolicies'));
+      if (res?.ok && res.data?.success && Array.isArray(res.data.data)) {
+        setPolicies(res.data.data);
+      } else {
+        setError(responseMessage(res, t('policyUi.errors.loadPolicies')));
+      }
+    } catch {
+      if (generation === aiRefreshGeneration.current) setError(t('policyUi.errors.loadPolicies'));
     }
   };
   const aiLoader = useRef(null);
@@ -250,56 +296,62 @@ export default function PolicyManagement() {
   }, []);
 
 
+  const applyDetail = (nextDetail) => {
+    const { policy, versions: savedVersions } = nextDetail;
+    setDetail(nextDetail);
+    setMetadata({
+      title: policy.title || '',
+      slug: policy.slug || '',
+      category: policy.category || 'other',
+      description: policy.description || '',
+      requiresAcceptance: Boolean(policy.requiresAcceptance),
+      controlsBookingRefunds: Boolean(policy.controlsBookingRefunds),
+      controlsBookingRestrictions: Boolean(policy.controlsBookingRestrictions),
+    });
+
+    const nextDraft = savedVersions.find((version) => version.status === 'draft');
+    setDraft(nextDraft ? {
+      title: nextDraft.title || '',
+      summary: nextDraft.summary || '',
+      content: nextDraft.content || '',
+      effectiveDate: toDateInputValue(nextDraft.effectiveDate),
+      changeNote: nextDraft.changeNote || '',
+      bookingCancellationLimit: nextDraft.bookingCancellationLimit ?? DEFAULT_BOOKING_CANCELLATION_LIMIT,
+      bookingBanDays: nextDraft.bookingBanDays ?? DEFAULT_BOOKING_BAN_DAYS,
+      bookingCreationLimits: nextDraft.bookingCreationLimits ?? DEFAULT_BOOKING_LIMITS,
+      refundRule: policy.controlsBookingRefunds
+        ? normalizeRefundRule(nextDraft.refundRule ?? nextDetail.refundRule)
+        : null,
+    } : null);
+    setDraftRuleErrors({});
+  };
+
+  const detailGeneration = useRef(0);
   const loadDetail = async (id) => {
     if (!id) return;
+    const generation = ++detailGeneration.current;
     setDetailLoading(true);
     setError('');
-    const res = await getAdminPolicy(id);
-    if (res.ok && res.data?.success) {
-      const nextDetail = res.data.data;
-      setDetail(nextDetail);
-      setMetadata({
-        title: nextDetail.policy.title || '',
-        slug: nextDetail.policy.slug || '',
-        category: nextDetail.policy.category || 'other',
-        description: nextDetail.policy.description || '',
-        requiresAcceptance: Boolean(nextDetail.policy.requiresAcceptance),
-        controlsBookingRefunds: Boolean(nextDetail.policy.controlsBookingRefunds),
-      });
-
-      const nextDraft = nextDetail.versions.find((version) => version.status === 'draft') || null;
-      setDraft(
-        nextDraft
-          ? {
-              title: nextDraft.title || '',
-              summary: nextDraft.summary || '',
-              content: nextDraft.content || '',
-              effectiveDate: nextDraft.effectiveDate
-                ? new Date(nextDraft.effectiveDate).toISOString().slice(0, 10)
-                : '',
-              changeNote: nextDraft.changeNote || '',
-              refundRule: nextDetail.policy.controlsBookingRefunds
-                ? normalizeRefundRule(nextDraft.refundRule)
-                : null,
-            }
-          : null
-      );
-      setDraftRuleErrors({});
-    } else {
-      setError(res.data?.message || t('policyUi.errors.loadDetails'));
+    try {
+      const res = await getAdminPolicy(id);
+      if (generation !== detailGeneration.current) return;
+      const nextDetail = res?.data?.data;
+      if (res?.ok && res.data?.success && nextDetail?.policy && Array.isArray(nextDetail.versions)) {
+        applyDetail(nextDetail);
+      } else {
+        setError(responseMessage(res, t('policyUi.errors.loadDetails')));
+      }
+    } catch {
+      if (generation === detailGeneration.current) setError(t('policyUi.errors.loadDetails'));
+    } finally {
+      if (generation === detailGeneration.current) setDetailLoading(false);
     }
-    setDetailLoading(false);
   };
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchPolicies().finally(() => setLoading(false));
   }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (selectedId) loadDetail(selectedId);
-  }, [selectedId]);
 
   useEffect(() => {
     let ignore = false;
@@ -336,27 +388,57 @@ export default function PolicyManagement() {
       setError(t('policyUi.errors.createRule'));
       return;
     }
+    const restrictionError = createForm.controlsBookingRestrictions && bookingRestrictionError(createForm);
+    if (createForm.category === 'booking_limits' && !validBookingLimits(createForm.bookingCreationLimits)) {
+      setError(t('policyUi.bookingLimits.invalid'));
+      return;
+    }
+    if (restrictionError) {
+      setError(t(restrictionError));
+      return;
+    }
 
     setSaving(true);
     setError('');
     const payload = {
       ...createForm,
+      bookingCancellationLimit: createForm.controlsBookingRestrictions ? createForm.bookingCancellationLimit : undefined,
+      bookingBanDays: createForm.controlsBookingRestrictions ? createForm.bookingBanDays : undefined,
+      bookingCreationLimits: createForm.category === 'booking_limits' ? createForm.bookingCreationLimits : undefined,
       refundRule: createForm.controlsBookingRefunds
         ? normalizeRefundRule(createForm.refundRule)
         : undefined,
     };
-    const res = await createPolicy(payload);
-    if (res.ok && res.data?.success) {
+    try {
+      let res;
+      try {
+        res = await createPolicy(payload);
+      } catch {
+        setError(t('policyUi.errors.create'));
+        return;
+      }
+      const created = res?.data?.data;
+      const createdId = created?.policy?._id ?? created?._id;
+      if (!res?.ok || !res.data?.success || !createdId) {
+        setError(responseMessage(res, t('policyUi.errors.create')));
+        return;
+      }
       showToast(t('policyUi.toasts.created'));
       setCreateForm(emptyCreateForm);
       setIsCreating(false);
-      await fetchPolicies();
-      setSelectedId(res.data.data._id);
+      setSelectedId(createdId);
       setActiveTab('draft');
-    } else {
-      setError(res.data?.message || t('policyUi.errors.create'));
+      if (created.policy && Array.isArray(created.versions)) {
+        detailGeneration.current += 1;
+        applyDetail(created);
+        setDetailLoading(false);
+      } else {
+        await loadDetail(createdId);
+      }
+      void fetchPolicies();
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   const handleMetadataSave = async () => {
@@ -384,11 +466,23 @@ export default function PolicyManagement() {
       setError(t('policyUi.errors.saveRule'));
       return;
     }
+    const restrictionError = selectedPolicy.controlsBookingRestrictions && bookingRestrictionError(draft ?? {});
+    if (selectedPolicy.category === 'booking_limits' && !validBookingLimits(draft?.bookingCreationLimits)) {
+      setError(t('policyUi.bookingLimits.invalid'));
+      return;
+    }
+    if (restrictionError) {
+      setError(t(restrictionError));
+      return;
+    }
 
     setSaving(true);
     setError('');
     const payload = {
       ...draft,
+      bookingCancellationLimit: selectedPolicy.controlsBookingRestrictions ? draft.bookingCancellationLimit : undefined,
+      bookingBanDays: selectedPolicy.controlsBookingRestrictions ? draft.bookingBanDays : undefined,
+      bookingCreationLimits: selectedPolicy.category === 'booking_limits' ? draft.bookingCreationLimits : undefined,
       refundRule: selectedPolicy.controlsBookingRefunds
         ? normalizeRefundRule(draft.refundRule)
         : undefined,
@@ -421,6 +515,12 @@ export default function PolicyManagement() {
       refundRule: selectedPolicy.controlsBookingRefunds
         ? normalizeRefundRule(current.refundRule || currentPublishedVersion?.refundRule)
         : undefined,
+      bookingCancellationLimit: selectedPolicy.controlsBookingRestrictions
+        ? current.bookingCancellationLimit ?? currentPublishedVersion?.bookingCancellationLimit ?? DEFAULT_BOOKING_CANCELLATION_LIMIT
+        : undefined,
+      bookingBanDays: selectedPolicy.controlsBookingRestrictions
+        ? current.bookingBanDays ?? currentPublishedVersion?.bookingBanDays ?? DEFAULT_BOOKING_BAN_DAYS
+        : undefined,
     });
     if (res.ok && res.data?.success) {
       showToast(t('policyUi.toasts.versionCreated'));
@@ -434,6 +534,11 @@ export default function PolicyManagement() {
 
   const handlePublish = async () => {
     if (!selectedPolicy || !activeDraft) return;
+    const publishesBookingLimits = selectedPolicy.category === 'booking_limits';
+    if (publishesBookingLimits && !validBookingLimits(draft?.bookingCreationLimits)) {
+      setError(t('policyUi.bookingLimits.invalid'));
+      return;
+    }
     const ruleErrors = selectedPolicy.controlsBookingRefunds
       ? validateRefundRule(draft?.refundRule)
       : {};
@@ -442,8 +547,17 @@ export default function PolicyManagement() {
       setError(t('policyUi.errors.publishRule'));
       return;
     }
+    const restrictionError = selectedPolicy.controlsBookingRestrictions && bookingRestrictionError(draft ?? {});
+    if (restrictionError) {
+      setError(t(restrictionError));
+      return;
+    }
 
-    const message = selectedPolicy.controlsBookingRefunds
+    const message = publishesBookingLimits
+      ? t('policyUi.bookingLimits.publish')
+      : selectedPolicy.controlsBookingRestrictions
+      ? t('policyUi.confirm.publishBookingRules')
+      : selectedPolicy.controlsBookingRefunds
       ? t('policyUi.confirm.publishRules')
       : t('policyUi.confirm.publishText');
     
@@ -455,6 +569,32 @@ export default function PolicyManagement() {
       action: async () => {
         setSaving(true);
         setError('');
+        if (publishesBookingLimits && BOOKING_LIMIT_FIELDS.some(([key]) =>
+          Number(draft.bookingCreationLimits[key]) !== activeDraft.bookingCreationLimits?.[key]
+        )) {
+          const res = await updatePolicyVersion(selectedPolicy._id, activeDraft._id, {
+            bookingCreationLimits: draft.bookingCreationLimits,
+          });
+          if (!res.ok || !res.data?.success) {
+            setError(res.data?.message || t('policyUi.errors.saveDraft'));
+            setSaving(false);
+            return;
+          }
+        }
+        if (selectedPolicy.controlsBookingRestrictions && (
+          Number(draft.bookingCancellationLimit) !== activeDraft.bookingCancellationLimit ||
+          Number(draft.bookingBanDays) !== activeDraft.bookingBanDays
+        )) {
+          const res = await updatePolicyVersion(selectedPolicy._id, activeDraft._id, {
+            bookingCancellationLimit: draft.bookingCancellationLimit,
+            bookingBanDays: draft.bookingBanDays,
+          });
+          if (!res.ok || !res.data?.success) {
+            setError(res.data?.message || t('policyUi.errors.saveDraft'));
+            setSaving(false);
+            return;
+          }
+        }
         const res = await publishPolicyVersion(selectedPolicy._id, activeDraft._id);
         if (res.ok && res.data?.success) {
           showToast(t('policyUi.toasts.published'));
@@ -547,17 +687,35 @@ export default function PolicyManagement() {
     (_, index) => firstPageButton + index
   );
 
+  const revealEditor = () => {
+    const editor = detailRef.current;
+    const scrollport = editor?.closest('.dashboard-page-content');
+    if (!scrollport) return;
+
+    const editorTop = editor.getBoundingClientRect().top;
+    const { top, bottom } = scrollport.getBoundingClientRect();
+    if (editorTop < top || editorTop >= bottom) {
+      scrollport.scrollTop += editorTop - top;
+    }
+  };
+
   const openCreate = () => {
+    detailGeneration.current += 1;
+    setDetailLoading(false);
     setSelectedId('');
     setDetail(null);
     setIsCreating(true);
     setActiveTab('draft');
+    revealEditor();
   };
 
   const selectPolicy = (policyId) => {
     setIsCreating(false);
     setSelectedId(policyId);
+    if (selectedPolicy?._id !== policyId) setDetail(null);
     setActiveTab('overview');
+    loadDetail(policyId);
+    revealEditor();
   };
 
   return (
@@ -664,7 +822,7 @@ export default function PolicyManagement() {
         </motion.section>
 
         {error && (
-          <div className="mb-5 rounded-[14px] border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm font-bold text-red-200">
+          <div role="alert" className="mb-5 rounded-[14px] border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm font-bold text-red-200">
             {error}
           </div>
         )}
@@ -732,9 +890,9 @@ export default function PolicyManagement() {
                 </div>
               )}
             </div>
-            <footer className="policy-list-pagination">
+            {listTotalPages > 1 && <footer className="policy-list-pagination">
               <p className="text-xs text-white/40" aria-live="polite">
-                {t('policyUi.listRange', { from: visiblePolicies.length ? listStart + 1 : 0, to: Math.min(listStart + listPageSize, visiblePolicies.length), count: visiblePolicies.length })}
+                {t('policyUi.listRange', { from: listStart + 1, to: Math.min(listStart + listPageSize, visiblePolicies.length), total: visiblePolicies.length })}
               </p>
               <nav aria-label={t('policyUi.policies')} className="flex items-center gap-1">
                 <button type="button" disabled={loading || currentListPage === 1} onClick={() => setListPage(currentListPage - 1)} aria-label={t('common.previous', { defaultValue: 'Previous' })}>&larr; {t('common.previous', { defaultValue: 'Prev' })}</button>
@@ -743,10 +901,10 @@ export default function PolicyManagement() {
                 ))}
                 <button type="button" disabled={loading || currentListPage === listTotalPages} onClick={() => setListPage(currentListPage + 1)} aria-label={t('common.next', { defaultValue: 'Next' })}>{t('common.next', { defaultValue: 'Next' })} &rarr;</button>
               </nav>
-            </footer>
+            </footer>}
           </aside>
 
-          <section aria-label="Policy Details" tabIndex={isCreating ? 0 : undefined} className={`policy-detail relative min-w-0 ${isCreating ? 'is-creating' : ''}`}>
+          <section ref={detailRef} aria-label="Policy Details" className="policy-detail relative min-w-0">
             {isCreating ? (
               <CreatePolicyWorkspace
                 createForm={createForm}
@@ -758,13 +916,13 @@ export default function PolicyManagement() {
                 setError={setError}
                 t={t}
               />
-            ) : !selectedPolicy ? (
-              <EmptyWorkspace onCreate={openCreate} t={t} />
-            ) : detailLoading ? (
+            ) : detailLoading && selectedId ? (
               <div className="flex min-h-[280px] items-center justify-center gap-3 text-sm font-bold text-slate-400">
                 <Loader2 size={18} className="animate-spin text-yellow-400" />
                 {t('policyUi.loadingDetail')}
               </div>
+            ) : !selectedPolicy ? (
+              <EmptyWorkspace onCreate={openCreate} t={t} />
             ) : (
               <PolicyWorkspace
                 selectedPolicy={selectedPolicy}
@@ -776,7 +934,11 @@ export default function PolicyManagement() {
                 setDraft={setDraft}
                 saving={saving}
                 activeTab={activeTab}
-                setActiveTab={setActiveTab}
+                setActiveTab={(tab) => {
+                  if (tab === activeTab) return;
+                  setActiveTab(tab);
+                  revealEditor();
+                }}
                 handleDelete={handleDelete}
                 handleMetadataSave={handleMetadataSave}
                 handleDraftSave={handleDraftSave}
@@ -832,6 +994,73 @@ function EmptyWorkspace({ onCreate, t }) {
   );
 }
 
+function BookingRestrictionFields({ values, setValues, setError, t }) {
+  const fields = [
+    ['bookingCancellationLimit', 'cancellationLimit', DEFAULT_BOOKING_CANCELLATION_LIMIT],
+    ['bookingBanDays', 'banDays', DEFAULT_BOOKING_BAN_DAYS],
+  ];
+
+  return (
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-4">
+      {fields.map(([field, labelKey, defaultValue]) => (
+        <label key={field} className="block min-w-0">
+          <span className={labelClass}>{t(`policyUi.booking.${labelKey}`)}</span>
+          <input
+            type="number"
+            min="1"
+            max="1000"
+            step="1"
+            value={values[field] ?? defaultValue}
+            onChange={(event) => {
+              const value = event.target.value;
+              setValues((current) => ({ ...current, [field]: value }));
+              setError('');
+            }}
+            className={`${inputClass} rounded-[14px] [color-scheme:dark]`}
+            required
+          />
+          <span className="mt-2 block text-xs leading-5 text-slate-400">
+            {t(`policyUi.booking.${labelKey}Hint`)}
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function BookingCreationLimitFields({ values, setValues, setError, t }) {
+  return (
+    <div className={policyRuleCardClass}>
+      <SectionLabel>{t('policyUi.categories.booking_limits')}</SectionLabel>
+      <p className="mb-4 mt-2 text-sm text-slate-400">{t('policyUi.bookingLimits.hint')}</p>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {BOOKING_LIMIT_FIELDS.map(([key, , max]) => (
+          <label key={key} className="min-w-0">
+            <span className={labelClass}>{t(`policyUi.bookingLimits.${key}`)}</span>
+            <input
+              type="number"
+              min={1}
+              max={max}
+              step={1}
+              required
+              value={values.bookingCreationLimits?.[key] ?? DEFAULT_BOOKING_LIMITS[key]}
+              onChange={(event) => {
+                const value = event.target.value;
+                setValues((current) => ({
+                  ...current,
+                  bookingCreationLimits: { ...current.bookingCreationLimits, [key]: value },
+                }));
+                setError('');
+              }}
+              className={`${inputClass} rounded-[14px] [color-scheme:dark]`}
+            />
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function CreatePolicyWorkspace({
   createForm,
   setCreateForm,
@@ -843,14 +1072,14 @@ function CreatePolicyWorkspace({
   t,
 }) {
   return (
-    <div className="min-w-0 p-5 lg:p-6">
-      <div className="mb-8 border-b border-white/[0.08] pb-6">
+    <div className="policy-create min-w-0 px-4 pt-4 sm:px-6 sm:pt-6">
+      <div className="mb-5 border-b border-white/[0.08] pb-4">
         <SectionLabel>{t('policyUi.createWorkspace.badge')}</SectionLabel>
         <h2 className="mt-2 text-3xl font-black text-white">{t('policyUi.createWorkspace.title')}</h2>
       </div>
 
-      <form onSubmit={handleCreate} className="space-y-6">
-        <div className="grid gap-5 xl:grid-cols-2">
+      <form onSubmit={handleCreate} className="grid gap-5">
+        <div className="policy-form-fields grid gap-4">
           <label className="block">
             <span className={labelClass}>{t('policyUi.createWorkspace.titleLabel')}</span>
             <input
@@ -878,9 +1107,14 @@ function CreatePolicyWorkspace({
                 setCreateForm((current) => ({
                   ...current,
                   category: nextCategory,
+                  requiresAcceptance: nextCategory === 'booking_limits' ? false : current.requiresAcceptance,
                   controlsBookingRefunds:
                     nextCategory === 'refund'
                       ? current.controlsBookingRefunds
+                      : false,
+                  controlsBookingRestrictions:
+                    nextCategory === 'booking'
+                      ? current.controlsBookingRestrictions
                       : false,
                   refundRule:
                     nextCategory === 'refund' ? current.refundRule : null,
@@ -889,6 +1123,7 @@ function CreatePolicyWorkspace({
               options={categories.map(([value]) => ({ value, label: t(`policyUi.categories.${value}`) }))}
               icon={FileText}
               className="w-full"
+              menuAnchor="bottom start"
               ariaLabel={t('policyUi.createWorkspace.selectCategory')}
             />
           </label>
@@ -898,15 +1133,18 @@ function CreatePolicyWorkspace({
                 type="checkbox"
                 checked={createForm.requiresAcceptance}
                 onChange={(event) => setCreateForm((current) => ({ ...current, requiresAcceptance: event.target.checked }))}
-                className="h-4 w-4 accent-yellow-400"
+                className="h-4 w-4 shrink-0 accent-yellow-400"
               />
               {t('policyUi.createWorkspace.requiresAcceptance')}
             </label>
           </div>
         </div>
 
+        {createForm.category === 'booking_limits' && (
+          <BookingCreationLimitFields values={createForm} setValues={setCreateForm} setError={setError} t={t} />
+        )}
         {createForm.category === 'refund' && (
-          <label className="flex cursor-pointer items-start gap-3 border-y border-yellow-400/20 bg-yellow-400/[0.04] px-1 py-4 text-sm font-bold text-gray-200 transition hover:bg-yellow-400/[0.07]">
+          <label className={`${policyRuleToggleClass} ${policyRuleCardClass} transition hover:bg-yellow-400/[0.07]`}>
             <input
               type="checkbox"
               checked={createForm.controlsBookingRefunds}
@@ -921,7 +1159,7 @@ function CreatePolicyWorkspace({
                 setCreateRuleErrors({});
                 setError('');
               }}
-              className="mt-0.5 h-4 w-4 accent-yellow-400"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-yellow-400"
             />
             <span>
               {t('policyUi.createWorkspace.refundControl')}
@@ -932,12 +1170,44 @@ function CreatePolicyWorkspace({
           </label>
         )}
 
+        {createForm.category === 'booking' && (
+          <div className={`policy-create-restrictions grid items-start gap-4 ${policyRuleCardClass}`}>
+            <label className={policyRuleToggleClass}>
+              <input
+                type="checkbox"
+                checked={createForm.controlsBookingRestrictions}
+                onChange={(event) => {
+                  setCreateForm((current) => ({
+                    ...current,
+                    controlsBookingRestrictions: event.target.checked,
+                    bookingCancellationLimit:
+                      current.bookingCancellationLimit ?? DEFAULT_BOOKING_CANCELLATION_LIMIT,
+                  }));
+                  setError('');
+                }}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-yellow-400"
+              />
+              <span>
+                {t('policyUi.createWorkspace.bookingRestrictionControl')}
+                <span className="mt-1 block text-xs font-normal leading-relaxed text-slate-400">
+                  {t('policyUi.createWorkspace.bookingRestrictionHint')}
+                </span>
+              </span>
+            </label>
+            {createForm.controlsBookingRestrictions && (
+              <div className="policy-create-limit min-w-0">
+                <BookingRestrictionFields values={createForm} setValues={setCreateForm} setError={setError} t={t} />
+              </div>
+            )}
+          </div>
+        )}
+
         <label className="block">
           <span className={labelClass}>{t('policyUi.createWorkspace.initialContent')}</span>
           <textarea
             value={createForm.content}
             onChange={(event) => setCreateForm((current) => ({ ...current, content: event.target.value }))}
-            className={`${inputClass} min-h-52 rounded-[14px] leading-7`}
+            className={`${inputClass} block min-h-36 resize-y rounded-[14px] leading-6`}
             placeholder={t('policyUi.createWorkspace.contentPlaceholder')}
             required
           />
@@ -960,10 +1230,12 @@ function CreatePolicyWorkspace({
           </div>
         )}
 
-        <PremiumButton type="submit" disabled={saving}>
-          {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-          {t('policyUi.create')}
-        </PremiumButton>
+        <div className="policy-create-actions sticky bottom-0 z-10 -mx-4 flex justify-end rounded-b-[14px] border-t border-white/[0.08] bg-[#0c0c0c] px-4 py-3 sm:-mx-6 sm:px-6">
+          <PremiumButton type="submit" disabled={saving} className="min-h-11 w-full sm:w-auto">
+            {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+            {t('policyUi.create')}
+          </PremiumButton>
+        </div>
       </form>
     </div>
   );
@@ -997,7 +1269,7 @@ function PolicyWorkspace({
   return (
     <div className="policy-detail-workspace min-w-0">
       <div className="policy-detail-header z-20 border-b border-white/[0.08] bg-[#0c0c0c]/95 px-5 py-5 backdrop-blur-xl lg:px-8">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="truncate text-2xl font-black text-white lg:text-3xl">
@@ -1062,7 +1334,7 @@ function PolicyWorkspace({
         </nav>
       </div>
 
-      <div className="policy-tab-content p-5 lg:p-8" tabIndex={0} role="region" aria-label={`${t(`policyUi.tabs.${activeTab}`)} content`}>
+      <div className="policy-tab-content" role="region" aria-label={`${t(`policyUi.tabs.${activeTab}`)} content`}>
         {activeTab === 'overview' && (
           <OverviewPanel
             selectedPolicy={selectedPolicy}
@@ -1106,7 +1378,7 @@ function PolicyWorkspace({
 
 function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="policy-overview max-w-4xl">
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="policy-overview">
       <div className="mb-7">
         <h3 className="mt-2 text-2xl font-black text-white">{t('policyUi.overview.information')}</h3>
       </div>
@@ -1121,8 +1393,17 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
         </InfoLine>
         <InfoLine label={t('policyUi.overview.requiresAcceptance')} value={selectedPolicy.requiresAcceptance ? t('common.yes', { defaultValue: 'Yes' }) : t('common.no', { defaultValue: 'No' })} />
         <InfoLine label={t('policyUi.overview.controlsRefunds')} value={selectedPolicy.controlsBookingRefunds ? t('common.yes', { defaultValue: 'Yes' }) : t('common.no', { defaultValue: 'No' })} />
+        <InfoLine label={t('policyUi.overview.controlsBookingRestrictions')} value={selectedPolicy.controlsBookingRestrictions ? t('common.yes', { defaultValue: 'Yes' }) : t('common.no', { defaultValue: 'No' })} />
         <InfoLine label={t('policyUi.overview.created')} value={formatDateTime(selectedPolicy.createdAt)} />
         <InfoLine label={t('policyUi.overview.updated')} value={formatDateTime(selectedPolicy.updatedAt)} />
+        {selectedPolicy.category === 'booking_limits' && selectedPolicy.currentVersion?.bookingCreationLimits &&
+          BOOKING_LIMIT_FIELDS.map(([key]) => (
+            <InfoLine
+              key={key}
+              label={t(`policyUi.bookingLimits.${key}`)}
+              value={selectedPolicy.currentVersion.bookingCreationLimits[key]}
+            />
+          ))}
       </div>
 
       {metadata && (
@@ -1134,7 +1415,7 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
             </div>
 
           </div>
-          <div className="grid gap-5 xl:grid-cols-2">
+          <div className="policy-form-fields grid gap-4">
             <label>
               <span className={labelClass}>{t('policyUi.overview.title')}</span>
               <input
@@ -1155,6 +1436,7 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
               <span className={labelClass}>{t('policyUi.overview.category')}</span>
               <AdminSelect
                 value={metadata.category}
+                disabled={Boolean(selectedPolicy.currentVersionId) && selectedPolicy.category === 'booking_limits'}
                 onChange={(nextCategory) =>
                   setMetadata((current) => ({
                     ...current,
@@ -1163,11 +1445,20 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
                       nextCategory === 'refund'
                         ? current.controlsBookingRefunds
                         : false,
+                    controlsBookingRestrictions:
+                      nextCategory === 'booking'
+                        ? current.controlsBookingRestrictions
+                        : false,
                   }))
                 }
-                options={categories.map(([value]) => ({ value, label: t(`policyUi.categories.${value}`) }))}
+                options={categories.map(([value]) => ({
+                  value,
+                  label: t(`policyUi.categories.${value}`),
+                  disabled: value === 'booking_limits' && Boolean(selectedPolicy.currentVersionId),
+                }))}
                 icon={FileText}
                 className="w-full"
+                menuAnchor="bottom start"
                 ariaLabel={t('policyUi.createWorkspace.selectCategory')}
               />
             </label>
@@ -1176,12 +1467,12 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
                 type="checkbox"
                 checked={metadata.requiresAcceptance}
                 onChange={(event) => setMetadata((current) => ({ ...current, requiresAcceptance: event.target.checked }))}
-                className="h-4 w-4 accent-yellow-400"
+                className="h-4 w-4 shrink-0 accent-yellow-400"
               />
               {t('policyUi.createWorkspace.requiresAcceptance')}
             </label>
             {metadata.category === 'refund' && (
-              <label className="flex cursor-pointer items-start gap-3 border-y border-yellow-400/20 bg-yellow-400/[0.04] px-1 py-4 text-sm font-bold text-gray-200 xl:col-span-2">
+              <label className={`col-span-full ${policyRuleToggleClass} ${policyRuleCardClass}`}>
                 <input
                   type="checkbox"
                   checked={metadata.controlsBookingRefunds}
@@ -1191,22 +1482,43 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
                       controlsBookingRefunds: event.target.checked,
                     }))
                   }
-                  className="mt-1 h-4 w-4 accent-yellow-400"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-yellow-400"
                 />
                 <span>
                   {t('policyUi.createWorkspace.refundControl')}
-                  <span className="mt-1 block text-xs font-normal leading-5 text-slate-500">
+                  <span className="mt-1 block text-xs font-normal leading-relaxed text-slate-400">
                     {t('policyUi.createWorkspace.refundHint')}
                   </span>
                 </span>
               </label>
             )}
-            <label className="xl:col-span-2">
+            {metadata.category === 'booking' && (
+              <label className={`col-span-full ${policyRuleToggleClass} ${policyRuleCardClass}`}>
+                <input
+                  type="checkbox"
+                  checked={metadata.controlsBookingRestrictions}
+                  onChange={(event) =>
+                    setMetadata((current) => ({
+                      ...current,
+                      controlsBookingRestrictions: event.target.checked,
+                    }))
+                  }
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-yellow-400"
+                />
+                <span>
+                  {t('policyUi.createWorkspace.bookingRestrictionControl')}
+                  <span className="mt-1 block text-xs font-normal leading-relaxed text-slate-400">
+                    {t('policyUi.createWorkspace.bookingRestrictionHint')}
+                  </span>
+                </span>
+              </label>
+            )}
+            <label className="col-span-full">
               <span className={labelClass}>{t('policyUi.overview.description')}</span>
               <textarea
                 value={metadata.description}
                 onChange={(event) => setMetadata((current) => ({ ...current, description: event.target.value }))}
-                className={`${inputClass} min-h-24 rounded-[14px] leading-6`}
+                className={`${inputClass} block min-h-24 resize-y rounded-[14px] leading-6`}
               />
             </label>
           </div>
@@ -1304,6 +1616,17 @@ function DraftPanel({
               placeholder={t('policyUi.draftPanel.changeNotePlaceholder')}
             />
           </label>
+          {selectedPolicy.category === 'booking_limits' && (
+            <BookingCreationLimitFields values={draft} setValues={setDraft} setError={setError} t={t} />
+          )}
+          {selectedPolicy.controlsBookingRestrictions && (
+            <div className="border-t border-white/[0.08] pt-6">
+              <SectionLabel>{t('policyUi.booking.rules')}</SectionLabel>
+              <div className="mt-4 max-w-2xl">
+                <BookingRestrictionFields values={draft} setValues={setDraft} setError={setError} t={t} />
+              </div>
+            </div>
+          )}
           {selectedPolicy.controlsBookingRefunds && (
             <div className="border-t border-white/[0.08] pt-6">
               <SectionLabel>{t('policyUi.refund.rules')}</SectionLabel>

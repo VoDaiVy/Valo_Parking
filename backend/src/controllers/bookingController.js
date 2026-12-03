@@ -24,6 +24,7 @@ const notifTriggers = require('../services/notificationTriggers');
 const contractService = require('../services/contractService');
 const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const bookingRefundService = require('../services/bookingRefundService');
+const { reserveBookingCreation, sendBookingCreationLimit } = require('../services/bookingCreationLimitService');
 const { quoteBookingTimeModification } = require('../services/bookingTimeModificationService');
 const { notifyBookingPaidSafely, notifyBookingCancelledSafely, notifySessionCreatedSafely } = require('../services/aiCopilot/notificationEvents');
 const {
@@ -940,6 +941,11 @@ exports.createBooking = async (req, res, next) => {
       const paymentSession = await mongoose.startSession();
       try {
         paymentSession.startTransaction();
+        const blockedUntil = await reserveBookingCreation(req.user, paymentSession);
+        if (blockedUntil) {
+          await paymentSession.commitTransaction();
+          return sendBookingCreationLimit(res, blockedUntil);
+        }
         await assertPublishedSlot(floorId, parkingSlot, paymentSession);
         await authorizeSlotReservation({
           floorId,
@@ -1006,7 +1012,9 @@ exports.createBooking = async (req, res, next) => {
 
     } else if (paymentMethod === 'vietqr') {
       if (!voucherId) {
-        await mongoose.connection.transaction(async (reservationSession) => {
+        const blockedUntil = await mongoose.connection.transaction(async (reservationSession) => {
+          const retryAt = await reserveBookingCreation(req.user, reservationSession);
+          if (retryAt) return retryAt;
           await assertPublishedSlot(floorId, parkingSlot, reservationSession);
           await authorizeSlotReservation({
             floorId,
@@ -1021,12 +1029,19 @@ exports.createBooking = async (req, res, next) => {
           });
           await persistServices(reservationSession);
           await newBooking.save({ session: reservationSession });
+          return null;
         });
+        if (blockedUntil) return sendBookingCreationLimit(res, blockedUntil);
       }
       if (voucherId) {
         const voucherSession = await mongoose.startSession();
         try {
           voucherSession.startTransaction();
+          const blockedUntil = await reserveBookingCreation(req.user, voucherSession);
+          if (blockedUntil) {
+            await voucherSession.commitTransaction();
+            return sendBookingCreationLimit(res, blockedUntil);
+          }
           await assertPublishedSlot(floorId, parkingSlot, voucherSession);
           await authorizeSlotReservation({
             floorId,
@@ -1161,6 +1176,10 @@ exports.createBooking = async (req, res, next) => {
           data: { booking: existingBooking },
         });
       }
+    }
+    if (error.hasErrorLabel?.('TransientTransactionError')) {
+      error.statusCode = 409;
+      error.message = 'Booking availability changed concurrently. Please retry.';
     }
     console.error('Error in createBooking:', error);
     next(error);
@@ -2541,17 +2560,7 @@ exports.createBookingHold = async (req, res, next) => {
     }
 
     // Cho phép người dùng giữ nhiều ô đỗ cùng lúc (tối đa 5 ô) để hỗ trợ Bulk Booking
-    if (req.user) {
-      const activeHoldsCount = await BookingHold.countDocuments({
-        userId: req.user._id,
-        status: 'active',
-        expiresAt: { $gt: now },
-        ...(replacementHold ? { _id: { $ne: replacementHold._id } } : {}),
-      });
-      if (activeHoldsCount >= 5) {
-        return res.status(400).json({ success: false, message: 'You can only hold a maximum of 5 slots at a time. Please pay or cancel some of your selected slots.' });
-      }
-    } else if (normalizedPlate) {
+    if (!req.user && normalizedPlate) {
       const activeHoldsCount = await BookingHold.countDocuments({
         licensePlate: normalizedPlate,
         status: 'active',
@@ -2564,7 +2573,9 @@ exports.createBookingHold = async (req, res, next) => {
 
     // Tạo hold mới
     const holdDurationMs = 5 * 60 * 1000; // 5 phút
-    const newHold = await mongoose.connection.transaction(async (holdSession) => {
+    const { newHold, blockedUntil } = await mongoose.connection.transaction(async (holdSession) => {
+      const retryAt = await reserveBookingCreation(req.user, holdSession);
+      if (retryAt) return { blockedUntil: retryAt };
       await assertPublishedSlot(floorId, slotCode, holdSession);
       await authorizeSlotReservation({
         floorId,
@@ -2607,6 +2618,17 @@ exports.createBookingHold = async (req, res, next) => {
       if (overlappingHold) {
         throw Object.assign(new Error('This slot is temporarily held.'), { statusCode: 409 });
       }
+      if (req.user && await BookingHold.countDocuments({
+        userId: req.user._id,
+        status: 'active',
+        expiresAt: { $gt: new Date() },
+        ...(replacementHold ? { _id: { $ne: replacementHold._id } } : {}),
+      }).session(holdSession) >= 5) {
+        throw Object.assign(
+          new Error('You can only hold a maximum of 5 slots at a time. Please pay or cancel some of your selected slots.'),
+          { statusCode: 400 }
+        );
+      }
       const [created] = await BookingHold.create([{
         userId: req.user ? req.user._id : undefined,
         floorId,
@@ -2628,8 +2650,9 @@ exports.createBookingHold = async (req, res, next) => {
           throw Object.assign(new Error('The previous hold changed while this item was being updated. Please try again.'), { statusCode: 409 });
         }
       }
-      return created;
+      return { newHold: created };
     });
+    if (blockedUntil) return sendBookingCreationLimit(res, blockedUntil);
 
     // Gửi tín hiệu realtime qua Socket.IO để các màn hình Kiosk & Live Grid cập nhật ô Hold ngay lập tức
     const io = req.app.get('io');

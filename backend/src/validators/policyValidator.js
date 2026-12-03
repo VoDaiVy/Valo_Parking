@@ -1,5 +1,6 @@
 const { body, query } = require('express-validator');
 const { POLICY_CATEGORIES } = require('../models/Policy');
+const { BOOKING_LIMIT_FIELDS } = require('../utils/bookingCreationLimits');
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const { normalizeRule } = require('../services/refundEngine');
@@ -11,6 +12,20 @@ const optionalRefundRuleValidator = () =>
       normalizeRule(value);
       return true;
     });
+
+const bookingBanDaysValidator = () =>
+  body('bookingBanDays')
+    .optional({ nullable: true })
+    .isInt({ min: 1, max: 1000 })
+    .withMessage('bookingBanDays must be a whole number from 1 to 1000');
+
+const bookingCreationLimitsValidators = () => [
+  body('bookingCreationLimits').optional().isObject(),
+  ...Object.entries(BOOKING_LIMIT_FIELDS).map(([key, { max }]) =>
+    body(`bookingCreationLimits.${key}`).optional().isInt({ min: 1, max })
+      .withMessage(`${key} must be a whole number from 1 to ${max}`)
+  ),
+];
 
 const policyMetadataValidator = [
   body('title')
@@ -39,6 +54,10 @@ const policyMetadataValidator = [
     .optional()
     .custom((value) => ['true', 'false'].includes(String(value)) || typeof value === 'boolean')
     .withMessage('controlsBookingRefunds must be a boolean'),
+  body('controlsBookingRestrictions')
+    .optional()
+    .custom((value) => ['true', 'false'].includes(String(value)) || typeof value === 'boolean')
+    .withMessage('controlsBookingRestrictions must be a boolean'),
 ];
 
 const policyVersionValidator = [
@@ -64,6 +83,12 @@ const policyVersionValidator = [
     .optional()
     .isLength({ max: 1000 })
     .withMessage('Change note must not exceed 1000 characters'),
+  body('bookingCancellationLimit')
+    .optional({ nullable: true })
+    .isInt({ min: 1, max: 1000 })
+    .withMessage('bookingCancellationLimit must be a whole number from 1 to 1000'),
+  bookingBanDaysValidator(),
+  ...bookingCreationLimitsValidators(),
   optionalRefundRuleValidator(),
 ];
 
@@ -93,6 +118,12 @@ const createPolicyValidator = [
     .optional()
     .isLength({ max: 1000 })
     .withMessage('Change note must not exceed 1000 characters'),
+  body('bookingCancellationLimit')
+    .optional({ nullable: true })
+    .isInt({ min: 1, max: 1000 })
+    .withMessage('bookingCancellationLimit must be a whole number from 1 to 1000'),
+  bookingBanDaysValidator(),
+  ...bookingCreationLimitsValidators(),
   optionalRefundRuleValidator(),
 ];
 
