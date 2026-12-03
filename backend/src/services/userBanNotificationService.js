@@ -3,7 +3,14 @@ const UserDetail = require('../models/UserDetail');
 const TelegramLink = require('../models/TelegramLink');
 const TelegramPhoneRecipient = require('../models/TelegramPhoneRecipient');
 const telegramClient = require('./telegramClient');
-const { createTransporter: createUnifiedTransporter } = require('../utils/emailUtils');
+const { createTransporter: createUnifiedTransporter, getActiveEmailTransportMode } = require('../utils/emailUtils');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
+
+const hasConfiguredEmailSender = () => (
+  getActiveEmailTransportMode() !== 'smtp'
+    ? Boolean((process.env.EMAIL_FROM || process.env.EMAIL_USER || '').trim())
+    : Boolean((process.env.EMAIL_USER || '').trim())
+);
 
 const LOGO_URL =
   'https://res.cloudinary.com/dlelhpfjn/image/upload/v1780239706/valo_parking/assets/xrgz2v4wkd84qyipa9p4.png';
@@ -61,12 +68,12 @@ function formatDurationText(durationDays, bannedUntil) {
  * Send Gmail notification to user when banned
  */
 async function sendBanEmail({ toEmail, userName, reason, durationText, banType = 'BOOKING_RESTRICTION' }) {
-  if (!toEmail || !process.env.EMAIL_USER) {
-    console.warn('[BanNotify] Email recipient or EMAIL_USER missing, skipping email.');
+  if (!toEmail || !hasConfiguredEmailSender()) {
+    console.warn('[BanNotify] Email recipient or sender config missing, skipping email.');
     return false;
   }
 
-  const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+  const clientUrl = getPrimaryClientUrl();
   const isAccountLock = banType === 'ACCOUNT_LOCKED';
   const actionTitle = isAccountLock ? 'ACCOUNT LOCKED' : 'BOOKING PRIVILEGES RESTRICTED';
   const actionDesc = isAccountLock
@@ -248,12 +255,12 @@ async function notifyUserBan({
  * Send Gmail notification to user when unbanned / ban expires
  */
 async function sendUnbanEmail({ toEmail, userName, reason, unbanType = 'ADMIN_UNBLOCK_BOOKING' }) {
-  if (!toEmail || !process.env.EMAIL_USER) {
-    console.warn('[BanNotify] Email recipient or EMAIL_USER missing, skipping email.');
+  if (!toEmail || !hasConfiguredEmailSender()) {
+    console.warn('[BanNotify] Email recipient or sender config missing, skipping email.');
     return false;
   }
 
-  const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+  const clientUrl = getPrimaryClientUrl();
   const isAccountUnlock = unbanType === 'ADMIN_UNBLOCK_ACCOUNT';
   const isExpiredBan = unbanType === 'EXPIRED_TEMPORARY_BAN';
 
