@@ -45,7 +45,17 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
   const cameraConfigRef = useRef(cameraConfig);
   const prevFrameSigRef = useRef(null);
   const lastAiScanAtRef = useRef(0);
+  const resumeCooldownUntilRef = useRef(Date.now() + 1200);
   const [autoScanEnabled, setAutoScanEnabled] = useState(() => localStorage.getItem('valo_auto_scan') !== 'false');
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    socket.emit('kiosk:returned_home', {
+      gate: String(targetGate || 'EXIT_1').toUpperCase(),
+      timestamp: Date.now(),
+    });
+    return undefined;
+  }, [socket, targetGate]);
 
   // Lắng nghe đồng bộ trạng thái Auto-Scan từ Staff qua Socket và BroadcastChannel
   useEffect(() => {
@@ -454,6 +464,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
       if (!currentRemoteFrame && !hasLocalVideo) return;
 
       const now = Date.now();
+      if (now < resumeCooldownUntilRef.current) return;
       const heartbeatDue = now - lastAiScanAtRef.current >= 1500; // Mỗi 1.5 giây quét AI
       if (!heartbeatDue) return;
 

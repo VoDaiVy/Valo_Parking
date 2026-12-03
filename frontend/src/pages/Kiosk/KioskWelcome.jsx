@@ -616,6 +616,17 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   };
 
   const modalOpenRef = useRef(false);
+  const resumeCooldownUntilRef = useRef(Date.now() + 1200);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    socket.emit('kiosk:returned_home', {
+      gate: String(targetGate || 'ENTRY_1').toUpperCase(),
+      timestamp: Date.now(),
+    });
+    return undefined;
+  }, [socket, targetGate]);
+
   useEffect(() => {
     modalOpenRef.current = Boolean(showFullModal || showAlreadyInsideModal || inlineNotice || mismatchData);
   }, [showFullModal, showAlreadyInsideModal, inlineNotice, mismatchData]);
@@ -623,6 +634,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   // Tự động quét biển số khi có frame camera (khách đến Kiosk không cần bấm Click to Start)
   useEffect(() => {
     const interval = setInterval(() => {
+      if (Date.now() < resumeCooldownUntilRef.current) return;
       if (isScanningRef.current || qrProcessingRef.current || modalOpenRef.current) return;
       const hasFrame = Boolean(remoteFrameRef.current || videoRef.current?.videoWidth);
       if (hasFrame) {

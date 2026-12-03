@@ -198,6 +198,14 @@ const startServer = async () => {
         }
         socket.broadcast.emit('parking:slots_updated');
       });
+
+      socket.on('kiosk:returned_home', (data) => {
+        socket.broadcast.emit('kiosk:returned_home', data);
+      });
+
+      socket.on('kiosk:passage_timeout_alert', (data) => {
+        socket.broadcast.emit('kiosk:passage_timeout_alert', data);
+      });
     });
 
     // Setup notification socket handlers

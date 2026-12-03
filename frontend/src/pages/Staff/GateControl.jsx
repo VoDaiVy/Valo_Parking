@@ -84,6 +84,16 @@ export default function GateControl() {
   const pendingStreamMapRef = useRef({});
   const clearGateLaneRef = useRef(null);
   const prevGatesOpenRef = useRef({ ENTRY_1: false, EXIT_1: false });
+  const pendingClearTimersRef = useRef({});
+
+  const scheduleClearGateLane = useCallback((gateKey) => {
+    const norm = String(gateKey || 'ENTRY_1').toUpperCase();
+    if (pendingClearTimersRef.current[norm]) return;
+    pendingClearTimersRef.current[norm] = setTimeout(() => {
+      delete pendingClearTimersRef.current[norm];
+      clearGateLaneRef.current?.(norm);
+    }, 2500);
+  }, []);
 
   // ─── 1. FETCH STATUS VÀ SOCKET LẮNG NGHE ───
   const fetchBarrierStatus = useCallback(async () => {
@@ -100,7 +110,7 @@ export default function GateControl() {
           const isOpenNow = Boolean(data.gates[g]?.open || data.gates[g]?.holdOpen);
           prevGatesOpenRef.current[g] = isOpenNow;
           if (wasOpen && !isOpenNow) {
-            clearGateLaneRef.current?.(g);
+            scheduleClearGateLane(g);
           }
         });
         if (data.laneMode) {
@@ -188,10 +198,27 @@ export default function GateControl() {
             ...data
           }
         }));
-        if (data.open === false || data.isVehiclePassed) {
-          clearGateLaneRef.current?.(normGate);
+        if ((data.open === false && !data.holdOpen) || data.isVehiclePassed) {
+          scheduleClearGateLane(normGate);
         }
       }
+    };
+
+    const handleKioskReturnedHome = (data) => {
+      const normGate = String(data?.gate || 'ENTRY_1').toUpperCase();
+      if (pendingClearTimersRef.current[normGate]) {
+        clearTimeout(pendingClearTimersRef.current[normGate]);
+        delete pendingClearTimersRef.current[normGate];
+      }
+      clearGateLaneRef.current?.(normGate);
+    };
+
+    const handlePassageTimeoutAlert = (data) => {
+      const normGate = String(data?.gate || 'ENTRY_1').toUpperCase();
+      toast.error(
+        `Gate ${normGate}: Vehicle has exceeded 3 minutes at the barrier${data?.licensePlate ? ` (${data.licensePlate})` : ''}. Please check!`,
+        { id: `passage-timeout-${normGate}`, duration: 8000 }
+      );
     };
 
     const handleLaneModeChanged = (data) => {
@@ -203,12 +230,16 @@ export default function GateControl() {
     };
 
     socket.on('gate:barrier_control', handleBarrierControl);
+    socket.on('kiosk:returned_home', handleKioskReturnedHome);
+    socket.on('kiosk:passage_timeout_alert', handlePassageTimeoutAlert);
     socket.on('gate:lane_mode_changed', handleLaneModeChanged);
     return () => {
       socket.off('gate:barrier_control', handleBarrierControl);
+      socket.off('kiosk:returned_home', handleKioskReturnedHome);
+      socket.off('kiosk:passage_timeout_alert', handlePassageTimeoutAlert);
       socket.off('gate:lane_mode_changed', handleLaneModeChanged);
     };
-  }, [socket]);
+  }, [socket, scheduleClearGateLane]);
 
   const handleSwitchLaneMode = async (targetMode) => {
     if (targetMode === laneMode || isSwitchingLaneMode) return;
