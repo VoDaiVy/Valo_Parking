@@ -172,10 +172,6 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const lastAiScanAtRef = useRef(0);
   const isScanningRef = useRef(false);
 
-  useEffect(() => {
-    isScanningRef.current = isScanning;
-  }, [isScanning]);
-
   // Lắng nghe luồng ảnh trực tiếp từ đúng trạm camera của Staff qua Socket
   // Ghép nối 1:1 chính xác theo targetGate ('ENTRY_1' hoặc 'EXIT_1')
   useEffect(() => {
@@ -523,12 +519,13 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const handleStart = async (isAuto = false) => {
     const isAutoScan = isAuto === true;
     if (!isAutoScan) {
+      if (qrProcessingRef.current) return;
       manualRequestedRef.current = true;
+      setIsScanning(true);
+      setScanMessage('Scanning Plate...');
     }
     if (isScanningRef.current) return;
     isScanningRef.current = true;
-    setIsScanning(true);
-    setScanMessage('Scanning Plate...');
 
     try {
       const checkFullPromise = fetch(`${API_BASE}/sessions/check-full`)
@@ -562,9 +559,8 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
 
       if (candidateFrame) {
         const cameraLane = targetGate === 'EXIT_1' ? 'exit' : 'entry';
-        // Tự động quét: 1 lần/nhịp để nhẹ AI service; Bấm thủ công: tối đa 3 lần nếu xe đang tiến vào
-        const maxAttempts = isAutoScan ? 1 : 3;
-        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        // Quét ngầm: 1 lần/nhịp và giữ nguyên nút Click to start; Bấm thủ công (hoặc đang quét ngầm mà khách bấm): quét tiếp tới 3 lần
+        for (let attempt = 0; attempt < (isAutoScan && !manualRequestedRef.current ? 1 : 3); attempt++) {
           const frameToScan = remoteFrameRef.current || candidateFrame;
           try {
             const controller = new AbortController();
@@ -841,6 +837,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
     } finally {
       qrProcessingRef.current = false;
       isScanningRef.current = false;
+      setIsScanning(false);
     }
   };
 
