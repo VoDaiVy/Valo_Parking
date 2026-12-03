@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { buildLoginUrl } from '../utils/bookingNavigation';
+import { buildLoginUrl, resolvePostLoginDestination } from '../utils/bookingNavigation';
 import { getStoredUser, hasAuthTokens } from '../services/authStorage';
 import { restoreAuthSession } from '../services/authService';
 
@@ -16,8 +16,15 @@ import { restoreAuthSession } from '../services/authService';
  */
 export default function ProtectedRoute({ allowedRoles = [], children }) {
   const location = useLocation();
-  const [user, setUser] = useState(() => getStoredUser());
-  const [restoring, setRestoring] = useState(() => !getStoredUser() && hasAuthTokens());
+  const [authState, setAuthState] = useState(() => {
+    const stored = getStoredUser();
+    return {
+      user: stored,
+      restoring: !stored && hasAuthTokens(),
+      roleChangedMidSession: false,
+    };
+  });
+  const previousRoleRef = useRef(authState.user?.role ?? null);
 
   useEffect(() => {
     let active = true;
@@ -26,25 +33,41 @@ export default function ProtectedRoute({ allowedRoles = [], children }) {
       const stored = getStoredUser();
       if (stored) {
         if (active) {
-          setUser(stored);
-          setRestoring(false);
+          const roleChanged = Boolean(
+            previousRoleRef.current && previousRoleRef.current !== stored.role,
+          );
+          previousRoleRef.current = stored.role ?? null;
+          setAuthState((prev) => ({
+            user: stored,
+            restoring: false,
+            roleChangedMidSession: prev.roleChangedMidSession || roleChanged,
+          }));
         }
         return;
       }
 
       if (!hasAuthTokens()) {
         if (active) {
-          setUser(null);
-          setRestoring(false);
+          previousRoleRef.current = null;
+          setAuthState({ user: null, restoring: false, roleChangedMidSession: false });
         }
         return;
       }
 
-      if (active) setRestoring(true);
+      if (active) {
+        setAuthState((prev) => ({ ...prev, restoring: true }));
+      }
       restoreAuthSession().then((restored) => {
         if (!active) return;
-        setUser(restored);
-        setRestoring(false);
+        const roleChanged = Boolean(
+          restored && previousRoleRef.current && previousRoleRef.current !== restored.role,
+        );
+        previousRoleRef.current = restored?.role ?? null;
+        setAuthState((prev) => ({
+          user: restored,
+          restoring: false,
+          roleChangedMidSession: Boolean(restored) && (prev.roleChangedMidSession || roleChanged),
+        }));
       });
     };
 
@@ -57,6 +80,8 @@ export default function ProtectedRoute({ allowedRoles = [], children }) {
       window.removeEventListener('storage', syncAuth);
     };
   }, []);
+
+  const { user, restoring, roleChangedMidSession } = authState;
 
   if (restoring) {
     return (
@@ -72,6 +97,9 @@ export default function ProtectedRoute({ allowedRoles = [], children }) {
   }
 
   if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
+    if (roleChangedMidSession) {
+      return <Navigate to={resolvePostLoginDestination(user.role)} replace />;
+    }
     return <Navigate to="/unauthorized" replace />;
   }
 
