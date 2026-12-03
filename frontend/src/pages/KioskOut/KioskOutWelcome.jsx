@@ -396,6 +396,26 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
 
   useQrScannerListener(handleTicketScanned, !showQrModal);
 
+  // Nhận lệnh điều phối từ Shared GM65 Smart Router (cắm ở máy Staff)
+  const handleTicketScannedRef = useRef(handleTicketScanned);
+  useEffect(() => {
+    handleTicketScannedRef.current = handleTicketScanned;
+  });
+  useEffect(() => {
+    if (!socket) return undefined;
+    const normGate = String(targetGate || 'EXIT_1').toUpperCase();
+    const onGm65Routed = (data) => {
+      if (!data?.qrPayload || data.direction !== 'CHECK_OUT') return;
+      if (String(data.gate || '').toUpperCase() !== normGate) return;
+      if (data.imageBase64) {
+        remoteFrameRef.current = data.imageBase64;
+      }
+      handleTicketScannedRef.current?.(data.qrPayload);
+    };
+    socket.on('kiosk:gm65_routed', onGm65Routed);
+    return () => socket.off('kiosk:gm65_routed', onGm65Routed);
+  }, [socket, targetGate]);
+
   const lastScannedPlateRef = useRef(null);
   const lastErrorPlateAtRef = useRef({ plate: null, at: 0 });
   const scanStartedAtRef = useRef(0);

@@ -847,6 +847,26 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
 
   useQrScannerListener(handleHardwareQrScan, !showFullModal && !showAlreadyInsideModal && !inlineNotice && !mismatchData);
 
+  // Nhận lệnh điều phối từ Shared GM65 Smart Router (cắm ở máy Staff)
+  const handleHardwareQrScanRef = useRef(handleHardwareQrScan);
+  useEffect(() => {
+    handleHardwareQrScanRef.current = handleHardwareQrScan;
+  });
+  useEffect(() => {
+    if (!socket) return undefined;
+    const normGate = String(targetGate || 'ENTRY_1').toUpperCase();
+    const onGm65Routed = (data) => {
+      if (!data?.qrPayload || data.direction !== 'CHECK_IN') return;
+      if (String(data.gate || '').toUpperCase() !== normGate) return;
+      if (data.imageBase64) {
+        remoteFrameRef.current = data.imageBase64;
+      }
+      handleHardwareQrScanRef.current?.(data.qrPayload);
+    };
+    socket.on('kiosk:gm65_routed', onGm65Routed);
+    return () => socket.off('kiosk:gm65_routed', onGm65Routed);
+  }, [socket, targetGate]);
+
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
       {/* Background Image */}

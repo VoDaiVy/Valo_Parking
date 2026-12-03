@@ -594,6 +594,14 @@ export default function GateControl() {
       cameraConfig: cameraConfigRef.current,
       leftRole,
       rightRole,
+      onCaptureFrames: () => ({
+        ENTRY_1: (entryVideoRef.current && entryVideoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
+          ? captureVideoLaneBase64(entryVideoRef.current, entryCanvasRef.current, 'entry', cameraConfigRef.current)
+          : null,
+        EXIT_1: (exitVideoRef.current && exitVideoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
+          ? captureVideoLaneBase64(exitVideoRef.current, exitCanvasRef.current, 'exit', cameraConfigRef.current)
+          : null,
+      }),
       onForegroundToggle: async (enable) => {
         if (enable) {
           await startCamera('entry', entryDeviceId);
