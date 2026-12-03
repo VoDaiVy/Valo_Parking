@@ -1427,7 +1427,15 @@ export default function CreateBookingPage() {
       });
 
       if (!holdRes.ok) {
-        setError(holdRes.data?.message || t('booking.cannotHoldThisSlotSomeoneElseMight'));
+        const retryAt = holdRes.data?.data?.retryAt;
+        const limitMessage = holdRes.data?.code === 'BOOKING_CREATION_LIMIT_EXCEEDED' && retryAt
+          ? t('policyUi.bookingLimits.retry', {
+            time: new Intl.DateTimeFormat(language === 'vi' ? 'vi-VN' : 'en-GB', {
+              dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
+            }).format(new Date(retryAt)),
+          })
+          : null;
+        setError(limitMessage || holdRes.data?.message || t('booking.cannotHoldThisSlotSomeoneElseMight'));
         return;
       }
 

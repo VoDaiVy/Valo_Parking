@@ -109,7 +109,7 @@ export interface UserNotification {
   createdAt: string;
 }
 
-export type PolicyCategory = 'terms' | 'privacy' | 'refund' | 'parking_rules' | 'safety' | 'other';
+export type PolicyCategory = 'terms' | 'privacy' | 'refund' | 'booking_limits' | 'parking_rules' | 'safety' | 'other';
 
 export interface PolicyVersion {
   _id?: string;
