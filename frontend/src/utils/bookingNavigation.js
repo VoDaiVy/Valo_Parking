@@ -24,6 +24,11 @@ export const getSafeReturnUrl = (search = '') => {
   return returnUrl;
 };
 
+const RESTRICTED_CUSTOMER_PREFIXES = /^\/(?:admin|staff|unauthorized|login)(?:\/|$|\?|#)/i;
+
+export const isCustomerAllowedReturnUrl = (returnUrl = '') =>
+  Boolean(returnUrl) && !RESTRICTED_CUSTOMER_PREFIXES.test(String(returnUrl).trim());
+
 export const resolvePostLoginDestination = (role, returnUrl = '') => {
   const roleRedirect = {
     admin: '/admin/dashboard',
@@ -31,7 +36,7 @@ export const resolvePostLoginDestination = (role, returnUrl = '') => {
   };
 
   if (roleRedirect[role]) return roleRedirect[role];
-  if (role === 'customer' && returnUrl) return returnUrl;
+  if (role === 'customer' && isCustomerAllowedReturnUrl(returnUrl)) return returnUrl;
   return '/';
 };
 

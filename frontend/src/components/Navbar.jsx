@@ -5,7 +5,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Link, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { apiFetch } from "../services/api";
 import { logoutUser, restoreAuthSession } from "../services/authService";
-import { clearAuthSession, getStoredUser, hasAuthTokens, setStoredUser } from "../services/authStorage";
+import { clearAuthSession, getStoredUser, hasAuthTokens, notifyAuthChange, setStoredUser } from "../services/authStorage";
 import {
   LogOut,
   User,
@@ -242,10 +242,11 @@ export default function Navbar() {
     } catch {
       // Still clear local auth state if the server logout request fails.
     }
-    clearAuthSession();
+    clearAuthSession({ emit: false });
     setUser(null);
     setProfileOpen(false);
-    navigate("/");
+    navigate("/", { replace: true });
+    window.setTimeout(notifyAuthChange, 0);
   };
 
   const getInitials = (name = "") => {
