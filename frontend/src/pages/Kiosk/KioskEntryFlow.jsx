@@ -519,7 +519,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
       <Routes>
         {/* Step 0: Welcome Screen (Full width, no split layout) */}
-        <Route index element={<KioskWelcome onStart={(step = 1) => handleNext(step)} updateFormData={updateFormData} onDirectFastPass={handleDirectFastPass} targetGate={assignedGate} />} />
+        <Route index element={<KioskWelcome onStart={(step = 1) => handleNext(step)} updateFormData={updateFormData} onDirectFastPass={handleDirectFastPass} targetGate={assignedGate} basePath={basePath} />} />
 
         {/* Steps 1-3 use the Split-Screen KioskLayout */}
         <Route element={<KioskLayout />}>

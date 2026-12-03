@@ -2929,9 +2929,10 @@ exports.kioskCheckout = async (req, res, next) => {
         if (!checkoutUrl || !qrCode) {
           try {
             const clientUrl = getPrimaryClientUrl();
+            const integerAmount = Math.round(Number(amountToPay));
             const paymentData = {
               orderCode: paymentIntent.providerOrderCode,
-              amount: amountToPay,
+              amount: integerAmount,
               description: `VALO Checkout`,
               returnUrl: `${clientUrl}/kiosk/checkout-success`,
               cancelUrl: `${clientUrl}/kiosk/checkout-cancel`,
@@ -2939,26 +2940,34 @@ exports.kioskCheckout = async (req, res, next) => {
                 {
                   name: `Phi gui xe ${session.licensePlate}`,
                   quantity: 1,
-                  price: amountToPay,
+                  price: integerAmount,
                 },
               ],
             };
 
             const paymentLink = await Promise.race([
               payos.paymentRequests.create(paymentData),
-              new Promise((_, reject) => setTimeout(() => reject(new Error('PayOS timeout')), 3500)),
+              new Promise((_, reject) => setTimeout(() => reject(new Error('PayOS timeout')), 8000)),
             ]);
             await attachProviderPayment(paymentIntent, paymentLink);
             checkoutUrl = paymentLink.checkoutUrl;
             qrCode = paymentLink.qrCode;
           } catch (payosErr) {
-            console.warn('[kioskCheckout] PayOS create warning, generating standard VietQR fallback:', payosErr.message);
-            const bankBin = process.env.VIETQR_BANK_BIN || '970422'; // MB Bank
-            const bankAcc = process.env.VIETQR_ACCOUNT_NO || '0904555791';
-            const cleanPlate = (session.licensePlate || '').replace(/[^A-Z0-9]/g, '');
-            const desc = encodeURIComponent(`VALO ${cleanPlate}`);
-            qrCode = `https://img.vietqr.io/image/${bankBin}-${bankAcc}-qr_only.png?amount=${amountToPay}&addInfo=${desc}&accountName=VALO%20PARKING`;
-            checkoutUrl = qrCode;
+            console.warn('[kioskCheckout] PayOS create warning:', payosErr.message);
+            const bankBin = process.env.VIETQR_BANK_BIN;
+            const bankAcc = process.env.VIETQR_ACCOUNT_NO;
+            if (bankBin && bankAcc) {
+              const cleanPlate = (session.licensePlate || '').replace(/[^A-Z0-9]/g, '');
+              const desc = encodeURIComponent(`VALO ${cleanPlate}`);
+              qrCode = `https://img.vietqr.io/image/${bankBin}-${bankAcc}-qr_only.png?amount=${Math.round(Number(amountToPay))}&addInfo=${desc}&accountName=VALO%20PARKING`;
+              checkoutUrl = qrCode;
+            } else {
+              return res.status(503).json({
+                success: false,
+                code: 'PAYOS_QR_UNAVAILABLE',
+                message: 'PayOS payment QR is temporarily unavailable. Please retry or pay at counter.',
+              });
+            }
           }
         }
 
