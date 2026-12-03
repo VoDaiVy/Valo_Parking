@@ -197,6 +197,24 @@ exports.getPricingConfig = async (req, res, next) => {
   }
 };
 
+exports.quoteBooking = async (req, res, next) => {
+  try {
+    const { startTime, endTime } = req.body || {};
+    const { start, end } = validateBookingTimeRange(startTime, endTime);
+    const price = await pricingEngine.calculatePrice(start, end);
+    res.json({
+      success: true,
+      data: {
+        totalAmount: price.finalTotal,
+        capHours: price.capApplied === 'CAP_12H' ? 12 : price.capApplied === 'CAP_24H' ? 24 : null,
+        appliedPolicies: price.appliedPolicies,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const isCarSlotElement = (element) => {
   if (!element?.type || !String(element.type).startsWith('slot')) return false;
 
@@ -2935,6 +2953,7 @@ exports.quoteBulkBooking = async (req, res, next) => {
           clientItemId,
           parkingSlot,
           vehicleId,
+          baseTotalAmount: baseItemTotal,
           totalAmount: itemTotal,
           pricingPreview: {
             ...pricing,

@@ -46,13 +46,13 @@ import {
   createBulkBooking,
   createBookingHold,
   getAvailableBookingSlots,
+  quoteBooking,
   quoteBulkBooking,
   releaseBookingHold,
   getActiveHolds,
 } from '../../services/bookingService';
 import { QRCodeSVG } from 'qrcode.react';
 import { createTopUpUrl, getTopUpStatus } from '../../services/walletService';
-import { calculateBookingPrice } from '../../utils/bookingPricing';
 import {
   filterUnexpiredBookingCart,
   readBookingCart,
@@ -69,6 +69,14 @@ import {
 } from '../../utils/bookingTimePolicy';
 
 const formatMoneyWithLocale = (value = 0, locale) => `${Number(value || 0).toLocaleString(locale)} VND`;
+const cartItemBaseAmount = (item) =>
+  Number(item.baseTotalAmount ?? (Number(item.totalAmount ?? 0) + Number(item.voucherDiscount ?? 0)));
+const cartItemAmounts = (item, quote) => {
+  const parking = Number(quote?.pricingPreview?.adjustedTotal ?? item.parkingAmount ?? 0);
+  const base = cartItemBaseAmount(quote ?? item);
+  const total = Number(quote?.totalAmount ?? item.totalAmount ?? 0);
+  return { parking, services: Math.max(0, base - parking), base, total };
+};
 
 const toDateTimeLocal = (date) => {
   const pad = (value) => String(value).padStart(2, '0');
@@ -782,6 +790,7 @@ export default function CreateBookingPage() {
   const [selectedSlotKey, setSelectedSlotKey] = useState('');
   const [cartItems, setCartItems] = useState(() => readBookingCart());
   const [cartQuote, setCartQuote] = useState(null);
+  const [lastAddedItemId, setLastAddedItemId] = useState(null);
   const [cartItemErrors, setCartItemErrors] = useState({});
   const [editingClientItemId, setEditingClientItemId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -809,7 +818,8 @@ export default function CreateBookingPage() {
 
   // Map state
   const [floors, setFloors] = useState([]);
-  const [pricingConfig, setPricingConfig] = useState(null);
+  const [parkingQuote, setParkingQuote] = useState(null);
+  const [parkingQuoteAttempt, setParkingQuoteAttempt] = useState(0);
   const [currentFloorId, setCurrentFloorId] = useState(null);
   const [dbSlots, setDbSlots] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
@@ -996,13 +1006,41 @@ export default function CreateBookingPage() {
     setEndTimeStr(newTime);
   };
 
-  const durationHours = useMemo(() => {
-    const start = new Date(startTime);
-    const end = new Date(endTime);
-    const diff = end.getTime() - start.getTime();
-    if (!Number.isFinite(diff) || diff <= 0) return 0;
-    return Math.ceil(diff / 3600000);
-  }, [startTime, endTime]);
+  const startMs = new Date(startTime).getTime();
+  const endMs = new Date(endTime).getTime();
+  const durationMinutes = endMs > startMs ? Math.ceil((endMs - startMs) / 60000) : 0;
+  const durationHours = Math.ceil(durationMinutes / 60);
+  const shouldQuoteParking = startMs > Date.now() && durationMinutes >= MIN_BOOKING_DURATION_MINUTES;
+  const parkingQuoteKey = `${startMs}:${endMs}:${parkingQuoteAttempt}`;
+  const currentParkingQuote = parkingQuote?.key === parkingQuoteKey ? parkingQuote : null;
+  const pricePreview = currentParkingQuote?.price;
+
+  useEffect(() => {
+    if (!shouldQuoteParking) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      const response = await quoteBooking({
+        startTime: new Date(startMs).toISOString(),
+        endTime: new Date(endMs).toISOString(),
+      }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+
+      const price = response.data?.data;
+      if (response.ok && response.data?.success && Number.isFinite(price?.totalAmount)) {
+        setParkingQuote({ key: parkingQuoteKey, price });
+      } else {
+        setParkingQuote({
+          key: parkingQuoteKey,
+          error: true,
+          validationMessage: response.status === 400 ? response.data?.message : null,
+        });
+      }
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [shouldQuoteParking, parkingQuoteKey, startMs, endMs]);
 
   const todayDateStr = getLocalDateString();
   const currentTimeStr = getLocalTimeString();
@@ -1074,15 +1112,7 @@ export default function CreateBookingPage() {
     startTime,
     endTime,
   });
-  const pricePreview = useMemo(
-    () => calculateBookingPrice(startTime, endTime, { 
-      waiveOpeningFee: selectedSlotIsOwnVipSlot,
-      config: pricingConfig
-    }),
-    [endTime, selectedSlotIsOwnVipSlot, startTime, pricingConfig]
-  );
-  const baseParkingTotal = selectedSlotIsOwnVipSlot ? 0 : pricePreview.totalAmount;
-  const parkingTotal = selectedSlotIsOwnVipSlot ? 0 : pricePreview.totalAmount;
+  const parkingTotal = selectedSlotIsOwnVipSlot ? 0 : pricePreview?.totalAmount ?? 0;
   const baseGrandTotal = parkingTotal + serviceTotal;
   const meetsVoucherMinimum = !selectedVoucher || parkingTotal + grossServiceTotal >= Number(selectedVoucher.benefitSnapshot.minimumAmount || 0);
   const grandTotal = !meetsVoucherMinimum ? parkingTotal + grossServiceTotal : selectedVoucher?.benefitSnapshot?.type === 'PERCENT_DISCOUNT'
@@ -1106,12 +1136,30 @@ export default function CreateBookingPage() {
     })),
     [cartItems]
   );
+  const currentCartQuote = cartQuote?.requestItems === cartApiItems ? cartQuote : null;
+  const lastAddedItem = !editingClientItemId && !selectedSlotKey && !selectedVoucherId && selectedServices.length === 0
+    ? cartItems.find((item) =>
+        item.clientItemId === lastAddedItemId &&
+        Date.parse(item.startTime) === startMs &&
+        Date.parse(item.endTime) === endMs &&
+        String(item.vehicleId || '') === String(vehicleId || '') &&
+        (vehicleId || item.licensePlate === manualPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()),
+      )
+    : null;
+  const lastAddedQuote = currentCartQuote?.items?.find(item => item.clientItemId === lastAddedItemId);
+  const lastAddedAmounts = lastAddedItem && cartItemAmounts(lastAddedItem, lastAddedQuote);
+  const summaryReady = lastAddedItem ? Boolean(lastAddedQuote) : Boolean(pricePreview);
+  const displayedParking = lastAddedAmounts?.parking ?? parkingTotal;
+  const displayedServices = lastAddedAmounts?.services ?? grossServiceTotal;
+  const displayedTotal = lastAddedAmounts?.total ?? grandTotal;
+  const displayedDiscount = Math.max(displayedParking + displayedServices - displayedTotal, 0);
+  const displayedShortfall = Math.max(displayedTotal - walletBalance, 0);
   const cartGrandTotal = Number(
-    cartQuote?.grandTotal ?? cartItems.reduce((total, item) => total + Number(item.totalAmount || 0), 0)
+    currentCartQuote?.grandTotal ?? cartItems.reduce((total, item) => total + Number(item.totalAmount || 0), 0)
   );
-  const cartBaseGrandTotal = cartItems.reduce(
-    (total, item) => total + Number(item.baseTotalAmount ?? item.totalAmount ?? 0),
-    0
+  const cartBaseGrandTotal = (currentCartQuote?.items ?? cartItems).reduce(
+    (total, item) => total + cartItemBaseAmount(item),
+    0,
   );
   const cartHasVoucher = cartItems.some((item) => Boolean(item.voucherId));
   const cartWalletShortfall = Math.max(cartGrandTotal - walletBalance, 0);
@@ -1127,9 +1175,8 @@ export default function CreateBookingPage() {
       }).then(res => res.ok ? res.data?.data : null).catch(() => null),
       getServices().then(res => res.ok ? res.data?.data : []).catch(() => []),
       fetch(`${import.meta.env.VITE_API_BASE_URL}/parking-floors`).then(res => res.json().catch(() => ({}))),
-      fetch(`${import.meta.env.VITE_API_BASE_URL}/pricing-config`).then(res => res.json().catch(() => ({}))),
       getMyVouchers('available').then(res => res.ok ? res.data?.data : []).catch(() => []),
-    ]).then(([walletData, vehiclesData, profileData, servicesData, floorsData, pricingData, voucherData]) => {
+    ]).then(([walletData, vehiclesData, profileData, servicesData, floorsData, voucherData]) => {
       if (walletData) setWallet(walletData);
       if (profileData) setProfile(profileData);
       if (vehiclesData) {
@@ -1141,9 +1188,6 @@ export default function CreateBookingPage() {
         const fls = floorsData.data || [];
         setFloors(fls);
         if (fls.length > 0) setCurrentFloorId(fls[0]._id);
-      }
-      if (pricingData && pricingData.success) {
-        setPricingConfig(pricingData.data);
       }
       setVouchers((voucherData || []).filter((voucher) => !voucher.bookingId));
     }).finally(() => {
@@ -1329,6 +1373,10 @@ export default function CreateBookingPage() {
 
   const handleAddOrUpdateCartItem = async () => {
     setError('');
+    if (!pricePreview) {
+      setError(t('booking.pricingUnavailable'));
+      return;
+    }
     if (!meetsVoucherMinimum) {
       setError(`This voucher requires a booking of at least ${formatMoney(selectedVoucher.benefitSnapshot.minimumAmount)}.`);
       return;
@@ -1460,7 +1508,7 @@ export default function CreateBookingPage() {
       parkingAmount: parkingTotal,
       serviceAmount: serviceTotal,
       totalAmount: grandTotal,
-      baseTotalAmount: baseParkingTotal + grossServiceTotal,
+      baseTotalAmount: parkingTotal + grossServiceTotal,
       dynamicMultiplier: 1,
       priceLabel: pricePreview.appliedPolicies?.map((policy) => policy.name).join(', ') || null,
       busynessScore: null,
@@ -1477,12 +1525,14 @@ export default function CreateBookingPage() {
     });
 
     setCartItemErrors({});
+    setLastAddedItemId(nextItem.clientItemId);
     setEditingClientItemId(null);
     setSuccess(editingClientItemId ? t('booking.bookingItemUpdated') : t('booking.bookingItemAddedToTheList'));
     fetchActiveHoldsData();
 
     setSelectedServices([]);
     setSelectedVoucherId('');
+    setSelectedSlotKey('');
     handleFindSlots();
     } finally {
       setSubmitting(false);
@@ -1632,6 +1682,7 @@ export default function CreateBookingPage() {
         const data = res.data?.data || {};
         if (data.items || data.grandTotal !== undefined) {
           setCartQuote({
+            requestItems: cartApiItems,
             grandTotal: data.grandTotal,
             walletBalance: data.walletBalance,
             shortfall: data.shortfall,
@@ -1667,6 +1718,7 @@ export default function CreateBookingPage() {
   };
 
   const handleBookingClick = () => {
+    if (!currentCartQuote) return;
     if (Object.keys(cartItemErrors).length > 0) {
       setError(t('booking.fixHighlightedBookingItemsBeforeCheckout'));
       return;
@@ -1682,6 +1734,11 @@ export default function CreateBookingPage() {
     try {
       if (cartItems.length === 0) {
         setError(t('booking.addAtLeastOneVehicleToThe'));
+        return;
+      }
+
+      if (!currentCartQuote) {
+        setError(t('booking.calculatingCart'));
         return;
       }
 
@@ -1987,14 +2044,14 @@ export default function CreateBookingPage() {
               <div className="mt-4">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-[11px] font-bold uppercase tracking-widest text-gray-400">{t('booking.voucher')}</span>
-                  {selectedVoucher && <span className={`text-xs font-black ${meetsVoucherMinimum ? 'text-emerald-600' : 'text-red-600'}`}>{meetsVoucherMinimum ? t('booking.applied') : 'Minimum not met'}</span>}
+                  {selectedVoucher && pricePreview && <span className={`text-xs font-black ${meetsVoucherMinimum ? 'text-emerald-600' : 'text-red-600'}`}>{meetsVoucherMinimum ? t('booking.applied') : 'Minimum not met'}</span>}
                 </div>
                 <CustomVoucherPicker
                   value={selectedVoucherId}
                   vouchers={selectableVouchers}
                   onChange={setSelectedVoucherId}
                 />
-                {selectedVoucher && (
+                {selectedVoucher && pricePreview && (
                   <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
                     {!meetsVoucherMinimum ? `Minimum booking: ${formatMoney(selectedVoucher.benefitSnapshot.minimumAmount)}` : selectedVoucher.benefitSnapshot?.type === 'PERCENT_DISCOUNT'
                       ? `Discount ${selectedVoucher.benefitSnapshot.discountPercent}%: -${formatMoney(baseGrandTotal - grandTotal)}`
@@ -2004,11 +2061,14 @@ export default function CreateBookingPage() {
               </div>
 
               <div className="mt-4 rounded-2xl border border-gray-100 bg-gray-50 p-3 space-y-2 shadow-inner">
+                {lastAddedItem && (
+                  <p className="text-xs font-bold text-emerald-700">{t('booking.lastAddedSummary', { slot: lastAddedItem.slotCode })}</p>
+                )}
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-gray-500 font-medium flex items-center gap-2"><Clock size={15} /> {t('booking.duration')}</span>
                   <span className="text-right font-bold text-gray-900">
-                    {t('booking.billableDuration', { minutes: pricePreview.durationMinutes || 0, hours: pricePreview.paidHours || 0 })}
-                    {pricePreview.durationMinutes > 0 && pricePreview.durationMinutes < 60 && (
+                    {t('booking.billableDuration', { minutes: durationMinutes, hours: durationHours })}
+                    {durationMinutes > 0 && durationMinutes < 60 && (
                       <span className="mt-0.5 block text-[10px] font-semibold text-amber-600">{t('booking.discountDuration')}</span>
                     )}
                   </span>
@@ -2017,35 +2077,57 @@ export default function CreateBookingPage() {
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-gray-500 font-medium flex items-center gap-2"><CreditCard size={15} /> {t('booking.parking')}</span>
                   <span className="font-bold text-gray-900 text-right">
-                    {formatMoney(parkingTotal)}
-                    {pricePreview.capApplied && (
+                    {summaryReady ? formatMoney(displayedParking) : '—'}
+                    {!lastAddedItem && pricePreview?.capHours && !selectedSlotIsOwnVipSlot && (
                       <span className="block text-[10px] text-emerald-600">{t('booking.capApplied', { hours: pricePreview.capHours })}</span>
                     )}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-gray-500 font-medium flex items-center gap-2"><Sparkles size={15} /> {t('booking.services')}</span>
-                  <span className="font-bold text-gray-900">{formatMoney(serviceTotal)}</span>
+                  <span className="font-bold text-gray-900">{lastAddedItem && !summaryReady ? '—' : formatMoney(displayedServices)}</span>
                 </div>
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-gray-500 font-medium flex items-center gap-2"><Wallet size={15} /> {t('booking.walletBalance')}</span>
-                  <span className={`font-bold ${hasEnoughWallet ? 'text-emerald-600' : 'text-rose-600'}`}>{formatMoney(walletBalance)}</span>
-                </div>
-                <div className="pt-3 border-t border-gray-200 flex items-center justify-between">
+                {summaryReady && displayedDiscount > 0 && (
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-gray-500 font-medium">{t('booking.voucherDiscount')}</span>
+                    <span className="font-bold text-emerald-700">−{formatMoney(displayedDiscount)}</span>
+                  </div>
+                )}
+                <div className="pt-2 border-t border-gray-200 flex items-center justify-between gap-2 text-sm">
                   <span className="flex items-center gap-2 font-black text-gray-900">
-                    {t('booking.walletCharge')}
-                    {pricePreview.appliedPolicies?.length > 0 && (
+                    {t('booking.bookingTotal')}
+                    {!lastAddedItem && !selectedSlotIsOwnVipSlot && pricePreview?.appliedPolicies?.length > 0 && (
                       <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-black text-amber-700">
                         {pricePreview.appliedPolicies.map((policy) => policy.name).join(', ')}
                       </span>
                     )}
                   </span>
-                  <span className="text-right">
-                    <span className="text-xl font-black text-gold">{formatMoney(grandTotal)}</span>
-                  </span>
+                  <span className="shrink-0 font-black text-gray-900">{summaryReady ? formatMoney(displayedTotal) : '—'}</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-gray-500 font-medium flex items-center gap-2"><Wallet size={15} /> {t('booking.walletBalance')}</span>
+                  <span className="font-bold text-gray-900">{formatMoney(walletBalance)}</span>
+                </div>
+                <div className="pt-3 border-t border-gray-200 flex items-center justify-between gap-2">
+                  <span className="font-black text-gray-900">{t('booking.topUpNeeded')}</span>
+                  <span className="shrink-0 text-right text-xl font-black text-gold">{summaryReady ? formatMoney(displayedShortfall) : '—'}</span>
                 </div>
 
-                {selectedSlot && hasEnoughWallet && (
+                {lastAddedItem && !summaryReady && (
+                  <p role="status" className="text-xs font-semibold text-gray-500">{t(hasCartErrors ? 'booking.slotsQuote' : 'booking.calculatingCart')}</p>
+                )}
+                {!lastAddedItem && shouldQuoteParking && !currentParkingQuote && (
+                  <p role="status" className="text-xs font-semibold text-gray-500">{t('booking.calculatingParking')}</p>
+                )}
+                {!lastAddedItem && currentParkingQuote?.error && (
+                  <div role="status" className="text-xs font-semibold text-rose-600">
+                    {currentParkingQuote.validationMessage || t('booking.pricingUnavailable')}{' '}
+                    {!currentParkingQuote.validationMessage && (
+                      <button type="button" onClick={() => setParkingQuoteAttempt(attempt => attempt + 1)} className="underline">{t('booking.retryPricing')}</button>
+                    )}
+                  </div>
+                )}
+                {pricePreview && selectedSlot && hasEnoughWallet && (
                   <div className="rounded-xl border border-cyan-100 bg-cyan-50 px-3 py-2 text-xs font-bold flex items-center gap-2 text-cyan-700">
                     <Lock size={14} />
                     {t('booking.slotHoldHint')}
@@ -2058,7 +2140,7 @@ export default function CreateBookingPage() {
               <button
                 type="button"
                 onClick={handleAddOrUpdateCartItem}
-                disabled={submitting || topUpLoading || !selectedSlot || durationHours <= 0 || checkingSlots}
+                disabled={submitting || topUpLoading || !pricePreview || !selectedSlot || checkingSlots}
                 className="w-full rounded-2xl bg-gradient-to-r from-gold to-yellow-500 hover:from-yellow-500 hover:to-gold disabled:opacity-50 text-black px-4 py-4 font-black transition flex items-center justify-center gap-2 shadow-[0_4px_20px_rgba(212,175,55,0.4)] hover:shadow-[0_8px_25px_rgba(212,175,55,0.5)] active:scale-[0.98]"
               >
                 <Plus size={18} />
@@ -2085,10 +2167,8 @@ export default function CreateBookingPage() {
                 <div className="space-y-3">
                   {cartItems.map((item, index) => {
                     const itemError = cartItemErrors[item.clientItemId];
-                    const quotedItem = cartQuote?.items?.find((quoteItem) => quoteItem.clientItemId === item.clientItemId);
-                    const itemTotal = quotedItem?.totalAmount ?? item.totalAmount;
-                    const itemVoucherDiscount = Number(quotedItem?.voucherDiscount || 0);
-                    const baseItemTotal = Number(item.baseTotalAmount ?? item.totalAmount ?? 0);
+                    const quotedItem = currentCartQuote?.items?.find((quoteItem) => quoteItem.clientItemId === item.clientItemId);
+                    const amounts = cartItemAmounts(item, quotedItem);
 
                     return (
                       <div
@@ -2138,14 +2218,23 @@ export default function CreateBookingPage() {
                         {item.voucherName && (
                           <div className="mt-2 text-xs font-bold text-emerald-600">{t('booking.cartVoucher', { name: item.voucherName })}</div>
                         )}
+                        {quotedItem && (
+                          <div className="mt-2 space-y-1 text-xs text-gray-600">
+                            <div className="flex justify-between gap-2"><span>{t('booking.parking')}</span><span>{formatMoney(amounts.parking)}</span></div>
+                            <div className="flex justify-between gap-2"><span>{t('booking.services')}</span><span>{formatMoney(amounts.services)}</span></div>
+                            {amounts.base > amounts.total && (
+                              <div className="flex justify-between gap-2 text-emerald-700"><span>{t('booking.voucherDiscount')}</span><span>−{formatMoney(amounts.base - amounts.total)}</span></div>
+                            )}
+                          </div>
+                        )}
 
                         <div className="mt-3 flex items-center justify-between">
                           <span className={`text-xs font-black ${itemError ? 'text-rose-600' : 'text-emerald-600'}`}>
-                            {itemError ? itemError.message : t('booking.ready')}
+                            {itemError ? itemError.message : t(quotedItem ? 'booking.ready' : hasCartErrors ? 'booking.slotsQuote' : 'booking.calculatingCart')}
                           </span>
                           <span className="flex flex-col items-end gap-1 text-sm font-black text-gray-900">
-                            {itemVoucherDiscount > 0 && <span className="text-[11px] text-gray-400 line-through">{formatMoney(baseItemTotal)}</span>}
-                            <span>{formatMoney(itemTotal)}</span>
+                            {quotedItem && amounts.base > amounts.total && <span className="text-[11px] text-gray-400 line-through">{formatMoney(amounts.base)}</span>}
+                            <span>{quotedItem ? formatMoney(amounts.total) : '—'}</span>
                           </span>
                         </div>
                       </div>
@@ -2164,13 +2253,13 @@ export default function CreateBookingPage() {
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-gray-500 font-semibold">{t('booking.cartTotal')}</span>
                       <span className="text-right">
-                        {cartHasVoucher && cartBaseGrandTotal !== cartGrandTotal && (
+                        {currentCartQuote && !hasCartErrors && cartHasVoucher && cartBaseGrandTotal > cartGrandTotal && (
                           <span className="block text-xs font-bold text-gray-400 line-through">{formatMoney(cartBaseGrandTotal)}</span>
                         )}
-                        <span className="font-black text-gold text-lg">{formatMoney(cartGrandTotal)}</span>
+                        <span className="font-black text-gold text-lg">{currentCartQuote && !hasCartErrors ? formatMoney(cartGrandTotal) : '—'}</span>
                       </span>
                     </div>
-                    {cartWalletShortfall > 0 && (
+                    {currentCartQuote && !hasCartErrors && cartWalletShortfall > 0 && (
                       <div className="rounded-xl border border-rose-100 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-600">
                         {t('booking.shortfallHint', { amount: formatMoney(cartWalletShortfall) })}
                       </div>
@@ -2180,11 +2269,11 @@ export default function CreateBookingPage() {
                   <button
                     type="button"
                     onClick={handleBookingClick}
-                    disabled={submitting || topUpLoading || cartItems.length === 0 || hasCartErrors}
+                    disabled={submitting || topUpLoading || !currentCartQuote || cartItems.length === 0 || hasCartErrors}
                     className="w-full rounded-2xl bg-gray-900 hover:bg-black disabled:opacity-50 text-white px-4 py-4 font-black transition flex items-center justify-center gap-2 shadow-sm active:scale-[0.98]"
                   >
                     {(submitting || topUpLoading ) ? <Loader2 size={18} className="animate-spin" /> : <CheckCircle2 size={18} />}
-                    {cartWalletShortfall > 0 ? t('booking.topUpAmount', { amount: formatMoney(cartWalletShortfall) }) : hasActiveCheckoutHold ? t('booking.payAmount', { amount: formatMoney(cartGrandTotal) }) : t('booking.bookingAction')}
+                    {!currentCartQuote && !hasCartErrors ? t('booking.calculatingCart') : currentCartQuote && cartWalletShortfall > 0 ? t('booking.topUpAmount', { amount: formatMoney(cartWalletShortfall) }) : hasActiveCheckoutHold ? t('booking.payAmount', { amount: formatMoney(cartGrandTotal) }) : t('booking.bookingAction')}
                   </button>
                 </div>
               )}
@@ -2380,7 +2469,7 @@ export default function CreateBookingPage() {
               {t('booking.reviewTotal', { count: cartItems.length })}
             </p>
             <div className="my-5 rounded-2xl border border-gray-100 bg-gray-50 p-4">
-              {cartHasVoucher && cartBaseGrandTotal !== cartGrandTotal && (
+              {cartHasVoucher && cartBaseGrandTotal > cartGrandTotal && (
                 <div className="mb-1 flex items-center justify-between text-sm text-gray-400">
                   <span>{t('booking.baseTotal')}</span><span className="font-bold line-through">{formatMoney(cartBaseGrandTotal)}</span>
                 </div>
