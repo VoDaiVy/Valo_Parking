@@ -58,12 +58,14 @@ export const saveAuthSession = ({ accessToken, refreshToken, user }) => {
   setStoredUser(user, { emit: true });
 };
 
-export const clearAuthSession = () => {
+export const clearAuthSession = ({ emit = true } = {}) => {
   localStorage.removeItem("accessToken");
   localStorage.removeItem("refreshToken");
   localStorage.removeItem(USER_STORAGE_KEY);
   sessionStorage.removeItem(USER_STORAGE_KEY);
-  window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
+  if (emit) {
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
+  }
 };
 
 export const notifyAuthChange = () => {

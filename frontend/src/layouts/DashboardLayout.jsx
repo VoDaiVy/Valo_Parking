@@ -6,7 +6,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Outlet, NavLink, useNavigate } from "react-router-dom";
 import { apiFetch } from "../services/api";
 import { logoutUser } from "../services/authService";
-import { clearAuthSession, getStoredUser, setStoredUser } from "../services/authStorage";
+import { clearAuthSession, getStoredUser, notifyAuthChange, setStoredUser } from "../services/authStorage";
 import logoImg from "../assets/images/logo.png";
 import { useNotifications } from "../hooks/useNotifications";
 import { useViolationBadge } from "../hooks/useViolationBadge";
@@ -429,8 +429,9 @@ export default function DashboardLayout() {
     } catch {
       // Still clear local auth state if the server logout request fails.
     }
-    clearAuthSession();
-    navigate("/login");
+    clearAuthSession({ emit: false });
+    navigate("/login", { replace: true });
+    window.setTimeout(notifyAuthChange, 0);
   };
 
   return (
