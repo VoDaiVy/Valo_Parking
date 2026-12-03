@@ -313,6 +313,7 @@ export default function AiBookingPanel({
   const voiceEnabledRef = useRef(true);
   const requestRef = useRef(0);
   const confirmationKeyRef = useRef(null);
+  const pendingPolicyActionRef = useRef(null);
   const busyRef = useRef(false);
   const conversationRef = useRef(null);
   const messagesRef = useRef([{ ...welcomeMessage }]);
@@ -1907,6 +1908,7 @@ export default function AiBookingPanel({
         return;
       }
       if (isPolicyAcceptanceRequired(response.data)) {
+        pendingPolicyActionRef.current = () => startTopUpForShortfall(amountToTopUp);
         setPolicyItems(extractMissingPolicies(response.data));
         setConversationPhase('WAITING_CONFIRMATION');
         return;
@@ -1995,9 +1997,17 @@ export default function AiBookingPanel({
         await completeCurrentSession();
       }
     } catch (caught) {
-      if (isPolicyAcceptanceRequired(caught.responseData)) setPolicyItems(extractMissingPolicies(caught.responseData));
-      if (isVipBookingRestriction(caught.responseData || caught)) askForAnotherPlate(currentPreview.items[0]?.licensePlate);
-      else reportError(caught.message || 'Không thể tạo booking. Vui lòng thử lại.');
+      if (isPolicyAcceptanceRequired(caught.responseData)) {
+        // Resume the checkout interrupted by policy acceptance. Keep the
+        // post-payment bypass because the preview still has the old balance.
+        pendingPolicyActionRef.current = () => confirmCreationRef.current?.({ skipWalletCheck });
+        setPolicyItems(extractMissingPolicies(caught.responseData));
+        setConversationPhase('WAITING_CONFIRMATION');
+      } else if (isVipBookingRestriction(caught.responseData || caught)) {
+        askForAnotherPlate(currentPreview.items[0]?.licensePlate);
+      } else {
+        reportError(caught.message || 'Không thể tạo booking. Vui lòng thử lại.');
+      }
     } finally { busyRef.current = false; setBusy(false); resumeVoiceIfReady(); }
   };
   useEffect(() => { confirmCreationRef.current = confirmCreation; });
@@ -2682,7 +2692,26 @@ export default function AiBookingPanel({
         }}
       />
 
-      <PolicyAcceptancePrompt open={policyItems.length > 0} missingPolicies={policyItems} onClose={() => setPolicyItems([])} onAccepted={() => { setPolicyItems([]); say(languageRef.current === 'vi' ? 'Đã chấp nhận chính sách. Vui lòng xác nhận booking lại.' : 'The policies have been accepted. Please confirm the booking again.'); }} />
+      <PolicyAcceptancePrompt
+        open={policyItems.length > 0}
+        missingPolicies={policyItems}
+        onClose={() => {
+          pendingPolicyActionRef.current = null;
+          setPolicyItems([]);
+        }}
+        onAccepted={() => {
+          const resumeAction = pendingPolicyActionRef.current;
+          pendingPolicyActionRef.current = null;
+          setPolicyItems([]);
+          if (resumeAction) {
+            resumeAction();
+          } else {
+            say(languageRef.current === 'vi'
+              ? 'Đã chấp nhận chính sách.'
+              : 'The policies have been accepted.');
+          }
+        }}
+      />
     </div>
   );
 }
