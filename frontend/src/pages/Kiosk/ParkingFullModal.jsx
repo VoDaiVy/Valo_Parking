@@ -1,8 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { AlertCircle } from 'lucide-react';
 
 export default function ParkingFullModal({ isOpen, onClose, title = "PARKING FULL", message = "We apologize, but the parking lot is currently full. Please come back again later!" }) {
   const [timeLeft, setTimeLeft] = useState(20);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -10,11 +15,12 @@ export default function ParkingFullModal({ isOpen, onClose, title = "PARKING FUL
       return () => window.clearTimeout(resetTimer);
     }
 
+    setTimeLeft(20);
     const timer = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          onClose();
+          onCloseRef.current?.();
           return 0;
         }
         return prev - 1;
@@ -22,7 +28,7 @@ export default function ParkingFullModal({ isOpen, onClose, title = "PARKING FUL
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

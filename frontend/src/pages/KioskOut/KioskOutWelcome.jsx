@@ -471,7 +471,6 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
       lastAiScanAtRef.current = now;
       scanStartedAtRef.current = now;
       isScanningRef.current = true;
-      setIsScanning(true);
 
       try {
         let result = null;
@@ -520,6 +519,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
               lastScannedPlateRef.current?.plate === formatted &&
               Date.now() - (lastScannedPlateRef.current?.at || 0) < 3000;
             if (!recentlyScanned && !recentlyFailedSamePlate) {
+              setIsScanning(true);
               lastScannedPlateRef.current = { plate: formatted, at: Date.now() };
               await handlePlateDetected(formatted, result.imageBase64);
             }

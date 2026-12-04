@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useSocket } from '../../hooks/useSocket';
 import { useGateCameraConfig } from '../../hooks/useGateCameraConfig';
+import { useStaffCamera } from '../../contexts/StaffCameraContext';
 import LaneCameraPreview from '../LaneCameraPreview';
 
 /**
@@ -108,6 +109,7 @@ export default function RealtimeGateSpotlightModal() {
   const location = useLocation();
   const navigate = useNavigate();
   const { cameraConfig } = useGateCameraConfig();
+  const staffCamera = useStaffCamera();
 
   // Multi-lane detection: holds parallel events for entry and exit gates
   const [laneEvents, setLaneEvents] = useState({
@@ -116,6 +118,7 @@ export default function RealtimeGateSpotlightModal() {
   });
 
   const [cameraActive, setCameraActive] = useState(false);
+  const [liveFrames, setLiveFrames] = useState({ ENTRY_1: null, EXIT_1: null });
 
   // Separate video refs for dual camera feeds
   const entryVideoRef = useRef(null);
@@ -351,13 +354,17 @@ export default function RealtimeGateSpotlightModal() {
         ...prev,
         [lane]: {
           ...payload,
+          passageTimedOut: false,
           timestamp: Date.now(),
         },
       };
     });
 
-    startLaneCamera(lane);
-  }, [startLaneCamera]);
+    // Chỉ mở webcam local nếu StaffCameraContext chưa bật camera nền (tránh xung đột phần cứng webcam)
+    if (!staffCamera?.hasLiveCameras) {
+      startLaneCamera(lane);
+    }
+  }, [startLaneCamera, staffCamera?.hasLiveCameras]);
 
   const handleVehicleCleared = useCallback((payload) => {
     if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
@@ -383,24 +390,30 @@ export default function RealtimeGateSpotlightModal() {
     });
   }, [triggerFlySequence]);
 
+  const closeLaneWithFly = useCallback((closedLane) => {
+    setLaneEvents((prev) => {
+      const next = { ...prev, [closedLane]: null };
+      if (!next.entry && !next.exit) {
+        setTimeout(() => triggerFlySequence(), 0);
+        return { entry: null, exit: null };
+      }
+      return next;
+    });
+  }, [triggerFlySequence]);
+
   const handleBarrierControl = useCallback((barrierState) => {
     if (!barrierState) return;
-    const gate = barrierState.gate || '';
-    const closedLane = gate.includes('EXIT') ? 'exit' : 'entry';
+    const gate = String(barrierState.gate || '').toUpperCase();
+    const closedLane = gate === 'EXIT_1' ? 'exit' : 'entry';
 
-    if (barrierState.open === false) {
+    if (barrierState.open === false && !barrierState.holdOpen) {
+      if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
+      // Chờ Kiosk đồng bộ về Welcome (kiosk:returned_home), fallback sau 2.5s
       closeTimeoutRef.current = setTimeout(() => {
-        setLaneEvents((prev) => {
-          const next = { ...prev, [closedLane]: null };
-          if (!next.entry && !next.exit) {
-            setTimeout(() => triggerFlySequence(), 0);
-            return { entry: null, exit: null };
-          }
-          return next;
-        });
-      }, 550);
+        closeLaneWithFly(closedLane);
+      }, 2500);
     }
-  }, [triggerFlySequence]);
+  }, [closeLaneWithFly]);
 
   // ─── BROADCAST CHANNEL LISTENER ───
   useEffect(() => {
@@ -433,8 +446,9 @@ export default function RealtimeGateSpotlightModal() {
     const handleSyncedEntry = (payload) => {
       if (!payload || !payload.licensePlate) return;
       const data = payload.verifyData || {};
+      const normGate = String(payload.gate || 'ENTRY_1').toUpperCase();
       handleVehicleDetected({
-        gate: 'ENTRY_1',
+        gate: normGate,
         mode: 'entry',
         licensePlate: payload.licensePlate,
         vehicleModelInfo: data.vehicleModelInfo || 'Vehicle at Entry Gate',
@@ -450,19 +464,56 @@ export default function RealtimeGateSpotlightModal() {
       });
     };
 
+    const handleLiveFrame = (data) => {
+      if (!data?.frameBase64) return;
+      const gateKey = String(data.gate || (data.lane === 'exit' ? 'EXIT_1' : 'ENTRY_1')).toUpperCase();
+      setLiveFrames((prev) => ({ ...prev, [gateKey]: data.frameBase64 }));
+    };
+
+    const handleKioskReturnedHome = (data) => {
+      const gateKey = String(data?.gate || 'ENTRY_1').toUpperCase();
+      const closedLane = gateKey === 'EXIT_1' ? 'exit' : 'entry';
+      if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
+      closeLaneWithFly(closedLane);
+    };
+
+    const handlePassageTimeoutAlert = (data) => {
+      const gateKey = String(data?.gate || 'ENTRY_1').toUpperCase();
+      const targetLane = gateKey === 'EXIT_1' ? 'exit' : 'entry';
+      setLaneEvents((prev) => {
+        if (!prev[targetLane]) return prev;
+        return {
+          ...prev,
+          [targetLane]: { ...prev[targetLane], passageTimedOut: true },
+        };
+      });
+    };
+
+    const handleLocalLiveFrame = (event) => {
+      if (event?.detail) handleLiveFrame(event.detail);
+    };
+
+    window.addEventListener('valo:staff_live_frame', handleLocalLiveFrame);
+    socket.on('gate:live_frame', handleLiveFrame);
     socket.on('gate:vehicle_detected', handleVehicleDetected);
     socket.on('kiosk:entry_plate_synced', handleSyncedEntry);
     socket.on('gate:barrier_control', handleBarrierControl);
     socket.on('gate:vehicle_cleared', handleVehicleCleared);
+    socket.on('kiosk:returned_home', handleKioskReturnedHome);
+    socket.on('kiosk:passage_timeout_alert', handlePassageTimeoutAlert);
 
     return () => {
+      window.removeEventListener('valo:staff_live_frame', handleLocalLiveFrame);
+      socket.off('gate:live_frame', handleLiveFrame);
       socket.off('gate:vehicle_detected', handleVehicleDetected);
       socket.off('kiosk:entry_plate_synced', handleSyncedEntry);
       socket.off('gate:barrier_control', handleBarrierControl);
       socket.off('gate:vehicle_cleared', handleVehicleCleared);
+      socket.off('kiosk:returned_home', handleKioskReturnedHome);
+      socket.off('kiosk:passage_timeout_alert', handlePassageTimeoutAlert);
       if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
     };
-  }, [socket, isOnGatePage, handleVehicleDetected, handleVehicleCleared, handleBarrierControl]);
+  }, [socket, isOnGatePage, handleVehicleDetected, handleVehicleCleared, handleBarrierControl, closeLaneWithFly]);
 
   // Escape key triggers parabolic fly animation
   useEffect(() => {
@@ -576,6 +627,7 @@ export default function RealtimeGateSpotlightModal() {
                   lane="entry"
                   event={laneEvents.entry}
                   videoRef={entryVideoRef}
+                  liveFrame={liveFrames[String(laneEvents.entry?.gate || 'ENTRY_1').toUpperCase()] || liveFrames.ENTRY_1}
                   cameraActive={cameraActive}
                   cameraConfig={cameraConfig}
                   isSingle={!bothLanesActive}
@@ -590,6 +642,7 @@ export default function RealtimeGateSpotlightModal() {
                   lane="exit"
                   event={laneEvents.exit}
                   videoRef={exitVideoRef}
+                  liveFrame={liveFrames[String(laneEvents.exit?.gate || 'EXIT_1').toUpperCase()] || liveFrames.EXIT_1}
                   cameraActive={cameraActive}
                   cameraConfig={cameraConfig}
                   isSingle={!bothLanesActive}
@@ -615,6 +668,7 @@ function LaneGateCard({
   lane = 'entry',
   event,
   videoRef,
+  liveFrame,
   cameraActive,
   cameraConfig,
   isSingle = false,
@@ -663,7 +717,13 @@ function LaneGateCard({
             isSingle ? 'max-h-[340px]' : 'max-h-[250px]'
           }`}
         >
-          {cameraActive ? (
+          {liveFrame ? (
+            <img
+              src={liveFrame}
+              alt="Gate Live Camera"
+              className="relative z-10 w-full h-full object-contain bg-black"
+            />
+          ) : cameraActive ? (
             <LaneCameraPreview
               videoRef={videoRef}
               lane={lane}
@@ -681,6 +741,13 @@ function LaneGateCard({
             <div className="flex flex-col items-center justify-center gap-2 text-gray-500">
               <Camera size={38} className="text-emerald-400/50 animate-pulse" />
               <p className="text-xs font-medium text-gray-400">Connecting to gate camera feed...</p>
+            </div>
+          )}
+
+          {event.passageTimedOut && (
+            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-amber-500 text-black text-[11px] font-black uppercase tracking-wider shadow-lg flex items-center gap-1.5 animate-pulse">
+              <AlertTriangle size={13} />
+              <span>Passage Delayed (3+ min)</span>
             </div>
           )}
 

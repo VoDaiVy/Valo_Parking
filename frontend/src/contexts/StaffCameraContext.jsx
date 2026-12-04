@@ -4,7 +4,18 @@ import { apiFetch } from '../services/api';
 import { useSocket } from '../hooks/useSocket';
 import { useQrScannerListener } from '../hooks/useQrScannerListener';
 import { getStoredUser } from '../services/authStorage';
-import { captureVideoLaneBase64 } from '../utils/cameraLaneCapture';
+import { captureVideoLaneBase64, computeLaneFrameSignature, hasLaneMotionChanged } from '../utils/cameraLaneCapture';
+import { normalizeLicensePlate, formatLicensePlateDisplay } from '../utils/licensePlate';
+
+const isLikelyVietnamesePlate = (plate = '') => {
+  const clean = normalizeLicensePlate(plate);
+  return (
+    /^\d{2}[A-Z]\d{4,5}$/.test(clean) ||
+    /^\d{2}[A-Z]{2}\d{4,5}$/.test(clean) ||
+    /^\d{2}[A-Z]\d\d{4,5}$/.test(clean) ||
+    /^\d{2}[A-Z]\d{5,6}$/.test(clean)
+  );
+};
 
 const StaffCameraContext = createContext(null);
 
@@ -21,6 +32,32 @@ export function StaffCameraProvider({ children }) {
   const foregroundToggleRef = useRef(null);
   const foregroundCaptureRef = useRef(null);
   const gm65RoutingRef = useRef(false);
+  const bgScanLockRef = useRef({ ENTRY_1: false, EXIT_1: false });
+  const bgMotionSigRef = useRef({ ENTRY_1: null, EXIT_1: null });
+  const bgLastPlateRef = useRef({ ENTRY_1: { plate: '', at: 0 }, EXIT_1: { plate: '', at: 0 } });
+  const persistedGateLanesRef = useRef({ ENTRY_1: null, EXIT_1: null });
+  const activeKioskGatesRef = useRef({ ENTRY_1: false, EXIT_1: false });
+
+  const saveGateLaneState = useCallback((gateKey, state) => {
+    const norm = String(gateKey || 'ENTRY_1').toUpperCase();
+    persistedGateLanesRef.current[norm] = state && state.plate ? state : null;
+  }, []);
+
+  const getGateLaneState = useCallback((gateKey) => {
+    const norm = String(gateKey || 'ENTRY_1').toUpperCase();
+    return persistedGateLanesRef.current[norm] || null;
+  }, []);
+
+  const clearGateLaneState = useCallback((gateKey) => {
+    const norm = String(gateKey || 'ENTRY_1').toUpperCase();
+    persistedGateLanesRef.current[norm] = null;
+    activeKioskGatesRef.current[norm] = false;
+  }, []);
+
+  const isGateBusyAtKiosk = useCallback((gateKey) => {
+    const norm = String(gateKey || 'ENTRY_1').toUpperCase();
+    return Boolean(activeKioskGatesRef.current[norm] || persistedGateLanesRef.current[norm]?.plate);
+  }, []);
 
   const bgEntryVideoRef = useRef(null);
   const bgExitVideoRef = useRef(null);
@@ -65,23 +102,33 @@ export function StaffCameraProvider({ children }) {
 
     const anyLive = Boolean(liveEntry || liveExit);
     bgActiveRef.current = anyLive;
+    bgMotionSigRef.current = { ENTRY_1: null, EXIT_1: null };
     setIsBackgroundStreaming(anyLive);
     setHasLiveCameras(anyLive);
 
     if (anyLive) {
-      setTimeout(() => {
-        if (bgEntryVideoRef.current && liveEntry) {
-          bgEntryVideoRef.current.srcObject = liveEntry;
-          bgEntryVideoRef.current.play().catch(() => {});
-        }
-        if (bgExitVideoRef.current && liveExit) {
-          bgExitVideoRef.current.srcObject = liveExit;
-          bgExitVideoRef.current.play().catch(() => {});
-        }
-      }, 0);
       emitHeartbeat();
     }
   }, [emitHeartbeat]);
+
+  // Attach MediaStream to hidden background <video> elements AFTER they mount in the DOM
+  useEffect(() => {
+    if (!isBackgroundStreaming) return undefined;
+    const { entry, exit } = streamsRef.current;
+    if (bgEntryVideoRef.current && entry) {
+      if (bgEntryVideoRef.current.srcObject !== entry) {
+        bgEntryVideoRef.current.srcObject = entry;
+      }
+      bgEntryVideoRef.current.play().catch(() => {});
+    }
+    if (bgExitVideoRef.current && exit) {
+      if (bgExitVideoRef.current.srcObject !== exit) {
+        bgExitVideoRef.current.srcObject = exit;
+      }
+      bgExitVideoRef.current.play().catch(() => {});
+    }
+    return undefined;
+  }, [isBackgroundStreaming]);
 
   const claimFromBackground = useCallback(() => {
     bgActiveRef.current = false;
@@ -227,6 +274,9 @@ export function StaffCameraProvider({ children }) {
             role: leftRole,
             frameBase64: frame,
           });
+          window.dispatchEvent(new CustomEvent('valo:staff_live_frame', {
+            detail: { gate: 'ENTRY_1', lane: 'entry', frameBase64: frame },
+          }));
         }
       }
 
@@ -241,11 +291,189 @@ export function StaffCameraProvider({ children }) {
             role: rightRole,
             frameBase64: frame,
           });
+          window.dispatchEvent(new CustomEvent('valo:staff_live_frame', {
+            detail: { gate: 'EXIT_1', lane: 'exit', frameBase64: frame },
+          }));
         }
       }
     }, 400);
 
     return () => clearInterval(interval);
+  }, [socket, isBackgroundStreaming]);
+
+  // Track active vehicle processing at Kiosk so Staff GateControl never re-scans over in-progress gates
+  useEffect(() => {
+    if (!socket) return undefined;
+    const markBusy = (gate) => {
+      const norm = String(gate || 'ENTRY_1').toUpperCase();
+      activeKioskGatesRef.current[norm] = true;
+    };
+    const markIdle = (gate) => {
+      const norm = String(gate || 'ENTRY_1').toUpperCase();
+      activeKioskGatesRef.current[norm] = false;
+      persistedGateLanesRef.current[norm] = null;
+    };
+
+    const onDetected = (d) => {
+      if (!d?.licensePlate) return;
+      const gateKey = String(d.gate || (d.mode === 'exit' ? 'EXIT_1' : 'ENTRY_1')).toUpperCase();
+      // Nếu xe bị từ chối (đã ở trong bãi / không có session), không khóa cứng cổng để camera trống tự dọn được
+      if (d.errorMessage || d.hasSession === false) {
+        activeKioskGatesRef.current[gateKey] = false;
+      } else {
+        markBusy(gateKey);
+      }
+      if (!persistedGateLanesRef.current[gateKey]?.plate) {
+        persistedGateLanesRef.current[gateKey] = {
+          role: d.mode === 'exit' ? 'exit' : 'entry',
+          plate: d.licensePlate,
+          phone: d.phone || '',
+          slotCode: d.assignedSlot || '',
+          snapshot: d.entryImageBase64 || d.exitImageBase64 || null,
+          needsVerify: true,
+        };
+      }
+
+      // Unified single notification across all non-GateControl Staff tabs
+      if (window.location.pathname !== '/staff/gate') {
+        const flowLabel = d.mode === 'exit' ? 'Check-out' : 'Check-in';
+        const formattedPlate = formatLicensePlateDisplay(d.licensePlate);
+        const statusSummary = d.errorMessage
+          ? d.errorMessage
+          : d.isPreBooked
+            ? `Pre-booked${d.assignedSlot ? ` (Slot ${d.assignedSlot})` : ''}`
+            : d.isRegisteredVehicle
+              ? `Member${d.assignedSlot ? ` (Slot ${d.assignedSlot})` : ''}`
+              : d.hasSession === false
+                ? 'No active session'
+                : d.mode === 'exit'
+                  ? 'Active session ready for checkout'
+                  : `Walk-in guest${d.assignedSlot ? ` (Slot ${d.assignedSlot})` : ''}`;
+
+        if (d.errorMessage || d.hasSession === false) {
+          toast.error(`[${gateKey} • ${flowLabel}] ${formattedPlate} — ${statusSummary}`, { id: `gate-event-${gateKey}`, duration: 4500 });
+        } else {
+          toast.success(`[${gateKey} • ${flowLabel}] ${formattedPlate} — ${statusSummary}`, { id: `gate-event-${gateKey}`, duration: 4500 });
+        }
+      }
+    };
+    const onEntrySync = (d) => {
+      if (!d?.licensePlate) return;
+      const gateKey = String(d.gate || 'ENTRY_1').toUpperCase();
+      markBusy(gateKey);
+      persistedGateLanesRef.current[gateKey] = {
+        role: 'entry',
+        plate: d.licensePlate,
+        phone: d.verifyData?.phone || '',
+        slotCode: d.verifyData?.assignedSlot || '',
+        verifyData: d.verifyData || null,
+        snapshot: d.entryImageBase64 || null,
+      };
+    };
+    const onExitSync = (d) => {
+      if (!d?.invoiceData) return;
+      const gateKey = String(d.gate || 'EXIT_1').toUpperCase();
+      markBusy(gateKey);
+      persistedGateLanesRef.current[gateKey] = {
+        role: 'exit',
+        plate: d.invoiceData?.session?.licensePlate || d.invoiceData?.licensePlate || '',
+        invoiceData: d.invoiceData,
+        snapshot: d.exitImageBase64 || null,
+      };
+    };
+    const onReturnedHome = (d) => markIdle(d?.gate || 'ENTRY_1');
+    const onBarrierControl = (d) => {
+      if (d?.open === false && !d?.holdOpen) markIdle(d?.gate || 'ENTRY_1');
+    };
+
+    socket.on('gate:vehicle_detected', onDetected);
+    socket.on('kiosk:entry_plate_synced', onEntrySync);
+    socket.on('kiosk:exit_plate_synced', onExitSync);
+    socket.on('kiosk:returned_home', onReturnedHome);
+    socket.on('gate:barrier_control', onBarrierControl);
+
+    return () => {
+      socket.off('gate:vehicle_detected', onDetected);
+      socket.off('kiosk:entry_plate_synced', onEntrySync);
+      socket.off('kiosk:exit_plate_synced', onExitSync);
+      socket.off('kiosk:returned_home', onReturnedHome);
+      socket.off('gate:barrier_control', onBarrierControl);
+    };
+  }, [socket]);
+
+  // Background Auto-Scan AI when Staff is on other tabs (outside Gate Control)
+  useEffect(() => {
+    if (!socket || !isBackgroundStreaming) return undefined;
+
+    const scanBackgroundLane = async (gateKey, videoEl, canvasEl, laneType, roleType) => {
+      if (!videoEl || videoEl.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      if (bgScanLockRef.current[gateKey]) return;
+      if (activeKioskGatesRef.current[gateKey] || persistedGateLanesRef.current[gateKey]?.plate) return;
+
+      const sig = computeLaneFrameSignature(videoEl, laneType, configRef.current);
+      const prev = bgLastPlateRef.current[gateKey];
+      const hasRecentPlate = Boolean(prev?.plate && Date.now() - prev.at < 4500);
+      if (hasRecentPlate && bgMotionSigRef.current[gateKey] && !hasLaneMotionChanged(bgMotionSigRef.current[gateKey], sig)) {
+        return;
+      }
+      bgMotionSigRef.current[gateKey] = sig;
+
+      const frame = captureVideoLaneBase64(videoEl, canvasEl, laneType, configRef.current);
+      if (!frame) return;
+
+      bgScanLockRef.current[gateKey] = true;
+      try {
+        const aiRes = await apiFetch('/ai/scan-plate', {
+          method: 'POST',
+          body: JSON.stringify({ image: frame, lane: laneType, gate: gateKey }),
+        });
+        const aiData = await aiRes.json();
+        const rawPlate = aiData?.plate || aiData?.licensePlate || aiData?.data?.licensePlate || aiData?.data?.plate;
+        const clean = normalizeLicensePlate(rawPlate);
+        if (!aiRes.ok || !aiData?.success || !isLikelyVietnamesePlate(clean)) return;
+
+        const prev = bgLastPlateRef.current[gateKey];
+        if (prev && prev.plate === clean && Date.now() - prev.at < 4500) return;
+        bgLastPlateRef.current[gateKey] = { plate: clean, at: Date.now() };
+
+        if (String(roleType).toLowerCase() === 'exit') {
+          await apiFetch('/sessions/kiosk-exit-scan', {
+            method: 'POST',
+            body: JSON.stringify({
+              licensePlate: clean,
+              detectedPlate: clean,
+              exitImageBase64: frame,
+              gate: gateKey,
+              lane: laneType,
+            }),
+          }).catch(() => {});
+        } else {
+          await apiFetch('/sessions/verify-plate', {
+            method: 'POST',
+            body: JSON.stringify({
+              licensePlate: clean,
+              gate: gateKey,
+              entryImageBase64: frame,
+            }),
+          }).catch(() => {});
+        }
+      } catch {
+        // ignore background scan errors
+      } finally {
+        bgScanLockRef.current[gateKey] = false;
+      }
+    };
+
+    const autoTimer = setInterval(() => {
+      if (!bgActiveRef.current) return;
+      if (localStorage.getItem('valo_auto_scan') === 'false') return;
+      const { leftRole, rightRole } = rolesRef.current;
+
+      scanBackgroundLane('ENTRY_1', bgEntryVideoRef.current, bgEntryCanvasRef.current, 'entry', leftRole);
+      scanBackgroundLane('EXIT_1', bgExitVideoRef.current, bgExitCanvasRef.current, 'exit', rightRole);
+    }, 1500);
+
+    return () => clearInterval(autoTimer);
   }, [socket, isBackgroundStreaming]);
 
   return (
@@ -260,6 +488,10 @@ export function StaffCameraProvider({ children }) {
         stopAllCameras,
         toggleGateCameras,
         emitHeartbeat,
+        saveGateLaneState,
+        getGateLaneState,
+        clearGateLaneState,
+        isGateBusyAtKiosk,
       }}
     >
       {children}

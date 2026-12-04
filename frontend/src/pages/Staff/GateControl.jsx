@@ -946,7 +946,8 @@ export default function GateControl() {
       toast.dismiss('gate-scan-EXIT_1');
       toast.dismiss('exit-lookup-EXIT_1');
     }
-  }, [leftCtrl, rightCtrl, setEntrySnapshot, setExitSnapshot]);
+    staffCamera?.clearGateLaneState?.(gate);
+  }, [leftCtrl, rightCtrl, setEntrySnapshot, setExitSnapshot, staffCamera]);
 
   useEffect(() => {
     clearGateLaneRef.current = handleClearGateLane;
@@ -1000,6 +1001,36 @@ export default function GateControl() {
     };
   });
 
+  const latestControllersRef = useRef({ leftCtrl, rightCtrl, leftRole, rightRole });
+  useEffect(() => {
+    latestControllersRef.current = { leftCtrl, rightCtrl, leftRole, rightRole };
+  }, [leftCtrl, rightCtrl, leftRole, rightRole]);
+
+  // Restore saved gate lane inputs when returning from another Staff tab, and persist on leave
+  useEffect(() => {
+    const savedEntry = staffCamera?.getGateLaneState?.('ENTRY_1');
+    if (savedEntry && savedEntry.role === leftRole) {
+      leftCtrl.restoreState?.(savedEntry);
+      if (savedEntry.needsVerify && savedEntry.plate) {
+        leftCtrl.verifyPlate?.(savedEntry.plate, savedEntry.snapshot || null);
+      }
+    }
+    const savedExit = staffCamera?.getGateLaneState?.('EXIT_1');
+    if (savedExit && savedExit.role === rightRole) {
+      rightCtrl.restoreState?.(savedExit);
+      if (savedExit.needsVerify && savedExit.plate) {
+        rightCtrl.lookupSession?.(savedExit.plate, savedExit.snapshot || null);
+      }
+    }
+
+    return () => {
+      const { leftCtrl: lc, rightCtrl: rc } = latestControllersRef.current;
+      staffCamera?.saveGateLaneState?.('ENTRY_1', lc?.getPersistState?.());
+      staffCamera?.saveGateLaneState?.('EXIT_1', rc?.getPersistState?.());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!autoScanDual) return undefined;
     const timer = setInterval(() => {
@@ -1015,8 +1046,9 @@ export default function GateControl() {
         now - lastAutoEntryAtRef.current >= entryCooldown
       ) {
         const sig = computeLaneFrameSignature(entryVideo, 'entry', cameraConfigRef.current);
-        const shouldScanLeft = !entryMotionSigRef.current || hasLaneMotionChanged(entryMotionSigRef.current, sig) || (!leftCtrl.plate && !leftCtrl.isScanning);
-        if (shouldScanLeft) {
+        const motionChanged = !entryMotionSigRef.current || hasLaneMotionChanged(entryMotionSigRef.current, sig);
+        // Nếu đã có biển số: chỉ quét lại khi khung hình thay đổi (để phát hiện xe rời đi và tự reset), không spam khi xe đứng yên
+        if (motionChanged || !leftCtrl.plate) {
           entryMotionSigRef.current = sig;
           lastAutoEntryAtRef.current = now;
           tasks.push(handleScanBothRef.current.left?.(true));
@@ -1032,8 +1064,8 @@ export default function GateControl() {
         now - lastAutoExitAtRef.current >= exitCooldown
       ) {
         const sig = computeLaneFrameSignature(exitVideo, 'exit', cameraConfigRef.current);
-        const shouldScanRight = !exitMotionSigRef.current || hasLaneMotionChanged(exitMotionSigRef.current, sig) || (!rightCtrl.plate && !rightCtrl.isScanning);
-        if (shouldScanRight) {
+        const motionChanged = !exitMotionSigRef.current || hasLaneMotionChanged(exitMotionSigRef.current, sig);
+        if (motionChanged || !rightCtrl.plate) {
           exitMotionSigRef.current = sig;
           lastAutoExitAtRef.current = now;
           tasks.push(handleScanBothRef.current.right?.(true));
@@ -1046,7 +1078,7 @@ export default function GateControl() {
     }, 800);
 
     return () => clearInterval(timer);
-  }, [autoScanDual, leftCtrl, rightCtrl]);
+  }, [autoScanDual, leftCtrl, rightCtrl, staffCamera]);
 
   // Read query parameters from URL (e.g. from Realtime Gate Spotlight Modal)
   const [searchParams] = useSearchParams();
@@ -1122,13 +1154,13 @@ export default function GateControl() {
         if (payload.phone) targetCtrl.setPhone(payload.phone);
         if (payload.assignedSlot) targetCtrl.setSlotCode(payload.assignedSlot);
         targetCtrl.verifyPlate(detectedPlate, payload.entryImageBase64 || null, false, payload.phone || null);
-        toast(`[${targetGate}] Vehicle scanned: ${formattedPlate}`, { id: `remote-detect-${targetGate}`, icon: '🚗', duration: 3500 });
       } else {
         targetCtrl.setPlate(formattedPlate);
         if (payload.hasSession !== false) {
           targetCtrl.lookupSession(detectedPlate, payload.exitImageBase64 || null, true);
+        } else {
+          toast.error(`[${targetGate} • Check-out] ${formattedPlate} — ${payload.errorMessage || 'No active session found.'}`, { id: `gate-event-${targetGate}`, duration: 4500 });
         }
-        toast(`[${targetGate}] Exit vehicle scanned: ${formattedPlate}`, { id: `remote-detect-${targetGate}`, icon: '🚗', duration: 3500 });
       }
     };
 
