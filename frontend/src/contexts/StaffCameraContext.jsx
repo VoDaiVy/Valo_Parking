@@ -385,12 +385,20 @@ export function StaffCameraProvider({ children }) {
     const onBarrierControl = (d) => {
       if (d?.open === false && !d?.holdOpen) markIdle(d?.gate || 'ENTRY_1');
     };
+    const onTailgatingAlert = (d) => {
+      const gateKey = String(d?.gate || 'ENTRY_1').toUpperCase();
+      toast.error(
+        `[TAILGATING ALERT • ${gateKey}] Vehicle ${d?.newPlate || 'Unknown'} detected following ${d?.previousPlate || ''}! Barrier closed safely.`,
+        { id: `gate-event-${gateKey}`, duration: 7000 }
+      );
+    };
 
     socket.on('gate:vehicle_detected', onDetected);
     socket.on('kiosk:entry_plate_synced', onEntrySync);
     socket.on('kiosk:exit_plate_synced', onExitSync);
     socket.on('kiosk:returned_home', onReturnedHome);
     socket.on('gate:barrier_control', onBarrierControl);
+    socket.on('gate:tailgating_alert', onTailgatingAlert);
 
     return () => {
       socket.off('gate:vehicle_detected', onDetected);
@@ -398,6 +406,7 @@ export function StaffCameraProvider({ children }) {
       socket.off('kiosk:exit_plate_synced', onExitSync);
       socket.off('kiosk:returned_home', onReturnedHome);
       socket.off('gate:barrier_control', onBarrierControl);
+      socket.off('gate:tailgating_alert', onTailgatingAlert);
     };
   }, [socket]);
 
