@@ -24,6 +24,15 @@ async function saveProgram(input, now = new Date()) {
   return updated;
 }
 
+async function invalidateUserSpending(userId) {
+  // Keep source identities as tombstones: a replay must never credit a new owner.
+  await Month.deleteMany({ userId });
+  await UserVoucher.updateMany({ userId, status: 'available' }, { $set: { status: 'revoked' } });
+  const vouchers = await UserVoucher.find({ userId }).select('_id').lean();
+  await EmailJob.updateMany({ voucherId: { $in: vouchers.map((voucher) => voucher._id) },
+    status: { $in: ['pending', 'sending'] } }, { $set: { status: 'cancelled', lockedUntil: null } });
+}
+
 async function applySpend(event, now = new Date(), app) {
   if (!mongoose.isValidObjectId(event.userId) || !event.sourceKey) throw new Error('Invalid spending source');
   money(event.amount);
@@ -39,7 +48,9 @@ async function applySpend(event, now = new Date(), app) {
         issuedNotification = null;
         const program = await Program.findById('monthly').session(session);
         if (!program?.startsAt || new Date(event.occurredAt) < program.startsAt) return;
-        const user = await User.findOne({ _id: event.userId, role: 'customer', status: true }).session(session);
+        // Serialize with account deletion so an in-flight replay cannot restore cleared totals.
+        const user = await User.findOneAndUpdate({ _id: event.userId, role: 'customer', status: true },
+          { $inc: { __v: 1 } }, { new: true, timestamps: false, session });
         if (!user) return;
         const previous = await Ledger.findOne({ sourceKey: event.sourceKey }).session(session);
         if (previous?.sourceUpdatedAt && event.sourceUpdatedAt && previous.sourceUpdatedAt > new Date(event.sourceUpdatedAt)) return;
@@ -218,4 +229,4 @@ async function tick(app) {
   try { try { await reconcileSpending(new Date(), app); } finally { await deliverEmails(); } }
   finally { running = false; }
 }
-module.exports = { getProgram, saveProgram, applySpend, reconcileSpending, deliverEmails, processPaidBooking, queuePaidBookingRewards, tick };
+module.exports = { getProgram, saveProgram, invalidateUserSpending, applySpend, reconcileSpending, deliverEmails, processPaidBooking, queuePaidBookingRewards, tick };

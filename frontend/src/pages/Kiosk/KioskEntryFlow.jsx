@@ -69,9 +69,17 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
   // Shared State across steps
   const [formData, setFormData] = useState(createEmptyKioskFormData);
+  const formDataRef = useRef(formData);
+  useEffect(() => {
+    formDataRef.current = formData;
+  }, [formData]);
 
   const updateFormData = (data) => {
-    setFormData(prev => ({ ...prev, ...data }));
+    setFormData(prev => {
+      const next = { ...prev, ...data };
+      formDataRef.current = next;
+      return next;
+    });
   };
 
   const handleNext = (step) => {
@@ -211,9 +219,9 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
     if (canFastPassNow) {
       navigate(`${basePath}/step3`);
-    } else if (isWalkIn) {
-      // Xe vãng lai: Tự động chuyển thẳng sang màn hình chọn ô đỗ (Step 2) với biển số đã điền sẵn!
-      navigate(`${basePath}/step2`);
+    } else if (isWalkIn && !verifyData.phone) {
+      // Xe vãng lai chưa có SĐT: đưa vào Step 1 (đã điền sẵn biển số) để nhập SĐT trước khi chọn ô
+      navigate(`${basePath}/step1`);
     } else {
       navigate(`${basePath}/step2`);
     }
@@ -307,49 +315,60 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     });
   };
 
-  const handleHoldSlotAndNext = async () => {
-    if (!formData.selectedSlot || !formData.floorId) {
+  const handleHoldSlotAndNext = async (resolvedHold = null) => {
+    const latestFormData = resolvedHold && typeof resolvedHold === 'object'
+      ? { ...formDataRef.current, ...resolvedHold }
+      : formDataRef.current;
+
+    if (!latestFormData.selectedSlot || !latestFormData.floorId) {
       setKioskAlert({ title: 'Slot Required', message: 'Please select a parking slot first.' });
       return;
     }
 
     const hasCurrentHold =
-      formData.bookingHoldId &&
-      formData.bookingHoldSlot === formData.selectedSlot &&
-      formData.bookingHoldFloorId === formData.floorId;
+      latestFormData.bookingHoldId &&
+      latestFormData.bookingHoldSlot === latestFormData.selectedSlot &&
+      latestFormData.bookingHoldFloorId === latestFormData.floorId;
 
     if (hasCurrentHold) {
+      updateFormData({
+        selectedSlot: latestFormData.selectedSlot,
+        floorId: latestFormData.floorId,
+        bookingHoldId: latestFormData.bookingHoldId,
+        bookingHoldSlot: latestFormData.bookingHoldSlot,
+        bookingHoldFloorId: latestFormData.bookingHoldFloorId,
+      });
       handleNext(3);
       return;
     }
 
     setIsSubmitting(true);
     try {
-      if (formData.bookingHoldId) {
-        const previousCleanPlate = formData.licensePlate
-          ? formData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
+      if (latestFormData.bookingHoldId) {
+        const previousCleanPlate = latestFormData.licensePlate
+          ? latestFormData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
           : '';
-        await releaseBookingHold(formData.bookingHoldId, {
+        await releaseBookingHold(latestFormData.bookingHoldId, {
           licensePlate: previousCleanPlate,
-          floorId: formData.bookingHoldFloorId,
-          slotCode: formData.bookingHoldSlot,
+          floorId: latestFormData.bookingHoldFloorId,
+          slotCode: latestFormData.bookingHoldSlot,
         }).catch(() => null);
       }
 
-      const cleanPlate = formData.licensePlate
-        ? formData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
+      const cleanPlate = latestFormData.licensePlate
+        ? latestFormData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
         : '';
       const now = new Date();
       const endTime = new Date(now.getTime() + 60 * 60 * 1000);
 
       const res = await createBookingHold({
-        floorId: formData.floorId,
-        slotCode: formData.selectedSlot,
+        floorId: latestFormData.floorId,
+        slotCode: latestFormData.selectedSlot,
         licensePlate: cleanPlate,
         startTime: now.toISOString(),
         endTime: endTime.toISOString(),
-        ...(formData.isBookingReallocation && formData.bookingId
-          ? { bookingSource: 'KIOSK_REALLOCATION', reallocateBookingId: formData.bookingId }
+        ...(latestFormData.isBookingReallocation && latestFormData.bookingId
+          ? { bookingSource: 'KIOSK_REALLOCATION', reallocateBookingId: latestFormData.bookingId }
           : { bookingSource: 'KIOSK_WALK_IN' }),
       }, { anonymous: true });
 
@@ -370,8 +389,8 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
       updateFormData({
         bookingHoldId: res.data?.data?._id || null,
-        bookingHoldSlot: formData.selectedSlot,
-        bookingHoldFloorId: formData.floorId,
+        bookingHoldSlot: latestFormData.selectedSlot,
+        bookingHoldFloorId: latestFormData.floorId,
       });
       handleNext(3);
     } catch (error) {
@@ -519,7 +538,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
       <Routes>
         {/* Step 0: Welcome Screen (Full width, no split layout) */}
-        <Route index element={<KioskWelcome onStart={(step = 1) => handleNext(step)} updateFormData={updateFormData} onDirectFastPass={handleDirectFastPass} targetGate={assignedGate} />} />
+        <Route index element={<KioskWelcome onStart={(step = 1) => handleNext(step)} updateFormData={updateFormData} onDirectFastPass={handleDirectFastPass} targetGate={assignedGate} basePath={basePath} />} />
 
         {/* Steps 1-3 use the Split-Screen KioskLayout */}
         <Route element={<KioskLayout />}>

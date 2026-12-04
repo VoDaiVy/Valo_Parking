@@ -1,13 +1,16 @@
+import { packageDescription, packageParkingBenefits } from '../../utils/ticketPackageDisplay';
+import { useLanguage } from '../../i18n/hooks/useLanguage';
 import { ArrowRight, Check, Clock3, Crown, Sparkles } from 'lucide-react';
 import PackageTermsSummary from '../membership/PackageTermsSummary';
 import { packageDurationLabel, packageSalesAvailability } from '../../utils/ticketPackageTerms';
 
 export default function VipPackageCard({ pkg, onSelect }) {
+  const { t } = useLanguage();
   const availability = packageSalesAvailability(pkg);
   const isMonthly = pkg.type === 'monthly';
   const isYearly = pkg.type === 'yearly';
   const Icon = isMonthly ? Crown : isYearly ? Sparkles : Clock3;
-  const benefits = [...new Set([...(pkg.benefits || []), ...(pkg.features || [])])];
+  const benefits = packageParkingBenefits(pkg, t, true);
 
   return (
     <article className={`vip-package-card ${isYearly ? 'vip-package-card--yearly' : isMonthly ? 'vip-package-card--monthly' : 'vip-package-card--hourly'}`}>
@@ -24,6 +27,7 @@ export default function VipPackageCard({ pkg, onSelect }) {
       </div>
 
       <div className="vip-package-card__body">
+        <p className="mb-4 text-sm leading-6 text-slate-500">{packageDescription(pkg, t)}</p>
         {benefits.length > 0 && <ul className="vip-package-card__benefits">
           {benefits.map((benefit) => <li key={benefit}><Check size={17} aria-hidden="true" /><span>{benefit}</span></li>)}
         </ul>}

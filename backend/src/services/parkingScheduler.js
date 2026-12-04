@@ -83,6 +83,13 @@ async function checkBookings(app) {
 
     // 1. Tự động hủy các booking PENDING VietQR quá 15 phút chưa thanh toán
     const fifteenMinsAgo = new Date(now.getTime() - 15 * 60 * 1000);
+    const staleUsers = await Booking.find({
+      status: 'PENDING',
+      paymentMethod: 'vietqr',
+      createdAt: { $lt: fifteenMinsAgo },
+      userId: { $ne: null }
+    }).distinct('userId');
+
     let pendingVoucherBookings = [];
     try {
       pendingVoucherBookings = await Booking.find({
@@ -107,6 +114,15 @@ async function checkBookings(app) {
     )));
     if (pendingCancelResult.modifiedCount > 0) {
       console.log(`[ParkingScheduler] Đã tự động hủy ${pendingCancelResult.modifiedCount} đặt chỗ chờ thanh toán VietQR.`);
+      // Kiểm tra hành vi tạo nhiều đơn ảo không thanh toán
+      if (staleUsers.length > 0) {
+        const abuseDetectionService = require('./abuseDetectionService');
+        for (const uid of staleUsers) {
+          abuseDetectionService.checkUnpaidOrdersAbuse(uid, app).catch(err => {
+            console.error('[AbuseDetection] Error checking unpaid orders abuse:', err.message);
+          });
+        }
+      }
     }
 
     // 2. Nhắc check-in trước giờ bắt đầu (30/15 phút).
@@ -648,6 +664,10 @@ function startScheduler(app) {
     );
     checkVIPSubscriptions(app).catch((err) =>
       console.error('[ParkingScheduler] VIP subscription interval error:', err.message)
+    );
+    const abuseDetectionService = require('./abuseDetectionService');
+    abuseDetectionService.scanAndAutoBlockAbuse(app).catch((err) =>
+      console.error('[ParkingScheduler] Abuse scan error:', err.message)
     );
   }, CHECK_INTERVAL_MS);
 

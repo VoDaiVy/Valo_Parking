@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '../config/features.js';
 const CUSTOMER_DEEP_LINKS = [
   '/customer/membership-transfer-marketplace',
   '/customer/membership-transfers',
@@ -17,6 +18,7 @@ const MEMBERSHIP_STATUS_EVENTS = new Set([
 
 export function getSafeCustomerNotificationLink(notification) {
   const metadata = notification?.metadata || {};
+  if (!MEMBERSHIP_SERVICES_ENABLED && String(metadata.eventType || '').startsWith('MEMBERSHIP_SERVICE_')) return null;
   const validId = (value) => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
   const eventType = String(metadata.eventType || '').trim().toUpperCase();
   if (eventType === 'MEMBERSHIP_SERVICE_STATUS_CHANGED') {

@@ -211,6 +211,7 @@ export default function AiBookingPanel({
   vehicles = [], onSwitchToManual, onVehiclesChanged,
   mapFloors = [], mapFloorId = null, onMapFloorSelect,
   mapActiveSessions = [], mapDbSlots = [], mapActiveHolds = [],
+  bookingRestriction,
 }) {
   const { language: uiLanguage, t } = useLanguage();
   const [prompt, setPrompt] = useState('');
@@ -269,6 +270,32 @@ export default function AiBookingPanel({
   const [showVipModal, setShowVipModal] = useState(false);
   const [services, setServices] = useState([]);
   const servicesRef = useRef([]);
+
+  useEffect(() => {
+    if (bookingRestriction?.blocked) {
+      const notice = languageRef.current === 'en'
+        ? 'New bookings are restricted for this account. Please contact support.'
+        : 'Tài khoản này đang bị hạn chế tạo lượt đặt chỗ mới. Bạn vui lòng liên hệ hỗ trợ.';
+      setError(notice);
+      setMessages((current) => {
+        if (current.some(m => m.role === 'assistant' && (m.content?.includes('hạn chế') || m.content?.includes('restricted')))) {
+          return current;
+        }
+        return [
+          {
+            role: 'assistant',
+            text: notice,
+            content: notice,
+            language: languageRef.current,
+            speak: false,
+            intent: 'UNKNOWN',
+            state: 'IDLE',
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      });
+    }
+  }, [bookingRestriction?.blocked]);
   const servicesRequestRef = useRef(null);
   const voiceSessionRef = useRef(null);
   const speakerRef = useRef(null);
@@ -1287,6 +1314,21 @@ export default function AiBookingPanel({
       await say(turn.language === 'vi' ? 'Cuộc trò chuyện này đã hoàn tất. Vui lòng tạo chat mới để tiếp tục.' : 'This conversation is complete. Please start a new chat to continue.');
       return;
     }
+    if (bookingRestriction?.blocked) {
+      const allowedInquiryRegex = /\b(ví|balance|xe của tôi|my vehicle|danh sách xe|giao dịch|transaction|hủy|cancel)\b/i;
+      if (!allowedInquiryRegex.test(displayedText)) {
+        const notice = languageRef.current === 'en'
+          ? 'New bookings are restricted for this account. Please contact support.'
+          : 'Tài khoản này đang bị hạn chế tạo lượt đặt chỗ mới. Bạn vui lòng liên hệ hỗ trợ.';
+        setError(notice);
+        updatePreview(null);
+        confirmationPendingRef.current = false;
+        confirmationKeyRef.current = null;
+        setConversationPhase('IDLE');
+        await say(notice);
+        return;
+      }
+    }
     beginSession();
     let text = resolveContextualVehicleReply(
       displayedText, vehiclesRef.current, draftRef.current, languageRef.current,
@@ -1577,6 +1619,17 @@ export default function AiBookingPanel({
         throw new Error(result.data?.message || 'AI chưa xử lý được yêu cầu.');
       }
       if (request !== requestRef.current) return;
+      if (result.data?.data?.bookingRestricted) {
+        updatePreview(null);
+        confirmationPendingRef.current = false;
+        confirmationKeyRef.current = null;
+        setConversationPhase('IDLE');
+        updateDraft({ __language: languageRef.current, __languageLocked: false });
+        const notice = result.data.data.clarification || result.data.data.error;
+        setError(notice);
+        say(notice);
+        return;
+      }
       if (result.data?.data?.validationError || result.data?.data?.unrecognized) {
         restorePreviousConversationState();
         if (result.data.data.validationError) {

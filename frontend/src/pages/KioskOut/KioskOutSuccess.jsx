@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { useSocket } from '../../hooks/useSocket';
 import { API_BASE } from '../../services/api';
 
@@ -10,6 +10,7 @@ export default function KioskOutSuccess({ targetGate = 'EXIT_1', basePath = '/ki
   const mountTimeRef = useRef(0);
   const hasSeenOpenRef = useRef(false);
   const isRedirectingRef = useRef(false);
+  const [passageTimedOut, setPassageTimedOut] = useState(false);
 
   useEffect(() => {
     mountTimeRef.current = Date.now();
@@ -30,14 +31,15 @@ export default function KioskOutSuccess({ targetGate = 'EXIT_1', basePath = '/ki
 
     const processGateState = (gateData) => {
       if (!gateData || (gateData.gate && gateData.gate !== activeGate)) return;
-      if (gateData.open) {
+      if (gateData.open || gateData.holdOpen) {
         hasSeenOpenRef.current = true;
         return;
       }
       const closedAfterMount = Boolean(gateData.forceClose)
         && Number(gateData.timestamp || 0) >= mountTimeRef.current;
       if (hasSeenOpenRef.current || closedAfterMount) {
-        // Xe đi qua rồi và barrier đóng xuống (isOpen: false) -> lập tức quay về màn hình chính
+        // Xe đi qua cảm biến chống kẹp và barrier đóng xuống hẳn -> lập tức quay về màn hình chính
+        setPassageTimedOut(false);
         handleDone();
       }
     };
@@ -61,10 +63,16 @@ export default function KioskOutSuccess({ targetGate = 'EXIT_1', basePath = '/ki
     checkBarrier();
     const interval = setInterval(checkBarrier, 300);
 
-    // Bộ đếm an toàn 35s chỉ kích hoạt nếu ESP32 mất kết nối hoàn toàn
-    const safetyTimer = setTimeout(() => {
-      handleDone();
-    }, 35000);
+    // Cảnh báo quá 3 phút (180s) nếu xe vẫn chưa qua barrier
+    const overdueTimer = setTimeout(() => {
+      setPassageTimedOut(true);
+      if (socket) {
+        socket.emit('kiosk:passage_timeout_alert', {
+          gate: activeGate,
+          timestamp: Date.now(),
+        });
+      }
+    }, 180000);
 
     // 2. Lắng nghe qua Socket.IO (chỉ nhận sự kiện của đúng cổng)
     const handleBarrierControl = (data) => {
@@ -77,7 +85,7 @@ export default function KioskOutSuccess({ targetGate = 'EXIT_1', basePath = '/ki
 
     return () => {
       clearInterval(interval);
-      clearTimeout(safetyTimer);
+      clearTimeout(overdueTimer);
       if (socket) {
         socket.off('gate:barrier_control', handleBarrierControl);
       }
@@ -107,6 +115,24 @@ export default function KioskOutSuccess({ targetGate = 'EXIT_1', basePath = '/ki
           Please proceed through the gate. Have a safe journey!
         </p>
       </div>
+      {passageTimedOut && (
+        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 select-none">
+          <div className="max-w-lg w-full bg-[#111827] border-2 border-amber-500 rounded-3xl p-8 text-center shadow-2xl">
+            <div className="w-16 h-16 mx-auto mb-5 rounded-full bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+              <AlertTriangle size={32} />
+            </div>
+            <h2 className="text-2xl font-black text-amber-400 uppercase tracking-wide mb-3">
+              Passage Time Exceeded
+            </h2>
+            <p className="text-white text-base font-semibold leading-relaxed mb-2">
+              Please drive forward and clear the barrier zone immediately.
+            </p>
+            <p className="text-gray-400 text-sm">
+              Do not tap the screen. The kiosk will automatically reset once your vehicle has passed and the barrier closes.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -155,6 +155,8 @@ def parse_vietnamese_plate_lines(lines: list, raw_text: str = "") -> str:
 
     if re.match(r'^[A-H][0-9]{1,2}$', raw_combined) or re.match(r'^([A-H][0-9]{1,2}){2,}$', raw_combined):
         return ""
+    if len(raw_combined) < 5:
+        return ""
 
     # =========================================================================
     # 1. KIỂM TRA BIỂN SỐ ĐẦY ĐỦ CHUẨN TRƯỚC (TRÁNH ÉP NHẦM 77C-143.99 -> 99C-643.99)
@@ -1678,7 +1680,7 @@ def _extract_valid_plate_from_easyocr(ocr_rows):
     all_texts = [r[1] for r in non_noise_rows]
     all_txt = "".join(all_texts)
     candidate = parse_vietnamese_plate_lines(all_texts, all_txt) or clean_plate_text(all_txt, all_texts)
-    if candidate and len(candidate.replace("-", "").replace(".", "")) >= 6:
+    if candidate and _is_valid_vn_province_plate(candidate):
         conf = max([float(r[2]) for r in non_noise_rows] or [0.85])
         return candidate, all_txt, conf
 
@@ -1692,7 +1694,7 @@ def _extract_valid_plate_from_easyocr(ocr_rows):
     valid_texts = [r[1] for r in valid_rows]
     txt = "".join(valid_texts)
     candidate = parse_vietnamese_plate_lines(valid_texts, txt) or clean_plate_text(txt, valid_texts)
-    if candidate and len(candidate.replace("-", "").replace(".", "")) >= 6:
+    if candidate and _is_valid_vn_province_plate(candidate):
         conf = max([float(r[2]) for r in valid_rows] or [0.85])
         return candidate, txt, conf
     return None, "", 0.0
@@ -2174,8 +2176,11 @@ async def scan_parking_slots(request: ScanSlotsRequest):
                         
                         bw = x2 - x1
                         bh = y2 - y1
-                        # Loại bỏ box quá nhỏ do YOLO bắt nhầm nhãn tên ô in trên sa bàn (A1..D5, thường chỉ 15-22px)
-                        if bw < 25 or bh < 22 or (bw * bh) < 600:
+                        # Lọc kích thước tỉ lệ theo độ phân giải ảnh để loại 100% nhãn tên ô [A1]..[D5] trên cả ảnh HD/4K
+                        min_bw = max(25, int(img_w * 0.022))
+                        min_bh = max(22, int(img_h * 0.024))
+                        min_area = max(600, int(img_w * img_h * 0.00075))
+                        if bw < min_bw or bh < min_bh or (bw * bh) < min_area:
                             continue
 
                         pcx, pcy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
@@ -2203,6 +2208,10 @@ async def scan_parking_slots(request: ScanSlotsRequest):
                         matched_slot = max(candidates, key=lambda x: x[0])[1] if candidates else None
 
                         if matched_slot:
+                            # Nếu ô hoàn toàn là mặt giấy trống (core_fg < 0.22), bỏ qua box YOLO conf thấp (bắt nhầm nhãn ô in sẵn)
+                            slot_prof = fg_profiles.get(matched_slot)
+                            if slot_prof is not None and slot_prof.get('core_fg', 0.0) < 0.22 and yolo_conf < 0.72:
+                                continue
                             pad = 10
                             cx1 = max(0, x1 - pad)
                             cy1 = max(0, y1 - pad)

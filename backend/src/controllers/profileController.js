@@ -1,6 +1,7 @@
 const { validationResult } = require("express-validator");
 const User = require("../models/User");
 const UserDetail = require("../models/UserDetail");
+const UserToken = require("../models/UserToken");
 const mongoose = require('mongoose');
 const telegramProfile = require('../services/telegramProfileService');
 const Session = require("../models/Session");
@@ -108,6 +109,7 @@ const getProfile = async (req, res, next) => {
         status: user.status,
         isGoogleUser: !!user.googleId && !user.password,
         createdAt: user.createdAt,
+        bookingRestriction: user.bookingRestriction || { blocked: false },
         profile: {
           firstName: userDetail?.firstName || "",
           lastName: userDetail?.lastName || "",
@@ -267,6 +269,9 @@ const changePassword = async (req, res, next) => {
     // Update password (will be hashed by pre-save hook)
     user.password = newPassword;
     await user.save();
+    if (user.role === 'admin') {
+      await UserToken.deleteMany({ userId: user._id, type: 'refresh' });
+    }
 
     res.status(200).json({
       success: true,

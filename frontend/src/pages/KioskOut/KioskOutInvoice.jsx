@@ -191,22 +191,28 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
     if (!sessionData || !sessionData.session?._id) return undefined;
     const currentSessionId = sessionData.session._id;
     if (autoCheckoutTriggeredRef.current === currentSessionId) return undefined;
-    autoCheckoutTriggeredRef.current = currentSessionId;
 
     const timerIds = [];
     if (sessionData.isEarlyExit) {
-      timerIds.push(setTimeout(() => setIsEarlyExitModalOpen(true), 0));
-    }
-    // If AutoPay is allowed AND it's not an early exit, auto-trigger checkout
-    if (sessionData.canAutoPay && !sessionData.isEarlyExit) {
-      const timerId = setTimeout(() => handleCheckout('wallet', false), 50);
-      timerIds.push(timerId);
-    } else if (!sessionData.canAutoPay && sessionData.amountToPay > 0 && !sessionData.isEarlyExit) {
-      const timerId = setTimeout(() => handleCheckout('vietqr', false), 50);
-      timerIds.push(timerId);
-    } else if (sessionData.amountToPay <= 0 && !sessionData.isEarlyExit) {
-      const timerId = setTimeout(() => handleCheckout('free', false), 50);
-      timerIds.push(timerId);
+      timerIds.push(setTimeout(() => {
+        autoCheckoutTriggeredRef.current = currentSessionId;
+        setIsEarlyExitModalOpen(true);
+      }, 0));
+    } else if (sessionData.canAutoPay) {
+      timerIds.push(setTimeout(() => {
+        autoCheckoutTriggeredRef.current = currentSessionId;
+        handleCheckout('wallet', false);
+      }, 50));
+    } else if (sessionData.amountToPay > 0) {
+      timerIds.push(setTimeout(() => {
+        autoCheckoutTriggeredRef.current = currentSessionId;
+        handleCheckout('vietqr', false);
+      }, 50));
+    } else {
+      timerIds.push(setTimeout(() => {
+        autoCheckoutTriggeredRef.current = currentSessionId;
+        handleCheckout('free', false);
+      }, 50));
     }
 
     return () => timerIds.forEach((timerId) => clearTimeout(timerId));
@@ -300,12 +306,12 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
   // Format currency
   const formatVND = (amount) => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount);
 
-  const plateForQr = sessionData?.observedLicensePlate || sessionData?.session?.licensePlate || sessionData?.licensePlate || '';
-  const cleanPlateForQr = String(plateForQr).replace(/[^A-Z0-9]/g, '');
-  const instantVietQrUrl = amountToPay > 0 && cleanPlateForQr
-    ? `https://img.vietqr.io/image/970422-0904555791-qr_only.png?amount=${amountToPay}&addInfo=${encodeURIComponent(`VALO ${cleanPlateForQr}`)}&accountName=VALO%20PARKING`
-    : (sessionData?.qrCode || sessionData?.vietQrUrl || null);
-  const currentQr = instantVietQrUrl || paymentData?.qrCode;
+  // Prioritize the real PayOS QR returned by /api/sessions/kiosk-checkout so bank scan settles orderCode
+  const currentQr = paymentData?.qrCode || paymentData?.checkoutUrl || null;
+  const isQrImageUrl =
+    typeof currentQr === 'string' &&
+    (/^(https?:\/\/img\.vietqr\.io\/|data:image\/)/i.test(currentQr) ||
+      /\.(png|jpe?g|webp|svg)(\?|$)/i.test(currentQr));
 
   return (
     <div className="w-full h-full flex flex-col md:flex-row bg-[#0D0D0D]">
@@ -447,11 +453,24 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
             {amountToPay <= 0 ? (
               <p className="text-green-700 font-bold text-center">Your parking session is authorized for exit.</p>
             ) : currentQr ? (
-              currentQr.startsWith('http') ? (
+              isQrImageUrl ? (
                 <img src={currentQr} alt="VietQR" className="w-[180px] h-[235px] object-contain rounded-lg shadow-xs" />
               ) : (
-                <QRCode value={currentQr} size={180} />
+                <QRCode value={currentQr} size={180} level="M" includeMargin />
               )
+            ) : (paymentError || checkoutError) ? (
+              <div className="w-[200px] min-h-[180px] bg-red-50 border border-red-200 flex flex-col items-center justify-center text-red-700 text-xs text-center p-4 rounded-lg gap-3">
+                <AlertTriangle className="text-red-500" size={24} />
+                <span className="font-semibold">Unable to load payment QR.</span>
+                <button
+                  type="button"
+                  onClick={() => handleCheckout('vietqr', keepPausedChoice, null, true)}
+                  disabled={isProcessing}
+                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs transition-colors disabled:opacity-50"
+                >
+                  {isProcessing ? 'Retrying...' : 'Retry QR'}
+                </button>
+              </div>
             ) : (
               <div className="w-[180px] h-[235px] bg-gray-100 flex flex-col items-center justify-center text-gray-500 text-xs text-center p-3 rounded-lg gap-2">
                 <Loader2 className="animate-spin text-amber-500" size={24} />

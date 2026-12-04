@@ -2,9 +2,11 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import type { NavigationProp } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  Keyboard,
   Linking,
   ScrollView,
   StatusBar,
@@ -13,6 +15,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
@@ -45,47 +48,70 @@ export const TopUpScreen = ({ navigation }: Props) => {
   } | null>(null);
   const [status, setStatus] = useState('');
   const [successCountdown, setSuccessCountdown] = useState<number | null>(null);
-  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [pollingPaused, setPollingPaused] = useState(false);
+  const { width } = useWindowDimensions();
+  const paymentRef = useRef(payment);
+  const requestLock = useRef(false);
+  const mounted = useRef(true);
+  const requestVersion = useRef(0);
+  const completed = status === 'COMPLETED' || status === 'SUCCESS';
+  const terminal =
+    completed || status === 'FAILED' || status === 'CANCELLED' || status === 'EXPIRED';
+  const qrSize = Math.max(128, Math.min(220, width - 112));
 
-  // Clean up timers on unmount
-  useEffect(() => () => {
-    if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
-    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      requestVersion.current += 1;
+    };
   }, []);
 
-  const triggerSuccessRedirect = () => {
+  // Only this effect schedules success navigation. Polls and button presses can
+  // discover success concurrently without starting duplicate countdown timers.
+  useEffect(() => {
+    if (!completed) return;
     setSuccessCountdown(3);
-    countdownTimerRef.current = setInterval(() => {
-      setSuccessCountdown(prev => {
-        if (prev === null || prev <= 1) {
-          clearInterval(countdownTimerRef.current!);
-          return null;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    redirectTimerRef.current = setTimeout(() => {
-      navigation.navigate('Wallet');
-    }, 3000);
-  };
+    const countdown = setInterval(
+      () => setSuccessCountdown((value) => Math.max(0, (value ?? 3) - 1)),
+      1000,
+    );
+    const redirect = setTimeout(() => navigation.navigate('Wallet'), 3000);
+    return () => {
+      clearInterval(countdown);
+      clearTimeout(redirect);
+    };
+  }, [completed, navigation]);
 
   const handleSubmit = async () => {
+    if (requestLock.current || paymentRef.current) return;
     const numericAmount = Number(amount);
-
     if (!isValidTopUpAmount(numericAmount)) {
-      setError(`The minimum top-up amount is ${formatCurrency(TOP_UP_MIN_AMOUNT)}.`);
+      setError(
+        translateUi('Minimum top-up: {amount}', { amount: formatCurrency(TOP_UP_MIN_AMOUNT) }),
+      );
       return;
     }
-
+    Keyboard.dismiss();
+    requestLock.current = true;
+    const version = ++requestVersion.current;
     setLoading(true);
     setError('');
     setPolicyRequired(false);
     try {
-      const response = await walletService.createTopUp({ amount: numericAmount, paymentMethod: 'payos' });
-      setPayment(response.data);
+      const response = await walletService.createTopUp({
+        amount: numericAmount,
+        paymentMethod: 'payos',
+      });
+      if (!mounted.current || version !== requestVersion.current) return;
+      const nextPayment = { ...response.data, amount: response.data.amount ?? numericAmount };
+      paymentRef.current = nextPayment;
+      setPayment(nextPayment);
+      setPollingPaused(false);
       setStatus('PENDING');
     } catch (submitError) {
+      if (!mounted.current || version !== requestVersion.current) return;
       if (isPolicyAcceptanceRequired(submitError)) {
         setPolicyRequired(true);
         setError('You must accept the latest policy before adding funds.');
@@ -93,192 +119,312 @@ export const TopUpScreen = ({ navigation }: Props) => {
         setError(submitError instanceof Error ? submitError.message : 'Top-up failed.');
       }
     } finally {
-      setLoading(false);
+      requestLock.current = false;
+      if (mounted.current) setLoading(false);
     }
   };
 
-  const checkStatus = async () => {
-    if (!payment) return;
-    try {
-      const response = await walletService.getTopUpStatus(payment.orderCode);
-      const newStatus = String(response.data?.status || 'PENDING');
-      setStatus(newStatus);
-      if (newStatus === 'COMPLETED' || newStatus === 'SUCCESS') {
-        triggerSuccessRedirect();
+  // Serialize polling, manual refresh and cancellation so a late PENDING
+  // response cannot overwrite the cancellation/success of the same order.
+  const updatePaymentStatus = useCallback(
+    async (cancel = false) => {
+      const currentPayment = paymentRef.current;
+      if (!currentPayment || requestLock.current || terminal) return;
+      requestLock.current = true;
+      const version = requestVersion.current;
+      setChecking(!cancel);
+      setCancelLoading(cancel);
+      setError('');
+      try {
+        const response = await walletService.getTopUpStatus(currentPayment.orderCode, cancel);
+        if (!mounted.current || version !== requestVersion.current) return;
+        const nextStatus = response.data?.status;
+        if (!nextStatus) throw new Error('Unable to check payment status.');
+        setStatus(String(nextStatus).toUpperCase());
+      } catch (statusError) {
+        if (mounted.current && version === requestVersion.current) {
+          setError(
+            statusError instanceof Error ? statusError.message : 'Unable to check payment status.',
+          );
+        }
+      } finally {
+        requestLock.current = false;
+        if (mounted.current) {
+          setChecking(false);
+          setCancelLoading(false);
+        }
       }
-    } catch (statusError) {
-      setError(statusError instanceof Error ? statusError.message : 'Unable to check payment status.');
-    }
-  };
-
-  const handleCancelPayment = async () => {
-    if (!payment || cancelLoading) return;
-
-    setCancelLoading(true);
-    setError('');
-    try {
-      const response = await walletService.getTopUpStatus(payment.orderCode, true);
-      const cancelledStatus = String(response.data?.status || 'CANCELLED');
-
-      if (cancelledStatus === 'CANCELLED') {
-        setPayment(null);
-        setStatus('');
-        return;
-      }
-
-      setStatus(cancelledStatus);
-      if (cancelledStatus === 'COMPLETED' || cancelledStatus === 'SUCCESS') {
-        triggerSuccessRedirect();
-      }
-    } catch (cancelError) {
-      setError(cancelError instanceof Error ? cancelError.message : 'Unable to cancel the transaction.');
-    } finally {
-      setCancelLoading(false);
-    }
-  };
+    },
+    [terminal],
+  );
 
   useEffect(() => {
-    if (!payment || status !== 'PENDING') return;
-
+    if (!payment || terminal) return;
     const startedAt = Date.now();
     const interval = setInterval(() => {
       if (Date.now() - startedAt > 300000) {
-        setStatus('TIMEOUT');
+        setPollingPaused(true);
         clearInterval(interval);
         return;
       }
-      void checkStatus();
+      void updatePaymentStatus();
     }, 3000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void updatePaymentStatus();
+    });
+    return () => {
+      clearInterval(interval);
+      subscription.remove();
+    };
+  }, [payment, terminal, updatePaymentStatus]);
 
-    return () => clearInterval(interval);
-  }, [payment, status]);
+  const resetPayment = () => {
+    if (requestLock.current || !terminal || completed) return;
+    requestVersion.current += 1;
+    paymentRef.current = null;
+    setPayment(null);
+    setStatus('');
+    setError('');
+    setPollingPaused(false);
+  };
 
-  // When status transitions to COMPLETED via polling, trigger redirect
-  useEffect(() => {
-    if (status === 'COMPLETED' || status === 'SUCCESS') {
-      if (successCountdown === null) {
-        triggerSuccessRedirect();
-      }
+  const openPayment = async () => {
+    if (!payment || terminal || cancelLoading) return;
+    try {
+      await Linking.openURL(payment.checkoutUrl);
+    } catch {
+      if (mounted.current) setError('Unable to open the payment page.');
     }
-  }, [status]);
+  };
+  const statusLabel = completed
+    ? 'Top-up successful'
+    : status === 'FAILED'
+      ? 'Failed'
+      : status === 'CANCELLED'
+        ? 'Cancelled'
+        : status === 'EXPIRED'
+          ? 'Payment expired'
+          : 'Waiting for payment';
 
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
       <StatusBar barStyle="light-content" />
-      <ScreenHeader title={translateUi("Top up wallet")} onBack={() => navigation.goBack()} />
+      <ScreenHeader title={translateUi('Top up wallet')} onBack={() => navigation.goBack()} />
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.amountCard}>
-          <SectionTitle>{translateUi("Amount")}</SectionTitle>
-          <View style={styles.inputWrap}>
-            <TextInput
-              keyboardType="numeric"
-              accessibilityLabel={translateUi("Amount")}
-              placeholder={translateUi("Enter amount")}
-              placeholderTextColor={COLORS.textMuted}
-              style={styles.input}
-              value={amount.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-              onChangeText={(value) => {
-                setAmount(value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, ''));
-                setError('');
-              }}
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.intro}>
+          <View style={styles.introIcon}>
+            <Ionicons
+              name={payment ? 'qr-code-outline' : 'wallet-outline'}
+              size={26}
+              color={COLORS.gold}
             />
-            <Text style={styles.currency}>VND</Text>
           </View>
-          <View style={styles.quickRow}>
-            {QUICK_AMOUNTS.map((value) => (
+          <Text style={styles.introTitle}>
+            {translateUi(payment ? 'Payment' : 'Add funds for your next journey')}
+          </Text>
+          <Text style={styles.helpText}>
+            {translateUi(
+              payment
+                ? 'Scan the QR code with your banking app or open the PayOS checkout page. Payment status updates automatically.'
+                : 'Choose an amount, then pay securely with your banking app.',
+            )}
+          </Text>
+        </View>
+        {!payment ? (
+          <>
+            <View style={styles.amountCard}>
+              <SectionTitle>{translateUi('Amount')}</SectionTitle>
+              <View style={styles.inputWrap}>
+                <TextInput
+                  keyboardType="numeric"
+                  accessibilityLabel={translateUi('Amount')}
+                  placeholder={translateUi('Enter amount')}
+                  placeholderTextColor={COLORS.textMuted}
+                  style={styles.input}
+                  value={amount.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
+                  onChangeText={(value) => {
+                    setAmount(value.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, ''));
+                    setError('');
+                  }}
+                />
+                <Text style={styles.currency}>VND</Text>
+              </View>
+              <Text style={styles.helpText}>
+                {translateUi('Minimum top-up: {amount}', {
+                  amount: formatCurrency(TOP_UP_MIN_AMOUNT),
+                })}
+              </Text>
+              <View style={styles.quickRow}>
+                {QUICK_AMOUNTS.map((value) => (
+                  <TouchableOpacity
+                    key={value}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: Number(amount) === value }}
+                    activeOpacity={0.75}
+                    style={[styles.quickChip, Number(amount) === value && styles.quickChipActive]}
+                    onPress={() => {
+                      setAmount(String(value));
+                      setError('');
+                    }}
+                  >
+                    <Text
+                      style={[styles.quickText, Number(amount) === value && styles.quickTextActive]}
+                    >
+                      {formatCurrency(value)}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {error && !payment ? <ErrorState message={translateUi(error)} /> : null}
+
+            {policyRequired && !payment ? (
               <TouchableOpacity
-                key={value}
-                activeOpacity={0.75}
-                style={[styles.quickChip, Number(amount) === value && styles.quickChipActive]}
-                onPress={() => { setAmount(String(value)); setError(''); }}
+                activeOpacity={0.8}
+                style={styles.outlineButton}
+                onPress={() =>
+                  navigation
+                    .getParent<NavigationProp<CustomerTabParamList>>()
+                    ?.navigate('ProfileTab', { screen: 'Policies' })
+                }
               >
-                <Text style={[styles.quickText, Number(amount) === value && styles.quickTextActive]}>
-                  {formatCurrency(value)}
+                <Text style={styles.outlineButtonText}>
+                  {translateUi('Review and accept policy')}
                 </Text>
               </TouchableOpacity>
-            ))}
-          </View>
-        </View>
+            ) : null}
 
-        {error && !payment ? <ErrorState message={translateUi(error)} /> : null}
-
-        {policyRequired && !payment ? (
-          <TouchableOpacity
-            activeOpacity={0.8}
-            style={styles.outlineButton}
-            onPress={() => navigation.getParent<NavigationProp<CustomerTabParamList>>()?.navigate('ProfileTab', { screen: 'Policies' })}
-          >
-            <Text style={styles.outlineButtonText}>{translateUi("Review and accept policy")}</Text>
-          </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              activeOpacity={0.85}
+              disabled={loading}
+              style={[styles.primaryButton, loading && styles.disabled]}
+              onPress={handleSubmit}
+            >
+              {loading ? (
+                <ActivityIndicator color={COLORS.textInverse} size="small" />
+              ) : (
+                <>
+                  <Ionicons name="card-outline" size={20} color={COLORS.textInverse} />
+                  <Text style={styles.primaryButtonText}>{translateUi('Continue to payment')}</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </>
         ) : null}
-
-        <TouchableOpacity activeOpacity={0.85} disabled={loading} style={[styles.primaryButton, loading && styles.disabled]} onPress={handleSubmit}>
-          {loading ? (
-            <ActivityIndicator color={COLORS.textInverse} size="small" />
-          ) : (
-            <>
-              <Ionicons name="card-outline" size={20} color={COLORS.textInverse} />
-              <Text style={styles.primaryButtonText}>{translateUi("Continue to payment")}</Text>
-            </>
-          )}
-        </TouchableOpacity>
 
         {payment ? (
           <View style={styles.paymentCard}>
             <View style={styles.paymentHeader}>
               <View>
                 <Text style={styles.paymentTitle}>PayOS</Text>
-                <Text style={styles.paymentMeta}>{translateUi("Order ID:")}{" "}{payment.orderCode}</Text>
+                <Text style={styles.paymentMeta}>
+                  {translateUi('Order ID:')} {payment.orderCode}
+                </Text>
               </View>
-              <Text style={styles.paymentAmount}>{formatCurrency(payment.amount || Number(amount))}</Text>
+              <Text style={styles.paymentAmount}>{formatCurrency(payment.amount ?? 0)}</Text>
             </View>
             <View style={styles.statusRow}>
-              <Ionicons name="sync-circle-outline" size={18} color={COLORS.gold} />
-              <Text style={styles.statusText}>{translateUi("Status:")}{" "}{status}</Text>
+              <Ionicons
+                name={
+                  completed
+                    ? 'checkmark-circle'
+                    : terminal
+                      ? 'alert-circle-outline'
+                      : 'time-outline'
+                }
+                size={20}
+                color={completed ? COLORS.success : terminal ? COLORS.error : COLORS.gold}
+              />
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[styles.statusText, completed && styles.successTitle]}
+              >
+                {translateUi(statusLabel)}
+              </Text>
             </View>
-                        {payment.qrCode ? (
+            {payment.qrCode && !terminal ? (
               <View style={styles.qrWrapper}>
                 <QRCode
                   value={payment.qrCode}
-                  size={220}
+                  size={qrSize}
                   backgroundColor="white"
                   color="black"
                 />
-                <Text style={styles.qrHint}>{translateUi("Scan with your banking app to pay")}</Text>
+                <Text style={styles.qrHint}>
+                  {translateUi('Scan with your banking app to pay')}
+                </Text>
               </View>
             ) : null}
-            <Text style={styles.helpText}>
-              {" "}{translateUi("Scan the QR code with your banking app or open the PayOS checkout page. Payment status updates automatically.")}{" "}</Text>
+            {pollingPaused && !terminal ? (
+              <Text style={styles.helpText}>
+                {translateUi('Payment not confirmed yet. Check the status before trying again.')}
+              </Text>
+            ) : null}
             {error ? <Text style={styles.inlineError}>{translateUi(error)}</Text> : null}
 
             {/* Success banner */}
-            {(status === 'COMPLETED' || status === 'SUCCESS') && successCountdown !== null ? (
+            {completed ? (
               <View style={styles.successBanner}>
-                <Ionicons name="checkmark-circle" size={28} color="#7EE8A2" />
+                <Ionicons name="checkmark-circle" size={28} color={COLORS.success} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.successTitle}>{translateUi("Top-up successful")}</Text>
-                  <Text style={styles.successSub}>{translateUi("Returning to your wallet in")}{" "}{successCountdown}s...</Text>
+                  <Text style={styles.successTitle}>{translateUi('Top-up successful')}</Text>
+                  <Text style={styles.successSub}>
+                    {translateUi('Returning to your wallet in')} {successCountdown ?? 3}s...
+                  </Text>
                 </View>
               </View>
+            ) : terminal ? (
+              <TouchableOpacity
+                accessibilityRole="button"
+                activeOpacity={0.8}
+                style={styles.primaryButton}
+                onPress={resetPayment}
+              >
+                <Text style={styles.primaryButtonText}>{translateUi('Create a new payment')}</Text>
+              </TouchableOpacity>
             ) : (
               <View style={styles.actions}>
-                <TouchableOpacity activeOpacity={0.8} style={styles.outlineButton} onPress={() => Linking.openURL(payment.checkoutUrl)}>
-                  <Text style={styles.outlineButtonText}>{translateUi("Open PayOS")}</Text>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  activeOpacity={0.8}
+                  disabled={cancelLoading}
+                  style={[styles.primaryButton, cancelLoading && styles.disabled]}
+                  onPress={openPayment}
+                >
+                  <Ionicons name="open-outline" size={20} color={COLORS.textInverse} />
+                  <Text style={styles.primaryButtonText}>{translateUi('Open PayOS')}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity activeOpacity={0.8} style={styles.outlineButton} onPress={checkStatus}>
-                  <Text style={styles.outlineButtonText}>{translateUi("Check status")}</Text>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  disabled={checking || cancelLoading}
+                  activeOpacity={0.8}
+                  style={[styles.outlineButton, (checking || cancelLoading) && styles.disabled]}
+                  onPress={() => void updatePaymentStatus()}
+                >
+                  {checking ? (
+                    <ActivityIndicator color={COLORS.gold} />
+                  ) : (
+                    <Text style={styles.outlineButtonText}>{translateUi('Check status')}</Text>
+                  )}
                 </TouchableOpacity>
                 <TouchableOpacity
                   activeOpacity={0.8}
-                  disabled={cancelLoading}
+                  accessibilityRole="button"
+                  disabled={checking || cancelLoading}
                   style={[styles.cancelButton, cancelLoading && styles.disabled]}
-                  onPress={handleCancelPayment}
+                  onPress={() => void updatePaymentStatus(true)}
                 >
                   {cancelLoading ? (
                     <ActivityIndicator color={COLORS.error} size="small" />
                   ) : (
-                    <Text style={styles.cancelButtonText}>{translateUi("Cancel")}</Text>
+                    <Text style={styles.cancelButtonText}>{translateUi('Cancel')}</Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -301,6 +447,22 @@ const styles = StyleSheet.create({
     paddingTop: SPACING.sm,
     paddingBottom: SPACING.xxl,
   },
+  intro: { gap: SPACING.sm, paddingVertical: SPACING.sm },
+  introIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: RADIUS.lg,
+    backgroundColor: COLORS.goldTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: SPACING.sm,
+  },
+  introTitle: {
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.xxl,
+    lineHeight: 32,
+    fontWeight: '800',
+  },
   amountCard: {
     backgroundColor: COLORS.surface,
     borderColor: 'rgba(212,175,55,0.2)',
@@ -322,7 +484,7 @@ const styles = StyleSheet.create({
   input: {
     color: COLORS.textPrimary,
     flex: 1,
-    fontSize: FONT_SIZES.xl,
+    fontSize: FONT_SIZES.xxl,
     fontWeight: '800',
   },
   currency: {
@@ -338,10 +500,15 @@ const styles = StyleSheet.create({
   quickChip: {
     backgroundColor: COLORS.background,
     borderColor: COLORS.border,
-    borderRadius: RADIUS.round,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 8,
+    minWidth: '45%',
+    flexGrow: 1,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 12,
   },
   quickChipActive: {
     backgroundColor: 'rgba(212,175,55,0.12)',
@@ -349,7 +516,7 @@ const styles = StyleSheet.create({
   },
   quickText: {
     color: COLORS.textMuted,
-    fontSize: FONT_SIZES.xs,
+    fontSize: FONT_SIZES.sm,
     fontWeight: '700',
   },
   quickTextActive: {
@@ -406,11 +573,16 @@ const styles = StyleSheet.create({
   statusRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: SPACING.xs,
+    gap: SPACING.sm,
+    backgroundColor: COLORS.surfaceElevated,
+    padding: SPACING.md,
+    borderRadius: RADIUS.md,
   },
   statusText: {
     color: COLORS.textSecondary,
     fontSize: FONT_SIZES.sm,
+    flexShrink: 1,
+    fontWeight: '600',
   },
   qrWrapper: {
     alignSelf: 'center',
@@ -443,7 +615,9 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(212,175,55,0.32)',
     borderRadius: RADIUS.md,
     borderWidth: 1,
-    height: 46,
+    minHeight: 48,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
     justifyContent: 'center',
   },
   outlineButtonText: {
@@ -453,7 +627,7 @@ const styles = StyleSheet.create({
   },
   cancelButton: {
     alignItems: 'center',
-    height: 44,
+    minHeight: 48,
     justifyContent: 'center',
   },
   cancelButtonText: {

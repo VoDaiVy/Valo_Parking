@@ -5,6 +5,7 @@ const { protect, authorize, softProtect } = require('../middlewares/authMiddlewa
 const { requirePolicyAcceptance } = require('../middlewares/policyAcceptanceMiddleware');
 const requireBookingAccess = require('../middlewares/bookingRestrictionMiddleware');
 const { upload } = require('../middlewares/uploadMiddleware');
+const { bookingCreationLimiter } = require('../middlewares/rateLimiter');
 
 // Route public dành cho webhook PayOS thanh toán đặt chỗ
 router.post('/webhook', bookingController.handleBookingWebhook);
@@ -15,7 +16,7 @@ router.get('/suggest-slot', bookingController.suggestSmartSlot);
 // Khóa ô đỗ tạm thời (Guest & User)
 router.get('/pricing-config', softProtect, bookingController.getPricingConfig);
 router.get('/active-holds', softProtect, bookingController.getActiveHolds);
-router.post('/hold', softProtect, requireBookingAccess, bookingController.createBookingHold);
+router.post('/hold', softProtect, bookingCreationLimiter, requireBookingAccess, bookingController.createBookingHold);
 router.delete('/holds/:holdId', softProtect, bookingController.releaseBookingHold);
 
 // Route cho Staff/Admin xem toàn bộ booking
@@ -32,6 +33,7 @@ router.get(
 // Các route yêu cầu khách hàng đã đăng nhập
 router.use(protect);
 router.use(authorize('customer', 'admin'));
+router.post('/validate-vehicle', requireBookingAccess, bookingController.validateBookingVehicle);
 
 router.get('/my', bookingController.getMyBookings);
 router.get('/my-history', bookingController.getMyBookings);
@@ -44,8 +46,9 @@ router.post('/:id/services/qr', authorize('customer'), bookingController.createA
 router.get('/:id/feedback', authorize('customer'), require('../controllers/feedbackController').get);
 router.get('/:id/qr', bookingController.getBookingQr);
 router.get('/:id/cancel-quote', bookingController.quoteBookingCancellation);
-router.post('/', requireBookingAccess, requirePolicyAcceptance({ action: 'booking:create' }), bookingController.createBooking);
-router.post('/bulk', requireBookingAccess, requirePolicyAcceptance({ action: 'booking:create' }), bookingController.createBulkBooking);
+router.post('/quote', bookingController.quoteBooking);
+router.post('/', bookingCreationLimiter, requireBookingAccess, requirePolicyAcceptance({ action: 'booking:create' }), bookingController.createBooking);
+router.post('/bulk', bookingCreationLimiter, requireBookingAccess, requirePolicyAcceptance({ action: 'booking:create' }), bookingController.createBulkBooking);
 router.post('/bulk/quote', requireBookingAccess, bookingController.quoteBulkBooking);
 router.get('/status/:orderCode', bookingController.checkVietQRStatus);
 router.post('/:id/cancel', bookingController.cancelBooking);

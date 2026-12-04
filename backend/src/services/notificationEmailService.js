@@ -1,14 +1,17 @@
 const mongoose = require('mongoose');
-const nodemailer = require('nodemailer');
 const NotificationRule = require('../models/NotificationRule');
 const User = require('../models/User');
 const notificationService = require('./notificationService');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
+const { createTransporter } = require('../utils/emailUtils');
 
 const LOGO_URL =
   'https://res.cloudinary.com/dlelhpfjn/image/upload/v1780239706/valo_parking/assets/xrgz2v4wkd84qyipa9p4.png';
 
 const EVENT_TEMPLATE_MAP = {
   'account.registered': 'REGISTRATION_SUCCESS',
+  'account.email_verified': 'EMAIL_VERIFIED',
+  'account.password_changed': 'PASSWORD_CHANGED',
   'wallet.topup_success': 'TOPUP_SUCCESS',
   'wallet.topup_failed': 'TOPUP_FAILED',
   'wallet.payment_success': 'PAYMENT_SUCCESS',
@@ -27,19 +30,8 @@ const PRIORITY_ACCENTS = {
   SYSTEM: '#FFDF00',
 };
 
-const createTransporter = () =>
-  nodemailer.createTransport({
-    host: process.env.EMAIL_HOST,
-    port: parseInt(process.env.EMAIL_PORT, 10) || 587,
-    secure: process.env.EMAIL_PORT === '465',
-    auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASS,
-    },
-  });
-
 const getActionUrl = (eventKey) => {
-  const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+  const clientUrl = getPrimaryClientUrl();
   if (eventKey.startsWith('wallet.')) return `${clientUrl}/customer/wallet`;
   if (eventKey.startsWith('booking.')) return `${clientUrl}/customer/booking`;
   if (eventKey.startsWith('parking.')) return `${clientUrl}/customer/history`;
@@ -151,7 +143,12 @@ const sendNotificationEmail = async (userId, eventKey, templateData = {}) => {
       return;
     }
 
-    if (!user.email || !user.isEmailVerified || user.status === false) return;
+    if (!user.email || !user.isEmailVerified || user.status === false) {
+      console.warn(
+        `[EmailNotif] ${eventKey} skipped for ${userId}: email=${Boolean(user.email)}, verified=${Boolean(user.isEmailVerified)}, active=${user.status !== false}`
+      );
+      return;
+    }
 
     await sendRenderedEmail(user, eventKey, payload, templateData);
   } catch (err) {

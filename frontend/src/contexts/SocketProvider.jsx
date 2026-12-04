@@ -57,17 +57,26 @@ export function SocketProvider({ children }) {
     // Connect on mount
     connect();
 
-    // Listen for auth changes
-    const handleAuthChange = () => {
+    // Listen for auth changes (including cross-tab storage sync)
+    const handleAuthChange = (event) => {
+      if (
+        event?.type === 'storage' &&
+        event.key &&
+        !['accessToken', 'refreshToken', 'valo_user'].includes(event.key)
+      ) {
+        return;
+      }
       // Small delay to let localStorage update settle
       setTimeout(connect, 100);
     };
 
     window.addEventListener('valo_auth_change', handleAuthChange);
+    window.addEventListener('storage', handleAuthChange);
     window.addEventListener('focus', handleAuthChange);
 
     return () => {
       window.removeEventListener('valo_auth_change', handleAuthChange);
+      window.removeEventListener('storage', handleAuthChange);
       window.removeEventListener('focus', handleAuthChange);
       if (socketRef.current) {
         socketRef.current.disconnect();

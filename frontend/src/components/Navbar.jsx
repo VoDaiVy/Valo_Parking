@@ -4,8 +4,8 @@ import { useNotificationDetails } from '../hooks/useNotificationDetails';
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Link, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { apiFetch } from "../services/api";
-import { logoutUser } from "../services/authService";
-import { clearAuthSession, notifyAuthChange } from "../services/authStorage";
+import { logoutUser, restoreAuthSession } from "../services/authService";
+import { clearAuthSession, getStoredUser, hasAuthTokens, notifyAuthChange, setStoredUser } from "../services/authStorage";
 import {
   LogOut,
   User,
@@ -91,10 +91,7 @@ export default function Navbar() {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
-  const [user, setUser] = useState(() => {
-    const raw = sessionStorage.getItem("valo_user");
-    return raw ? JSON.parse(raw) : null;
-  });
+  const [user, setUser] = useState(() => getStoredUser());
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -131,10 +128,19 @@ export default function Navbar() {
     });
   }, []);
 
-  // Sync user
+  // Sync user across tabs (new tabs hydrate from localStorage/auth/me)
   const syncUser = useCallback(() => {
-    const raw = sessionStorage.getItem("valo_user");
-    setUser(raw ? JSON.parse(raw) : null);
+    const storedUser = getStoredUser();
+    if (storedUser) {
+      setUser(storedUser);
+      return;
+    }
+    setUser(null);
+    if (hasAuthTokens()) {
+      restoreAuthSession().then((restored) => {
+        if (restored) setUser(restored);
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -143,10 +149,12 @@ export default function Navbar() {
     }, 0);
     window.addEventListener("focus", syncUser);
     window.addEventListener("valo_auth_change", syncUser);
+    window.addEventListener("storage", syncUser);
     return () => {
       window.clearTimeout(timerId);
       window.removeEventListener("focus", syncUser);
       window.removeEventListener("valo_auth_change", syncUser);
+      window.removeEventListener("storage", syncUser);
     };
   }, [syncUser]);
 
@@ -216,9 +224,8 @@ export default function Navbar() {
             ...data.data,
             avatar: freshAvatar || user.avatar || user.profile?.avatar || user.avatarUrl || "",
           };
-          sessionStorage.setItem("valo_user", JSON.stringify(updatedUser));
+          setStoredUser(updatedUser, { emit: true });
           setUser(updatedUser);
-          notifyAuthChange();
         }
       } catch {
         // Profile enrichment is best-effort; keep the cached user if it fails.
@@ -235,10 +242,11 @@ export default function Navbar() {
     } catch {
       // Still clear local auth state if the server logout request fails.
     }
-    clearAuthSession();
+    clearAuthSession({ emit: false });
     setUser(null);
     setProfileOpen(false);
-    navigate("/");
+    navigate("/", { replace: true });
+    window.setTimeout(notifyAuthChange, 0);
   };
 
   const getInitials = (name = "") => {

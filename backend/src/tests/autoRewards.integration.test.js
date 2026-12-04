@@ -76,3 +76,78 @@ test('WELCOME is issued once after matching a Telegram contact, with an email an
   assert.equal((await consumeContact(contact('0901234567'))).ok, true);
   assert.equal(await Voucher.countDocuments({ userId: user._id, source: 'welcome' }), 1);
 });
+const Month = require('../models/SpendRewardMonth');
+const Ledger = require('../models/SpendRewardLedger');
+const { getLeaderboard } = require('../services/quarterlyLeaderboardService');
+
+test('deleted accounts retain financial ownership, lose rewards, and cannot pass spending to a recreated account', async () => {
+  const { deleteUser } = require('../controllers/adminController');
+  const old = await createUser('reused-identity');
+  const date = new Date('2026-10-01T00:00:00Z');
+  await Program.updateOne({ _id: 'monthly' }, { $set: { enabled: true, startsAt: date, tiers: [{ ...tier, recipientLimit: null }] } });
+  const event = { userId: old.id, sourceKey: `booking:${new mongoose.Types.ObjectId()}`, occurredAt: date, amount: 20000 };
+  const voucher = await applySpend(event, date);
+  assert.ok(voucher);
+  // Use raw fixtures to focus on deletion behavior rather than unrelated payment validation.
+  const fixtures = ['Booking', 'Session', 'Subscription', 'SubscriptionRenewal', 'MembershipEntitlementRenewal', 'WalletTransaction', 'Revenue'];
+  const records = [];
+  for (const name of fixtures) {
+    const model = require(`../models/${name}`);
+    const doc = { _id: new mongoose.Types.ObjectId(), userId: old._id, user: old._id, amount: 20000 };
+    await model.collection.insertOne(doc);
+    records.push({ model, doc });
+  }
+  let response;
+  await deleteUser({ params: { id: old.id }, user: { _id: new mongoose.Types.ObjectId() } }, {
+    status(code) { assert.equal(code, 200); return this; },
+    json(value) { response = value; },
+  }, (error) => { throw error; });
+  assert.equal(response.success, true);
+  assert.equal(await User.findById(old._id), null);
+  assert.equal(await Month.countDocuments({ userId: old._id }), 0);
+  assert.equal(await Ledger.countDocuments({ userId: old._id }), 1);
+  assert.equal((await Voucher.findById(voucher._id)).status, 'revoked');
+  assert.equal((await EmailJob.findOne({ voucherId: voucher._id })).status, 'cancelled');
+  for (const { model, doc } of records) {
+    const retained = await model.collection.findOne({ _id: doc._id });
+    assert.ok(retained, `${model.modelName} payment history retained`);
+    assert.equal(String(retained.userId), old.id);
+  }
+  const recreated = await createUser('reused-identity');
+  assert.notEqual(recreated.id, old.id);
+  await applySpend(event, date);
+  assert.equal(await Month.countDocuments({ userId: old._id }), 0);
+  await assert.rejects(applySpend({ ...event, userId: recreated.id }, date), /identity cannot change/);
+  assert.equal(await Month.countDocuments({ userId: recreated._id }), 0);
+  assert.equal((await getLeaderboard({ quarter: '2026-Q4', now: date })).leaders.some((row) => String(row.userId) === recreated.id), false);
+  await applySpend({ ...event, userId: recreated.id, sourceKey: 'recreated-own-payment', amount: 3000 }, date);
+  const row = (await getLeaderboard({ quarter: '2026-Q4', now: date })).leaders.find((entry) => String(entry.userId) === recreated.id);
+  assert.equal(row.total, 3000);
+});
+
+test('ranking filters orphaned, inactive and invalid identities before Top 20 and recalculates after deletion, rename and refund', async () => {
+  const date = new Date('2026-10-01T00:00:00Z');
+  const users = await Promise.all(Array.from({ length: 22 }, (_, i) => createUser(`ranking-${String(i).padStart(2, '0')}`)));
+  await Month.insertMany(users.map((user, i) => ({ userId: user._id, month: '2026-10', total: 100000 - i * 1000 })));
+  await Month.create({ userId: new mongoose.Types.ObjectId(), month: '2026-10', total: 999999 });
+  await Month.collection.insertOne({ userId: null, month: '2026-10', total: 999999 });
+  await Month.collection.insertOne({ userId: users[3].id, month: '2026-10', total: 999999 });
+  await User.updateOne({ _id: users[0]._id }, { $set: { status: false } });
+  await User.deleteOne({ _id: users[1]._id });
+  await User.updateOne({ _id: users[2]._id }, { $set: { username: 'renamed-ranking' } });
+  let leaders = (await getLeaderboard({ quarter: '2026-Q4', now: date })).leaders;
+  assert.equal(leaders.length, 20);
+  assert.equal(String(leaders[0].userId), users[2].id);
+  assert.equal(leaders[0].username, 'renamed-ranking');
+  assert.equal(leaders[0].total, 98000);
+  assert.equal(leaders[0].rank, 1);
+  assert.equal(String(leaders[19].userId), users[21].id);
+  const event = { userId: users[21].id, sourceKey: 'ranking-refund', occurredAt: date, amount: 50000 };
+  await applySpend(event, date);
+  leaders = (await getLeaderboard({ quarter: '2026-Q4', now: date })).leaders;
+  assert.equal(String(leaders[0].userId), users[21].id);
+  await applySpend({ ...event, amount: 0 }, date);
+  leaders = (await getLeaderboard({ quarter: '2026-Q4', now: date })).leaders;
+  assert.equal(String(leaders[0].userId), users[2].id);
+  assert.equal(leaders[19].total, 79000);
+});

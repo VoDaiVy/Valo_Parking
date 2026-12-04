@@ -1709,7 +1709,7 @@ const styles = StyleSheet.create({
   },
   membershipActiveText: {
     color: COLORS.goldLight,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
   },
   membershipDivider: {
@@ -1730,7 +1730,7 @@ const styles = StyleSheet.create({
   },
   membershipExpiry: {
     color: COLORS.textMuted,
-    fontSize: 10,
+    fontSize: 12,
   },
   vipSlotList: {
     flexDirection: 'row',

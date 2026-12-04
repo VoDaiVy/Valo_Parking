@@ -1,19 +1,175 @@
+const axios = require('axios');
 const nodemailer = require('nodemailer');
 const { buildWebOtpLine } = require('./otpAutofillUtils');
+const { getPrimaryClientUrl } = require('./clientUrlUtils');
+
+const parseEmailAddress = (raw, fallbackName = 'VALO Parking', fallbackEmail = '') => {
+  const input = String(raw || '').trim();
+  const angleMatch = input.match(/^(?:"?([^"]*?)"?\s*)?<([^<>\s]+@[^<>\s]+)>$/);
+  if (angleMatch) {
+    return {
+      name: String(angleMatch[1] || '').trim() || fallbackName,
+      email: angleMatch[2].trim(),
+    };
+  }
+  if (/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(input)) {
+    return { name: fallbackName, email: input };
+  }
+  return { name: fallbackName, email: String(fallbackEmail || '').trim() };
+};
+
+const normalizeRecipients = (to) => {
+  const list = Array.isArray(to) ? to : String(to || '').split(',');
+  return list
+    .map((entry) => parseEmailAddress(entry).email)
+    .filter(Boolean);
+};
+
+const normalizeAttachments = (attachments = []) => {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  return attachments
+    .map((item) => {
+      if (!item || !item.content) return null;
+      const content = Buffer.isBuffer(item.content)
+        ? item.content.toString('base64')
+        : Buffer.from(String(item.content), item.encoding || 'utf8').toString('base64');
+      return {
+        filename: item.filename || item.name || 'attachment',
+        content,
+      };
+    })
+    .filter(Boolean);
+};
+
+const getActiveEmailTransportMode = () => {
+  if (String(process.env.RESEND_API_KEY || '').replace(/["'\s]+/g, '')) return 'resend';
+  if (String(process.env.BREVO_API_KEY || '').replace(/["'\s]+/g, '')) return 'brevo';
+  return 'smtp';
+};
+
+const sendViaResend = async (mailOptions = {}) => {
+  const apiKey = String(process.env.RESEND_API_KEY || '').replace(/["'\s]+/g, '');
+  const configuredFrom = String(process.env.EMAIL_FROM || '').trim();
+  const requestedFrom = parseEmailAddress(mailOptions.from, 'VALO Parking', process.env.EMAIL_USER);
+  const sender = configuredFrom
+    ? parseEmailAddress(configuredFrom, requestedFrom.name)
+    : (!requestedFrom.email || /@(gmail|googlemail|yahoo|outlook|hotmail)\./i.test(requestedFrom.email)
+        ? { name: requestedFrom.name || 'VALO Parking', email: 'onboarding@resend.dev' }
+        : requestedFrom);
+
+  const to = normalizeRecipients(mailOptions.to);
+  if (!to.length) {
+    throw new Error('Recipient email address is required');
+  }
+
+  const attachments = normalizeAttachments(mailOptions.attachments);
+  const payload = {
+    from: `${sender.name} <${sender.email}>`,
+    to,
+    subject: mailOptions.subject || '(No subject)',
+    ...(mailOptions.html ? { html: mailOptions.html } : {}),
+    ...(mailOptions.text ? { text: mailOptions.text } : {}),
+    ...(mailOptions.replyTo ? { reply_to: parseEmailAddress(mailOptions.replyTo).email } : {}),
+    ...(attachments.length ? { attachments } : {}),
+  };
+
+  try {
+    const response = await axios.post('https://api.resend.com/emails', payload, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      timeout: 10000,
+    });
+    return { messageId: response.data?.id || null, provider: 'resend' };
+  } catch (err) {
+    const providerMsg = err?.response?.data?.message || err?.response?.data?.error || err.message;
+    throw new Error(`Resend API error: ${providerMsg}`);
+  }
+};
+
+const sendViaBrevo = async (mailOptions = {}) => {
+  const apiKey = String(process.env.BREVO_API_KEY || '').replace(/["'\s]+/g, '');
+  const configuredFrom = String(process.env.EMAIL_FROM || '').trim();
+  const sender = configuredFrom
+    ? parseEmailAddress(configuredFrom, parseEmailAddress(mailOptions.from).name)
+    : parseEmailAddress(mailOptions.from, 'VALO Parking', process.env.EMAIL_USER);
+
+  if (!sender.email) {
+    throw new Error('Brevo sender email is missing (set EMAIL_FROM or EMAIL_USER)');
+  }
+
+  const to = normalizeRecipients(mailOptions.to).map((email) => ({ email }));
+  if (!to.length) {
+    throw new Error('Recipient email address is required');
+  }
+
+  const attachments = normalizeAttachments(mailOptions.attachments).map((att) => ({
+    name: att.filename,
+    content: att.content,
+  }));
+
+  const payload = {
+    sender,
+    to,
+    subject: mailOptions.subject || '(No subject)',
+    ...(mailOptions.html ? { htmlContent: mailOptions.html } : {}),
+    ...(mailOptions.text ? { textContent: mailOptions.text } : {}),
+    ...(mailOptions.replyTo ? { replyTo: parseEmailAddress(mailOptions.replyTo) } : {}),
+    ...(attachments.length ? { attachment: attachments } : {}),
+  };
+
+  try {
+    const response = await axios.post('https://api.brevo.com/v3/smtp/email', payload, {
+      headers: {
+        'api-key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      timeout: 10000,
+    });
+    return { messageId: response.data?.messageId || null, provider: 'brevo' };
+  } catch (err) {
+    const providerMsg = err?.response?.data?.message || err?.response?.data?.code || err.message;
+    throw new Error(`Brevo API error: ${providerMsg}`);
+  }
+};
 
 /**
- * Create reusable transporter using env credentials
+ * Create reusable transporter: uses HTTPS port 443 APIs (Resend/Brevo) when configured
+ * so cloud hosts that block outbound SMTP (like Render Free) deliver reliably,
+ * and falls back to Nodemailer SMTP locally or on paid instances.
  */
 const createTransporter = (options = {}) => {
-  // Gmail displays App Passwords in groups separated by spaces. SMTP expects
-  // the 16-character token without formatting whitespace.
-  const smtpPassword = String(process.env.EMAIL_PASS || '').replace(/\s+/g, '');
+  const mode = getActiveEmailTransportMode();
+  if (mode === 'resend') {
+    return {
+      sendMail: sendViaResend,
+      verify: async () => true,
+    };
+  }
+  if (mode === 'brevo') {
+    return {
+      sendMail: sendViaBrevo,
+      verify: async () => true,
+    };
+  }
+
+  // Gmail displays App Passwords in groups separated by spaces; Render env exports
+  // may also wrap spaced values in quotes. Strip both cleanly.
+  const smtpPassword = String(process.env.EMAIL_PASS || '')
+    .replace(/["']/g, '')
+    .replace(/\s+/g, '');
+  const port = parseInt(process.env.EMAIL_PORT, 10) || 587;
   return nodemailer.createTransport({
-    host: process.env.EMAIL_HOST,
-    port: parseInt(process.env.EMAIL_PORT) || 587,
-    secure: process.env.EMAIL_PORT === '465',
+    host: (process.env.EMAIL_HOST || 'smtp.gmail.com').trim(),
+    port,
+    secure: port === 465,
+    family: 4,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 20000,
     auth: {
-      user: process.env.EMAIL_USER,
+      user: String(process.env.EMAIL_USER || '').trim(),
       pass: smtpPassword,
     },
     ...options,
@@ -266,7 +422,7 @@ const sendKioskCheckInEmail = async (toEmail, checkInDetails) => {
           </div>
           
           <div style="text-align: center; margin-top: 40px;">
-            <a href="${process.env.CLIENT_URL || 'http://localhost:5173'}/customer/history" style="display: inline-block; background-color: #FFDF00; color: #000000; font-weight: bold; text-decoration: none; padding: 14px 32px; border-radius: 30px; letter-spacing: 1px; text-transform: uppercase; font-size: 14px;">View Live Session</a>
+            <a href="${getPrimaryClientUrl()}/customer/history" style="display: inline-block; background-color: #FFDF00; color: #000000; font-weight: bold; text-decoration: none; padding: 14px 32px; border-radius: 30px; letter-spacing: 1px; text-transform: uppercase; font-size: 14px;">View Live Session</a>
           </div>
           
         </div>
@@ -344,7 +500,7 @@ const sendCheckoutEmail = async (toEmail, checkoutDetails) => {
           </div>
           
           <div style="text-align: center; margin-top: 40px;">
-            <a href="${process.env.CLIENT_URL || 'http://localhost:5173'}/customer/history" style="display: inline-block; background-color: #FFDF00; color: #000000; font-weight: bold; text-decoration: none; padding: 14px 32px; border-radius: 30px; letter-spacing: 1px; text-transform: uppercase; font-size: 14px;">View Parking History</a>
+            <a href="${getPrimaryClientUrl()}/customer/history" style="display: inline-block; background-color: #FFDF00; color: #000000; font-weight: bold; text-decoration: none; padding: 14px 32px; border-radius: 30px; letter-spacing: 1px; text-transform: uppercase; font-size: 14px;">View Parking History</a>
           </div>
           
         </div>
@@ -366,7 +522,7 @@ const sendSpendRewardEmail = async (toEmail, voucher) => {
     ? `Giảm ${benefit.discountAmount.toLocaleString('vi-VN')} VND`
     : benefit.type === 'PERCENT_DISCOUNT' ? `Giảm ${benefit.discountPercent}%` : 'Miễn phí dịch vụ được ghi trên voucher';
   const minimum = Number(benefit.minimumAmount || 0).toLocaleString('vi-VN');
-  const rewardsUrl = `${process.env.CLIENT_URL || 'http://localhost:5173'}/customer/rewards`;
+  const rewardsUrl = `${getPrimaryClientUrl()}/customer/rewards`;
   const voucherCode = voucher.code || `VALO-${String(voucher._id).slice(-8).toUpperCase()}`;
   return createTransporter({ connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 30000 }).sendMail({
     from: `"VALO Parking" <${process.env.EMAIL_USER}>`,
@@ -386,6 +542,9 @@ const sendSpendRewardEmail = async (toEmail, voucher) => {
 };
 
 module.exports = {
+  createTransporter,
+  parseEmailAddress,
+  getActiveEmailTransportMode,
   sendSpendRewardEmail,
   generateOTP, 
   sendOTPEmail, 

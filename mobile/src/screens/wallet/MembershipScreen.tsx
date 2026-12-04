@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED, showMembershipCopy } from '@/constants/featureFlags';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -243,27 +244,27 @@ function BenefitsStrip({ membership }: { membership: MembershipStatus }) {
   return (
     <StaggeredView delay={170} style={styles.benefitsBlock}>
       <View style={styles.metricStrip}>
-        <MetricItem
+        {MEMBERSHIP_SERVICES_ENABLED && <><MetricItem
           icon="gift-outline"
           label={translateUi("Complimentary Services")}
           value={membership.freeServiceCount}
         />
-        <View style={styles.metricDivider} />
+        <View style={styles.metricDivider} /></>}
         <MetricItem
           icon="location-outline"
           label={translateUi("Reserved Spaces")}
           value={membership.reservedSlots.length}
         />
       </View>
-      {(membership.benefits ?? []).length > 0 ? (
+      {(membership.benefits ?? []).filter(showMembershipCopy).length > 0 ? (
         <View style={styles.benefitList}>
-          {(membership.benefits ?? []).map((benefit, index) => (
+          {(membership.benefits ?? []).filter(showMembershipCopy).map((benefit, index) => (
             <View key={benefit}>
               <View style={styles.benefitRow}>
                 <Ionicons name="checkmark-circle-outline" size={17} color={COLORS.success} />
                 <Text numberOfLines={2} style={styles.benefitText}>{benefit}</Text>
               </View>
-              {index < (membership.benefits ?? []).length - 1 ? <View style={styles.inlineDivider} /> : null}
+              {index < (membership.benefits ?? []).filter(showMembershipCopy).length - 1 ? <View style={styles.inlineDivider} /> : null}
             </View>
           ))}
         </View>
@@ -556,6 +557,10 @@ export const MembershipScreen = ({ navigation }: Props) => {
   const [renewalMethod, setRenewalMethod] = useState<SubscriptionPaymentMethod>('wallet');
   const [renewalLoading, setRenewalLoading] = useState(false);
   const [walletBalance, setWalletBalance] = useState(0);
+  const [walletAvailable, setWalletAvailable] = useState(false);
+  const [walletError, setWalletError] = useState('');
+  const [transfersError, setTransfersError] = useState('');
+  const [transfersLoading, setTransfersLoading] = useState(true);
   const [renewalKey, setRenewalKey] = useState('');
   const [renewalEntitlementId, setRenewalEntitlementId] = useState('');
   const [qrPayload, setQrPayload] = useState<string | null>(null);
@@ -567,25 +572,62 @@ export const MembershipScreen = ({ navigation }: Props) => {
   const [askingPrice, setAskingPrice] = useState('');
   const [transferReason, setTransferReason] = useState('');
   const [transferLoading, setTransferLoading] = useState(false);
+  const loadVersion = useRef({ membership: 0, wallet: 0, transfers: 0 });
+
+  const loadWallet = useCallback(async () => {
+    const version = ++loadVersion.current.wallet;
+    setWalletError('');
+    setWalletAvailable(false);
+    try {
+      const response = await walletService.getWallet();
+      if (version !== loadVersion.current.wallet) return;
+      const balance = response.data?.balance;
+      if (typeof balance !== 'number' || !Number.isFinite(balance)) {
+        throw new Error('Unable to load wallet balance.');
+      }
+      setWalletBalance(balance);
+      setWalletAvailable(true);
+    } catch {
+      if (version !== loadVersion.current.wallet) return;
+      setWalletError('Unable to load wallet balance.');
+    }
+  }, []);
+
+  const refreshTransfers = useCallback(async () => {
+    const version = ++loadVersion.current.transfers;
+    setTransfersError('');
+    setTransfersLoading(true);
+    try {
+      const response = await subscriptionsService.getEntitlementTransfers();
+      if (version !== loadVersion.current.transfers) return;
+      setTransfers(response.data || []);
+    } catch {
+      if (version !== loadVersion.current.transfers) return;
+      setTransfersError('Unable to load transfer activity.');
+    } finally {
+      if (version === loadVersion.current.transfers) setTransfersLoading(false);
+    }
+  }, []);
 
   const loadMembership = useCallback(async () => {
+    const version = ++loadVersion.current.membership;
     setError('');
+    // Secondary services must never delay or hide the customer's parking pass.
+    void loadWallet();
+    void refreshTransfers();
     try {
-      const [membershipResponse, walletResponse, transferResponse] = await Promise.all([
-        subscriptionsService.getMembership(),
-        walletService.getWallet(),
-        subscriptionsService.getEntitlementTransfers(),
-      ]);
+      const membershipResponse = await subscriptionsService.getMembership();
+      if (version !== loadVersion.current.membership) return;
       const membershipData = membershipResponse.data || null;
       setMembership(membershipData);
-      setWalletBalance(walletResponse.data?.balance || 0);
-      setTransfers(transferResponse.data || []);
       if (membershipData?.status === 'active') {
         try {
           const qrResponse = await subscriptionsService.getMembershipQr();
+          if (version !== loadVersion.current.membership) return;
           setQrPayload(qrResponse.data?.payload || null);
           setQrError(qrResponse.data?.payload ? '' : 'Membership QR is unavailable.');
         } catch (qrLoadError) {
+          if (version !== loadVersion.current.membership) return;
           setQrPayload(null);
           setQrError(
             qrLoadError instanceof Error
@@ -598,12 +640,13 @@ export const MembershipScreen = ({ navigation }: Props) => {
         setQrError('');
       }
     } catch (loadError) {
+      if (version !== loadVersion.current.membership) return;
       setError(loadError instanceof Error ? loadError.message : 'Unable to load membership.');
       setMembership(null);
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current.membership) setLoading(false);
     }
-  }, []);
+  }, [loadWallet, refreshTransfers]);
 
   useFocusEffect(
     useCallback(() => {
@@ -623,7 +666,7 @@ export const MembershipScreen = ({ navigation }: Props) => {
         : await subscriptionsService.getRenewalQuote(membership!.subscriptionId!);
       setRenewalQuote(response.data || null);
       setRenewalEntitlementId(entitlementId || '');
-      setRenewalMethod(walletBalance >= (response.data?.amount || 0) ? 'wallet' : 'payos');
+      setRenewalMethod(walletAvailable && walletBalance >= (response.data?.amount || 0) ? 'wallet' : 'payos');
       setRenewalKey(Crypto.randomUUID());
     } catch (renewError) {
       setRenewalError(renewError instanceof Error ? renewError.message : 'Unable to prepare renewal.');
@@ -634,6 +677,7 @@ export const MembershipScreen = ({ navigation }: Props) => {
 
   const confirmRenewal = async () => {
     if ((!membership?.subscriptionId && !renewalEntitlementId) || !renewalQuote || !renewalKey) return;
+    if (renewalMethod === 'wallet' && !walletAvailable) return;
     setRenewalLoading(true);
     setRenewalError('');
     try {
@@ -674,11 +718,6 @@ export const MembershipScreen = ({ navigation }: Props) => {
     } finally {
       setRenewalLoading(false);
     }
-  };
-
-  const refreshTransfers = async () => {
-    const response = await subscriptionsService.getEntitlementTransfers();
-    setTransfers(response.data || []);
   };
 
   const submitTransfer = async () => {
@@ -821,8 +860,14 @@ export const MembershipScreen = ({ navigation }: Props) => {
           </View>
 
           {active ? (
-            <View style={styles.section}>
-              <SectionTitle>{translateUi("Membership QR")}</SectionTitle>
+            <View style={[styles.section, styles.passSection]}>
+              <View style={styles.passHeading}>
+                <Ionicons name="qr-code-outline" size={22} color={COLORS.gold} />
+                <View style={styles.passHeadingText}>
+                  <SectionTitle>{translateUi("Membership QR")}</SectionTitle>
+                  <Text style={styles.passSubtitle}>{translateUi("Show this pass at the gate")}</Text>
+                </View>
+              </View>
               {qrPayload ? (
                 <>
                   <QRCodeDisplay
@@ -840,24 +885,32 @@ export const MembershipScreen = ({ navigation }: Props) => {
                   <Text style={styles.qrError}>
                     {qrError || translateUi("Membership QR is unavailable.")}
                   </Text>
+                  <TouchableOpacity accessibilityRole="button" style={styles.retryButton} onPress={() => void loadMembership()}>
+                    <Ionicons name="refresh-outline" size={18} color={COLORS.gold} />
+                    <Text style={styles.retryText}>{translateUi("Retry")}</Text>
+                  </TouchableOpacity>
                 </View>
               )}
             </View>
           ) : null}
 
+          {walletError ? (
+            <ErrorState message={translateUi(walletError)} onRetry={loadWallet} />
+          ) : null}
+
           <View style={styles.section}>
             <SectionTitle>{translateUi("Benefits")}</SectionTitle>
             <View style={styles.grid}>
-              <View style={styles.metricCard}>
+              {MEMBERSHIP_SERVICES_ENABLED && <View style={styles.metricCard}>
                 <Text style={styles.metricValue}>{membership.freeServiceCount}</Text>
                 <Text style={styles.metricLabel}>{translateUi("Complimentary services")}</Text>
-              </View>
+              </View>}
               <View style={styles.metricCard}>
                 <Text style={styles.metricValue}>{membership.reservedSlots.length}</Text>
                 <Text style={styles.metricLabel}>{translateUi("Reserved spaces")}</Text>
               </View>
             </View>
-            {(membership.benefits ?? []).map((benefit) => (
+            {(membership.benefits ?? []).filter(showMembershipCopy).map((benefit) => (
               <View key={benefit} style={styles.benefitRow}>
                 <Ionicons name="checkmark-circle-outline" size={18} color={COLORS.success} />
                 <Text style={styles.benefitText}>{benefit}</Text>
@@ -1005,7 +1058,10 @@ export const MembershipScreen = ({ navigation }: Props) => {
             </View>
           ) : null}
 
-          {transfers.length ? (
+          {transfersLoading ? <ActivityIndicator color={COLORS.gold} /> : transfersError ? (
+            <ErrorState message={translateUi(transfersError)} onRetry={refreshTransfers} />
+          ) : null}
+          {!transfersLoading && !transfersError && transfers.length ? (
             <View style={styles.section}>
               <SectionTitle>{translateUi("Transfer requests")}</SectionTitle>
               {transfers.map((transfer) => {
@@ -1110,22 +1166,23 @@ export const MembershipScreen = ({ navigation }: Props) => {
                     <TouchableOpacity
                       key={method}
                       activeOpacity={0.8}
+                      disabled={method === 'wallet' && !walletAvailable}
                       onPress={() => setRenewalMethod(method)}
-                      style={[styles.methodButton, renewalMethod === method && styles.methodButtonActive]}
+                      style={[styles.methodButton, renewalMethod === method && styles.methodButtonActive, method === 'wallet' && !walletAvailable && styles.disabled]}
                     >
                       <Ionicons name={method === 'wallet' ? 'wallet-outline' : 'qr-code-outline'} size={17} color={renewalMethod === method ? COLORS.gold : COLORS.textMuted} />
                       <Text style={[styles.methodText, renewalMethod === method && styles.methodTextActive]}>{method === 'wallet' ? translateUi("Wallet") : 'PayOS'}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
-                {renewalMethod === 'wallet' && walletBalance < renewalQuote.amount ? (
+                {renewalMethod === 'wallet' && walletAvailable && walletBalance < renewalQuote.amount ? (
                   <Text style={styles.renewalError}>{translateUi("Wallet balance is not enough.")}</Text>
                 ) : null}
                 {renewalError ? <Text style={styles.renewalError}>{renewalError}</Text> : null}
                 <TouchableOpacity
                   activeOpacity={0.85}
                   style={[styles.confirmRenewalButton, renewalLoading && styles.disabled]}
-                  disabled={renewalLoading || (renewalMethod === 'wallet' && walletBalance < renewalQuote.amount)}
+                  disabled={renewalLoading || (renewalMethod === 'wallet' && (!walletAvailable || walletBalance < renewalQuote.amount))}
                   onPress={confirmRenewal}
                 >
                   {renewalLoading ? <ActivityIndicator color={COLORS.textInverse} size="small" /> : <Ionicons name="checkmark-circle-outline" size={18} color={COLORS.textInverse} />}
@@ -1146,6 +1203,18 @@ export const MembershipScreen = ({ navigation }: Props) => {
 };
 
 const styles = StyleSheet.create({
+  passSection: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.goldDark,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.md,
+  },
+  passHeading: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  passHeadingText: { flex: 1, gap: 4 },
+  passSubtitle: { color: COLORS.textSecondary, fontSize: FONT_SIZES.sm, lineHeight: 21 },
+  retryButton: { minHeight: 48, paddingHorizontal: SPACING.md, flexDirection: 'row', gap: SPACING.sm, alignItems: 'center', justifyContent: 'center', marginTop: SPACING.sm },
+  retryText: { color: COLORS.gold, fontSize: FONT_SIZES.sm, fontWeight: '700' },
   safe: {
     backgroundColor: COLORS.background,
     flex: 1,
@@ -1476,15 +1545,23 @@ const styles = StyleSheet.create({
   slotRow: {
     alignItems: 'center',
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING.sm,
     minHeight: 48,
-    paddingVertical: SPACING.xs,
+    padding: SPACING.md,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
   slotText: {
     color: COLORS.textSecondary,
     fontSize: FONT_SIZES.sm,
   },
   slotAction: {
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
     borderColor: COLORS.gold,
     borderRadius: RADIUS.round,
     borderWidth: 1,
@@ -1494,7 +1571,10 @@ const styles = StyleSheet.create({
   slotActions: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: SPACING.xs,
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    width: '100%',
+    gap: SPACING.sm,
   },
   slotActionText: {
     color: COLORS.gold,

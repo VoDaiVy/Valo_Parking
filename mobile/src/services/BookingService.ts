@@ -109,6 +109,10 @@ const normalizeServices = (value: unknown): BookingServiceItem[] => {
 };
 
 class BookingService {
+  validateVehicleAvailability(data: { vehicleId?: string; licensePlate?: string; startTime: string; endTime: string }) {
+    return apiClient.post('/bookings/validate-vehicle', data);
+  }
+
   getAvailableSlots(startTime: Date, endTime: Date) {
     return apiClient.get<GetAvailableSlotsResponse>('/bookings/available-slots', {
       params: {

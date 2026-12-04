@@ -5,6 +5,7 @@ const SubscriptionRenewal = require('../models/SubscriptionRenewal');
 const Slot = require('../models/Slot');
 const User = require('../models/User');
 const walletService = require('./walletService');
+const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const {
   validateRenewalEligibility,
   toPublicQuote,
@@ -259,7 +260,7 @@ const createPayosRenewal = async ({ userId, subscriptionId, idempotencyKey, app 
   });
 
   try {
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+    const clientUrl = getPrimaryClientUrl();
     const paymentLink = await payos.paymentRequests.create({
       orderCode,
       amount: parseInt(quote.amount, 10),

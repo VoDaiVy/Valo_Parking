@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
 import { MembershipServicesScreen } from '../screens/wallet/MembershipServicesScreen';
@@ -30,7 +31,7 @@ export const WalletStackNavigator = () => (
     <Stack.Screen name="TopUp"                      component={TopUpScreen} />
     <Stack.Screen name="TransactionHistory"         component={TransactionHistoryScreen} />
     <Stack.Screen name="Membership"                 component={MembershipScreen} />
-    <Stack.Screen name="MembershipServices" component={MembershipServicesScreen} />
+    {MEMBERSHIP_SERVICES_ENABLED && <Stack.Screen name="MembershipServices" component={MembershipServicesScreen} />}
     <Stack.Screen name="MembershipHub"              component={MembershipHubScreen} />
     <Stack.Screen name="MembershipMarketplace"      component={MembershipTransferMarketplaceScreen} />
     <Stack.Screen name="MembershipMarketplaceDetail" component={MembershipTransferMarketplaceDetailScreen} />

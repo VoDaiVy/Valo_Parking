@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import type { NavigationProp } from '@react-navigation/native';
@@ -194,7 +195,7 @@ export const SubscriptionCheckoutScreen = ({ navigation, route }: Props) => {
               <Text style={styles.packageName}>{pkg.name}</Text>
               <Text style={styles.packagePrice}>{formatCurrency(pkg.price)}</Text>
               <Text style={styles.packageMeta}>{translateUi("Total for selected spaces:")}{" "}{formatCurrency(subscriptionTotal)}</Text>
-              {pkg.serviceBenefits?.map((benefit) => <Text key={benefit.serviceId} style={styles.packageMeta}>{benefit.serviceName}: {benefit.quantityPerSlot} × {selectedSlots.length} = {benefit.quantityPerSlot * selectedSlots.length} uses</Text>)}
+              {MEMBERSHIP_SERVICES_ENABLED && pkg.serviceBenefits?.map((benefit) => <Text key={benefit.serviceId} style={styles.packageMeta}>{benefit.serviceName}: {benefit.quantityPerSlot} × {selectedSlots.length} = {benefit.quantityPerSlot * selectedSlots.length} uses</Text>)}
               <Text style={styles.packageMeta}>
                 {" "}{translateUi("Estimated expiry after activation:")}{" "}{calculateExpirationDate(pkg.type, new Date(), pkg.durationDays, pkg.durationMinutes).toLocaleString('vi-VN')}
               </Text>

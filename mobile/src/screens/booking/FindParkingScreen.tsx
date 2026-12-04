@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ParkingMap2D } from '@/components/booking/ParkingMap2D';
+import { ParkingMapLegend } from '@/components/booking/ParkingMapLegend';
 import { OccupancyForecast } from '@/components/booking/OccupancyForecast';
 import { EmptyState, ErrorState, ScreenHeader } from '@/components/common';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
@@ -176,6 +177,7 @@ export const FindParkingScreen = ({ navigation, route }: Props) => {
       <ScrollView style={styles.mapScroll}>
         <OccupancyForecast floorId={selectedFloorId || undefined} onSelectTime={(initialStartTime, initialEndTime) => navigation.navigate('CreateBooking', { initialStartTime, initialEndTime, selectedFloorId: selectedFloorId || undefined })} />
         <View style={styles.mapCanvas}>
+            <ParkingMapLegend />
             {isLoading ? (
               <View style={styles.mapState}>
                 <ActivityIndicator color={COLORS.gold} size="large" />

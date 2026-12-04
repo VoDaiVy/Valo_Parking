@@ -21,9 +21,12 @@ const ParkingFloor = require('../models/ParkingFloor');
 const Slot = require('../models/Slot');
 const BookingHold = require('../models/BookingHold');
 const SlotAuditLog = require('../models/SlotAuditLog');
+const Revenue = require('../models/Revenue');
+const CheckoutAttempt = require('../models/CheckoutAttempt');
 const SlotMaintenanceLog = require('../models/SlotMaintenanceLog');
 const Revenue = require('../models/Revenue');
 const pricingEngine = require('../services/pricingEngine');
+const packageParking = require('../services/packageParkingService');
 const bookingRefundService = require('../services/bookingRefundService');
 const walletService = require('../services/walletService');
 const { buildBookingQrPayload } = require('../services/bookingQrService');
@@ -62,6 +65,7 @@ function queryable(value) {
     sort() { return this; },
     populate() { return this; },
     select() { return this; },
+    limit() { return this; },
     session() { return this; },
     lean() { return Promise.resolve(value); },
     then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); },
@@ -353,14 +357,20 @@ describe('Kiosk Check-in / Check-out Parity Fixes', { concurrency: false }, () =
 
     const restore = stubMany([
       [Session, 'find', () => queryable([sessionCar1, sessionCar2])],
+      [User, 'findOne', () => queryable({ _id: userId, status: true, membership: { qrVersion: 1 } })],
       [MembershipSlotEntitlement, 'exists', () => Promise.resolve(false)],
       [MembershipSlotEntitlement, 'findOne', () => queryable({ _id: entitlementId, expireAt })],
+      [MembershipSlotEntitlement, 'exists', async () => false],
       [walletService, 'getOrCreateWallet', () => Promise.resolve({ balance: 0 })],
       [SlotAuditLog, 'find', () => queryable([])],
       [pricingEngine, 'calculatePrice', async (start, end) => {
         recordedStarts.push(new Date(start).getTime());
         const hrs = Math.max(1, Math.ceil((new Date(end) - new Date(start)) / 3600000));
         return { durationHours: hrs, finalTotal: hrs * 10000 };
+      }],
+      [packageParking, 'quoteParking', async (_session, at) => {
+        recordedStarts.push(new Date(at).getTime());
+        return { durationHours: 1, finalTotal: 10000, amountToPay: 10000, packageExpired: true, appliedEntitlement: { expireAt } };
       }],
     ]);
 
@@ -487,6 +497,11 @@ describe('Kiosk Check-in / Check-out Parity Fixes', { concurrency: false }, () =
       })],
       [BookingHold, 'findOne', () => queryable(null)],
       [BookingHold, 'countDocuments', async () => 0],
+      [BookingHold, 'exists', () => queryable(false)],
+      [Booking, 'exists', () => queryable(false)],
+      [Slot, 'findOneAndUpdate', () => queryable({ _id: oid('507f1f77bcf86cd799439074') })],
+      [MembershipSlotEntitlement, 'find', () => queryable([])],
+      [Subscription, 'find', () => queryable([])],
       [BookingHold, 'create', async ([doc]) => [{ _id: oid('507f1f77bcf86cd799439073'), ...doc }]],
       [Session, 'findOne', () => queryable(null)],
       [Slot, 'findOne', () => queryable(null)],
@@ -650,6 +665,7 @@ describe('Kiosk Check-in / Check-out Parity Fixes', { concurrency: false }, () =
       [Revenue, 'findOneAndUpdate', async () => ({ _id: oid('507f1f77bcf86cd799439099') })],
       [Slot, 'find', async () => []],
       [SlotMaintenanceLog, 'find', () => queryable([])],
+      [CheckoutAttempt, 'exists', () => queryable(false)],
       [SlotAuditLog, 'updateMany', async () => ({ modifiedCount: 0 })],
       [User, 'findById', () => queryable({ _id: ownerId, email: 'owner@example.com' })],
     ]);

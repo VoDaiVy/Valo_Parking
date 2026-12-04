@@ -33,7 +33,7 @@ const plateFingerprint = (plate) => {
   return `${clean.slice(0, 4)}-${clean.slice(-4)}`;
 };
 
-export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1' }) {
+export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
   const socket = useSocket();
   const [remoteFrame, setRemoteFrame] = useState(null);
   const remoteFrameRef = useRef(null);
@@ -43,6 +43,9 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const [, setScanMessage] = useState('Scanning Plate...');
   const [showFullModal, setShowFullModal] = useState(false);
   const [showAlreadyInsideModal, setShowAlreadyInsideModal] = useState(false);
+  const [blockingTimedOut, setBlockingTimedOut] = useState(false);
+  const blockedStartAtRef = useRef(null);
+  const blockedPlateRef = useRef('');
   const [inlineNotice, setInlineNotice] = useState(null);
   const [mismatchData, setMismatchData] = useState(null);
   const videoRef = useRef(null);
@@ -172,10 +175,6 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const lastAiScanAtRef = useRef(0);
   const isScanningRef = useRef(false);
 
-  useEffect(() => {
-    isScanningRef.current = isScanning;
-  }, [isScanning]);
-
   // Lắng nghe luồng ảnh trực tiếp từ đúng trạm camera của Staff qua Socket
   // Ghép nối 1:1 chính xác theo targetGate ('ENTRY_1' hoặc 'EXIT_1')
   useEffect(() => {
@@ -195,7 +194,11 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       }
     };
     socket.on('gate:live_frame', handleRemoteFrame);
-    return () => socket.off('gate:live_frame', handleRemoteFrame);
+    return () => {
+      socket.off('gate:live_frame', handleRemoteFrame);
+      remoteFrameRef.current = null;
+      setRemoteFrame(null);
+    };
   }, [socket, targetGate]);
 
   useEffect(() => {
@@ -357,8 +360,29 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       return true;
     }
 
+    const triggerAlreadyInsideNotice = (plateKey = '') => {
+      const cleanKey = String(plateKey || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      if (!blockedStartAtRef.current || (cleanKey && blockedPlateRef.current && blockedPlateRef.current !== cleanKey)) {
+        blockedStartAtRef.current = Date.now();
+        blockedPlateRef.current = cleanKey;
+      }
+      if (Date.now() - blockedStartAtRef.current >= 180000) {
+        setShowAlreadyInsideModal(false);
+        setBlockingTimedOut(true);
+        if (socket) {
+          socket.emit('kiosk:passage_timeout_alert', {
+            gate: String(targetGate || 'ENTRY_1').toUpperCase(),
+            licensePlate: formatted,
+            timestamp: Date.now(),
+          });
+        }
+      } else {
+        setShowAlreadyInsideModal(true);
+      }
+    };
+
     if (verifyData.isActive) {
-      setShowAlreadyInsideModal(true);
+      triggerAlreadyInsideNotice(formatted);
       updateFormData({ licensePlate: formatted, entryImageBase64: imageBase64 });
       return true;
     }
@@ -513,17 +537,23 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       bookingMode: 'hourly',
       membershipType: verifyData.membershipType || null,
     });
-    // Biển số xe vãng lai đã quét thành công -> Tự động chuyển thẳng sang Bước 2 (Chọn vị trí đỗ)
-    onStart(2);
+    // Chỉ nhảy thẳng sang Step 2 nếu hệ thống đã có sẵn SĐT của xe; nếu chưa có SĐT thì vào Step 1 để nhập SĐT trước
+    onStart(verifyData.phone ? 2 : 1);
     return true;
   };
 
+  const manualRequestedRef = useRef(false);
+
   const handleStart = async (isAuto = false) => {
     const isAutoScan = isAuto === true;
+    if (!isAutoScan) {
+      if (qrProcessingRef.current) return;
+      manualRequestedRef.current = true;
+      setIsScanning(true);
+      setScanMessage('Scanning Plate...');
+    }
     if (isScanningRef.current) return;
     isScanningRef.current = true;
-    setIsScanning(true);
-    setScanMessage('Scanning Plate...');
 
     try {
       const checkFullPromise = fetch(`${API_BASE}/sessions/check-full`)
@@ -557,8 +587,8 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
 
       if (candidateFrame) {
         const cameraLane = targetGate === 'EXIT_1' ? 'exit' : 'entry';
-        // Thực hiện tối đa 3 lần quét nhanh (cách nhau 250ms) nếu lần đầu xe đang tiến vào chưa lấy nét kịp
-        for (let attempt = 0; attempt < 3; attempt++) {
+        // Quét ngầm: 1 lần/nhịp và giữ nguyên nút Click to start; Bấm thủ công (hoặc đang quét ngầm mà khách bấm): quét tiếp tới 3 lần
+        for (let attempt = 0; attempt < (isAutoScan && !manualRequestedRef.current ? 1 : 3); attempt++) {
           const frameToScan = remoteFrameRef.current || candidateFrame;
           try {
             const controller = new AbortController();
@@ -593,52 +623,93 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         }
       }
 
+      // Xe đã lùi ra khỏi khung hình (không còn biển số) -> xóa trạng thái kẹt 3 phút
+      blockedStartAtRef.current = null;
+      blockedPlateRef.current = '';
+      setBlockingTimedOut(false);
+
       // Nếu sau 3 lần quét vẫn chưa đọc được biển số, chỉ chuyển sang Step 1 nếu khách chủ động bấm
       await checkFullPromise;
       if (isParkingFullRef.current) {
         setShowFullModal(true);
         return;
       }
-      if (!isAutoScan) {
+      if (!isAutoScan || manualRequestedRef.current) {
         onStart(1);
       }
     } finally {
+      manualRequestedRef.current = false;
       isScanningRef.current = false;
       setIsScanning(false);
     }
   };
 
+  const modalOpenRef = useRef(false);
+  const resumeCooldownUntilRef = useRef(Date.now() + 1200);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    socket.emit('kiosk:returned_home', {
+      gate: String(targetGate || 'ENTRY_1').toUpperCase(),
+      timestamp: Date.now(),
+    });
+    return undefined;
+  }, [socket, targetGate]);
+
+  useEffect(() => {
+    modalOpenRef.current = Boolean(showFullModal || showAlreadyInsideModal || inlineNotice || mismatchData);
+  }, [showFullModal, showAlreadyInsideModal, inlineNotice, mismatchData]);
+
+  // Tự động quét biển số khi có frame camera (khách đến Kiosk không cần bấm Click to Start)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (Date.now() < resumeCooldownUntilRef.current) return;
+      if (isScanningRef.current || qrProcessingRef.current || modalOpenRef.current) return;
+      const hasFrame = Boolean(remoteFrameRef.current || videoRef.current?.videoWidth);
+      if (hasFrame) {
+        handleStart(true);
+      }
+    }, 2500);
+    return () => clearInterval(interval);
+  }, []);
+
+  const qrProcessingRef = useRef(false);
+
   // Quét mã QR trực tiếp từ mắt đọc GM65 (USB / UART) ngay tại màn hình Welcome
   const handleHardwareQrScan = async (qrPayload) => {
-    if (!qrPayload || isScanning) return;
+    if (!qrPayload || qrProcessingRef.current) return;
+    qrProcessingRef.current = true;
+    isScanningRef.current = true;
     setIsScanning(true);
     setScanMessage('Verifying QR Code & License Plate...');
 
     try {
-      // 1. Chụp ảnh nhanh từ camera nếu camera đang khả dụng
-      let entryImage = null;
-      try {
-        if (!videoRef.current?.videoWidth && !streamRef.current) {
-          const stream = await openCameraStream();
-          streamRef.current = stream;
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            await videoRef.current.play().catch(() => { });
+      // 1. Ưu tiên lấy frame mới nhất từ camera máy chủ (Socket) hoặc camera local
+      let entryImage = remoteFrameRef.current || remoteFrame || null;
+      if (!entryImage) {
+        try {
+          if (!videoRef.current?.videoWidth && !streamRef.current) {
+            const stream = await openCameraStream();
+            streamRef.current = stream;
+            if (videoRef.current) {
+              videoRef.current.srcObject = stream;
+              await videoRef.current.play().catch(() => { });
+            }
+            await wait(300);
           }
-          await wait(300);
+          if (videoRef.current && videoRef.current.videoWidth) {
+            entryImage = await buildScanImageBase64();
+          }
+        } catch (e) {
+          console.warn('Camera snapshot error:', e);
         }
-        if (videoRef.current && videoRef.current.videoWidth) {
-          entryImage = await buildScanImageBase64();
-        }
-      } catch (e) {
-        console.warn('Camera snapshot error:', e);
       }
 
       // 2. Xác thực mã QR và đối chiếu biển số xe thực tế qua API Backend
       const response = await fetch(`${API_BASE}/sessions/kiosk-verify-qr`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qrPayload, entryImageBase64: entryImage }),
+        body: JSON.stringify({ qrPayload, entryImageBase64: entryImage, gate: targetGate || 'ENTRY_1' }),
       });
       const qrData = await response.json();
 
@@ -649,6 +720,16 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
           title: 'QR Verification Failed',
           message: qrData.message || 'Invalid QR code!',
         });
+        return;
+      }
+
+      if (
+        String(qrPayload).trim().startsWith('VALO_SESSION_EXIT:') ||
+        (Array.isArray(qrData.allowedActions) && qrData.allowedActions.includes('CHECK_OUT') && !qrData.allowedActions.includes('CHECK_IN'))
+      ) {
+        setIsScanning(false);
+        setScanMessage('Scanning Plate...');
+        setShowAlreadyInsideModal(true);
         return;
       }
 
@@ -672,7 +753,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       const verifyRes = await fetch(`${API_BASE}/sessions/verify-plate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ licensePlate: cleanPlate }),
+        body: JSON.stringify({ licensePlate: cleanPlate, gate: targetGate || 'ENTRY_1' }),
       });
       const verifyJson = await verifyRes.json();
       const verifyData = verifyJson.success ? verifyJson.data : null;
@@ -765,7 +846,14 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         entryImageBase64: entryImage,
         step3Mode: 'policy',
         isMonthly: verifyData?.isMonthly || false,
+        isVIP: Boolean(verifyData?.isVIP),
+        membershipType: verifyData?.membershipType || null,
         hasPreBooking: verifyData?.hasPreBooking || false,
+        isPausedResume: Boolean(verifyData?.isPausedResume),
+        reallocationReason: verifyData?.reallocationReason || null,
+        remainingHours: verifyData?.remainingHours,
+        remainingMinutes: verifyData?.remainingMinutes,
+        bookingEnd: verifyData?.bookingEnd || null,
         isVipReallocation: Boolean(verifyData?.vipSlotOccupiedByOther),
         isBookingReallocation: Boolean(verifyData?.isBookingReallocation),
         quotaExhausted: Boolean(verifyData?.quotaExhausted),
@@ -773,7 +861,10 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         upcomingBookingTooEarly: verifyData?.upcomingBookingTooEarly || null,
         selectedSlot: needsReallocation ? null : (verifyData?.assignedSlot || null),
         floorId: needsReallocation ? null : (verifyData?.assignedFloorId || null),
+        bookingFloorName: verifyData?.assignedFloorName || null,
         bookingId: verifyData?.bookingId || null,
+        ticketPackageId: verifyData?.bookingTicketPackageId || null,
+        bookingMode: verifyData?.bookingMode || 'hourly',
         durationHours: verifyData?.bookingDurationHours || 1,
       });
 
@@ -788,10 +879,34 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         title: 'Scanner Error',
         message: 'Error processing QR code from hardware scanner!',
       });
+    } finally {
+      qrProcessingRef.current = false;
+      isScanningRef.current = false;
+      setIsScanning(false);
     }
   };
 
-  useQrScannerListener(handleHardwareQrScan, !isScanning);
+  useQrScannerListener(handleHardwareQrScan, !showFullModal && !showAlreadyInsideModal && !inlineNotice && !mismatchData);
+
+  // Nhận lệnh điều phối từ Shared GM65 Smart Router (cắm ở máy Staff)
+  const handleHardwareQrScanRef = useRef(handleHardwareQrScan);
+  useEffect(() => {
+    handleHardwareQrScanRef.current = handleHardwareQrScan;
+  });
+  useEffect(() => {
+    if (!socket) return undefined;
+    const normGate = String(targetGate || 'ENTRY_1').toUpperCase();
+    const onGm65Routed = (data) => {
+      if (!data?.qrPayload || data.direction !== 'CHECK_IN') return;
+      if (String(data.gate || '').toUpperCase() !== normGate) return;
+      if (data.imageBase64) {
+        remoteFrameRef.current = data.imageBase64;
+      }
+      handleHardwareQrScanRef.current?.(data.qrPayload);
+    };
+    socket.on('kiosk:gm65_routed', onGm65Routed);
+    return () => socket.off('kiosk:gm65_routed', onGm65Routed);
+  }, [socket, targetGate]);
 
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
@@ -853,19 +968,34 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         isOpen={showFullModal}
         onClose={() => {
           setShowFullModal(false);
-          window.location.replace('/kiosk');
+          window.location.replace(basePath);
         }}
       />
 
       <ParkingFullModal
         isOpen={showAlreadyInsideModal}
         title="ALREADY INSIDE"
-        message="This vehicle is already inside the parking lot!"
+        message="This vehicle is already inside the parking lot! Please reverse and clear the lane."
         onClose={() => {
           setShowAlreadyInsideModal(false);
-          window.location.replace('/kiosk');
         }}
       />
+
+      {blockingTimedOut && (
+        <div className="fixed inset-0 z-[1050] bg-black/85 backdrop-blur-sm flex items-center justify-center p-6 select-none">
+          <div className="max-w-lg w-full bg-[#111827] border-2 border-red-500 rounded-3xl p-8 text-center shadow-2xl">
+            <h2 className="text-2xl font-black text-red-400 uppercase tracking-wide mb-3">
+              Entry Lane Blocked (3+ Min)
+            </h2>
+            <p className="text-white text-base font-semibold leading-relaxed mb-2">
+              This vehicle is already checked into the parking lot. Please reverse and clear the entry lane immediately.
+            </p>
+            <p className="text-gray-400 text-sm">
+              Do not tap the screen. This alert clears automatically once the vehicle leaves the camera zone.
+            </p>
+          </div>
+        </div>
+      )}
 
       <ParkingFullModal
         isOpen={!!inlineNotice}

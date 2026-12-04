@@ -2,8 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
 import { format } from 'date-fns';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { usePreventRemove } from '@react-navigation/native';
+import { useCallback, useRef, useState } from 'react';
+import { useFocusEffect, usePreventRemove } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,7 +16,7 @@ import { bookingService } from '@/services/BookingService';
 import { walletService } from '@/services/api/wallet';
 import type { BulkBookingQuoteResponse } from '@/types/api.types';
 import type { BookingStackParamList } from '@/navigation/BookingStackNavigator';
-import { toBookingApiItem } from '@/utils/bookingCart';
+import { toBookingApiItem, type BookingCartItem } from '@/utils/bookingCart';
 import { formatCurrency } from '@/utils/formatters';
 import { isPolicyAcceptanceRequired } from '@/utils/policyErrors';
 
@@ -37,14 +37,19 @@ export function BookingCartScreen({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  const loadVersion = useRef(0);
   const [error, setError] = useState('');
   const [policyRequired, setPolicyRequired] = useState(false);
   const [completedIds, setCompletedIds] = useState<string[]>([]);
+  const [receipt, setReceipt] = useState<{ total: number; items: BookingCartItem[] } | null>(null);
   usePreventRemove(busy, () => {});
 
   const load = useCallback(async () => {
+    if (inFlight.current) return;
+    const version = ++loadVersion.current;
     if (!items.length) {
       setQuote(null);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -55,22 +60,25 @@ export function BookingCartScreen({
         bookingService.quoteBulkBooking(items.map(toBookingApiItem)),
         walletService.getWallet(),
       ]);
+      if (version !== loadVersion.current) return;
       if (!response.data || !Number.isFinite(response.data.grandTotal))
         throw new Error('Invalid price quote.');
       setQuote(response.data);
       setBalance(Number(wallet.data?.balance || 0));
     } catch (e) {
+      if (version !== loadVersion.current) return;
       setError(e instanceof Error ? e.message : 'Unable to load the quote.');
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }, [items]);
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     void load();
-  }, [load]);
+    return () => { loadVersion.current += 1; };
+  }, [load]));
 
   const checkout = async () => {
-    if (inFlight.current || completedIds.length || !quote || !items.length) return;
+    if (inFlight.current || loading || completedIds.length || !quote || !items.length) return;
     inFlight.current = true;
     setBusy(true);
     setError('');
@@ -115,6 +123,7 @@ export function BookingCartScreen({
           'No booking confirmation received. Please check your bookings before trying again.',
         );
       committed = true;
+      setReceipt({ total: latest.data.grandTotal, items: items.map(item => ({ ...item })) });
       setCompletedIds(response.data.bookings.map((booking) => booking._id));
       if (!directItems) cart.clear();
       await Promise.allSettled([fetchBookings(), fetchWalletBalance()]);
@@ -139,8 +148,25 @@ export function BookingCartScreen({
       <ScrollView contentContainerStyle={s.content}>
         {completedIds.length ? (
           <View style={[s.panel, styles.successPanel]}>
+            <Ionicons name="checkmark-circle" size={40} color={COLORS.success} />
             <Text style={[s.title, styles.successTitle]}>{translateUi("Reserved")}{" "}{completedIds.length} {" "}{translateUi("spaces")}</Text>
             <Text style={s.body}>{translateUi("Your bookings and QR codes are ready.")}</Text>
+            {receipt ? <>
+              <Text style={styles.muted}>{translateUi('Paid with VALO wallet')}</Text>
+              <Text style={styles.receiptAmount}>{formatCurrency(receipt.total)}</Text>
+              {receipt.items.map(item => (
+                <View key={item.clientItemId} style={styles.receiptRow}>
+                  <View style={styles.cardIdentity}>
+                    <Text style={styles.plate}>{item.plateLabel}</Text>
+                    <Text style={styles.muted}>{item.floorLabel} · {item.slotCode}</Text>
+                    <Text style={styles.muted}>{format(new Date(item.startTime), 'HH:mm dd/MM/yyyy')} → {format(new Date(item.endTime), 'HH:mm dd/MM/yyyy')}</Text>
+                  </View>
+                </View>
+              ))}
+            </> : null}
+            {completedIds.map((bookingId, index) => (
+              <WorkflowButton key={bookingId} title={translateUi('Open booking {number}', { number: index + 1 })} onPress={() => navigation.navigate('BookingDetail', { bookingId })} />
+            ))}
             <WorkflowButton title={translateUi("View bookings")} onPress={() => navigation.replace('BookingList')} />
           </View>
         ) : null}
@@ -181,12 +207,16 @@ export function BookingCartScreen({
             <View style={styles.paymentHeading}><Ionicons name="wallet-outline" size={20} color={COLORS.gold} /><Text style={styles.sectionTitle}>{translateUi("Payment summary")}</Text></View>
             <Text style={s.body}>{translateUi("Payment total ·")}{" "}{items.length} {" "}{translateUi("spaces")}</Text>
             <Text style={s.amount}>{formatCurrency(quote.grandTotal)}</Text>
-            <Text style={s.body}>{translateUi("Wallet balance:")}{" "}{formatCurrency(balance)}</Text>
+            <View style={styles.balanceRow}>
+              <Text style={styles.muted}>{translateUi("Wallet balance:")}</Text>
+              <Text style={styles.balanceValue}>{formatCurrency(balance)}</Text>
+            </View>
             <WorkflowButton
               disabled={busy || loading || balance < quote.grandTotal}
               title={busy ? 'Confirming…' : translateUi("Confirm & pay with wallet")}
               onPress={() => void checkout()}
             />
+            {balance < quote.grandTotal ? <Text style={styles.shortfall}>{translateUi('Add {amount} to complete your booking.', { amount: formatCurrency(quote.grandTotal - balance) })}</Text> : null}
             {balance < quote.grandTotal ? (
               <WorkflowButton
                 title={translateUi("Top up wallet")}
@@ -205,6 +235,11 @@ export function BookingCartScreen({
 }
 
 const styles = StyleSheet.create({
+  receiptAmount: { color: COLORS.textPrimary, fontSize: 32, lineHeight: 42, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  receiptRow: { paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderColor: COLORS.borderLight },
+  balanceRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, paddingVertical: 12, borderTopWidth: 1, borderColor: COLORS.border },
+  balanceValue: { color: COLORS.textPrimary, fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  shortfall: { color: COLORS.warning, fontSize: 14, lineHeight: 22 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: -4 },
   sectionTitle: { color: COLORS.textPrimary, fontSize: 16, fontWeight: '700' },
   countBadge: { color: COLORS.gold, backgroundColor: COLORS.goldTint, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12, fontSize: 13, fontWeight: '700' },

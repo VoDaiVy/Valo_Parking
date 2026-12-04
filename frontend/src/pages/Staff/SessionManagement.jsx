@@ -1,3 +1,4 @@
+import AnimatedNumber from '../../components/AnimatedNumber';
 import PackageParkingBreakdown from '../../components/PackageParkingBreakdown';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Camera, ChevronLeft, ChevronRight, Loader2, Search, ShieldCheck, Sparkles, X, MonitorCheck, Car, CheckCircle2, Clock, RefreshCw, ZoomIn } from 'lucide-react';
@@ -251,7 +252,7 @@ export default function SessionManagement() {
                 <p className="text-xs font-bold text-blue-200/55">{label}</p>
                 {loading ? <div className="mt-1.5 h-6 w-16 animate-pulse rounded bg-white/10" aria-label={t('sessionManagementUi.loadingShort', { defaultValue: 'Loading' })} /> : (
                   <div className="mt-1.5 flex items-baseline gap-2">
-                    <p className="font-mono text-2xl font-black leading-none text-white">{error || value == null ? t('sessionManagementUi.unavailable', { defaultValue: 'N/A' }) : value.toLocaleString(language === 'vi' ? 'vi-VN' : 'en-US')}</p>
+                    <p className="font-mono text-2xl font-black leading-none text-white">{error || value == null ? t('sessionManagementUi.unavailable', { defaultValue: 'N/A' }) : <AnimatedNumber value={value.toLocaleString(language === 'vi' ? 'vi-VN' : 'en-US')} />}</p>
                     <span className="truncate text-xs text-emerald-300">{error ? t('sessionManagementUi.unavailable', { defaultValue: 'Unavailable' }) : note}</span>
                   </div>
                 )}
@@ -269,7 +270,7 @@ export default function SessionManagement() {
           { label: t('sessionManagementUi.needsAttention', { defaultValue: 'Needs Attention' }), value: metrics.needsAttention, Icon: Clock, note: metrics.needsAttention == null ? t('sessionManagementUi.unavailableTiming', { defaultValue: 'Unavailable: an active session has missing or invalid expected timing.' }) : t('sessionManagementUi.attentionNote', { defaultValue: 'Active sessions past their recorded expected duration.' }) },
         ].map(({ label, value, Icon, note }) => <article key={label} aria-label={label} title={loading ? t('sessionManagementUi.loadingData', { defaultValue: 'Loading session data' }) : error ? t('sessionManagementUi.unavailable', { defaultValue: 'Session data unavailable' }) : note} className="staff-session-metric">
           <Icon size={19} aria-hidden="true" />
-          <div><p className="staff-session-metric-label">{label}</p><p className="staff-session-metric-value">{loading ? '...' : error ? '\u2014' : value == null ? <span className="staff-session-unavailable">{t('sessionManagementUi.unavailable', { defaultValue: 'Unavailable' })}</span> : value}</p></div>
+          <div><p className="staff-session-metric-label">{label}</p><p className="staff-session-metric-value">{loading ? '...' : error ? '\u2014' : value == null ? <span className="staff-session-unavailable">{t('sessionManagementUi.unavailable', { defaultValue: 'Unavailable' })}</span> : <AnimatedNumber value={value} />}</p></div>
         </article>)}
       </section>}
 
@@ -291,7 +292,7 @@ export default function SessionManagement() {
               />
             </label>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-center">
+            <div className="g3-session-sort-status grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-center">
               <StaffDropdown
                 value={statusFilter}
                 onChange={(value) => {
@@ -328,18 +329,69 @@ export default function SessionManagement() {
                 menuClassName="w-52"
               />
             </div>
-            {isAdminPage && <section aria-label={t('sessionManagementUi.filterByTime', { defaultValue: 'Filter by check-in time' })} className="admin-session-time-filter">
-          <div className="admin-session-time-controls">
-            <div className="admin-session-time-mode"><StaffDropdown value={timeFilter.mode} onChange={mode => updateTimeFilter({ mode, value: '', from: '', to: '' })} options={[[ 'all', t('sessionManagementUi.allTime', { defaultValue: 'All time' }) ], ['day', t('sessionManagementUi.byDay', { defaultValue: 'By day' })], ['month', t('sessionManagementUi.byMonth', { defaultValue: 'By month' })], ['year', t('sessionManagementUi.byYear', { defaultValue: 'By year' })], ['range', t('sessionManagementUi.dateRange', { defaultValue: 'Date & time range' })]]} ariaLabel={t('sessionManagementUi.timeFilter', { defaultValue: 'Time filter mode' })} /></div>
-            {['day', 'month', 'year'].includes(timeFilter.mode) && <label className="flex flex-col gap-2 text-xs text-slate-400"><span className="sr-only">{timeFilter.mode === 'day' ? t('sessionManagementUi.date', { defaultValue: 'Date' }) : timeFilter.mode === 'month' ? t('sessionManagementUi.month', { defaultValue: 'Month' }) : t('sessionManagementUi.year', { defaultValue: 'Year' })}</span><input type={timeFilter.mode === 'day' ? 'date' : timeFilter.mode === 'month' ? 'month' : 'number'} min={timeFilter.mode === 'year' ? '1000' : undefined} max={timeFilter.mode === 'year' ? '9999' : undefined} placeholder={t('sessionManagementUi.yearPlaceholder', { defaultValue: 'YYYY' })} value={timeFilter.value} onChange={event => updateTimeFilter({ value: event.target.value })} className="h-11 rounded-xl border border-white/10 bg-[#080808] px-3 text-sm text-white outline-none focus:border-yellow-300/50 [color-scheme:dark]" /></label>}
-            {timeFilter.mode === 'range' && <>
-              <div><p className="sr-only">{t('sessionManagementUi.from', { defaultValue: 'From' })}</p><AdminDateTimePicker label={t('sessionManagementUi.checkInFrom', { defaultValue: 'Check-in from (Vietnam time)' })} value={timeFilter.from} onChange={from => updateTimeFilter({ from })} /></div>
-              <div><p className="sr-only">{t('sessionManagementUi.to', { defaultValue: 'To' })}</p><AdminDateTimePicker label={t('sessionManagementUi.checkInTo', { defaultValue: 'Check-in to (Vietnam time)' })} value={timeFilter.to} onChange={to => updateTimeFilter({ to })} /></div>
-            </>}
-            {timeFilter.mode !== 'all' && <button type="button" onClick={() => updateTimeFilter({ mode: 'all', value: '', from: '', to: '' })} title={t('sessionManagementUi.clearTime', { defaultValue: 'Clear time filter' })} aria-label={t('sessionManagementUi.clearTime', { defaultValue: 'Clear time filter' })} className="inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-white/5 hover:text-white"><X size={16} /></button>}
-          </div>
-          {invalidTimeRange && <p role="alert" className="mt-3 text-xs text-rose-300">{t('sessionManagementUi.invalidTimeRange', { defaultValue: 'End time must be on or after start time.' })}</p>}
-        </section>}
+            {isAdminPage && (
+              <>
+                <StaffDropdown
+                  className="admin-session-time-mode"
+                  align="right"
+                  value={timeFilter.mode}
+                  onChange={mode => updateTimeFilter({ mode, value: '', from: '', to: '' })}
+                  options={[
+                    ['all', t('sessionManagementUi.allTime', { defaultValue: 'All time' })],
+                    ['day', t('sessionManagementUi.byDay', { defaultValue: 'By day' })],
+                    ['month', t('sessionManagementUi.byMonth', { defaultValue: 'By month' })],
+                    ['year', t('sessionManagementUi.byYear', { defaultValue: 'By year' })],
+                    ['range', t('sessionManagementUi.dateRange', { defaultValue: 'Date & time range' })],
+                  ]}
+                  ariaLabel={t('sessionManagementUi.timeFilter', { defaultValue: 'Time filter mode' })}
+                />
+                {timeFilter.mode !== 'all' && (
+                  <section aria-label={t('sessionManagementUi.filterByTime', { defaultValue: 'Filter by check-in time' })} className="admin-session-time-filter">
+                    <div className="admin-session-time-fields">
+                      {timeFilter.mode === 'range' ? (
+                        <>
+                          <div className="admin-session-range-field">
+                            <span className="admin-session-range-label text-slate-400">{t('sessionManagementUi.from', { defaultValue: 'From' })}</span>
+                            <AdminDateTimePicker label={t('sessionManagementUi.checkInFrom', { defaultValue: 'Check-in from (Vietnam time)' })} value={timeFilter.from} onChange={from => updateTimeFilter({ from })} />
+                          </div>
+                          <div className="admin-session-range-field">
+                            <span className="admin-session-range-label text-slate-400">{t('sessionManagementUi.to', { defaultValue: 'To' })}</span>
+                            <AdminDateTimePicker label={t('sessionManagementUi.checkInTo', { defaultValue: 'Check-in to (Vietnam time)' })} value={timeFilter.to} onChange={to => updateTimeFilter({ to })} />
+                          </div>
+                        </>
+                      ) : (
+                        <label>
+                          <span className="sr-only">{timeFilter.mode === 'day'
+                            ? t('sessionManagementUi.date', { defaultValue: 'Date' })
+                            : timeFilter.mode === 'month'
+                              ? t('sessionManagementUi.month', { defaultValue: 'Month' })
+                              : t('sessionManagementUi.year', { defaultValue: 'Year' })}</span>
+                          <input
+                            type={timeFilter.mode === 'day' ? 'date' : timeFilter.mode === 'month' ? 'month' : 'number'}
+                            min={timeFilter.mode === 'year' ? '1000' : undefined}
+                            max={timeFilter.mode === 'year' ? '9999' : undefined}
+                            placeholder={t('sessionManagementUi.yearPlaceholder', { defaultValue: 'YYYY' })}
+                            value={timeFilter.value}
+                            onChange={event => updateTimeFilter({ value: event.target.value })}
+                            className="h-11 rounded-xl border border-white/10 bg-[#080808] px-3 text-sm text-white outline-none focus:border-yellow-300/50 [color-scheme:dark]"
+                          />
+                        </label>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => updateTimeFilter({ mode: 'all', value: '', from: '', to: '' })}
+                        title={t('sessionManagementUi.clearTime', { defaultValue: 'Clear time filter' })}
+                        aria-label={t('sessionManagementUi.clearTime', { defaultValue: 'Clear time filter' })}
+                        className="inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-white/5 hover:text-white"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                    {invalidTimeRange && <p role="alert" className="mt-2 text-xs text-rose-300">{t('sessionManagementUi.invalidTimeRange', { defaultValue: 'End time must be on or after start time.' })}</p>}
+                  </section>
+                )}
+              </>
+            )}
           </div>
         )}
 

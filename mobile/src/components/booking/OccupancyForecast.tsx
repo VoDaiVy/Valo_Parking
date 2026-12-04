@@ -21,6 +21,20 @@ interface Forecast {
   hourlyForecast: HourForecast[];
 }
 
+// Match the web forecast's emerald/yellow/amber/rose palette and API thresholds.
+const DEMAND_LEVELS = [
+  { color: '#10b981', label: 'Low (<35%)' },
+  { color: '#facc15', label: 'Moderate (35–59%)' },
+  { color: '#f59e0b', label: 'High (60–79%)' },
+  { color: '#f43f5e', label: 'Peak (≥80%)' },
+];
+const UNKNOWN_DEMAND = { color: '#9ca3af', label: 'Known activity' };
+function demandTone(hour: HourForecast) {
+  if (hour.dataKind === 'known_only' || hour.busynessScore === null || !Number.isFinite(hour.busynessScore)) return UNKNOWN_DEMAND;
+  const score = hour.busynessScore;
+  return DEMAND_LEVELS[score >= 80 ? 3 : score >= 60 ? 2 : score >= 35 ? 1 : 0];
+}
+
 export function OccupancyForecast({
   floorId,
   onSelectTime,
@@ -70,7 +84,7 @@ export function OccupancyForecast({
     const label = hour.dataKind === 'estimated' ? 'Estimated occupancy'
       : hour.dataKind === 'recorded' ? 'Recorded occupancy' : 'Spaces with recorded activity';
     const value = hour.dataKind === 'estimated' ? `${hour.busynessScore}%` : hour.estimatedOccupiedSlots;
-    return `${hour.timeLabel} · ${translateUi(label)} · ${value}`;
+    return `${hour.timeLabel} · ${translateUi(label)} · ${value} · ${translateUi(demandTone(hour).label)}`;
   };
   return (
     <View style={[s.panel, { margin: 16 }]}>
@@ -89,27 +103,39 @@ export function OccupancyForecast({
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ gap: 6, minHeight: 112, alignItems: 'flex-end' }}
       >
-        {forecast?.totalCapacity ? forecast.hourlyForecast.map((hour) => (
+        {forecast?.totalCapacity && !loading && !error ? forecast.hourlyForecast.map((hour) => (
           <Pressable
             key={hour.hour}
             accessibilityRole="button"
             accessibilityState={{ selected: selected?.hour === hour.hour }}
             accessibilityLabel={describeHour(hour)}
             onPress={() => setSelected(hour)}
-            style={{ minWidth: CONTROL.minTouchSize, minHeight: CONTROL.minTouchSize, alignItems: 'center', gap: 8 }}
+            style={{ minWidth: CONTROL.minTouchSize, minHeight: CONTROL.minTouchSize, alignItems: 'center', gap: 8, paddingTop: 4 }}
           >
             <View
               style={{
                 width: 26,
                 height: Math.max(8, Math.min(80, (hour.busynessScore ?? 0) * 0.8)),
-                backgroundColor: selected?.hour === hour.hour ? COLORS.gold : COLORS.textMuted,
+                backgroundColor: demandTone(hour).color,
+                borderWidth: selected?.hour === hour.hour ? 2 : 0,
+                borderColor: COLORS.textPrimary,
                 borderRadius: 4,
               }}
             />
-            <Text style={[s.body, { fontSize: FONT_SIZES.xs }]}>{hour.timeLabel || `${hour.hour}h`}</Text>
+            <Text style={[s.body, { fontSize: FONT_SIZES.xs, color: selected?.hour === hour.hour ? COLORS.gold : COLORS.textSecondary, fontWeight: selected?.hour === hour.hour ? '700' : '400' }]}>{hour.timeLabel || `${hour.hour}h`}</Text>
           </Pressable>
         )) : null}
       </ScrollView>
+      {forecast && forecast.totalCapacity > 0 && !loading && !error ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+          {[...DEMAND_LEVELS, ...(forecast.hourlyForecast.some(hour => demandTone(hour) === UNKNOWN_DEMAND) ? [UNKNOWN_DEMAND] : [])].map(level => (
+            <View key={level.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: level.color }} />
+              <Text style={[s.body, { fontSize: FONT_SIZES.xs }]}>{translateUi(level.label)}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
       {forecast?.totalCapacity === 0 ? <Text style={s.body}>{translateUi("No eligible hourly spaces")}</Text> : null}
       {selected ? (
         <>

@@ -1,3 +1,4 @@
+const { getPrimaryClientUrl } = require('./clientUrlUtils');
 const DEFAULT_WEB_ORIGIN = 'http://localhost:5173';
 
 const normalizeOrigin = (value) => {
@@ -11,7 +12,7 @@ const normalizeOrigin = (value) => {
 };
 
 const getWebOtpOrigin = () => {
-  return normalizeOrigin(process.env.OTP_WEB_ORIGIN || process.env.CLIENT_URL);
+  return normalizeOrigin(process.env.OTP_WEB_ORIGIN || getPrimaryClientUrl());
 };
 
 const getWebOtpDomain = () => {

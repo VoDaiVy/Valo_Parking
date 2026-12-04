@@ -1,8 +1,9 @@
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff, User, ArrowRight, Zap, ShieldCheck, Car, CheckCircle, XCircle } from 'lucide-react';
 import Logo from '../../assets/images/logo.png';
-import { loginUser, registerUser, loginWithGoogle, sendOTP, verifyOTP, forgotPassword, verifyResetPasswordOTP, resetPassword } from '../../services/authService';
+import { loginUser, registerUser, loginWithGoogle, restoreAuthSession, sendOTP, verifyOTP, forgotPassword, verifyResetPasswordOTP, resetPassword } from '../../services/authService';
+import { getStoredUser, hasAuthTokens, saveAuthSession } from '../../services/authStorage';
 import {
   getSafeReturnUrl,
   resolvePostLoginDestination,
@@ -53,6 +54,27 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const returnUrl = getSafeReturnUrl(location.search);
+
+  useEffect(() => {
+    let active = true;
+    const storedUser = getStoredUser();
+    if (storedUser?.role) {
+      navigate(resolvePostLoginDestination(storedUser.role, returnUrl), { replace: true });
+      return undefined;
+    }
+
+    if (hasAuthTokens()) {
+      restoreAuthSession().then((restored) => {
+        if (active && restored?.role) {
+          navigate(resolvePostLoginDestination(restored.role, returnUrl), { replace: true });
+        }
+      });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [navigate, returnUrl]);
   const [mode, setMode] = useState('login'); // 'login' | 'signup'
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -100,18 +122,17 @@ export default function LoginPage() {
 
         const { user, accessToken, refreshToken } = data.data;
 
-        // Store tokens
-        localStorage.setItem('accessToken', accessToken);
-        localStorage.setItem('refreshToken', refreshToken);
-        sessionStorage.setItem('valo_user', JSON.stringify({
-          id: user.id,
-          name: user.fullName || user.username,
-          email: user.email,
-          role: user.role,
-        }));
-
-        // Notify Navbar to update immediately
-        window.dispatchEvent(new Event('valo_auth_change'));
+        // Store tokens and sync user across tabs
+        saveAuthSession({
+          accessToken,
+          refreshToken,
+          user: {
+            id: user.id,
+            name: user.fullName || user.username,
+            email: user.email,
+            role: user.role,
+          },
+        });
         showToast('success', t('auth.welcomeUser', { name: user.fullName || user.username }));
 
         // ── Redirect theo role ──
@@ -366,12 +387,16 @@ export default function LoginPage() {
           return;
         }
         const { user, accessToken, refreshToken } = data.data;
-        localStorage.setItem('accessToken', accessToken);
-        localStorage.setItem('refreshToken', refreshToken);
-        sessionStorage.setItem('valo_user', JSON.stringify({
-          id: user.id, name: user.fullName || user.username, email: user.email, role: user.role,
-        }));
-        window.dispatchEvent(new Event('valo_auth_change'));
+        saveAuthSession({
+          accessToken,
+          refreshToken,
+          user: {
+            id: user.id,
+            name: user.fullName || user.username,
+            email: user.email,
+            role: user.role,
+          },
+        });
         showToast('success', t('auth.welcomeUserShort', { name: user.fullName || user.username }));
         const dest = resolvePostLoginDestination(user.role, returnUrl);
         setTimeout(() => navigate(dest), 1000);

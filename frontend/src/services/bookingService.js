@@ -57,11 +57,12 @@ export const createBooking = (payload) => {
   });
 };
 
-export const quoteBooking = (payload) =>
+export const quoteBooking = (payload, { signal } = {}) =>
   apiFetch('/bookings/quote', {
     method: 'POST',
     headers: authHeader(),
     body: JSON.stringify(payload),
+    signal,
   });
 
 export const createBookingHold = (payload, { anonymous = false } = {}) =>

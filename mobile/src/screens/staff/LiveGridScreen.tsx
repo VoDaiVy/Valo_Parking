@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ParkingMapLegend } from '@/components/booking/ParkingMapLegend';
 
 import {
   ParkingMap2D,
@@ -386,12 +387,7 @@ export default function LiveGridScreen() {
                 </View>
               </View>
 
-              <View style={styles.legend}>
-                <LegendItem color="#7EE8A2" label={translateUi("Available")} />
-                <LegendItem color="#FF6B6B" label={translateUi("Occupied")} />
-                <LegendItem color="#FFD700" label={translateUi("Reserved")} />
-                <LegendItem color="#A0A0A0" label={translateUi("Maintenance")} />
-              </View>
+              <View style={styles.legend}><ParkingMapLegend /></View>
 
               <View style={styles.mapViewport}>
                 {slotsLoading ? (
@@ -507,15 +503,6 @@ function SessionSlotCard({ session }: { session: ActiveSession }) {
   );
 }
 
-function LegendItem({ color, label }: { color: string; label: string }) {
-  const { t: translateUi } = useLanguage();
-  return (
-    <View style={styles.legendItem}>
-      <View style={[styles.legendDot, { backgroundColor: color }]} />
-      <Text style={styles.legendText}>{translateUi(label)}</Text>
-    </View>
-  );
-}
 
 function SlotDetail({
   slot,
@@ -955,7 +942,7 @@ const styles = StyleSheet.create({
   legendDot: { borderRadius: 3, height: 6, width: 6 },
   legendText: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs },
   mapViewport: {
-    backgroundColor: '#F2F4F7',
+    backgroundColor: COLORS.surface,
     borderTopColor: COLORS.border,
     borderTopWidth: 1,
     minHeight: 190,

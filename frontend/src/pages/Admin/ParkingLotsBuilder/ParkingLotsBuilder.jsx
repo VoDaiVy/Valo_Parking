@@ -2,6 +2,10 @@ import { useState, useEffect, useRef } from "react";
 import { Rnd } from "react-rnd";
 import { Save, Box, Type, Minus, ArrowRight, Square, AlertCircle, Zap, Accessibility, Navigation, Layers, MonitorSmartphone, TreePine, Car } from "lucide-react";
 import AdminSelect from "../../../components/Admin/AdminSelect";
+import { constrainSlotToZone, constrainLayoutElements, constrainMapElement, hasInvalidZoneChange, findZoneCollision, getElementFrame, resizeElementFromFrame } from "./zoneBounds.mjs";
+import ParkingTrafficElement from '../../../components/ParkingTrafficElement';
+import { trafficTools, getTrafficTool, orderMapElements } from '../../../components/parkingTraffic.mjs';
+import { filterElementsForFloor, isFirstFloorOnlyElement, isDownRamp } from '../../../utils/parkingFloorRules.mjs';
 
 const createElementId = (prefix, suffix = "") =>
   `${prefix}-${Date.now()}${suffix ? `-${suffix}` : ""}-${Math.random().toString(36).substring(7)}`;
@@ -31,7 +35,11 @@ const colorOptions = [
 ];
 
 export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCancel }) {
-  const [elements, setElements] = useState(floor?.layoutData?.elements || []);
+  const [elements, setElementsState] = useState(() => constrainLayoutElements(filterElementsForFloor(floor?.layoutData?.elements || [], floor?.floorNumber)));
+  const setElements = (update) => setElementsState(prev => {
+    const candidate = filterElementsForFloor(typeof update === 'function' ? update(prev) : update, floor?.floorNumber).map(constrainMapElement);
+    return hasInvalidZoneChange(prev, candidate) ? prev : constrainLayoutElements(candidate);
+  });
   const [selectedElementIds, setSelectedElementIds] = useState([]);
   const [activeCategory, setActiveCategory] = useState("spaces");
   const [deleteWarning, setDeleteWarning] = useState(null);
@@ -114,6 +122,7 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
   };
 
   const handleAddElement = (type, x = 50, y = 50) => {
+    if (Number(floor?.floorNumber) !== 1 && isFirstFloorOnlyElement(type)) return;
     let w = 50, h = 50, name = "";
     if (type === "zone") { 
       w = 250; h = 150; 
@@ -152,6 +161,11 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
     else if (type === "ramp") { w = 80; h = 200; name = "RAMP UP"; }
     else if (type === "elevator") { w = 80; h = 80; name = "ELEVATOR"; }
     else if (type === "kiosk") { w = 40; h = 40; name = "PAYMENT"; }
+    const trafficTool = getTrafficTool(type);
+    if (trafficTool) {
+      w = trafficTool.w;
+      h = trafficTool.h;
+    }
     
     const newElement = {
       id: createElementId(type),
@@ -563,6 +577,13 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
 
   const handleSave = () => {
     const zones = elements.filter(el => el.type === 'zone');
+    for (const zone of zones) {
+      const obstacle = findZoneCollision(zone, elements);
+      if (obstacle) {
+        alert(`${zone.name || 'Zone'} overlaps ${obstacle.name || obstacle.type}. Move or resize it before saving.`);
+        return;
+      }
+    }
     
     // 1. Check if any Zone is unnamed
     for (const z of zones) {
@@ -611,18 +632,21 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
 
   const renderToolButton = (icon, label, type) => (
     <button 
+      disabled={Number(floor?.floorNumber) !== 1 && isFirstFloorOnlyElement(type)}
+      title={Number(floor?.floorNumber) !== 1 && isFirstFloorOnlyElement(type) ? 'Gate and kiosk are only available on Floor 1' : undefined}
       onClick={() => handleAddElement(type)} 
-      draggable
+      draggable={Number(floor?.floorNumber) === 1 || !isFirstFloorOnlyElement(type)}
       onDragStart={(e) => {
         e.dataTransfer.setData("type", type);
       }}
-      className="flex items-center gap-3 p-3 bg-white/5 hover:bg-cyan-500/20 hover:text-cyan-400 rounded-lg border border-white/5 hover:border-cyan-500/30 transition text-sm text-left cursor-grab active:cursor-grabbing"
+      className="flex items-center gap-3 p-3 bg-white/5 hover:bg-cyan-500/20 hover:text-cyan-400 rounded-lg border border-white/5 hover:border-cyan-500/30 transition text-sm text-left cursor-grab active:cursor-grabbing disabled:opacity-30 disabled:cursor-not-allowed"
     >
       {icon} {label}
     </button>
   );
 
   const renderElementContent = (el) => {
+    if (getTrafficTool(el.type)) return <ParkingTrafficElement element={el} />;
     switch (el.type) {
       case 'slot': 
         return (
@@ -659,7 +683,7 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
       case 'bump': return <div className="w-full h-full" style={{ backgroundImage: 'repeating-linear-gradient(45deg, #fbbf24, #fbbf24 10px, rgba(0,0,0,0.5) 10px, rgba(0,0,0,0.5) 20px)' }}></div>;
       case 'wall': return <div className="w-full h-full" style={{ backgroundImage: 'repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(255,255,255,0.1) 10px, rgba(255,255,255,0.1) 20px)' }}></div>;
       case 'pillar': return <div className="bg-slate-500 w-full h-full flex items-center justify-center font-bold text-xs shadow-xl">{el.name}</div>;
-      case 'ramp': return <div className="flex flex-col items-center bg-slate-700/50 w-full h-full justify-center text-xs border border-white/10"><Navigation size={20}/><span className="mt-1">{el.name}</span></div>;
+      case 'ramp': return <div className="flex flex-col items-center bg-slate-700/50 w-full h-full justify-center text-xs text-center px-1 border border-white/10"><Navigation size={20} className="shrink-0" style={{ transform: isDownRamp(el) ? 'rotate(180deg)' : undefined }}/><span className="mt-1 w-full leading-tight break-words">{el.name}</span></div>;
       case 'elevator': return <div className="flex flex-col items-center bg-slate-800/80 w-full h-full justify-center text-[10px] border border-white/10"><Layers size={20}/><span className="mt-1">{el.name}</span></div>;
       case 'kiosk': return <div className="flex flex-col items-center bg-sky-900/50 w-full h-full justify-center text-[10px] text-sky-300 border border-sky-500/50"><MonitorSmartphone size={16}/><span>{el.name}</span></div>;
       case 'sign': return <div className="bg-red-500 rounded-full w-8 h-8 flex items-center justify-center text-[8px] font-bold text-center leading-tight shadow-md border-2 border-white">{el.name}</div>;
@@ -710,6 +734,7 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
         <div className="p-4 border-b border-white/10">
            <h2 className="font-bold text-lg text-cyan-400">Design Tools</h2>
            <p className="text-xs text-gray-400 mt-1">Select category to add elements</p>
+           {Number(floor?.floorNumber) !== 1 && <p className="text-xs text-amber-300 mt-2">Gate and kiosk are only available on Floor 1.</p>}
         </div>
         
         {/* Categories Tabs */}
@@ -734,7 +759,13 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
             <>
               {renderToolButton(<Type size={16}/>, "Gate (In/Out)", "gate")}
               {renderToolButton(<ArrowRight size={16}/>, "Road Arrow", "road")}
-              {renderToolButton(<Minus size={16}/>, "Zebra / Bump", "bump")}
+              {trafficTools.map(tool => (
+                <div key={tool.type} className="contents">
+                  {renderToolButton(tool.type === 'crosswalk' ? <Accessibility size={16}/> : <Minus size={16}/>, tool.label, tool.type)}
+                </div>
+              ))}
+              {renderToolButton(<Minus size={16}/>, "Speed Bump", "bump")}
+              <p className="text-xs text-gray-400 mt-2 leading-relaxed">Drag onto the map. Adjust Width, Height and Rotation in Properties. Road surfaces stay beneath other elements.</p>
             </>
           )}
           {activeCategory === "infra" && (
@@ -793,6 +824,8 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
            style={{ 
               width: 1000, 
               height: 600,
+              boxSizing: 'content-box',
+              clipPath: 'inset(0 round 2rem)',
               transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px)) scale(${scale})`
            }}
            ref={canvasRef}
@@ -820,13 +853,18 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
               : <div key={`g-${i}`} className="absolute left-0 right-0 border-t border-dashed border-[#06b6d4] z-[100] pointer-events-none" style={{ top: g.pos, opacity: 0.8 }}></div>
           )}
 
-          {elements.map((el) => (
+          {orderMapElements(elements).map((el) => {
+            const frame = getElementFrame(el);
+            const resizedElement = (ref, position) => resizeElementFromFrame(el, { ...position, w: parseFloat(ref.style.width), h: parseFloat(ref.style.height) });
+            return (
             <Rnd
               key={el.id}
-              size={{ width: el.w, height: el.h }}
-              position={{ x: el.x, y: el.y }}
+              size={{ width: frame.w, height: frame.h }}
+              position={{ x: frame.x, y: frame.y }}
               dragGrid={[10, 10]}
-              resizeGrid={[10, 10]}
+              resizeGrid={getTrafficTool(el.type) ? [1, 1] : [10, 10]}
+              minWidth={1}
+              minHeight={1}
               scale={scale}
               onDrag={(e, d) => {
                  // Calculate guides for active element
@@ -854,8 +892,8 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
               onDragStop={(e, d) => {
                  setGuides([]); // clear guides
                  if (selectedElementIds.includes(el.id) && selectedElementIds.length > 1) {
-                    const dx = d.x - el.x;
-                    const dy = d.y - el.y;
+                    const dx = d.x - frame.x;
+                    const dy = d.y - frame.y;
                     setElements(prev => prev.map(item => {
                        if (selectedElementIds.includes(item.id)) {
                           return { ...item, x: item.x + dx, y: item.y + dy };
@@ -867,20 +905,20 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
                        return item;
                     }));
                  } else {
-                    const dx = d.x - el.x;
-                    const dy = d.y - el.y;
+                    const dx = d.x - frame.x;
+                    const dy = d.y - frame.y;
                     if (dx !== 0 || dy !== 0) {
                       setElements(prev => {
                         let nextElements = prev.map(item => {
-                          if (item.id === el.id) return { ...item, x: d.x, y: d.y };
+                          if (item.id === el.id) return { ...item, x: el.x + dx, y: el.y + dy };
                           if (item.parentId === el.id) return { ...item, x: item.x + dx, y: item.y + dy };
                           return item;
                         });
 
                         // Auto-parenting logic for slots dropped into zones
                         if (el.type.startsWith('slot')) {
-                           const slotCenterX = d.x + el.w / 2;
-                           const slotCenterY = d.y + el.h / 2;
+                           const slotCenterX = el.x + dx + el.w / 2;
+                           const slotCenterY = el.y + dy + el.h / 2;
                            
                            // Find if the center of the slot is inside any zone
                            // Note: we use 'prev' to find the zone, as zone hasn't moved
@@ -889,11 +927,8 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
                              slotCenterY >= z.y && slotCenterY <= (z.y + z.h)
                            );
 
-                           if (targetZone && el.parentId !== targetZone.id) {
+                           if (targetZone && !el.parentId) {
                              nextElements = nextElements.map(item => item.id === el.id ? { ...item, parentId: targetZone.id } : item);
-                           } else if (!targetZone && el.parentId) {
-                             // Dropped outside any zone, detach parent
-                             nextElements = nextElements.map(item => item.id === el.id ? { ...item, parentId: null } : item);
                            }
                         }
 
@@ -903,13 +938,22 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
                  }
               }}
               onResizeStop={(e, direction, ref, delta, position) => {
-                handleUpdateElement(el.id, {
-                  w: parseInt(ref.style.width, 10),
-                  h: parseInt(ref.style.height, 10),
-                  ...position,
-                });
+                handleUpdateElement(el.id, resizedElement(ref, position));
               }}
-              bounds="parent"
+              onResize={(e, direction, ref, delta, position) => {
+                const zone = elements.find(item => item.id === el.parentId && item.type === 'zone');
+                const candidate = constrainMapElement(resizedElement(ref, position));
+                const proposed = el.type.startsWith('slot') && zone ? constrainSlotToZone(candidate, zone) : candidate;
+                const next = hasInvalidZoneChange(elements, elements.map(item => item.id === el.id ? proposed : item)) ? el : proposed;
+                const nextFrame = getElementFrame(next);
+                ref.style.width = `${nextFrame.w}px`;
+                ref.style.height = `${nextFrame.h}px`;
+                handleUpdateElement(el.id, next);
+              }}
+              bounds={el.type.startsWith('slot') && elements.some(item => item.id === el.parentId && item.type === 'zone')
+                ? `[data-parking-zone=${JSON.stringify(el.parentId)}]` : 'parent'}
+              data-parking-zone={el.type === 'zone' ? el.id : undefined}
+              style={el.type === 'road-surface' ? { zIndex: 0 } : undefined}
               className={`transition-all ${selectedElementIds.includes(el.id) ? 'shadow-[0_0_0_2px_#06b6d4,0_8px_16px_rgba(0,0,0,0.5)] z-50 brightness-110' : 'shadow-sm z-10'} ${el.type === 'zone' ? '' : 'backdrop-blur-sm'} cursor-move`}
               onClick={(e) => { 
                 e.stopPropagation(); 
@@ -929,13 +973,13 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
               }}
             >
               <div 
-                className={`w-full h-full flex items-center justify-center pointer-events-none`}
-                style={{ transform: `rotate(${el.rot || 0}deg)` }}
+                className="absolute flex items-center justify-center pointer-events-none"
+                style={{ width: el.w, height: el.h, left: (frame.w - el.w) / 2, top: (frame.h - el.h) / 2, transform: `rotate(${el.rot || 0}deg)` }}
               >
                 {renderElementContent(el)}
               </div>
             </Rnd>
-          ))}
+          ); })}
         </div>
         
         {/* Top Floating Controls */}
@@ -1066,8 +1110,31 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
                   </div>
                   
                   {/* Smart Grid Generator for Zones */}
+                  {selectedElement.type === 'lane-dashed' && (
+                    <div>
+                      <label className="text-xs text-gray-400 uppercase font-bold tracking-wider mb-1 block">Dash Length</label>
+                      <input type="number" min="20" max="200" step="1"
+                        value={selectedElement.dashLength || 30}
+                        onChange={e => handleUpdateElement(selectedElement.id, { dashLength: Math.max(20, Math.min(200, Number(e.target.value) || 30)) })}
+                        className="w-full bg-black/50 border border-white/10 rounded p-2 text-white" />
+                      <p className="text-xs text-gray-400 mt-2">Width: total line length. Height: line thickness. Dash Length: length of each dash.</p>
+                    </div>
+                  )}
+                  {getTrafficTool(selectedElement.type) && selectedElement.type !== 'road-surface' && (
+                    <div>
+                      <label className="text-xs text-gray-400 uppercase font-bold tracking-wider mb-1 block">Marking Color</label>
+                      <AdminSelect
+                        value={selectedElement.markingColor || 'black'}
+                        onChange={markingColor => handleUpdateElement(selectedElement.id, { markingColor })}
+                        options={[{ value: 'black', label: 'Black' }, { value: 'white', label: 'White' }, { value: 'yellow', label: 'Yellow' }]}
+                        className="w-full"
+                        ariaLabel="Select road marking color"
+                      />
+                    </div>
+                  )}
                   {selectedElement.type === 'zone' && (
                     <div className="mt-4 border-t border-white/10 pt-4">
+                      <p className="text-xs text-amber-300 mb-3">Zones cannot overlap other elements. Slots belonging to this zone and road backgrounds are allowed.</p>
                       <h3 className="text-sm font-bold text-cyan-400 mb-3 flex items-center gap-2">
                         <Box size={16} /> Smart Grid Generator
                       </h3>

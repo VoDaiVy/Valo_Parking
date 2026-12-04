@@ -1,3 +1,5 @@
+import { packageDescription, packageParkingBenefits } from '../../utils/ticketPackageDisplay';
+import { useLanguage } from '../../i18n/hooks/useLanguage';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
@@ -22,6 +24,7 @@ import { extractMissingPolicies, isPolicyAcceptanceRequired } from '../../utils/
 import { isLiveParkingSlotBookable } from '../../utils/aiParkingLookup';
 
 export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [packages, setPackages] = useState([]);
@@ -511,6 +514,7 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
                   </div>
                   <div>
                     <h4 className="font-black text-gray-900">{selectedPackage.name}</h4>
+                    <p className="mt-1 text-xs leading-5 text-gray-500">{packageDescription(selectedPackage, t)}</p>
                     <p className="text-xs text-gray-500">{getPackageTypeLabel(selectedPackage)} package · {getPackageDurationLabel(selectedPackage)}</p>
                   </div>
                 </div>
@@ -851,22 +855,10 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
                               </div>
                             </div>
 
-                            {/* Benefits */}
-                            <ul className="space-y-3 text-xs text-gray-600 mb-6 flex-1 px-1">
-                              {(pkg.benefits || []).map((benefit) => (
+                            <p className="mb-4 text-xs leading-5 text-gray-500">{packageDescription(pkg, t)}</p>
+                            <ul className="space-y-3 text-xs text-gray-600 mb-6 px-1">
+                              {packageParkingBenefits(pkg, t, true).map((benefit) => (
                                 <li key={benefit} className="flex items-start gap-2.5"><Check size={16} className="shrink-0 text-amber-500" /><span>{benefit}</span></li>
-                              ))}
-
-                              {Array.isArray(pkg.features) && pkg.features.map((feat, idx) => (
-                                <li key={idx} className="flex items-start gap-2.5">
-                                  <Check
-                                    size={16}
-                                    className={`shrink-0 mt-0.5 stroke-[2.5] ${
-                                      !isYearly ? 'text-amber-400' : 'text-purple-500'
-                                    }`}
-                                  />
-                                  <span>{feat}</span>
-                                </li>
                               ))}
                             </ul>
                           </div>
@@ -875,7 +867,7 @@ export default function VipPackageModal({ isOpen, onClose, onSubscribed }) {
                           <button
                             type="button"
                             onClick={() => handleSelectPackage(pkg)}
-                            className={`w-full rounded-2xl font-black py-3.5 px-4 shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 text-sm ${
+                            className={`mt-auto w-full rounded-2xl font-black py-3.5 px-4 shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2 text-sm ${
                               !isYearly
                                 ? 'bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 text-gray-950 shadow-amber-500/25'
                                 : 'bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white shadow-purple-500/25'

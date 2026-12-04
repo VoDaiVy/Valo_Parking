@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
+const { BOOKING_LIMIT_CATEGORY } = require('../utils/bookingCreationLimits');
 
-const POLICY_CATEGORIES = ['terms', 'privacy', 'refund', 'parking_rules', 'safety', 'other'];
+const POLICY_CATEGORIES = ['terms', 'privacy', 'refund', 'booking', BOOKING_LIMIT_CATEGORY, 'parking_rules', 'safety', 'other'];
 const POLICY_STATUSES = ['draft', 'published', 'archived'];
 
 const normalizeSlug = (value = '') =>
@@ -50,6 +51,10 @@ const policySchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    controlsBookingRestrictions: {
+      type: Boolean,
+      default: false,
+    },
     currentVersionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'PolicyVersion',
@@ -94,10 +99,24 @@ policySchema.pre('validate', function normalizePolicySlug(next) {
 policySchema.index({ status: 1, requiresAcceptance: 1 });
 policySchema.index({ deletedAt: 1 });
 policySchema.index(
+  { category: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { category: BOOKING_LIMIT_CATEGORY, status: 'published', deletedAt: null },
+  }
+);
+policySchema.index(
   { controlsBookingRefunds: 1 },
   {
     unique: true,
     partialFilterExpression: { controlsBookingRefunds: true, deletedAt: null },
+  }
+);
+policySchema.index(
+  { controlsBookingRestrictions: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { controlsBookingRestrictions: true, deletedAt: null },
   }
 );
 

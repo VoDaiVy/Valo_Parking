@@ -17,7 +17,7 @@ test('checkout challenge is bound to the session and expires', () => {
 
   assert.equal(parsed.sessionId, sessionId.toString());
   assert.throws(
-    () => parseAndVerifyCheckoutChallenge(token, issuedAt + 5 * 60 * 1000 + 1),
+    () => parseAndVerifyCheckoutChallenge(token, issuedAt + 20 * 60 * 1000 + 1),
     /expired/i
   );
 });

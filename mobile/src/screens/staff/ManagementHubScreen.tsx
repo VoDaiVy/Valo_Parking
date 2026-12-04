@@ -1,3 +1,4 @@
+import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import { Ionicons } from '@expo/vector-icons';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -43,6 +44,7 @@ const TOOLS: Array<{
 
 export function ManagementHubScreen({ navigation }: Props) {
   const tabBarHeight = useBottomTabBarHeight();
+  const tools = TOOLS.filter((tool) => MEMBERSHIP_SERVICES_ENABLED || tool.screen !== 'MembershipServices');
   const { t } = useLanguage();
 
   return (
@@ -59,7 +61,7 @@ export function ManagementHubScreen({ navigation }: Props) {
         <FadeInView>
           <MetricStrip>
             <OperationalMetric icon="shield-checkmark-outline" label={t('access')} tone="success" value={t('live')} />
-            <OperationalMetric icon="albums-outline" label={t('modules')} value={TOOLS.length} />
+            <OperationalMetric icon="albums-outline" label={t('modules')} value={tools.length} />
             <OperationalMetric icon="flash-outline" label={t('mode')} tone="warning" value={t('ops')} />
           </MetricStrip>
         </FadeInView>
@@ -67,7 +69,7 @@ export function ManagementHubScreen({ navigation }: Props) {
         <FadeInView delay={70} style={styles.toolBlock}>
           <SectionTitle title={t('tools')} />
           <View style={styles.list}>
-            {TOOLS.map((tool) => (
+            {tools.map((tool) => (
               <OperationalRow
                 key={tool.screen}
                 icon={tool.icon}

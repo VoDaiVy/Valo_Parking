@@ -45,7 +45,17 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
   const cameraConfigRef = useRef(cameraConfig);
   const prevFrameSigRef = useRef(null);
   const lastAiScanAtRef = useRef(0);
+  const resumeCooldownUntilRef = useRef(Date.now() + 1200);
   const [autoScanEnabled, setAutoScanEnabled] = useState(() => localStorage.getItem('valo_auto_scan') !== 'false');
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    socket.emit('kiosk:returned_home', {
+      gate: String(targetGate || 'EXIT_1').toUpperCase(),
+      timestamp: Date.now(),
+    });
+    return undefined;
+  }, [socket, targetGate]);
 
   // Lắng nghe đồng bộ trạng thái Auto-Scan từ Staff qua Socket và BroadcastChannel
   useEffect(() => {
@@ -356,11 +366,30 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
     qrScanningRef.current = true;
     setShowQrModal(false); setErrorMessage(''); setAlarmState(false);
     try {
-      const captured = await captureAndAnalyze();
-      const exitImg = captured?.imageBase64 || captureFrameBase64();
+      const currentRemoteFrame = remoteFrameRef.current || remoteFrame || null;
+      let captured = null;
+      if (currentRemoteFrame) {
+        try {
+          const aiRes = await fetch(`${API_BASE}/ai/scan-plate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image: currentRemoteFrame, lane: cameraLane, gate: targetGate || 'EXIT_1' }),
+          });
+          const aiData = await aiRes.json();
+          const rawPlate = aiData?.plate || aiData?.licensePlate || aiData?.data?.licensePlate || aiData?.data?.plate;
+          const normalized = normalizeLicensePlate(rawPlate);
+          if (aiRes.ok && aiData?.success && isLikelyVietnamesePlate(normalized)) {
+            captured = { plate: normalized, imageBase64: currentRemoteFrame };
+          }
+        } catch (_) {}
+      }
+      if (!captured) {
+        captured = await captureAndAnalyze();
+      }
+      const exitImg = captured?.imageBase64 || currentRemoteFrame || captureFrameBase64();
       const payload = captured?.plate
-        ? { qrPayload, licensePlate: captured.plate, detectedPlate: captured.plate, exitImageBase64: exitImg }
-        : { qrPayload, exitImageBase64: exitImg };
+        ? { qrPayload, licensePlate: captured.plate, detectedPlate: captured.plate, exitImageBase64: exitImg, gate: targetGate || 'EXIT_1', lane: cameraLane }
+        : { qrPayload, exitImageBase64: exitImg, gate: targetGate || 'EXIT_1', lane: cameraLane };
       const response = await fetch(`${API_BASE}/sessions/kiosk-exit-scan`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -376,6 +405,26 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
   };
 
   useQrScannerListener(handleTicketScanned, !showQrModal);
+
+  // Nhận lệnh điều phối từ Shared GM65 Smart Router (cắm ở máy Staff)
+  const handleTicketScannedRef = useRef(handleTicketScanned);
+  useEffect(() => {
+    handleTicketScannedRef.current = handleTicketScanned;
+  });
+  useEffect(() => {
+    if (!socket) return undefined;
+    const normGate = String(targetGate || 'EXIT_1').toUpperCase();
+    const onGm65Routed = (data) => {
+      if (!data?.qrPayload || data.direction !== 'CHECK_OUT') return;
+      if (String(data.gate || '').toUpperCase() !== normGate) return;
+      if (data.imageBase64) {
+        remoteFrameRef.current = data.imageBase64;
+      }
+      handleTicketScannedRef.current?.(data.qrPayload);
+    };
+    socket.on('kiosk:gm65_routed', onGm65Routed);
+    return () => socket.off('kiosk:gm65_routed', onGm65Routed);
+  }, [socket, targetGate]);
 
   const lastScannedPlateRef = useRef(null);
   const lastErrorPlateAtRef = useRef({ plate: null, at: 0 });
@@ -415,13 +464,13 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
       if (!currentRemoteFrame && !hasLocalVideo) return;
 
       const now = Date.now();
+      if (now < resumeCooldownUntilRef.current) return;
       const heartbeatDue = now - lastAiScanAtRef.current >= 1500; // Mỗi 1.5 giây quét AI
       if (!heartbeatDue) return;
 
       lastAiScanAtRef.current = now;
       scanStartedAtRef.current = now;
       isScanningRef.current = true;
-      setIsScanning(true);
 
       try {
         let result = null;
@@ -470,6 +519,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
               lastScannedPlateRef.current?.plate === formatted &&
               Date.now() - (lastScannedPlateRef.current?.at || 0) < 3000;
             if (!recentlyScanned && !recentlyFailedSamePlate) {
+              setIsScanning(true);
               lastScannedPlateRef.current = { plate: formatted, at: Date.now() };
               await handlePlateDetected(formatted, result.imageBase64);
             }

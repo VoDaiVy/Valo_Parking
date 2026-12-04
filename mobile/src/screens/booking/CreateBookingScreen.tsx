@@ -1,3 +1,4 @@
+import { ParkingMapLegend } from '@/components/booking/ParkingMapLegend';
 import type { BookingCartItem } from '@/utils/bookingCart';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
@@ -384,12 +385,14 @@ function TimeTimeline({
         </View>
 
         <AnimatedPressable onPress={onEndPress} style={styles.timeBlock}>
-          <View style={styles.timeLabelRow}>
-            <Ionicons name="log-out-outline" size={16} color={COLORS.staffBlue} />
-            <Text style={styles.timeLabel}>{translateUi("Departure")}</Text>
+          <View style={styles.departureContent}>
+            <View style={styles.timeLabelRow}>
+              <Ionicons name="log-out-outline" size={16} color={COLORS.staffBlue} />
+              <Text style={styles.timeLabel}>{translateUi("Departure")}</Text>
+            </View>
+            <Text style={styles.timeValue}>{format(endTime, 'HH:mm')}</Text>
+            <Text style={styles.timeDate}>{format(endTime, 'dd MMM yyyy')}</Text>
           </View>
-          <Text style={styles.timeValue}>{format(endTime, 'HH:mm')}</Text>
-          <Text style={styles.timeDate}>{format(endTime, 'dd MMM yyyy')}</Text>
         </AnimatedPressable>
       </View>
     </StaggeredSection>
@@ -498,27 +501,7 @@ function VehicleSelector({
   );
 }
 
-function ParkingLegend() {
-  const { t: translateUi } = useLanguage();
-  const items = [
-    { label: 'Available', color: '#7EE8A2' },
-    { label: 'Occupied', color: '#FF6B6B' },
-    { label: 'VIP', color: '#FFD700' },
-    { label: 'Reserved', color: '#FFA500' },
-    { label: 'Maintenance', color: '#A0A0A0' },
-  ];
-
-  return (
-    <View style={styles.legend}>
-      {items.map((item) => (
-        <View key={item.label} style={styles.legendItem}>
-          <View style={[styles.legendDot, { backgroundColor: item.color }]} />
-          <Text style={styles.legendText}>{translateUi(item.label)}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
+function ParkingLegend() { return <ParkingMapLegend />; }
 
 function ParkingMapSection({
   selectedSlot,
@@ -921,6 +904,18 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
   const [serverQuoteTotal, setServerQuoteTotal] = useState<number | null>(null);
   const cart = useBookingCart();
   const [step, setStep] = useState(0);
+  const [vehicleConflictError, setVehicleConflictError] = useState('');
+  const [checkingVehicle, setCheckingVehicle] = useState(false);
+  const vehicleCheckRequest = useRef(0);
+  const vehicleCheckKey = `${selectedVehicleId}|${manualPlate}|${startTime.getTime()}|${endTime.getTime()}`;
+  const vehicleCheckKeyRef = useRef(vehicleCheckKey);
+  vehicleCheckKeyRef.current = vehicleCheckKey;
+  useEffect(() => {
+    vehicleCheckRequest.current += 1;
+    setVehicleConflictError('');
+    setCheckingVehicle(false);
+    return () => { vehicleCheckRequest.current += 1; };
+  }, [vehicleCheckKey]);
   const [clockNow, setClockNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setClockNow(Date.now()), 15_000);
@@ -1151,15 +1146,43 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
     : voucher && localGrandTotal < voucher.benefitSnapshot.minimumAmount
       ? 'The booking does not meet the voucher minimum spend.' : '';
   const vipVehicleError = membershipLoading ? 'Checking membership...' : membershipError || (membershipBlocksRegisteredVehicle ? 'Please use your membership space first.' : '');
-  const stepErrors = [timeError || plateError || vipVehicleError, spaceError, rewardError];
+  const stepErrors = [timeError || plateError || vipVehicleError || vehicleConflictError, spaceError, rewardError];
   const disabledReason = stepErrors.slice(0, step + 1).find(Boolean) || '';
   const selectedRouteSlotUnavailable =
     Boolean(selectedFloorId && selectedSlotCode) && !selectedSlot && !isLoading && availableSlots.length > 0;
-  const goToStep = (target: number) => {
+  const goToStep = async (target: number) => {
+    if (checkingVehicle) return;
     const next = firstInvalidBookingStep([
       validateBookingTime(startTime, endTime) || plateError || vipVehicleError, spaceError, rewardError,
     ], target);
-    setStep(next);
+    if (target <= step || next === 0) { setStep(next); return; }
+    const request = ++vehicleCheckRequest.current;
+    const checkKey = vehicleCheckKey;
+    setCheckingVehicle(true);
+    setVehicleConflictError('');
+    try {
+      await bookingService.validateVehicleAvailability({
+        ...(selectedVehicleId === 'manual'
+          ? { licensePlate: normalizeLicensePlate(manualPlate) }
+          : { vehicleId: selectedVehicleId || undefined }),
+        startTime: startTime.toISOString(),
+        endTime: endTime.toISOString(),
+      });
+      if (vehicleCheckRequest.current !== request || vehicleCheckKeyRef.current !== checkKey) return;
+      setStep(next);
+    } catch (cause) {
+      if (vehicleCheckRequest.current !== request || vehicleCheckKeyRef.current !== checkKey) return;
+      const code = (cause as { code?: string })?.code;
+      setVehicleConflictError(code === 'VEHICLE_BOOKING_OVERLAP'
+        ? 'This vehicle already has a booking overlapping these times. Change the time or vehicle.'
+        : code === 'VEHICLE_SESSION_OVERLAP'
+          ? 'This vehicle already has an active parking session overlapping these times.'
+          : cause instanceof Error ? cause.message : 'Unable to verify this vehicle. Please retry.');
+      setStep(0);
+      scrollRef.current?.scrollToEnd({ animated: true });
+    } finally {
+      if (vehicleCheckRequest.current === request) setCheckingVehicle(false);
+    }
   };
 
   useEffect(() => {
@@ -1229,7 +1252,7 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
   };
 
   const handleSubmit = (mode: 'cart' | 'direct' = 'cart') => {
-    const invalidStep = firstInvalidBookingStep([validateBookingTime(startTime, endTime) || plateError || vipVehicleError, spaceError, rewardError], 3);
+    const invalidStep = firstInvalidBookingStep([validateBookingTime(startTime, endTime) || plateError || vipVehicleError || vehicleConflictError, spaceError, rewardError], 3);
     if (invalidStep < 3) { setStep(invalidStep); return; }
     if (!selectedSlot || !selectedVehicleId || submitting) return;
     if (startTime <= new Date() || durationMs < 30 * 60_000) {
@@ -1275,7 +1298,12 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
         headerIconColor={COLORS.gold}
         subtitle={translateUi("Time & vehicle → Parking space → Cart & payment")}
         title={translateUi("New booking")}
-        onBack={() => step > 0 ? setStep(step - 1) : navigation.goBack()}
+        onBack={() => {
+          vehicleCheckRequest.current += 1;
+          setCheckingVehicle(false);
+          if (step > 0) setStep(step - 1);
+          else navigation.goBack();
+        }}
       />
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
@@ -1330,6 +1358,10 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
             onSelectVehicle={setSelectedVehicleId}
           />
           {plateError ? <Text accessibilityLiveRegion="polite" style={styles.inlineError}>{translateUi(plateError)}</Text> : null}
+          {vehicleConflictError ? <>
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.inlineError}>{translateUi(vehicleConflictError)}</Text>
+            <WorkflowChip onPress={() => void goToStep(1)}>{translateUi('Retry vehicle check')}</WorkflowChip>
+          </> : null}
           {membershipError ? <WorkflowChip onPress={() => void loadMembership()}>{translateUi("Retry membership check")}</WorkflowChip> : null}
           </> : null}
 
@@ -1396,11 +1428,11 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
       </KeyboardAvoidingView>
 
       <StickyBookingFooter
-        canBook={!submitting && !stepErrors.slice(0, step + 1).some(Boolean)}
+        canBook={!submitting && !checkingVehicle && !stepErrors.slice(0, step + 1).some(Boolean)}
         disabledReason={translateUi(disabledReason)}
         grandTotal={grandTotal}
         hasEnoughBalance={true}
-        submitting={submitting}
+        submitting={submitting || checkingVehicle}
         walletBalance={walletBalance}
         submitLabel={translateUi(step < 2 ? 'Continue' : 'Book now')}
         onAddToCart={step === 2 ? () => handleSubmit('cart') : undefined}
@@ -1519,9 +1551,10 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
   },
   timeBlock: { flex: 1, minWidth: 0 },
+  departureContent: { alignItems: 'flex-end', width: '100%' },
   timeLabelRow: { alignItems: 'center', flexDirection: 'row', gap: 6 },
   timeLabel: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, fontWeight: '700' },
-  timeValue: { color: COLORS.textPrimary, fontSize: 28, fontWeight: '900', letterSpacing: 0 },
+  timeValue: { color: COLORS.textPrimary, fontSize: 28, fontWeight: '900', letterSpacing: 0, fontVariant: ['tabular-nums'] },
   timeDate: { color: COLORS.textSecondary, fontSize: FONT_SIZES.xs, marginTop: 2 },
   timelineMiddle: { alignItems: 'center', flex: 0.76, justifyContent: 'center', minWidth: 82 },
   timelineLine: { backgroundColor: 'rgba(226,186,75,0.35)', height: 1, position: 'absolute', width: '100%' },
