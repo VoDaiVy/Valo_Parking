@@ -1,4 +1,3 @@
-import { MEMBERSHIP_SERVICES_ENABLED } from '../config/features.js';
 import NotificationDropdownItem from '../components/notifications/NotificationDropdownItem';
 import NotificationDetailModal from '../components/notifications/NotificationDetailModal';
 import { useNotificationDetails } from '../hooks/useNotificationDetails';
@@ -6,10 +5,9 @@ import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Outlet, NavLink, useNavigate } from "react-router-dom";
 import { apiFetch } from "../services/api";
 import { logoutUser } from "../services/authService";
-import { clearAuthSession, getStoredUser, notifyAuthChange, setStoredUser } from "../services/authStorage";
+import { clearAuthSession, notifyAuthChange } from "../services/authStorage";
 import logoImg from "../assets/images/logo.png";
 import { useNotifications } from "../hooks/useNotifications";
-import { useViolationBadge } from "../hooks/useViolationBadge";
 import { sendInternalReport } from "../services/notificationService";
 import { formatDistanceToNow } from "date-fns";
 import { enUS } from "date-fns/locale";
@@ -18,7 +16,6 @@ import { getIssueReportLink, getSafeStaffDeepLink } from "../utils/staffDeepLink
 import ValoAICopilot from "../features/valo-ai/components/ValoAICopilot";
 import { getSafeCustomerNotificationLink } from "../utils/notificationLinks";
 import RealtimeGateSpotlightModal from '../components/staff/RealtimeGateSpotlightModal';
-import { StaffCameraProvider, useStaffCamera } from '../contexts/StaffCameraContext';
 import { scopeAdminTypography } from './adminTypography';
 import '../styles/adminTypography.css';
 import '../styles/adminScrolling.css';
@@ -107,14 +104,14 @@ const NAV_CONFIG = {
       icon: <Car size={18} />,
       to: "/admin/vehicle-models",
     },
-    { label: "Vouchers", icon: <Gift size={18} />, to: "/admin/vouchers" },
-    { label: "Customer Feedback", icon: <BookOpen size={18} />, to: "/admin/feedbacks" },
-    { label: "Notifications", icon: <Bell size={18} />, to: "/admin/notifications" },
     {
       label: "Revenue Analytics",
       icon: <BarChart2 size={18} />,
       to: "/admin/revenue",
     },
+    { label: "Vouchers", icon: <Gift size={18} />, to: "/admin/vouchers" },
+    { label: "Customer Feedback", icon: <BookOpen size={18} />, to: "/admin/feedbacks" },
+    { label: "Notifications", icon: <Bell size={18} />, to: "/admin/notifications" },
   ],
   staff: [
     {
@@ -148,7 +145,8 @@ const NAV_CONFIG = {
       icon: <Ticket size={18} />,
       to: "/staff/tickets",
     },
-    ...(MEMBERSHIP_SERVICES_ENABLED ? [{ label: "Membership services", icon: <Wrench size={18} />, to: "/staff/membership-services" }] : []),
+    { label: "Membership services", icon: <Wrench size={18} />, to: "/staff/membership-services" },
+    { label: "Service Requests", icon: <Wrench size={18} />, to: "/staff/service-requests" },
     {
       label: "Subscriptions",
       icon: <Crown size={18} />,
@@ -235,6 +233,7 @@ const NAV_LABEL_KEYS = {
   Subscriptions: 'nav.subscriptions',
   Services: 'nav.services',
   'Membership services': 'staffNav.membershipServices',
+  'Service Requests': 'staffNav.serviceRequests',
   Policies: 'nav.policies',
   Vehicles: 'nav.vehicles',
   'Vehicles & 3D': 'nav.vehicles',
@@ -252,12 +251,13 @@ const NAV_LABEL_KEYS = {
   'Notification Management': 'nav.notificationManagement',
 };
 
-function DashboardLayoutInner() {
-  const staffCamera = useStaffCamera();
+export default function DashboardLayout() {
   const { t } = useLanguage();
   const copilotContentRef = useRef(null);
   const navigate = useNavigate();
-  const [user, setUser] = useState(() => getStoredUser() || {});
+  const [user, setUser] = useState(() =>
+    JSON.parse(sessionStorage.getItem("valo_user") || "{}"),
+  );
   const [collapsed, setCollapsed] = useState(false);
   const [staffDrawerOpen, setStaffDrawerOpen] = useState(false);
   const staffDrawerRef = useRef(null);
@@ -287,7 +287,6 @@ function DashboardLayoutInner() {
 
   const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead);
   const role = user?.role;
-  const { sidebarCount: violationSidebarCount, dismissSidebar: dismissViolationSidebar } = useViolationBadge(role);
   useEffect(() => {
     if (!staffDrawerOpen) return;
     const menuButton = staffMenuRef.current;
@@ -348,17 +347,14 @@ function DashboardLayoutInner() {
     };
   }, [densityClass]);
 
-  // Listen for auth changes (including profile updates and cross-tab storage updates)
+  // Listen for auth changes (including profile updates)
   useEffect(() => {
     const handleAuthChange = () => {
-      setUser(getStoredUser() || {});
+      setUser(JSON.parse(sessionStorage.getItem("valo_user") || "{}"));
     };
     window.addEventListener("valo_auth_change", handleAuthChange);
-    window.addEventListener("storage", handleAuthChange);
-    return () => {
+    return () =>
       window.removeEventListener("valo_auth_change", handleAuthChange);
-      window.removeEventListener("storage", handleAuthChange);
-    };
   }, []);
 
   // Fetch profile if avatar or membership metadata is missing
@@ -383,8 +379,9 @@ function DashboardLayoutInner() {
             avatar: freshAvatar,
             avatarUrl: freshAvatar,
           };
-          setStoredUser(updatedUser, { emit: true });
+          sessionStorage.setItem("valo_user", JSON.stringify(updatedUser));
           setUser(updatedUser);
+          notifyAuthChange();
         }
       } catch (err) {
         console.error("Failed fetching profile for avatar sync", err);
@@ -427,16 +424,12 @@ function DashboardLayoutInner() {
 
   const handleLogout = async () => {
     try {
-      staffCamera?.stopAllCameras?.();
-    } catch (_) {}
-    try {
       await logoutUser();
     } catch {
       // Still clear local auth state if the server logout request fails.
     }
-    clearAuthSession({ emit: false });
-    navigate("/login", { replace: true });
-    window.setTimeout(notifyAuthChange, 0);
+    clearAuthSession();
+    navigate("/login");
   };
 
   return (
@@ -483,19 +476,13 @@ function DashboardLayoutInner() {
 
         {/* Nav */}
         <nav className="flex-1 py-4 px-2 space-y-0.5 overflow-y-auto overflow-x-hidden">
-          {navItems.map((item) => {
-            const isAccountNav = item.to === '/admin/accounts';
-            const label = t(NAV_LABEL_KEYS[item.label] || item.label, { defaultValue: item.label });
-            return (
+          {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               id={item.to === '/staff/gate' ? 'sidebar-nav-gate' : undefined}
-              onClick={() => {
-                if (role === 'staff') setStaffDrawerOpen(false);
-                if (isAccountNav) dismissViolationSidebar();
-              }}
-              aria-label={role === 'staff' ? label : undefined}
+              onClick={role === 'staff' ? () => setStaffDrawerOpen(false) : undefined}
+              aria-label={role === 'staff' ? t(NAV_LABEL_KEYS[item.label] || item.label) : undefined}
               end={item.to.split("/").length === 2}
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold
@@ -505,24 +492,12 @@ function DashboardLayoutInner() {
                   : `text-gray-500 hover:text-gray-300 hover:bg-white/5 border border-transparent`
                 }`
               }
-              title={collapsed ? label : undefined}
+              title={collapsed ? t(NAV_LABEL_KEYS[item.label] || item.label) : undefined}
             >
-              <span className="shrink-0 relative">
-                {item.icon}
-                {collapsed && isAccountNav && violationSidebarCount > 0 && (
-                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)] animate-pulse" />
-                )}
-              </span>
-              {(!collapsed || (role === 'staff' && staffDrawerOpen)) && (
-                <span className="staff-shell-nav-label truncate flex-1">{label}</span>
-              )}
-              {!collapsed && isAccountNav && violationSidebarCount > 0 && (
-                <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-black bg-rose-500 text-white shadow-[0_0_10px_rgba(244,63,94,0.7)] animate-pulse">
-                  {violationSidebarCount > 9 ? '9+' : violationSidebarCount}
-                </span>
-              )}
+              <span className="shrink-0">{item.icon}</span>
+                {(!collapsed || (role === 'staff' && staffDrawerOpen)) && <span className="staff-shell-nav-label truncate">{t(NAV_LABEL_KEYS[item.label] || item.label)}</span>}
             </NavLink>
-          );})}
+          ))}
         </nav>
 
         {/* Collapse toggle */}
@@ -576,24 +551,6 @@ function DashboardLayoutInner() {
                 {theme.badge.label}
               </span>
             </div>
-
-            {/* Gate Camera Toggle Button (Staff only) */}
-            {role === 'staff' && (
-              <button
-                type="button"
-                onClick={() => staffCamera?.toggleGateCameras?.()}
-                className={`flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
-                  staffCamera?.hasLiveCameras
-                    ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/25'
-                    : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
-                }`}
-                title={staffCamera?.hasLiveCameras ? "Gate Camera is Live (Click to turn off & lock Kiosk)" : "Gate Camera is Off (Click to turn on & unlock Kiosk)"}
-                aria-label="Toggle Gate Camera"
-              >
-                <span className={`w-2 h-2 rounded-full ${staffCamera?.hasLiveCameras ? 'bg-emerald-400 animate-pulse' : 'bg-gray-500'}`} />
-                <span className="hidden md:inline">{staffCamera?.hasLiveCameras ? 'Camera Live' : 'Camera Off'}</span>
-              </button>
-            )}
 
             {/* Report Issue (Staff only) */}
             {role === 'staff' && (
@@ -843,13 +800,5 @@ function DashboardLayoutInner() {
       {/* Realtime Gate Spotlight Live Modal (Staff only) */}
       {role === 'staff' && <RealtimeGateSpotlightModal />}
     </div>
-  );
-}
-
-export default function DashboardLayout() {
-  return (
-    <StaffCameraProvider>
-      <DashboardLayoutInner />
-    </StaffCameraProvider>
   );
 }

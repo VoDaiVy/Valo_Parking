@@ -14,6 +14,7 @@ import {
   Clock,
   Edit3,
   Loader2,
+  Plus,
   QrCode,
   RotateCcw,
   Star,
@@ -26,16 +27,22 @@ import {
   TimerReset,
   Trash2,
   Wifi,
+  Wrench,
+  WalletCards,
   X,
 } from 'lucide-react';
 import {
   cancelBooking,
+  addServicesToBooking,
+  createAdditionalServicesQrPayment,
   extendBooking,
   getBookingCancellationQuote,
   getBookingQr,
   getMyBookings,
+  getAdditionalServicesQrStatus,
   updateBookingVehicle,
 } from '../../services/bookingService';
+import { getServices } from '../../services/extraServiceApi';
 import { getMyVehicles } from '../../services/vehicleService';
 import { getAllFloors } from '../../services/parkingFloorService';
 import { useSocket } from '../../hooks/useSocket';
@@ -95,6 +102,13 @@ const getBookingPaidAmount = (booking) => {
   return Number(amount || 0);
 };
 
+// Keep a small safety buffer so a service can finish before the parking window closes.
+const SERVICE_BOOKING_BUFFER_MINUTES = 5;
+const getServiceDurationMinutes = (services = []) => services.reduce(
+  (total, service) => total + Math.max(1, Number(service?.timeCost ?? service?.duration) || 30),
+  0
+);
+
 const statusClass = (status) => {
   const normalizedStatus = String(status || '').toUpperCase();
   if (normalizedStatus === 'PAID') return 'bg-[#f5d76d]/10 text-[#f7d76b] border border-[#f5d76d]/30';
@@ -123,17 +137,62 @@ const getBookingTiming = (booking) => {
   return {
     canEditBeforeCheckIn: status === 'PAID' && now < start,
     canExtend: ['PAID', 'ACTIVE', 'PAUSED'].includes(status),
+    canAddServices: status === 'ACTIVE' && minutesToEnd > SERVICE_BOOKING_BUFFER_MINUTES,
     canComplete: false, // Customers cannot complete/check-out remotely. Must use Kiosk.
     isNearExpiry: status === 'ACTIVE' && minutesToEnd > 0 && minutesToEnd <= 30,
+    serviceTooClose: status === 'ACTIVE' && minutesToEnd > 0 && minutesToEnd <= SERVICE_BOOKING_BUFFER_MINUTES,
     minutesToStart,
     minutesToEnd,
   };
+};
+
+const getServiceProgress = (service, now = new Date()) => {
+  const status = String(service?.status || 'pending').toLowerCase();
+  if (status === 'done') {
+    const completedAt = service.completedAt || service.processedAt || null;
+    return { percent: 100, tone: 'emerald', completedAt, stage: 3 };
+  }
+  if (status === 'cancelled') return { percent: 0, tone: 'rose', stage: -1 };
+  if (status === 'in_progress') {
+    const started = new Date(service.startedAt || service.processedAt || now);
+    const eta = service.estimatedCompletionAt ? new Date(service.estimatedCompletionAt) : new Date(started.getTime() + Math.max(1, Number(service.timeCost) || 30) * 60000);
+    if (Number.isNaN(started.getTime()) || Number.isNaN(eta.getTime())) return { percent: 1, tone: 'emerald', stage: 2 };
+    const total = Math.max(1, eta.getTime() - started.getTime());
+    const percent = Math.min(99, Math.max(1, Math.round(((now.getTime() - started.getTime()) / total) * 100)));
+    return { percent, tone: 'emerald', eta, stage: 2 };
+  }
+  return { percent: 0, tone: 'amber', stage: 1 };
+};
+
+const getServiceEvidenceUrl = (evidence) => {
+  if (!evidence) return '';
+  if (typeof evidence === 'string') return evidence;
+  return evidence.url || evidence.secure_url || evidence.path || '';
 };
 
 export default function BookingPage() {
   const { language, t } = useLanguage();
   const locale = language === 'vi' ? 'vi-VN' : 'en-GB';
   const formatMoney = (value) => moneyWithLocale(value, locale);
+  const serviceErrorMessage = (response, fallbackKey) => {
+    const code = response?.data?.code;
+    if (code === 'BOOKING_ENDED') return t('myBookings.bookingEnded');
+    if (code === 'BOOKING_NOT_ACTIVE') return t('myBookings.bookingNotActive');
+    if (code === 'INVALID_SERVICE_SELECTION') return t('myBookings.invalidServiceSelection');
+    if (code === 'SERVICE_PAYMENT_PENDING') return t('myBookings.servicePaymentPending');
+    if (code === 'SERVICE_ALREADY_ADDED') return t('myBookings.serviceAlreadyAdded');
+    if (code === 'SERVICE_UNAVAILABLE') return t('myBookings.serviceUnavailable');
+    if (code === 'SERVICE_PRICE_TOO_LOW' || code === 'SERVICE_TOTAL_TOO_LOW') return t('myBookings.servicePriceTooLow');
+    if (code === 'SERVICE_DURATION_EXCEEDS_BOOKING') {
+      const details = response?.data?.details || {};
+      return t('myBookings.serviceDurationExceedsBooking', {
+        remaining: details.remainingMinutes ?? 0,
+        required: details.requiredMinutes ?? 0,
+      });
+    }
+    if (code === 'WALLET_INSUFFICIENT_BALANCE') return t('myBookings.walletInsufficientBalance');
+    return response?.data?.message || t(fallbackKey);
+  };
   const [searchParams, setSearchParams] = useSearchParams();
   const feedbackLocation = useLocation();
   const [feedbackBooking, setFeedbackBooking] = useState(null);
@@ -201,7 +260,20 @@ export default function BookingPage() {
   const [qrLoading, setQrLoading] = useState(false);
   const [cancelDialog, setCancelDialog] = useState(null);
   const [cancelQuoteLoading, setCancelQuoteLoading] = useState('');
+  const [serviceDialog, setServiceDialog] = useState(null);
+  const [serviceDialogLoading, setServiceDialogLoading] = useState(false);
+  const [selectedServiceIds, setSelectedServiceIds] = useState([]);
+  const [servicePaymentMethod, setServicePaymentMethod] = useState(null);
+  const [serviceQrPayment, setServiceQrPayment] = useState(null);
+  const [serviceQrLoading, setServiceQrLoading] = useState(false);
+  const [evidenceDialog, setEvidenceDialog] = useState(null);
+  const [progressNow, setProgressNow] = useState(() => new Date());
   const lastEventRef = useRef(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setProgressNow(new Date()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const activeFeedbackBooking = linkedBookingId ? bookings.find((item) => item._id === linkedBookingId) : feedbackBooking;
 
@@ -283,7 +355,10 @@ export default function BookingPage() {
     try {
       const res = await action();
       if (!res.ok) {
-        setError(res.data?.message || t('myBookings.bookingActionFailed'));
+        const message = actionKey.startsWith('services-')
+          ? serviceErrorMessage(res, 'myBookings.bookingActionFailed')
+          : res.data?.message || t('myBookings.bookingActionFailed');
+        setError(message);
         return null;
       }
 
@@ -310,6 +385,132 @@ export default function BookingPage() {
     setExtendEndTime(addMinutesLocalInput(getBookingEnd(booking), minutes));
     setError('');
   };
+
+  const openServiceDialog = async (booking) => {
+    // Re-check the schedule in case this card was rendered from stale data.
+    if (!getBookingTiming(booking).canAddServices) {
+      setError(t('myBookings.bookingEnded'));
+      return;
+    }
+    setServiceDialogLoading(true);
+    setError('');
+    try {
+      const response = await getServices(true);
+      if (!response.ok) {
+        setError(response.data?.message || t('myBookings.servicesLoadFailed'));
+        return;
+      }
+      const services = response.data?.data || response.data || [];
+      const existingServiceIds = new Set((booking.services || []).map((item) => String(item.serviceId?._id || item.serviceId || '')));
+      const availableServices = (Array.isArray(services) ? services : [])
+        .filter((service) => !existingServiceIds.has(String(service._id)));
+      setServiceDialog({ booking, services: availableServices });
+      setSelectedServiceIds([]);
+      setServicePaymentMethod(null);
+      setServiceQrPayment(null);
+    } catch {
+      setError(t('myBookings.servicesLoadFailed'));
+    } finally {
+      setServiceDialogLoading(false);
+    }
+  };
+
+  const closeServiceDialog = () => {
+    setServiceDialog(null);
+    setSelectedServiceIds([]);
+    setServicePaymentMethod(null);
+    setServiceQrPayment(null);
+    setServiceQrLoading(false);
+  };
+
+  const ensureSelectedServicesFit = () => {
+    if (!serviceDialog?.booking) return false;
+    const timing = getBookingTiming(serviceDialog.booking);
+    if (!timing.canAddServices) {
+      setError(timing.serviceTooClose ? t('myBookings.serviceWindowTooShort', { minutes: Math.max(0, timing.minutesToEnd) }) : t('myBookings.bookingEnded'));
+      return false;
+    }
+    const selected = serviceDialog.services.filter((service) => selectedServiceIds.includes(service._id));
+    const required = getServiceDurationMinutes(selected) + SERVICE_BOOKING_BUFFER_MINUTES;
+    if (timing.minutesToEnd < required) {
+      setError(t('myBookings.serviceDurationExceedsBooking', { remaining: Math.max(0, timing.minutesToEnd), required }));
+      return false;
+    }
+    return true;
+  };
+
+  const submitWalletServices = async () => {
+    if (!serviceDialog?.booking || selectedServiceIds.length === 0) {
+      setError(t('myBookings.selectAtLeastOneService'));
+      return;
+    }
+    if (!ensureSelectedServicesFit()) return;
+    const res = await runBookingAction(`services-${serviceDialog.booking._id}`, () =>
+      addServicesToBooking(serviceDialog.booking._id, selectedServiceIds)
+    );
+    if (res) {
+      closeServiceDialog();
+      setSuccess(t('myBookings.servicesAdded'));
+    }
+  };
+
+  const createQrServicesPayment = async () => {
+    if (!serviceDialog?.booking || selectedServiceIds.length === 0) {
+      setError(t('myBookings.selectAtLeastOneService'));
+      return;
+    }
+    if (!ensureSelectedServicesFit()) return;
+    setServiceQrLoading(true);
+    setError('');
+    try {
+      const response = await createAdditionalServicesQrPayment(serviceDialog.booking._id, selectedServiceIds);
+      if (!response.ok) {
+        setError(serviceErrorMessage(response, 'myBookings.servicePaymentFailed'));
+        return;
+      }
+      setServiceQrPayment(response.data?.data || null);
+      setSuccess(t('myBookings.serviceQrPaymentCreated'));
+    } catch {
+      setError(t('myBookings.servicePaymentFailed'));
+    } finally {
+      setServiceQrLoading(false);
+    }
+  };
+
+  const pollQrServicesPayment = async () => {
+    if (!serviceQrPayment?.orderCode) return;
+    setServiceQrLoading(true);
+    try {
+      const response = await getAdditionalServicesQrStatus(serviceQrPayment.orderCode);
+      if (!response.ok) {
+        setError(serviceErrorMessage(response, 'myBookings.servicePaymentFailed'));
+        return;
+      }
+      const status = response.data?.status || response.data?.data?.status;
+      if (status === 'PAID') {
+        await loadData(true);
+        closeServiceDialog();
+        setSuccess(t('myBookings.servicePaymentCompleted'));
+      } else if (['CANCELLED', 'EXPIRED'].includes(status)) {
+        setError(t('myBookings.servicePaymentExpired'));
+        setServiceQrPayment(null);
+        setServicePaymentMethod(null);
+      }
+    } catch {
+      setError(t('myBookings.servicePaymentFailed'));
+    } finally {
+      setServiceQrLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!serviceQrPayment?.orderCode) return undefined;
+    const intervalId = window.setInterval(pollQrServicesPayment, 3000);
+    return () => window.clearInterval(intervalId);
+    // The order code identifies one immutable payment attempt; polling should
+    // continue without restarting the timer on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serviceQrPayment?.orderCode]);
 
   const submitPlateChange = async () => {
     if (!dialog?.booking || !vehicleInput) {
@@ -416,6 +617,11 @@ export default function BookingPage() {
       </div>
     );
   }
+
+  const selectedServices = serviceDialog?.services?.filter((service) => selectedServiceIds.includes(service._id)) || [];
+  const selectedServiceDuration = getServiceDurationMinutes(selectedServices);
+  const serviceTiming = serviceDialog ? getBookingTiming(serviceDialog.booking) : null;
+  const selectedServiceNeedsMoreTime = Boolean(serviceTiming && selectedServiceIds.length > 0 && serviceTiming.minutesToEnd < selectedServiceDuration + SERVICE_BOOKING_BUFFER_MINUTES);
 
   return (
     <div className="booking-page min-h-full bg-[#050505] text-white">
@@ -526,8 +732,46 @@ export default function BookingPage() {
                           </span>
                         )}
                     {booking.services?.length > 0 && (
-                      <div className="mt-3 text-xs text-yellow-400/70 font-medium">
-                        {t('myBookings.services')} {booking.services.map((service) => service.serviceName).join(', ')}
+                      <div className="mt-4 space-y-3">
+                        <div className="text-xs text-yellow-400/70 font-medium">
+                          {t('myBookings.services')} {booking.services.map((service) => service.serviceName).join(', ')}
+                        </div>
+                        <div className="space-y-2">
+                          {booking.services.map((service) => {
+                            const progress = getServiceProgress(service, progressNow);
+                            const statusKey = `myBookings.serviceStatus.${String(service.status || 'pending').toLowerCase()}`;
+                            const rawEta = progress.eta || (service.estimatedCompletionAt ? new Date(service.estimatedCompletionAt) : null);
+                            const eta = rawEta && !Number.isNaN(rawEta.getTime()) ? rawEta : null;
+                            const barColor = progress.tone === 'rose' ? 'bg-rose-400' : progress.tone === 'amber' ? 'bg-amber-300' : 'bg-emerald-400';
+                            return <div key={service._id || `${service.serviceId}-${service.serviceName}`} className="rounded-xl border border-white/10 bg-white/[0.025] px-3 py-2.5">
+                              <div className="flex items-center justify-between gap-3 text-xs">
+                                <span className="font-bold text-white/80">{service.serviceName}</span>
+                                <span className={progress.tone === 'rose' ? 'text-rose-300' : progress.tone === 'amber' ? 'text-amber-200' : 'text-emerald-300'}>{t(statusKey, { defaultValue: service.status || 'pending' })}</span>
+                              </div>
+                              <div className="mt-3 grid grid-cols-3 gap-1.5">
+                                {['requested', 'processing', 'completed'].map((stage, index) => (
+                                  <div key={stage} className="space-y-1">
+                                    <div className={`h-1.5 rounded-full ${progress.stage >= index + 1 ? barColor : 'bg-white/10'}`} />
+                                    <div className={`text-[9px] font-bold ${progress.stage >= index + 1 ? 'text-white/70' : 'text-white/30'}`}>{t(`myBookings.serviceStage.${stage}`)}</div>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/45">
+                                <span>{progress.stage < 0 ? t('myBookings.serviceStage.cancelled') : `${progress.percent}%`}</span>
+                                {eta && service.status === 'in_progress' ? <span>{t('myBookings.estimatedCompletion', { time: eta.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) })}</span> : service.status === 'pending' ? <span>{t('myBookings.waitingForStaff')}</span> : service.status === 'done' && progress.completedAt ? <span>{t('myBookings.completedAt', { time: new Date(progress.completedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) })}</span> : null}
+                              </div>
+                              {(getServiceEvidenceUrl(service.preServicePhoto) || getServiceEvidenceUrl(service.afterServicePhoto)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEvidenceDialog(service)}
+                                  className="mt-3 inline-flex items-center rounded-lg border border-cyan-400/25 bg-cyan-400/10 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 transition hover:bg-cyan-400/20"
+                                >
+                                  {t('myBookings.serviceEvidence.viewPhotos')}
+                                </button>
+                              )}
+                            </div>;
+                          })}
+                        </div>
                       </div>
                     )}
                     {booking.refundAmount > 0 && (
@@ -566,6 +810,20 @@ export default function BookingPage() {
                           <TimerReset size={14} />
                           {t('myBookings.extend')}
                         </button>
+                      )}
+                      {timing.canAddServices && (
+                        <button
+                          type="button"
+                          disabled={isBusy || serviceDialogLoading}
+                          onClick={() => openServiceDialog(booking)}
+                          className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-400/20 transition flex items-center gap-2 disabled:opacity-50"
+                        >
+                          {serviceDialogLoading ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                          {t('myBookings.addService')}
+                        </button>
+                      )}
+                      {timing.serviceTooClose && (
+                        <span className="text-[11px] text-amber-200/80">{t('myBookings.serviceWindowTooShort', { minutes: Math.max(0, timing.minutesToEnd) })}</span>
                       )}
                       {timing.canEditBeforeCheckIn && (
                         <button
@@ -629,6 +887,100 @@ export default function BookingPage() {
 
       {linkedBookingId && !activeFeedbackBooking && <p role="alert" className="mt-4 text-rose-300">{t('myBookings.theLinkedBookingIsUnavailable')}</p>}
       {activeFeedbackBooking && <BookingFeedbackModal key={activeFeedbackBooking._id} booking={activeFeedbackBooking} refreshKey={feedbackLocation.key} onClose={closeFeedback} onSubmitted={() => loadData(true)} />}
+      {serviceDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg rounded-3xl border border-emerald-400/20 bg-[#121212] p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4 mb-5">
+              <div>
+                <div className="flex items-center gap-2 text-emerald-300 mb-2"><Wrench size={18} /><span className="text-xs font-bold uppercase tracking-widest">{t('myBookings.addService')}</span></div>
+                <h3 className="text-xl font-black text-white">{serviceQrPayment ? t('myBookings.payServices') : t('myBookings.addServicesTitle')}</h3>
+                <p className="text-sm text-white/45 mt-1">{serviceQrPayment ? t('myBookings.scanQrToPay') : t('myBookings.addServicesHint')}</p>
+              </div>
+              <button type="button" onClick={closeServiceDialog} className="rounded-xl border border-white/10 px-3 py-2 text-xs font-bold text-white/50 hover:text-white hover:bg-white/5 transition">{t('common.close')}</button>
+            </div>
+            {serviceQrPayment ? (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/5 p-4 text-center">
+                  <div className="mx-auto mb-3 flex w-fit rounded-2xl bg-white p-3">
+                    <QRCodeSVG value={serviceQrPayment.qrCode || serviceQrPayment.checkoutUrl || String(serviceQrPayment.orderCode)} size={210} includeMargin />
+                  </div>
+                  <p className="text-sm font-bold text-white">{formatMoney(serviceQrPayment.amount)}</p>
+                  <p className="mt-1 text-xs text-white/50">{t('myBookings.waitingForPayment')}</p>
+                </div>
+                {serviceQrPayment.checkoutUrl && <a href={serviceQrPayment.checkoutUrl} target="_blank" rel="noreferrer" className="block text-center text-sm font-bold text-cyan-300 hover:text-cyan-200">{t('myBookings.openPaymentPage')}</a>}
+                <button type="button" onClick={pollQrServicesPayment} disabled={serviceQrLoading} className="w-full rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-sm font-black text-emerald-200 hover:bg-emerald-400/20 transition disabled:opacity-50">
+                  {serviceQrLoading ? <Loader2 size={16} className="mx-auto animate-spin" /> : t('myBookings.checkPaymentStatus')}
+                </button>
+              </div>
+            ) : serviceDialog.services.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/10 p-8 text-center text-white/45">{t('myBookings.noAdditionalServices')}</div>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {serviceDialog.services.map((service) => {
+                  const selected = selectedServiceIds.includes(service._id);
+                  return (
+                    <button key={service._id} type="button" onClick={() => setSelectedServiceIds((current) => selected ? current.filter((id) => id !== service._id) : [...current, service._id])} className={`w-full rounded-2xl border p-4 text-left transition ${selected ? 'border-emerald-400/50 bg-emerald-400/10' : 'border-white/10 bg-white/[0.02] hover:border-white/20'}`}>
+                      <div className="flex items-center justify-between gap-4"><span className="font-bold text-white">{service.name}</span><span className="font-bold text-[#f7d76b]">{formatMoney(service.price)}</span></div>
+                      <div className="mt-1 text-xs text-white/45">{t('servicesPage.minutes', { value: service.timeCost || service.duration || 0 })}{selected ? ` · ${t('myBookings.selected')}` : ''}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {!serviceQrPayment && serviceDialog.services.length > 0 && <div className="mt-5 border-t border-white/10 pt-4">
+              {selectedServiceNeedsMoreTime && <div className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-100">
+                <div>{t('myBookings.serviceDurationExceedsBooking', { remaining: Math.max(0, serviceTiming?.minutesToEnd || 0), required: selectedServiceDuration + SERVICE_BOOKING_BUFFER_MINUTES })}</div>
+                <div className="mt-1 text-amber-200/70">{t('myBookings.serviceDurationSuggestion')}</div>
+              </div>}
+              <p className="mb-3 text-sm font-bold text-white">{t('myBookings.paymentMethodTitle')}</p>
+              <p className="mb-3 text-xs text-white/50">{t('myBookings.paymentMethodHint')}</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button type="button" disabled={selectedServiceIds.length === 0 || selectedServiceNeedsMoreTime} onClick={() => setServicePaymentMethod('wallet')} className={`rounded-2xl border p-3 text-left transition disabled:opacity-40 ${servicePaymentMethod === 'wallet' ? 'border-emerald-400 bg-emerald-400/10' : 'border-white/10 hover:border-white/25'}`}>
+                  <span className="flex items-center gap-2 font-bold text-white"><WalletCards size={16} />{t('myBookings.payFromWallet')}</span>
+                  <span className="mt-1 block text-xs text-white/50">{t('myBookings.payFromWalletHint')}</span>
+                </button>
+                <button type="button" disabled={selectedServiceIds.length === 0 || selectedServiceNeedsMoreTime} onClick={() => setServicePaymentMethod('qr')} className={`rounded-2xl border p-3 text-left transition disabled:opacity-40 ${servicePaymentMethod === 'qr' ? 'border-cyan-400 bg-cyan-400/10' : 'border-white/10 hover:border-white/25'}`}>
+                  <span className="flex items-center gap-2 font-bold text-white"><QrCode size={16} />{t('myBookings.payByQr')}</span>
+                  <span className="mt-1 block text-xs text-white/50">{t('myBookings.payByQrHint')}</span>
+                </button>
+              </div>
+              <div className="mt-4 flex items-center justify-between gap-3">
+                <span className="text-sm text-white/55">{t('myBookings.selectedServices')}: <strong className="text-white">{selectedServiceIds.length}</strong></span>
+                {servicePaymentMethod === 'wallet' && <button type="button" disabled={selectedServiceIds.length === 0 || selectedServiceNeedsMoreTime || actionLoading.endsWith(serviceDialog.booking._id)} onClick={submitWalletServices} className="rounded-xl bg-emerald-400 px-4 py-2.5 text-sm font-black text-black hover:bg-emerald-300 transition disabled:opacity-40">{actionLoading.endsWith(serviceDialog.booking._id) ? <Loader2 size={16} className="animate-spin" /> : t('myBookings.payServices')}</button>}
+                {servicePaymentMethod === 'qr' && <button type="button" disabled={selectedServiceIds.length === 0 || selectedServiceNeedsMoreTime || serviceQrLoading} onClick={createQrServicesPayment} className="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-black text-black hover:bg-cyan-300 transition disabled:opacity-40">{serviceQrLoading ? <Loader2 size={16} className="animate-spin" /> : t('myBookings.createQrPayment')}</button>}
+              </div>
+            </div>}
+          </div>
+        </div>
+      )}
+      {evidenceDialog && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setEvidenceDialog(null); }}>
+          <div className="w-full max-w-2xl rounded-3xl border border-cyan-400/20 bg-[#121212] p-5 shadow-2xl">
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-cyan-300">{t('myBookings.serviceEvidence.title')}</div>
+                <h3 className="mt-1 text-lg font-black text-white">{evidenceDialog.serviceName}</h3>
+              </div>
+              <button type="button" onClick={() => setEvidenceDialog(null)} className="rounded-xl border border-white/10 px-3 py-2 text-xs font-bold text-white/60 hover:bg-white/5 hover:text-white">
+                {t('common.close')}
+              </button>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {[
+                { key: 'preServicePhoto', label: t('myBookings.serviceEvidence.before'), alt: t('myBookings.serviceEvidence.beforeAlt') },
+                { key: 'afterServicePhoto', label: t('myBookings.serviceEvidence.after'), alt: t('myBookings.serviceEvidence.afterAlt') },
+              ].map(({ key, label, alt }) => {
+                const url = getServiceEvidenceUrl(evidenceDialog[key]);
+                if (!url) return null;
+                return <div key={key} className="overflow-hidden rounded-2xl border border-white/10 bg-black/20">
+                  <img src={url} alt={alt} className="max-h-[55vh] w-full object-contain" />
+                  <div className="px-3 py-2 text-xs font-bold text-white/70">{label}</div>
+                </div>;
+              })}
+            </div>
+          </div>
+        </div>
+      )}
       {dialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#121212] p-6 shadow-2xl">

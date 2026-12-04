@@ -1,5 +1,3 @@
-const { authorizeSlotReservation } = require('../services/slotReservationAuthorizationService');
-const packageParking = require('../services/packageParkingService');
 const axios = require('axios');
 const { assertCredentialCurrent, recordPassCommit } = require('../services/parkingTransitionService');
 const parkingPassService = require('../services/parkingPassService');
@@ -27,14 +25,13 @@ const walletService = require('../services/walletService');
 const pricingEngine = require('../services/pricingEngine');
 const bookingRefundService = require('../services/bookingRefundService');
 const { recordParkingRevenue } = require('../services/parkingRevenueService');
-const { parseAndVerifyAnyMembershipQr, verifyCurrentMembershipQr } = require('../services/membershipQrService');
+const { parseAndVerifyAnyMembershipQr } = require('../services/membershipQrService');
 const { parseAndVerifyBookingQr } = require('../services/bookingQrService');
 const { buildSessionExitQrPayload, parseAndVerifySessionExitQr } = require('../services/sessionQrService');
 const { buildCheckoutChallenge, parseAndVerifyCheckoutChallenge } = require('../services/checkoutChallengeService');
 const { normalizeLicensePlate, arePlatesMatching } = require('../utils/licensePlateUtils');
 const { normalizePhone, getPhoneRegex, getPhoneVariants, getPhoneSearchConditions, claimUserSessionsByPhone } = require('../utils/phoneUtils');
 const { triggerBarrierOpen } = require('../routes/iotRoutes');
-const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const { toPublicActiveSession, toKioskSession } = require('../utils/publicParkingDto');
 const {
   createKioskPaymentIntent,
@@ -63,37 +60,21 @@ const findApprovedVehicleForOwner = async (ownerId) => {
     .lean();
 };
 
-const findActiveMembershipAccess = async (userId, now = new Date(), plate = null) => {
-  const vehicle = plate
-    ? await Vehicle.findOne({
-      owner: userId,
-      status: 'approved',
-      licensePlate: normalizeLicensePlate(plate),
-    }).select('_id')
-    : null;
+const findActiveMembershipAccess = async (userId, now = new Date()) => {
   const entitlements = await MembershipSlotEntitlement.find({
     ownerId: userId,
-    $or: [
-      { vehicleId: { $exists: false } },
-      { vehicleId: null },
-      ...(vehicle ? [{ vehicleId: vehicle._id }] : []),
-    ],
-    validFrom: { $lte: now },
     status: { $in: ['active', 'transfer_locked'] },
     expireAt: { $gt: now },
-  }).sort({ vehicleId: -1, expireAt: 1 }).populate('floorId', 'name floorNumber');
-  const matchingEntitlements = vehicle && entitlements.some((item) => item.vehicleId)
-    ? entitlements.filter((item) => item.vehicleId)
-    : entitlements;
-  if (matchingEntitlements.length) {
+  }).populate('floorId', 'name floorNumber');
+  if (entitlements.length) {
     return {
-      _id: matchingEntitlements[0].sourceSubscriptionId,
+      _id: entitlements[0].sourceSubscriptionId,
       user: userId,
-      expireAt: matchingEntitlements.reduce(
+      expireAt: entitlements.reduce(
         (latest, item) => (item.expireAt > latest ? item.expireAt : latest),
-        matchingEntitlements[0].expireAt
+        entitlements[0].expireAt
       ),
-      slots: matchingEntitlements.map((item) => ({
+      slots: entitlements.map((item) => ({
         floorId: item.floorId,
         slotCode: item.slotCode,
         entitlementId: item._id,
@@ -104,8 +85,6 @@ const findActiveMembershipAccess = async (userId, now = new Date(), plate = null
   }
   return mongoose.model('Subscription').findOne({
     user: userId,
-    bindingVersion: { $ne: 1 },
-    validFrom: { $lte: now },
     status: 'active',
     paymentStatus: 'paid',
     expireAt: { $gt: now },
@@ -199,7 +178,7 @@ const resolveWalletOwnerForSession = async (session) => {
   if (!cleanPlate) return null;
 
   const hasRealDb = mongoose.connection?.readyState === 1;
-  const isVehicleFindOneMocked = Vehicle.findOne?.name !== 'findOne';
+  const isVehicleFindOneMocked = Vehicle.findOne !== mongoose.Model.findOne;
   if (!hasRealDb && !isVehicleFindOneMocked) {
     return null;
   }
@@ -365,7 +344,7 @@ exports.verifyPlate = async (req, res, next) => {
         User.findById(userId).select('username fullName email phone membership')
       ]);
       phone = userDetail?.phone || registeredUser?.phone || phone;
-      registeredOwnerName = registeredUser?.fullName || userDetail?.fullName || registeredUser?.username || 'Customer';
+      registeredOwnerName = registeredUser?.fullName || userDetail?.fullName || registeredUser?.username || 'Khách hàng';
       vehicleModelInfo = [registeredVehicle.brand, registeredVehicle.model, registeredVehicle.color].filter(Boolean).join(' - ');
 
       if (registeredUser && registeredUser.membership && registeredUser.membership.isVip && new Date(registeredUser.membership.expireAt) > new Date()) {
@@ -387,7 +366,7 @@ exports.verifyPlate = async (req, res, next) => {
       }
 
       // Check Subscription (gói tháng/năm)
-      const activeSubscription = await findActiveMembershipAccess(userId, new Date(), cleanPlate);
+      const activeSubscription = await findActiveMembershipAccess(userId);
 
       if (activeSubscription && activeSubscription.slots && activeSubscription.slots.length > 0) {
         let availableSlot = null;
@@ -448,31 +427,26 @@ exports.verifyPlate = async (req, res, next) => {
       }
     }
 
-    // Tìm SĐT trong các session cũ hoặc hồ sơ tài khoản liên kết để tự điền (ưu tiên SĐT mới nhất trên hệ thống)
+    // Tìm SĐT trong các session cũ để tự điền (TC2/TC3)
     const pastSession = await Session.findOne({
       $or: [
         { licensePlate: cleanPlate },
         { licensePlate: fuzzyPlateRegex },
         { licensePlate: { $in: plateVariants } },
       ],
-    }).sort({ checkInTime: -1 }).select('phone userId').lean();
-
-    if (!phone && pastSession?.userId) {
-      const [pastUserDetail, pastUser] = await Promise.all([
-        UserDetail.findOne({ userId: pastSession.userId }).select('phone fullName').lean(),
-        User.findById(pastSession.userId).select('phone fullName username').lean(),
-      ]);
-      phone = pastUserDetail?.phone || pastUser?.phone || null;
-      if (!registeredOwnerName && (pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username)) {
-        registeredOwnerName = pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username;
-      }
-      if (!userId) {
-        userId = pastSession.userId;
-      }
-    }
+      phone: { $exists: true, $nin: [null, ''] }
+    }).sort({ checkInTime: -1 });
 
     if (!phone && pastSession?.phone) {
       phone = pastSession.phone;
+    }
+
+    // Nếu session cũ có userId nhưng phone trong session trống, tra cứu UserDetail
+    if (!phone && pastSession?.userId) {
+      const userDetail = await UserDetail.findOne({ userId: pastSession.userId });
+      if (userDetail?.phone) {
+        phone = userDetail.phone;
+      }
     }
 
     // Tra cứu thông tin người dùng qua SĐT nếu chưa tìm thấy bằng xe đã đăng ký
@@ -490,7 +464,7 @@ exports.verifyPlate = async (req, res, next) => {
             phone = cleanPhone;
             const registeredUser = uDoc || await User.findById(userId).select('username fullName email phone membership').lean();
             if (!registeredOwnerName) {
-              registeredOwnerName = uDetail?.fullName || registeredUser?.fullName || registeredUser?.username || 'Customer';
+              registeredOwnerName = uDetail?.fullName || registeredUser?.fullName || registeredUser?.username || 'Khách hàng';
             }
             if (registeredUser && registeredUser.membership && registeredUser.membership.isVip && new Date(registeredUser.membership.expireAt) > new Date()) {
               isVIP = true;
@@ -569,7 +543,7 @@ exports.verifyPlate = async (req, res, next) => {
         ]);
         if (bUser || bUserDetail) {
           if (!registeredOwnerName) {
-            registeredOwnerName = bUserDetail?.fullName || bUser?.fullName || bUser?.username || 'Customer';
+            registeredOwnerName = bUserDetail?.fullName || bUser?.fullName || bUser?.username || 'Khách hàng';
           }
           if (!phone) {
             phone = bUserDetail?.phone || booking.phone || null;
@@ -713,7 +687,7 @@ exports.verifyPlate = async (req, res, next) => {
               floorName: altBooking.floorId?.name || 'Floor 1',
               scheduledStart: altBooking.scheduledStart,
               scheduledEnd: altBooking.scheduledEnd,
-              ownerName: registeredOwnerName || 'Customer',
+              ownerName: registeredOwnerName || 'Khách hàng',
             };
           }
         } catch (altErr) {
@@ -996,7 +970,7 @@ exports.kioskVerifyQr = async (req, res) => {
         return res.status(409).json({
           success: false,
           code: 'BOOKING_ALREADY_ACTIVE',
-          message: 'This booking has already checked in and is currently inside the parking lot.'
+          message: 'Đơn đặt chỗ này đã check-in và đang ở trong bãi.'
         });
       }
 
@@ -1004,7 +978,7 @@ exports.kioskVerifyQr = async (req, res) => {
         return res.status(400).json({
           success: false,
           code: 'BOOKING_QR_INACTIVE',
-          message: 'This booking code is no longer valid (canceled or completed).'
+          message: 'Mã đặt chỗ không còn hiệu lực (đã hủy hoặc đã hoàn tất).'
         });
       }
 
@@ -1013,7 +987,7 @@ exports.kioskVerifyQr = async (req, res) => {
         return res.status(400).json({
           success: false,
           code: 'BOOKING_TOO_EARLY',
-          message: 'Too early for check-in (allowed up to 30 minutes before scheduled start).'
+          message: 'Chưa đến giờ nhận chỗ (chỉ được check-in sớm tối đa 30 phút trước giờ đặt).'
         });
       }
 
@@ -1061,7 +1035,7 @@ exports.kioskVerifyQr = async (req, res) => {
 
     // 2. Mã QR Thành viên VIP / Thuê bao có chữ ký (VALO_MEMBERSHIP:...)
     if (!resolved && trimmedPayload.startsWith('VALO_MEMBERSHIP')) {
-      const parsed = await verifyCurrentMembershipQr(trimmedPayload);
+      const parsed = parseAndVerifyAnyMembershipQr(trimmedPayload);
       let userId = parsed.userId;
 
       if (parsed.credentialType === 'LEGACY_SUBSCRIPTION') {
@@ -1073,20 +1047,8 @@ exports.kioskVerifyQr = async (req, res) => {
       const user = await User.findById(userId);
       if (!user) return res.status(404).json({ success: false, message: 'VIP account not found' });
 
-      const plate = normalizeLicensePlate(req.body.licensePlate || '');
-      const vehicles = await Vehicle.find({
-        owner: userId,
-        status: 'approved',
-        ...(plate ? { licensePlate: plate } : {}),
-      }).limit(2);
-      if (vehicles.length !== 1) {
-        return res.status(409).json({
-          success: false,
-          message: 'Capture or select the vehicle matching this membership QR.',
-        });
-      }
-      const vehicle = vehicles[0];
-      const activeSub = await findActiveMembershipAccess(userId, new Date(), vehicle.licensePlate);
+      const vehicle = await findApprovedVehicleForOwner(userId);
+      const activeSub = await findActiveMembershipAccess(userId, new Date());
 
       resolved = {
         type: 'MEMBERSHIP',
@@ -1107,7 +1069,7 @@ exports.kioskVerifyQr = async (req, res) => {
           return res.status(409).json({
             success: false,
             code: 'BOOKING_ALREADY_ACTIVE',
-            message: 'This booking has already checked in and is currently inside the parking lot.'
+            message: 'Đơn đặt chỗ này đã check-in và đang ở trong bãi.'
           });
         }
 
@@ -1115,7 +1077,7 @@ exports.kioskVerifyQr = async (req, res) => {
           return res.status(400).json({
             success: false,
             code: 'BOOKING_QR_INACTIVE',
-            message: 'This booking code is no longer valid (unpaid or canceled).'
+            message: 'Mã đặt chỗ không còn hiệu lực (chưa thanh toán hoặc đã hủy).'
           });
         }
 
@@ -1124,7 +1086,7 @@ exports.kioskVerifyQr = async (req, res) => {
           return res.status(400).json({
             success: false,
             code: 'BOOKING_TOO_EARLY',
-            message: 'Too early for check-in (allowed up to 30 minutes before scheduled start).'
+            message: 'Chưa đến giờ nhận chỗ (chỉ được check-in sớm tối đa 30 phút trước giờ đặt).'
           });
         }
 
@@ -1163,7 +1125,7 @@ exports.kioskVerifyQr = async (req, res) => {
     }
 
     if (!resolved) {
-      return res.status(400).json({ success: false, message: 'Invalid Valo Parking QR code' });
+      return res.status(400).json({ success: false, message: 'Mã QR không thuộc hệ thống Valo Parking' });
     }
 
     // -------------------------------------------------------------
@@ -1293,15 +1255,6 @@ exports.createKioskSession = async (req, res, next) => {
     // Đề phòng xe check-in trùng
     const existingSession = await Session.findOne({ licensePlate: cleanPlate, status: 'active' });
     if (existingSession) {
-      const abuseDetectionService = require('../services/abuseDetectionService');
-      abuseDetectionService.recordCheckInViolation({
-        type: 'DUPLICATE_CHECKIN_IN_LOT',
-        userId: existingSession.userId || null,
-        licensePlate: cleanPlate,
-        slotCode: existingSession.parkingSlot || null,
-        reason: `Phương tiện ${cleanPlate} cố tình quét mã check-in barrier khi đang có phiên đỗ hoạt động trong bãi!`,
-        app: req.app,
-      }).catch(() => {});
       return res.status(400).json({
         success: false,
         message: 'Phương tiện này đang có lịch sử đỗ xe hoạt động trong bãi.'
@@ -1387,7 +1340,7 @@ exports.createKioskSession = async (req, res, next) => {
         }
       }
       if (!activeBooking && qrTicket?.booking) {
-        return res.status(409).json({ success: false, code: 'BOOKING_NOT_AVAILABLE', message: 'Booking does not match this license plate or is no longer valid.' });
+        return res.status(409).json({ success: false, code: 'BOOKING_NOT_AVAILABLE', message: 'Booking không thuộc biển số này hoặc không còn hiệu lực' });
       }
       // Khi check-in tại cổng hoặc Kiosk mà booking đã hết hạn hoặc không còn hiệu lực:
       // Không chặn 409 mà tự động tiếp tục chuyển sang luồng Walk-in / Khách thành viên để xe vẫn vào đỗ được.
@@ -1395,35 +1348,10 @@ exports.createKioskSession = async (req, res, next) => {
       activeBooking = await Booking.findOne(bookingWindow).sort({ scheduledStart: 1 });
     }
 
-    // 2. Kiểm tra bãi đầy (TC7) — miễn trừ nếu khách đã có Booking hợp lệ, đang giữ BookingHold cho chính ô này, hoặc có VIP entitlement
+    // 2. Kiểm tra bãi đầy (TC7)
     const capacitySnapshot = await getParkingCapacitySnapshot(now);
-    const hasOwnHold = Boolean(
-      (req.body.holdId && await BookingHold.exists({ _id: req.body.holdId, status: 'active', expiresAt: { $gt: now } }))
-      || (req.body.floorId && req.body.parkingSlot && await BookingHold.exists({
-        floorId: req.body.floorId,
-        slotCode: String(req.body.parkingSlot).trim().toUpperCase(),
-        status: 'active',
-        expiresAt: { $gt: now },
-      }))
-    );
-    const hasActiveVipEntitlement = Boolean(
-      await MembershipSlotEntitlement.exists({
-        $or: [
-          ...(req.body.userId ? [{ userId: req.body.userId }] : []),
-          ...(req.body.floorId && req.body.parkingSlot ? [{
-            floorId: req.body.floorId,
-            slotCode: String(req.body.parkingSlot).trim().toUpperCase(),
-          }] : []),
-        ],
-        status: { $in: ['active', 'transfer_locked'] },
-        expireAt: { $gt: now },
-      })
-    );
-    if (
-      capacitySnapshot.totalSlots === 0
-      || (capacitySnapshot.occupiedSlots >= capacitySnapshot.totalSlots && !activeBooking && !hasOwnHold && !hasActiveVipEntitlement)
-    ) {
-      return res.status(400).json({ success: false, message: 'Parking lot is currently full. Please come back later.' });
+    if (capacitySnapshot.totalSlots === 0 || (capacitySnapshot.occupiedSlots >= capacitySnapshot.totalSlots && !activeBooking)) {
+      return res.status(400).json({ success: false, message: 'Bãi xe hiện đã đầy. Vui lòng quay lại sau.' });
     }
 
     // Tải ảnh biển số lên Cloudinary nếu có
@@ -1481,7 +1409,7 @@ exports.createKioskSession = async (req, res, next) => {
     }
 
     if (isVehicleApprovedForVIP) {
-      const sub = await findActiveMembershipAccess(userId, now, cleanPlate);
+      const sub = await findActiveMembershipAccess(userId, now);
       if (sub && sub.slots && sub.slots.length > 0) {
         let availableSlot = null;
         let occupiedBySelfCount = 0;
@@ -1629,7 +1557,7 @@ exports.createKioskSession = async (req, res, next) => {
 
     // Bắt buộc nhập số điện thoại với Khách Vãng Lai (Không User, không Booking, không Sub)
     if (!userId && !activeBooking && !activeSubscription && !finalPhone) {
-      return res.status(400).json({ success: false, message: 'Please enter a phone number to check in.' });
+      return res.status(400).json({ success: false, message: 'Vui lòng nhập số điện thoại để Check-in' });
     }
 
     // Xử lý các luồng Check-in
@@ -1664,7 +1592,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           code: 'EARLY_OCCUPIED',
-          message: 'Your reserved parking slot is currently occupied. Please select another slot on the map or contact staff.'
+          message: 'Ô đỗ đặt trước của bạn hiện chưa trống. Vui lòng chọn ô khác trên bản đồ hoặc liên hệ nhân viên.'
         });
       }
 
@@ -1731,7 +1659,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           code: 'HOLD_REQUIRED',
-          message: 'The parking slot must be temporarily held before check-in. Please re-select your slot.',
+          message: 'Ô đỗ cần được khóa tạm thời trước khi check-in. Vui lòng chọn lại ô đỗ.',
         });
       }
 
@@ -1745,7 +1673,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           code: 'HOLD_EXPIRED',
-          message: 'Slot hold has expired. Please select a slot again.',
+          message: 'Thời gian giữ ô đã hết hạn. Vui lòng chọn lại ô đỗ.',
         });
       }
 
@@ -1756,7 +1684,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           code: 'HOLD_SLOT_MISMATCH',
-          message: 'Slot hold details do not match the selected slot. Please select again.',
+          message: 'Thông tin giữ ô không khớp với ô đỗ đã chọn. Vui lòng chọn lại ô đỗ.',
         });
       }
 
@@ -1764,7 +1692,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           code: 'HOLD_PLATE_MISMATCH',
-          message: 'This slot hold does not belong to this license plate. Please select again.',
+          message: 'Giữ ô tạm thời không thuộc biển số xe này. Vui lòng chọn lại ô đỗ.',
         });
       }
     } else if (bookingHoldId) {
@@ -1777,7 +1705,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           code: 'HOLD_EXPIRED',
-          message: 'Slot hold has expired. Please select a slot again.',
+          message: 'Thời gian giữ ô đã hết hạn. Vui lòng chọn lại ô đỗ.',
         });
       }
     }
@@ -1789,7 +1717,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(403).json({
           success: false,
           code: 'HOLD_OWNER_MISMATCH',
-          message: 'This slot hold does not belong to this vehicle or user.',
+          message: 'Giữ ô tạm thời không thuộc về phương tiện/người dùng này.',
         });
       }
       if (
@@ -1800,7 +1728,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           code: 'HOLD_CONTEXT_MISMATCH',
-          message: 'Slot hold details do not match this check-in session.',
+          message: 'Thông tin giữ ô không khớp với lần check-in này.',
         });
       }
     }
@@ -1816,7 +1744,7 @@ exports.createKioskSession = async (req, res, next) => {
         return res.status(400).json({
           success: false,
           code: 'SLOT_OCCUPIED',
-          message: 'This slot is currently occupied. Please choose another slot.',
+          message: 'Ô đỗ này hiện đã có xe đỗ. Vui lòng chọn ô khác.',
         });
       }
 
@@ -1858,14 +1786,6 @@ exports.createKioskSession = async (req, res, next) => {
           });
         }
       }
-
-      await authorizeSlotReservation({
-        floorId: finalFloorId,
-        slotCode: normalizedFinalSlot,
-        userId,
-        licensePlate: cleanPlate,
-        at: new Date(),
-      });
     }
 
     let newSession;
@@ -1945,24 +1865,12 @@ exports.createKioskSession = async (req, res, next) => {
           }
         }
 
-        const packageContext = await packageParking.checkInContext({
-          entitlementId: finalEntitlementId,
-          subscriptionId: finalSubscriptionId,
-          userId,
-          licensePlate: cleanPlate,
-          floorId: finalFloorId,
-          slotCode: normalizedFinalSlot,
-          now,
-          session: entryDbSession,
-        });
         const createdSessions = await Session.create([{
           licensePlate: cleanPlate,
           userId,
           bookingId,
           subscriptionId: finalSubscriptionId,
           entitlementId: finalEntitlementId,
-          packageContext,
-          vehicleId: packageContext?.vehicleId,
           type: sessionType,
           source: req.parkingPassAction && req.user ? 'staff_manual' : 'kiosk',
           phone: finalPhone || null,
@@ -2026,7 +1934,7 @@ exports.createKioskSession = async (req, res, next) => {
             { session: entryDbSession }
           );
           if (consumedHold.modifiedCount !== 1) {
-            throw Object.assign(new Error('Slot hold was already consumed by another request.'), {
+            throw Object.assign(new Error('Giữ ô đã được xử lý bởi request khác'), {
               statusCode: 409,
               code: 'HOLD_ALREADY_USED',
             });
@@ -2175,27 +2083,10 @@ exports.kioskExitScan = async (req, res, next) => {
     const isStaff = ['staff', 'admin'].includes(req.user?.role);
     let resolvedBySessionQr = false;
 
-    if (sessionId && !isStaff && !trimmedPayload.startsWith('VALO_MEMBERSHIP')) {
-      return res.status(403).json({ success: false, code: 'STAFF_SESSION_LOOKUP_REQUIRED', message: 'Session ID lookup is restricted to staff.' });
+    if (sessionId && !isStaff) {
+      return res.status(403).json({ success: false, code: 'STAFF_SESSION_LOOKUP_REQUIRED', message: 'Session ID chỉ được dùng bởi nhân viên' });
     }
-    if (trimmedPayload.startsWith('VALO_MEMBERSHIP')) {
-      const credential = await verifyCurrentMembershipQr(trimmedPayload);
-      if (req.kioskDevice && !licensePlate) return res.status(400).json({ success: false, message: 'Capture the vehicle plate before membership checkout.' });
-      const plateHint = detectedPlate || licensePlate;
-      let matches = await Session.find({ userId: credential.userId, type: 'SUBSCRIPTION', status: 'active',
-        ...(credential.subscriptionId ? { subscriptionId: credential.subscriptionId } : {}),
-        ...(sessionId ? { _id: sessionId } : {}), ...(plateHint ? { licensePlate: normalizeLicensePlate(plateHint) } : {}),
-      }).limit(2);
-      if (matches.length > 1 && plateHint) {
-        matches = matches.filter((candidate) => arePlatesMatching(candidate.licensePlate, plateHint));
-      }
-      if (matches.length !== 1) return res.status(409).json({ success: false, message: 'Select the parked vehicle matching this membership QR.' });
-      session = matches[0];
-      req.membershipQrCredential = credential;
-    }
-
-
-    if (!session && sessionId && mongoose.Types.ObjectId.isValid(sessionId)) {
+    if (sessionId && mongoose.Types.ObjectId.isValid(sessionId)) {
       session = await Session.findOne({ _id: sessionId, status: 'active' });
     }
 
@@ -2284,17 +2175,16 @@ exports.kioskExitScan = async (req, res, next) => {
         } catch (e) { }
       }
 
-      // 3. Nếu có qrPayload được gửi lên từ máy quét QR nhưng không khớp bất kỳ định dạng vé hợp lệ nào -> từ chối ngay, không fallback sang biển số camera!
+      // 3. Biển số trực tiếp chỉ dùng cho camera/nhân viên, không coi là credential QR.
       if (!session) {
-        return res.status(400).json({
-          success: false,
-          code: 'INVALID_EXIT_QR',
-          message: 'Invalid or unrecognized Valo Parking QR code.',
-        });
+        const cleanPlate = normalizeLicensePlate(trimmedPayload);
+        if (cleanPlate && cleanPlate.length >= 6 && cleanPlate.length <= 12) {
+          session = await Session.findOne({ licensePlate: cleanPlate, status: 'active' });
+        }
       }
     }
 
-    if (!session && !trimmedPayload && licensePlate) {
+    if (!session && licensePlate) {
       const cleanPlate = normalizeLicensePlate(licensePlate);
       session = await Session.findOne({ licensePlate: cleanPlate, status: 'active' });
     }
@@ -2326,7 +2216,7 @@ exports.kioskExitScan = async (req, res, next) => {
 
       return res.status(404).json({
         success: false,
-        message: 'No active parking session found for the scanned vehicle or QR code.',
+        message: 'Không tìm thấy phiên đỗ xe hoạt động tương ứng với thông tin quét',
         violations: notFoundViolations,
       });
     }
@@ -2335,7 +2225,7 @@ exports.kioskExitScan = async (req, res, next) => {
       return res.status(422).json({
         success: false,
         code: 'EXIT_CAMERA_REQUIRED',
-        message: 'Exit camera plate image is required to verify the vehicle.',
+        message: 'Kiosk cần ảnh biển số tại cổng ra để xác thực phương tiện.',
       });
     }
 
@@ -2343,7 +2233,7 @@ exports.kioskExitScan = async (req, res, next) => {
       return res.status(409).json({
         success: false,
         code: 'EXIT_PLATE_MISMATCH',
-        message: `Exit plate (${actualExitPlate}) does not match active session (${session.licensePlate}).`,
+        message: `Biển số tại cổng ra (${actualExitPlate}) không khớp với session (${session.licensePlate})`,
       });
     }
 
@@ -2352,16 +2242,14 @@ exports.kioskExitScan = async (req, res, next) => {
       return res.status(422).json({
         success: false,
         code: 'EXIT_PLATE_UNREADABLE',
-        message: 'Unable to read license plate at exit gate. Please capture a clearer image.',
+        message: 'Không thể xác định biển số tại cổng ra. Vui lòng chụp lại ảnh rõ hơn.',
       });
     }
 
     Session.assertNoActiveServiceJobs(session);
 
     const now = new Date();
-    let pricing = session.type === 'SUBSCRIPTION'
-      ? await packageParking.quoteParking(session, now)
-      : await pricingEngine.calculatePrice(session.checkInTime, now);
+    let pricing = await pricingEngine.calculatePrice(session.checkInTime, now);
 
     let walletBalance = 0;
     let isEarlyExit = false;
@@ -2406,27 +2294,31 @@ exports.kioskExitScan = async (req, res, next) => {
     } else if (session.type === 'SUBSCRIPTION') {
       let isSubActive = false;
       if (session.entitlementId) {
-        isSubActive = Boolean(await MembershipSlotEntitlement.exists({
-          _id: session.entitlementId,
-          ownerId: session.userId,
-          status: { $in: ['active', 'transfer_locked'] },
-          expireAt: { $gt: now },
-        }));
+        isSubActive = Boolean(
+          await MembershipSlotEntitlement.exists({
+            _id: session.entitlementId,
+            ownerId: session.userId,
+            status: { $in: ['active', 'transfer_locked'] },
+            expireAt: { $gt: now },
+          })
+        );
       } else if (session.userId) {
-        isSubActive = Boolean(await findActiveMembershipAccess(session.userId, now, session.licensePlate));
+        isSubActive = Boolean(await findActiveMembershipAccess(session.userId, now));
       }
 
       if (isSubActive) {
         amountToPay = 0;
         refundAmount = 0;
       } else {
+        // Gói vừa hết hạn trong lúc xe đang đỗ: miễn phí phần trước expireAt, chỉ tính phí phần phát sinh sau expireAt
         const expiredMembership = await findLatestExpiredMembershipForSession(session, now);
         subscriptionExpiredAt = expiredMembership?.expireAt || null;
-        const billableStart = subscriptionExpiredAt
-          && new Date(subscriptionExpiredAt) > new Date(session.checkInTime)
-          && new Date(subscriptionExpiredAt) < now
-          ? new Date(subscriptionExpiredAt)
-          : session.checkInTime;
+        const billableStart =
+          subscriptionExpiredAt &&
+            new Date(subscriptionExpiredAt) > new Date(session.checkInTime) &&
+            new Date(subscriptionExpiredAt) < now
+            ? new Date(subscriptionExpiredAt)
+            : session.checkInTime;
         pricing = await pricingEngine.calculatePrice(billableStart, now);
         amountToPay = pricing.finalTotal;
         refundAmount = 0;
@@ -2442,7 +2334,7 @@ exports.kioskExitScan = async (req, res, next) => {
     let registeredOwner = null;
     const cleanSessionPlate = normalizeLicensePlate(session.licensePlate || '');
     const hasRealDb = mongoose.connection?.readyState === 1;
-    const isVehicleFindOneMocked = Vehicle.findOne?.name !== 'findOne';
+    const isVehicleFindOneMocked = Vehicle.findOne !== mongoose.Model.findOne;
     if (cleanSessionPlate && (hasRealDb || isVehicleFindOneMocked)) {
       const regVariants = [cleanSessionPlate, String(session.licensePlate || '').trim()].filter(Boolean);
       registeredVehicle = await Vehicle.findOne({
@@ -2456,7 +2348,7 @@ exports.kioskExitScan = async (req, res, next) => {
     }
 
     const effectiveOwnerId = walletOwnerId || registeredVehicle?.owner || session.userId || null;
-    const isUserFindByIdMocked = User.findById?.name !== 'findById';
+    const isUserFindByIdMocked = User.findById !== mongoose.Model.findById;
     if (effectiveOwnerId && (hasRealDb || isUserFindByIdMocked)) {
       try {
         registeredOwner = await User.findById(effectiveOwnerId).select('username fullName email phone').lean();
@@ -2504,7 +2396,7 @@ exports.kioskExitScan = async (req, res, next) => {
       data: {
         session: toKioskSession(session),
         checkOutTime: now,
-        durationHours: pricing.sessionDurationHours ?? pricing.durationHours,
+        durationHours: pricing.durationHours,
         expectedHours: session.expectedDurationHours,
         totalPrice: pricing.finalTotal,
         amountToPay,
@@ -2525,8 +2417,8 @@ exports.kioskExitScan = async (req, res, next) => {
           vehicleModelInfo: [registeredVehicle?.brand, registeredVehicle?.model, registeredVehicle?.color].filter(Boolean).join(' - ') || null,
         } : null,
         walletInfo: {
-          hasWallet: canUseWallet || canAutoPay,
-          balance: (canUseWallet || canAutoPay) ? walletBalance : 0,
+          hasWallet: canUseWallet,
+          balance: canUseWallet ? walletBalance : 0,
           canAutoPay,
           deficit: Math.max(0, amountToPay - (canUseWallet ? walletBalance : 0)),
         },
@@ -2545,7 +2437,7 @@ exports.kioskExitScan = async (req, res, next) => {
         bookingEnd,
         refundBreakdown,
         isSubscriptionExpired: session.type === 'SUBSCRIPTION' && amountToPay > 0,
-        subscriptionExpiredAt: pricing.appliedEntitlement?.expireAt || subscriptionExpiredAt,
+        subscriptionExpiredAt,
         violationDetails,
         violations: plateViolationsSummary,
       }
@@ -2618,7 +2510,6 @@ exports.verifyPhone = async (req, res, next) => {
  */
 exports.kioskCheckout = async (req, res, next) => {
   try {
-    if (req.kioskDevice) req.body.exitGate = req.kioskDevice.gate;
     let {
       sessionId,
       exitImageBase64,
@@ -2645,7 +2536,7 @@ exports.kioskCheckout = async (req, res, next) => {
           return res.status(403).json({
             success: false,
             code: 'CHECKOUT_CHALLENGE_MISMATCH',
-            message: 'Checkout verification does not match this session.',
+            message: 'Xác thực checkout không khớp với session',
           });
         }
         hasVerifiedCheckoutChallenge = true;
@@ -2669,7 +2560,7 @@ exports.kioskCheckout = async (req, res, next) => {
         return res.status(403).json({
           success: false,
           code: 'CHECKOUT_CHALLENGE_REQUIRED',
-          message: 'Checkout session verification is required.',
+          message: 'Thiếu xác thực phiên checkout',
         });
       }
     }
@@ -2680,7 +2571,7 @@ exports.kioskCheckout = async (req, res, next) => {
         return res.status(200).json({
           success: true,
           replayed: true,
-          message: 'Checkout has already been completed.',
+          message: 'Checkout đã được hoàn tất trước đó',
           data: { session: toKioskSession(session), status: 'completed' },
         });
       }
@@ -2695,23 +2586,15 @@ exports.kioskCheckout = async (req, res, next) => {
           return res.status(200).json({
             success: true,
             replayed: true,
-            message: 'Checkout has already been completed.',
+            message: 'Checkout đã được hoàn tất trước đó',
             data: { paymentIntentId: settledIntent._id, status: 'SETTLED' },
           });
         }
       }
-      return res.status(404).json({ success: false, message: 'No active parking session found.' });
+      return res.status(404).json({ success: false, message: 'Không tìm thấy phiên đỗ xe hoạt động' });
     }
 
     Session.assertNoActiveServiceJobs(session);
-
-    if (req.kioskDevice && (!req.body.licensePlate
-      || normalizeLicensePlate(req.body.licensePlate) !== normalizeLicensePlate(session.licensePlate))) {
-      return res.status(409).json({
-        success: false,
-        message: 'The captured vehicle plate does not match this parking session.',
-      });
-    }
 
     if (typeof req.body.qrPayload === 'string' && /^(VALO_PASS|VALO_BOOKING):/.test(req.body.qrPayload.trim())) {
       req.body.qrPayload = req.body.qrPayload.trim();
@@ -2719,20 +2602,6 @@ exports.kioskCheckout = async (req, res, next) => {
       if (!ticket.allowedActions.includes('CHECK_OUT') || String(ticket.session?._id) !== String(session._id)) return res.status(409).json({ success: false, message: 'QR is not valid for this checkout session' });
       if (req.kioskDevice && (!req.body.licensePlate || normalizeLicensePlate(req.body.licensePlate) !== normalizeLicensePlate(ticket.licensePlate))) return res.status(400).json({ success: false, message: 'Captured vehicle plate must match the checkout QR' });
       req.parkingQrCredential = { passId: ticket.pass._id, expectedVersion: ticket.pass.legacy ? null : ticket.pass.qrVersion, bookingId: ticket.booking?._id, expectedBookingQrVersion: req.body.qrPayload.startsWith('VALO_BOOKING:') ? parseAndVerifyBookingQr(req.body.qrPayload).version : null };
-    }
-
-    if (typeof req.body.qrPayload === 'string' && req.body.qrPayload.trim().startsWith('VALO_MEMBERSHIP')) {
-      const credential = await verifyCurrentMembershipQr(req.body.qrPayload.trim());
-      if (session.type !== 'SUBSCRIPTION' || String(credential.userId) !== String(session.userId)
-        || (credential.subscriptionId && String(credential.subscriptionId) !== String(session.subscriptionId))
-        || (req.kioskDevice && (!req.body.licensePlate
-          || normalizeLicensePlate(req.body.licensePlate) !== normalizeLicensePlate(session.licensePlate)))) {
-        return res.status(409).json({
-          success: false,
-          message: 'The membership QR or captured plate does not match this parking session.',
-        });
-      }
-      req.membershipQrCredential = credential;
     }
 
     let walletOwnerId = null;
@@ -2752,30 +2621,7 @@ exports.kioskCheckout = async (req, res, next) => {
       ? await checkoutAttempts.verifyAttempt({ attemptId: req.body.checkoutAttemptId, sessionId: session._id })
       : null;
     if (verifiedAttempt) now = verifiedAttempt.quoteTime;
-    if (session.type === 'SUBSCRIPTION' && verifiedAttempt && !verifiedAttempt.pricingBreakdown) {
-      return res.status(409).json({
-        success: false,
-        message: 'The original package payment quote is unavailable. Contact staff for payment reconciliation.',
-      });
-    }
-    let pricing;
-    if (verifiedAttempt?.pricingBreakdown) {
-      pricing = verifiedAttempt.pricingBreakdown;
-      if (String(pricing.sessionId) !== String(session._id)
-        || new Date(pricing.quotedAt).getTime() !== now.getTime()
-        || new Date(pricing.sessionCheckInTime).getTime() !== new Date(session.checkInTime).getTime()
-        || (session.type === 'SUBSCRIPTION'
-          && (pricing.amountToPay !== verifiedAttempt.amountDue || pricing.finalTotal !== verifiedAttempt.amountDue))) {
-        return res.status(409).json({
-          success: false,
-          message: 'The paid parking quote does not match this session. Contact staff for payment reconciliation.',
-        });
-      }
-    } else {
-      pricing = session.type === 'SUBSCRIPTION'
-        ? await packageParking.quoteParking(session, now)
-        : await pricingEngine.calculatePrice(session.checkInTime, now);
-    }
+    let pricing = await pricingEngine.calculatePrice(session.checkInTime, now);
 
     // Xử lý upload ảnh exit (chỉ upload Cloudinary khi không phải vietqr để không làm nghẽn tạo mã QR)
     let exitImage_url = null;
@@ -2803,7 +2649,7 @@ exports.kioskCheckout = async (req, res, next) => {
     if (session.type === 'BOOKING' && session.bookingId) {
       booking = await Booking.findById(session.bookingId);
       if (booking) {
-        refundBreakdown = verifiedAttempt?.settlementQuote?.refundBreakdown || await bookingRefundService.quoteEarlyCheckout(
+        refundBreakdown = await bookingRefundService.quoteEarlyCheckout(
           booking,
           session,
           now
@@ -2819,56 +2665,57 @@ exports.kioskCheckout = async (req, res, next) => {
         pricing = refundBreakdown.pricingBreakdown;
       }
     } else if (session.type === 'SUBSCRIPTION') {
-      amountToPay = pricing.amountToPay;
-    }
+      let isSubActive = false;
+      if (session.entitlementId) {
+        isSubActive = Boolean(
+          await MembershipSlotEntitlement.exists({
+            _id: session.entitlementId,
+            ownerId: session.userId,
+            status: { $in: ['active', 'transfer_locked'] },
+            expireAt: { $gt: now },
+          })
+        );
+      } else if (session.userId) {
+        isSubActive = Boolean(await findActiveMembershipAccess(session.userId, now));
+      }
 
-    if (verifiedAttempt?.settlementQuote
-      && (verifiedAttempt.settlementQuote.amountToPay !== amountToPay
-        || verifiedAttempt.settlementQuote.refundAmount !== refundAmount
-        || (booking && verifiedAttempt.settlementQuote.keepPaused !== (keepPaused === true || keepPaused === 'true')))) {
-      return res.status(409).json({
-        success: false,
-        message: 'The paid quote does not match this checkout choice. Use the original payment flow.',
-      });
-    }
-    if (paymentMethod === 'qr' && verifiedAttempt && verifiedAttempt.amountDue !== amountToPay) {
-      return res.status(402).json({ success: false, message: 'Payment amount does not match checkout' });
-    }
-    if (paymentMethod === 'wallet' && amountToPay > 0 && amountToPay < 1000) {
-      return res.status(400).json({
-        success: false,
-        message: 'Wallet payments require at least 1,000 VND. Use bank payment or staff cash confirmation.',
-      });
-    }
-    if (paymentMethod === 'cash' && req.body.expectedAmount !== undefined
-      && Number(req.body.expectedAmount) !== Number(amountToPay)) {
-      return res.status(409).json({
-        success: false,
-        message: 'The parking fee has changed. Refresh the invoice before confirming cash received.',
-        data: { amountToPay, pricingBreakdown: pricing },
-      });
+      if (isSubActive) {
+        amountToPay = 0;
+      } else {
+        // Gói hết hạn trong lúc xe đang đỗ: chỉ thu phần phát sinh sau mốc expireAt
+        const expiredMembership = await findLatestExpiredMembershipForSession(session, now);
+        const expiredAt = expiredMembership?.expireAt || null;
+        const billableStart =
+          expiredAt &&
+            new Date(expiredAt) > new Date(session.checkInTime) &&
+            new Date(expiredAt) < now
+            ? new Date(expiredAt)
+            : session.checkInTime;
+        pricing = await pricingEngine.calculatePrice(billableStart, now);
+        amountToPay = pricing.finalTotal;
+      }
     }
 
     if (amountToPay > 0 && !['wallet', 'vietqr', 'qr', 'cash'].includes(paymentMethod)) {
-      return res.status(400).json({ success: false, message: 'Invalid payment method.' });
+      return res.status(400).json({ success: false, message: 'Phương thức thanh toán không hợp lệ' });
     }
 
     // 1. Kiểm tra tài khoản & trừ tiền
     if (amountToPay > 0) {
       if (paymentMethod === 'wallet') {
-        const authorizedWalletOwner = walletOwnerId || await resolveWalletOwnerForSession(session);
-        const isWalletOwner = Boolean(req.user && sameObjectId(req.user._id, authorizedWalletOwner));
+        const isWalletOwner = Boolean(req.user && sameObjectId(req.user._id, walletOwnerId));
         const isKioskOrQrVerified = hasVerifiedCheckoutChallenge || Boolean(req.parkingQrCredential);
-        if (!authorizedWalletOwner || (!isWalletOwner && !isKioskOrQrVerified)) {
+        if (!isWalletOwner && !isKioskOrQrVerified) {
           return res.status(403).json({
             success: false,
             code: 'WALLET_OWNER_REQUIRED',
-            message: 'Only the account owner or a verified kiosk may pay via wallet.',
+            message: 'Chỉ chủ tài khoản hoặc kiosk đã xác thực mới được thanh toán bằng Wallet',
           });
         }
-        const wallet = await walletService.getOrCreateWallet(authorizedWalletOwner);
+
+        const wallet = await walletService.getOrCreateWallet(walletOwnerId);
         if (wallet.balance < amountToPay) {
-          return res.status(400).json({ success: false, message: 'Insufficient wallet balance to cover the parking fee.' });
+          return res.status(400).json({ success: false, message: 'Số dư ví không đủ để thanh toán phí phát sinh' });
         }
 
         if (!session.userId) {
@@ -2878,18 +2725,7 @@ exports.kioskCheckout = async (req, res, next) => {
         session.paymentStatus = 'paid';
       } else if (paymentMethod === 'vietqr') {
         if (req.parkingPassAction || req.body.useCheckoutAttempt) {
-          const payment = await checkoutAttempts.createAttempt({
-            sessionId: session._id,
-            amountDue: amountToPay,
-            quoteTime: now,
-            pricingBreakdown: pricing,
-            settlementQuote: {
-              amountToPay,
-              refundAmount,
-              refundBreakdown,
-              keepPaused: keepPaused === true || keepPaused === 'true',
-            },
-          });
+          const payment = await checkoutAttempts.createAttempt({ sessionId: session._id, amountDue: amountToPay, quoteTime: now });
           return res.status(200).json({ success: true, requiresPayment: true, data: payment });
         }
 
@@ -2911,7 +2747,7 @@ exports.kioskCheckout = async (req, res, next) => {
         if (paymentIntent.checkoutUrl && paymentIntent.qrCode) {
           return res.status(200).json({
             success: true,
-            message: 'Please scan the VietQR code to open the exit barrier.',
+            message: 'Vui lòng thanh toán qua VietQR để mở cổng',
             requiresPayment: true,
             data: {
               paymentIntentId: paymentIntent._id,
@@ -2928,52 +2764,42 @@ exports.kioskCheckout = async (req, res, next) => {
 
         if (!checkoutUrl || !qrCode) {
           try {
-            const clientUrl = getPrimaryClientUrl();
-            const integerAmount = Math.round(Number(amountToPay));
             const paymentData = {
               orderCode: paymentIntent.providerOrderCode,
-              amount: integerAmount,
+              amount: amountToPay,
               description: `VALO Checkout`,
-              returnUrl: `${clientUrl}/kiosk/checkout-success`,
-              cancelUrl: `${clientUrl}/kiosk/checkout-cancel`,
+              returnUrl: process.env.CLIENT_URL || 'http://localhost:5173/kiosk/checkout-success',
+              cancelUrl: process.env.CLIENT_URL || 'http://localhost:5173/kiosk/checkout-cancel',
               items: [
                 {
                   name: `Phi gui xe ${session.licensePlate}`,
                   quantity: 1,
-                  price: integerAmount,
+                  price: amountToPay,
                 },
               ],
             };
 
             const paymentLink = await Promise.race([
               payos.paymentRequests.create(paymentData),
-              new Promise((_, reject) => setTimeout(() => reject(new Error('PayOS timeout')), 8000)),
+              new Promise((_, reject) => setTimeout(() => reject(new Error('PayOS timeout')), 3500)),
             ]);
             await attachProviderPayment(paymentIntent, paymentLink);
             checkoutUrl = paymentLink.checkoutUrl;
             qrCode = paymentLink.qrCode;
           } catch (payosErr) {
-            console.warn('[kioskCheckout] PayOS create warning:', payosErr.message);
-            const bankBin = process.env.VIETQR_BANK_BIN;
-            const bankAcc = process.env.VIETQR_ACCOUNT_NO;
-            if (bankBin && bankAcc) {
-              const cleanPlate = (session.licensePlate || '').replace(/[^A-Z0-9]/g, '');
-              const desc = encodeURIComponent(`VALO ${cleanPlate}`);
-              qrCode = `https://img.vietqr.io/image/${bankBin}-${bankAcc}-qr_only.png?amount=${Math.round(Number(amountToPay))}&addInfo=${desc}&accountName=VALO%20PARKING`;
-              checkoutUrl = qrCode;
-            } else {
-              return res.status(503).json({
-                success: false,
-                code: 'PAYOS_QR_UNAVAILABLE',
-                message: 'PayOS payment QR is temporarily unavailable. Please retry or pay at counter.',
-              });
-            }
+            console.warn('[kioskCheckout] PayOS create warning, generating standard VietQR fallback:', payosErr.message);
+            const bankBin = process.env.VIETQR_BANK_BIN || '970422'; // MB Bank
+            const bankAcc = process.env.VIETQR_ACCOUNT_NO || '0904555791';
+            const cleanPlate = (session.licensePlate || '').replace(/[^A-Z0-9]/g, '');
+            const desc = encodeURIComponent(`VALO ${cleanPlate}`);
+            qrCode = `https://img.vietqr.io/image/${bankBin}-${bankAcc}-qr_only.png?amount=${amountToPay}&addInfo=${desc}&accountName=VALO%20PARKING`;
+            checkoutUrl = qrCode;
           }
         }
 
         return res.status(200).json({
           success: true,
-          message: 'Please scan the VietQR code to open the exit barrier.',
+          message: 'Vui lòng thanh toán qua VietQR để mở cổng',
           requiresPayment: true,
           data: {
             paymentIntentId: paymentIntent._id,
@@ -2990,7 +2816,7 @@ exports.kioskCheckout = async (req, res, next) => {
           }
         } else {
           if (!paymentIntentId) {
-            return res.status(400).json({ success: false, message: 'Missing payment intent for QR transaction.' });
+            return res.status(400).json({ success: false, message: 'Thiếu payment intent cho giao dịch QR' });
           }
           const PaymentIntent = require('../models/PaymentIntent');
           const paymentIntent = await PaymentIntent.findOne({
@@ -3000,10 +2826,10 @@ exports.kioskCheckout = async (req, res, next) => {
             provider: 'PAYOS',
           });
           if (!paymentIntent || !['PAID', 'SETTLED'].includes(paymentIntent.status)) {
-            return res.status(402).json({ success: false, message: 'QR payment has not been confirmed yet.' });
+            return res.status(402).json({ success: false, message: 'Thanh toán QR chưa được xác nhận' });
           }
           if (paymentIntent.expiresAt && paymentIntent.expiresAt <= now && paymentIntent.status === 'PENDING') {
-            return res.status(402).json({ success: false, message: 'Payment intent has expired. Please retry to generate a new QR code.' });
+            return res.status(402).json({ success: false, message: 'Payment intent đã hết hạn, vui lòng tạo lại giao dịch' });
           }
           const quotedAmount = Number(paymentIntent.metadata?.quotedAmount);
           if (
@@ -3013,7 +2839,7 @@ exports.kioskCheckout = async (req, res, next) => {
             return res.status(409).json({
               success: false,
               code: 'PAYMENT_AMOUNT_MISMATCH',
-              message: 'Payment amount mismatch. Please retry to generate a new QR code.',
+              message: 'Payment intent có số tiền không hợp lệ, vui lòng tạo lại giao dịch',
             });
           }
           amountToPay = Number(paymentIntent.amount);
@@ -3177,13 +3003,7 @@ exports.kioskCheckout = async (req, res, next) => {
 
           await recordPassCommit(req, completedSession, pauseSession);
           if (verifiedAttempt) {
-            const paid = await CheckoutAttempt.updateOne({
-              _id: verifiedAttempt._id,
-              sessionId: session._id,
-              orderCode: verifiedAttempt.orderCode,
-              amountDue: amountToPay,
-              status: 'paid',
-            }, { $set: { status: 'settled', settledAt: new Date() } }, { session: pauseSession });
+            const paid = await CheckoutAttempt.updateOne({ _id: verifiedAttempt._id, status: 'paid' }, { $set: { status: 'settled', settledAt: new Date() } }, { session: pauseSession });
             if (!paid.modifiedCount) throw Object.assign(new Error('Payment already settled'), { statusCode: 409 });
           }
 
@@ -3232,13 +3052,7 @@ exports.kioskCheckout = async (req, res, next) => {
               });
             }
             if (verifiedAttempt) {
-              const paid = await CheckoutAttempt.updateOne({
-                _id: verifiedAttempt._id,
-                sessionId: session._id,
-                orderCode: verifiedAttempt.orderCode,
-                amountDue: amountToPay,
-                status: 'paid',
-              }, { $set: { status: 'settled', settledAt: new Date() } }, { session: mongoSession });
+              const paid = await CheckoutAttempt.updateOne({ _id: verifiedAttempt._id, status: 'paid' }, { $set: { status: 'settled', settledAt: new Date() } }, { session: mongoSession });
               if (!paid.modifiedCount) throw Object.assign(new Error('Payment already settled'), { statusCode: 409 });
             }
             const updatedSession = await Session.findOneAndUpdate(
@@ -3305,15 +3119,6 @@ exports.kioskCheckout = async (req, res, next) => {
             }
             throw Object.assign(new Error('Session changed or has services in progress. Refresh before checking out.'), { statusCode: 409 });
           }
-          if (!verifiedAttempt && await CheckoutAttempt.exists({
-            sessionId: session._id,
-            status: { $in: ['pending', 'paid'] },
-          }).session(transaction)) {
-            throw Object.assign(
-              new Error('A bank payment is already in progress. Verify it before collecting payment again.'),
-              { statusCode: 409 },
-            );
-          }
           await recordPassCommit(req, updated, transaction);
           if (amountToPay > 0 && paymentMethod === 'wallet') {
             await walletService.debitWallet(
@@ -3330,13 +3135,7 @@ exports.kioskCheckout = async (req, res, next) => {
           }
           if (verifiedAttempt) {
             const settledAttempt = await CheckoutAttempt.updateOne(
-              {
-                _id: verifiedAttempt._id,
-                sessionId: session._id,
-                orderCode: verifiedAttempt.orderCode,
-                amountDue: amountToPay,
-                status: 'paid',
-              },
+              { _id: verifiedAttempt._id, status: 'paid' },
               { $set: { status: 'settled', settledAt: new Date() } },
               { session: transaction }
             );
@@ -3378,7 +3177,7 @@ exports.kioskCheckout = async (req, res, next) => {
     }
 
     // Gửi email checkout thành công
-    if (session.userId && (mongoose.connection?.readyState === 1 || User.findById?.name !== 'findById')) {
+    if (session.userId) {
       try {
         const user = await User.findById(session.userId);
         if (user && user.email) {
@@ -3853,15 +3652,6 @@ exports.reassignSlot = async (req, res, next) => {
 
     if (session.status !== 'active') {
       return res.status(400).json({ success: false, message: 'Chỉ có thể đổi ô cho phiên đỗ đang hoạt động (active)' });
-    }
-
-    if (session.packageContext?.vehicleId
-      && (normalizeSlotCode(newSlotCode) !== session.packageContext.slotCode
-        || (floorId && String(floorId) !== String(session.packageContext.floorId)))) {
-      return res.status(409).json({
-        success: false,
-        message: 'This purchased benefit applies only to the registered parking space. A space reassignment requires an approved entitlement change.',
-      });
     }
 
     const oldSlot = session.parkingSlot;

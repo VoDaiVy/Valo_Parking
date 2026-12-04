@@ -213,7 +213,7 @@ const AdminServiceManager = () => {
     if (!formData.name || formData.name.length < 3) return t('serviceUi.invalidName');
     if (!formData.description || formData.description.length < 5) return t('serviceUi.invalidDescription');
     if (!formData.price || Number(formData.price) <= 0) return t('serviceUi.invalidPrice');
-    if (!formData.timeCost || Number(formData.timeCost) <= 0) return t('serviceUi.invalidDuration');
+    if (!formData.timeCost || Number(formData.timeCost) <= 0 || Number(formData.timeCost) > 480) return t('serviceUi.invalidDuration');
     if (!editingService && !imageFile) return t('serviceUi.imageRequired');
     return null;
   };
@@ -703,7 +703,7 @@ const AdminServiceManager = () => {
                         <label className={labelClass}>{t('serviceUi.durationInput')}</label>
                         <div className="relative">
                           <Clock size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sky-100/[0.65]" />
-                          <input type="number" name="timeCost" value={formData.timeCost} onChange={handleInputChange} min="1" step="1" className={`${inputClass} pl-9`} placeholder="30" required />
+                          <input type="number" name="timeCost" value={formData.timeCost} onChange={handleInputChange} min="1" max="480" step="1" className={`${inputClass} pl-9`} placeholder="30" required />
                         </div>
                       </div>
                     </div>

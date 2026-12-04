@@ -119,6 +119,43 @@ export const getMyBookings = () =>
     headers: authHeader(),
   });
 
+export const addServicesToBooking = (bookingId, serviceIds) =>
+  apiFetch(`/bookings/${bookingId}/services`, {
+    method: 'POST',
+    headers: authHeader(),
+    body: JSON.stringify({ serviceIds }),
+  });
+
+export const createAdditionalServicesQrPayment = (bookingId, serviceIds) =>
+  apiFetch(`/bookings/${bookingId}/services/qr`, {
+    method: 'POST',
+    headers: authHeader(),
+    body: JSON.stringify({ serviceIds }),
+  });
+
+export const getAdditionalServicesQrStatus = (orderCode) =>
+  apiFetch(`/bookings/service-payments/status/${encodeURIComponent(orderCode)}`, {
+    method: 'GET',
+    headers: authHeader(),
+  });
+
+export const getServiceRequests = ({ status } = {}) => {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  return apiFetch(`/bookings/service-requests${query}`, {
+    method: 'GET',
+    headers: authHeader(),
+  });
+};
+
+export const updateServiceRequest = (requestId, payload) => {
+  const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+  return apiFetch(`/bookings/service-requests/${requestId}`, {
+    method: 'PATCH',
+    headers: authHeader(),
+    body: isFormData ? payload : JSON.stringify(payload),
+  });
+};
+
 export const getBookingQr = (bookingId) =>
   apiFetch(`/bookings/${bookingId}/qr`, {
     method: 'GET',

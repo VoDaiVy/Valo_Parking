@@ -70,10 +70,15 @@ async function refreshToken() {
 export async function apiFetch(endpoint, options = {}, _isRetry = false) {
   const { headers = {}, ...rest } = options;
 
+  // Let the browser set the multipart boundary for FormData uploads.
+  const requestHeaders = typeof FormData !== 'undefined' && rest.body instanceof FormData
+    ? { ...headers }
+    : { "Content-Type": "application/json", ...headers };
+
   let res;
   try {
     res = await fetch(`${API_BASE}${endpoint}`, {
-      headers: { "Content-Type": "application/json", ...headers },
+      headers: requestHeaders,
       ...rest,
     });
   } catch (error) {

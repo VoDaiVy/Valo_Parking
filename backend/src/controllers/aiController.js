@@ -1058,13 +1058,13 @@ If isParkingLotScene is false:
 
       let targetFloorId = currentFloor?.id;
       if (!targetFloorId && selectedFloorNumber) {
-        const floorDoc = await ParkingFloor.findOne({
+        const fDoc = await ParkingFloor.findOne({
           $or: [
             { floorNumber: selectedFloorNumber },
-            { name: new RegExp(`Floor ${selectedFloorNumber}|Tầng ${selectedFloorNumber}|${selectedFloorNumber}`, 'i') }
+            { name: new RegExp(`Floor ${selectedFloorNumber}|Tầng ${selectedFloorNumber}`, 'i') }
           ]
-        }).lean().catch(() => null);
-        if (floorDoc) targetFloorId = floorDoc._id;
+        }).lean();
+        if (fDoc) targetFloorId = fDoc._id;
       }
 
       const [activeSessions, allVehicles, allBookings, activeVipEntitlements, existingSlots] = await Promise.all([
@@ -1086,7 +1086,7 @@ If isParkingLotScene is false:
             .catch(() => [])
           : Promise.resolve([]),
       ]);
-      const existingSlotMap = new Map(existingSlots.map((slot) => [slot.slotNumber?.toUpperCase(), slot]));
+      const existingSlotMap = new Map(existingSlots.map(s => [s.slotNumber?.toUpperCase(), s]));
 
       const sessionBySlot = new Map();
       const sessionByPlate = new Map();
@@ -1166,7 +1166,24 @@ If isParkingLotScene is false:
 
         // Nếu biển số quét được đã ĐẦY ĐỦ (7-8 ký tự)
         if (rawMatch && normRaw.length >= 7) {
-          // Keep a complete valid plate as scanned; do not map it to a different registered vehicle.
+          const tail2 = normRaw.slice(-2);
+          const sameTailMatches = knownPlates.filter((kp) => {
+            const normKp = kp.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+            const kpMatch = normKp.match(/^([0-9]{2})([A-Z]{1,2})([0-9]{3,5})$/);
+            return kpMatch && kpMatch[1] === rawMatch[1] && kpMatch[2] === rawMatch[2] && normKp.endsWith(tail2) &&
+              (getLCSLength(normRaw, normKp) / Math.max(normRaw.length, normKp.length)) >= 0.86;
+          });
+          if (sameTailMatches.length === 1) return sameTailMatches[0];
+
+          // Nếu đuôi bị sai do OCR (VD: 77C4300 nhầm 99 -> 00), kiểm tra xem có khớp duy nhất 1 xe trùng mã tỉnh + seri
+          const sameProvSerMatches = knownPlates.filter((kp) => {
+            const normKp = kp.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+            const kpMatch = normKp.match(/^([0-9]{2})([A-Z]{1,2})([0-9]{3,5})$/);
+            return kpMatch && kpMatch[1] === rawMatch[1] && kpMatch[2] === rawMatch[2] &&
+              (getLCSLength(normRaw, normKp) / Math.max(normRaw.length, normKp.length)) >= 0.60;
+          });
+          if (sameProvSerMatches.length === 1) return sameProvSerMatches[0];
+
           return null;
         }
 
@@ -1204,19 +1221,8 @@ If isParkingLotScene is false:
         return bestMatch;
       };
 
-      const isSlotLabelToken = (raw = '') => {
-        const clean = String(raw || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-        if (!clean || clean.length < 5) return true;
-        if (/^[A-H][0-9]{1,2}$/.test(clean) || /^([A-H][0-9]{1,2}){2,}$/.test(clean)) return true;
-        return false;
-      };
-
       const normalizedScannedSlots = scannedSlots.map((slot) => {
         if (slot.occupied && slot.plate) {
-          if (isSlotLabelToken(slot.plate)) {
-            console.warn(`[AI Slot Guard] Rejected slot-label/noise token '${slot.plate}' on slot ${slot.slotCode}`);
-            return { ...slot, occupied: false, plate: null, confidence: 0 };
-          }
           const inferred = inferClosestPlate(slot.plate);
           if (inferred) {
             console.log(`[AI Smart Inference] Auto-corrected blurry plate '${slot.plate}' -> '${inferred}'`);
@@ -1329,18 +1335,22 @@ If isParkingLotScene is false:
               ? expectedSession.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
               : '';
             const spottedElsewhere = Boolean(normExpectedPlate && physicallyDetectedPlates.has(normExpectedPlate));
-            const previous = existingSlotMap.get(slotCodeUpper)?.aiObservation || {};
-            const previousPlate = previous.detectedPlate
-              ? previous.detectedPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
+            const prevSlotDoc = existingSlotMap.get(slotCodeUpper);
+            const prevObs = prevSlotDoc?.aiObservation || {};
+            const sameSessionPrev = Boolean(prevObs.sessionId && String(prevObs.sessionId) === String(expectedSession._id));
+            const prevDetectedNorm = prevObs.detectedPlate
+              ? prevObs.detectedPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
               : '';
-            const sameSession = !previous.sessionId || String(previous.sessionId) === String(expectedSession._id);
             const wasPreviouslyParked = Boolean(
-              (previous.occupied || previous.violationType === 'EXITING_TO_GATE') &&
-              sameSession && (!previousPlate || previousPlate === normExpectedPlate)
+              (prevObs.occupied || prevObs.violationType === 'EXITING_TO_GATE') &&
+              (!prevObs.sessionId || sameSessionPrev || !prevDetectedNorm || prevDetectedNorm === normExpectedPlate)
             );
-            isViolation = false;
+
             expectedSlot = expectedSession.parkingSlot;
             matchedSession = expectedSession;
+            // Transit states are informational live statuses, NOT violation alerts
+            isViolation = false;
+
             if (wasPreviouslyParked && !spottedElsewhere) {
               violationType = 'EXITING_TO_GATE';
               violationMessage = `Vehicle ${expectedSession.licensePlate} left slot ${slot.slotCode} and is exiting toward checkout gate.`;
@@ -1354,7 +1364,7 @@ If isParkingLotScene is false:
           }
         }
 
-        const isTransitStatus = ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(violationType);
+        const isTransitStatus = violationType === 'CHECKED_IN_PENDING_PARK' || violationType === 'EXITING_TO_GATE';
         const status = isViolation
           ? (violationType || 'WRONG_SLOT_VIOLATION')
           : isTransitStatus
@@ -1404,8 +1414,8 @@ If isParkingLotScene is false:
             const newOccupied = Boolean(scanned.occupied);
             const newPlate = scanned.plate || null;
             const newViolationType = scanned.violationType || null;
-            // Transit states are informational, not stored violation alerts.
-            const isTransitState = ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(newViolationType);
+            // Transit states (CHECKED_IN_PENDING_PARK, EXITING_TO_GATE) are informational, not stored violation alerts
+            const isTransitState = newViolationType === 'CHECKED_IN_PENDING_PARK' || newViolationType === 'EXITING_TO_GATE';
             const newIsViolation = Boolean(scanned.isViolation && !isTransitState);
 
             const isUnderMaintenance = Boolean(maintenanceSlotSet.has(String(slotDoc._id)) || slotDoc.status === 'maintenance');
