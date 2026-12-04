@@ -384,7 +384,8 @@ const googleLogin = async (req, res, next) => {
         audience: allowedAudiences.length === 1 ? allowedAudiences[0] : allowedAudiences,
       });
       payload = ticket.getPayload();
-    } catch {
+    } catch (verifyErr) {
+      console.error('[Auth] googleLogin verifyIdToken failed:', verifyErr?.message || verifyErr);
       return res.status(401).json({
         success: false,
         message: 'Invalid Google token.',

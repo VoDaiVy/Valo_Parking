@@ -8,6 +8,12 @@ import { clearAuthSession, notifyAuthChange } from "./authStorage.js";
 export const API_BASE =
   import.meta.env?.VITE_API_BASE_URL ?? "http://localhost:5001/api";
 
+export const resolveSocketServerUrl = (apiBaseUrl = API_BASE) =>
+  String(apiBaseUrl || "http://localhost:5001/api")
+    .trim()
+    .replace(/\/api\/?$/i, "")
+    .replace(/\/+$/, "");
+
 let isRefreshing = false;
 let refreshPromise = null;
 
