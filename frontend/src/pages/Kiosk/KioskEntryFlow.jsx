@@ -240,8 +240,14 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
       socket.on('kiosk:entry_plate_synced', applySyncedEntryScan);
     }
 
+    const handleTailgatingEntry = (e) => {
+      if (e?.detail) applySyncedEntryScan(e.detail);
+    };
+    window.addEventListener('valo:kiosk_tailgating_entry', handleTailgatingEntry);
+
     return () => {
       if (channel) channel.close();
+      window.removeEventListener('valo:kiosk_tailgating_entry', handleTailgatingEntry);
       if (socket) {
         socket.off('kiosk:entry_plate_synced', applySyncedEntryScan);
       }

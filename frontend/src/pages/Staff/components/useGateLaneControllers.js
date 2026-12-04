@@ -46,6 +46,7 @@ export function useEntryLaneController({
 
   const scanLockRef = useRef(false);
   const snapshotRef = useRef(snapshot);
+  const plateRef = useRef(plate);
   const phoneRef = useRef(phone);
   const otherSelectedSlotKeyRef = useRef('');
   const lastVerifiedPlateRef = useRef('');
@@ -59,6 +60,10 @@ export function useEntryLaneController({
   useEffect(() => {
     snapshotRef.current = snapshot;
   }, [snapshot]);
+
+  useEffect(() => {
+    plateRef.current = plate;
+  }, [plate]);
 
   useEffect(() => {
     phoneRef.current = phone;
@@ -260,7 +265,7 @@ export function useEntryLaneController({
         emptyFramesCountRef.current = 0;
 
         // Nếu xe vẫn là xe cũ đang đứng ở cổng và input đã có biển số -> Bỏ qua không spam thông báo
-        if (isAuto && plate && normalizeLicensePlate(plate) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
+        if (isAuto && plateRef.current && normalizeLicensePlate(plateRef.current) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
           return;
         }
 
@@ -621,6 +626,7 @@ export function useExitLaneController({
 
   const scanLockRef = useRef(false);
   const snapshotRef = useRef(snapshot);
+  const plateRef = useRef(plate);
   const lastScannedPlateRef = useRef('');
   const emptyFramesCountRef = useRef(0);
   const isAutoSettingPlateRef = useRef(false);
@@ -628,6 +634,14 @@ export function useExitLaneController({
   useEffect(() => {
     snapshotRef.current = snapshot;
   }, [snapshot]);
+
+  useEffect(() => {
+    plateRef.current = plate;
+  }, [plate]);
+
+  useEffect(() => {
+    plateRef.current = plate;
+  }, [plate]);
 
   const reset = useCallback(() => {
     scanLockRef.current = false;
@@ -772,7 +786,7 @@ export function useExitLaneController({
         emptyFramesCountRef.current = 0;
 
         // Nếu xe vẫn là xe cũ đang đứng ở cổng và input đã có biển số -> Bỏ qua không spam thông báo
-        if (isAuto && plate && normalizeLicensePlate(plate) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
+        if (isAuto && plateRef.current && normalizeLicensePlate(plateRef.current) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
           return;
         }
 
