@@ -18,6 +18,7 @@ import { getIssueReportLink, getSafeStaffDeepLink } from "../utils/staffDeepLink
 import ValoAICopilot from "../features/valo-ai/components/ValoAICopilot";
 import { getSafeCustomerNotificationLink } from "../utils/notificationLinks";
 import RealtimeGateSpotlightModal from '../components/staff/RealtimeGateSpotlightModal';
+import { StaffCameraProvider, useStaffCamera } from '../contexts/StaffCameraContext';
 import { scopeAdminTypography } from './adminTypography';
 import '../styles/adminTypography.css';
 import '../styles/adminScrolling.css';
@@ -251,7 +252,8 @@ const NAV_LABEL_KEYS = {
   'Notification Management': 'nav.notificationManagement',
 };
 
-export default function DashboardLayout() {
+function DashboardLayoutInner() {
+  const staffCamera = useStaffCamera();
   const { t } = useLanguage();
   const copilotContentRef = useRef(null);
   const navigate = useNavigate();
@@ -425,6 +427,9 @@ export default function DashboardLayout() {
 
   const handleLogout = async () => {
     try {
+      staffCamera?.stopAllCameras?.();
+    } catch (_) {}
+    try {
       await logoutUser();
     } catch {
       // Still clear local auth state if the server logout request fails.
@@ -571,6 +576,24 @@ export default function DashboardLayout() {
                 {theme.badge.label}
               </span>
             </div>
+
+            {/* Gate Camera Toggle Button (Staff only) */}
+            {role === 'staff' && (
+              <button
+                type="button"
+                onClick={() => staffCamera?.toggleGateCameras?.()}
+                className={`flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
+                  staffCamera?.hasLiveCameras
+                    ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/25'
+                    : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
+                }`}
+                title={staffCamera?.hasLiveCameras ? "Gate Camera is Live (Click to turn off & lock Kiosk)" : "Gate Camera is Off (Click to turn on & unlock Kiosk)"}
+                aria-label="Toggle Gate Camera"
+              >
+                <span className={`w-2 h-2 rounded-full ${staffCamera?.hasLiveCameras ? 'bg-emerald-400 animate-pulse' : 'bg-gray-500'}`} />
+                <span className="hidden md:inline">{staffCamera?.hasLiveCameras ? 'Camera Live' : 'Camera Off'}</span>
+              </button>
+            )}
 
             {/* Report Issue (Staff only) */}
             {role === 'staff' && (
@@ -820,5 +843,13 @@ export default function DashboardLayout() {
       {/* Realtime Gate Spotlight Live Modal (Staff only) */}
       {role === 'staff' && <RealtimeGateSpotlightModal />}
     </div>
+  );
+}
+
+export default function DashboardLayout() {
+  return (
+    <StaffCameraProvider>
+      <DashboardLayoutInner />
+    </StaffCameraProvider>
   );
 }

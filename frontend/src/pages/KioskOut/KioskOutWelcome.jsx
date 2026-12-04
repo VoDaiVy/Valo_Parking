@@ -45,7 +45,17 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
   const cameraConfigRef = useRef(cameraConfig);
   const prevFrameSigRef = useRef(null);
   const lastAiScanAtRef = useRef(0);
+  const resumeCooldownUntilRef = useRef(Date.now() + 1200);
   const [autoScanEnabled, setAutoScanEnabled] = useState(() => localStorage.getItem('valo_auto_scan') !== 'false');
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    socket.emit('kiosk:returned_home', {
+      gate: String(targetGate || 'EXIT_1').toUpperCase(),
+      timestamp: Date.now(),
+    });
+    return undefined;
+  }, [socket, targetGate]);
 
   // Lắng nghe đồng bộ trạng thái Auto-Scan từ Staff qua Socket và BroadcastChannel
   useEffect(() => {
@@ -396,6 +406,26 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
 
   useQrScannerListener(handleTicketScanned, !showQrModal);
 
+  // Nhận lệnh điều phối từ Shared GM65 Smart Router (cắm ở máy Staff)
+  const handleTicketScannedRef = useRef(handleTicketScanned);
+  useEffect(() => {
+    handleTicketScannedRef.current = handleTicketScanned;
+  });
+  useEffect(() => {
+    if (!socket) return undefined;
+    const normGate = String(targetGate || 'EXIT_1').toUpperCase();
+    const onGm65Routed = (data) => {
+      if (!data?.qrPayload || data.direction !== 'CHECK_OUT') return;
+      if (String(data.gate || '').toUpperCase() !== normGate) return;
+      if (data.imageBase64) {
+        remoteFrameRef.current = data.imageBase64;
+      }
+      handleTicketScannedRef.current?.(data.qrPayload);
+    };
+    socket.on('kiosk:gm65_routed', onGm65Routed);
+    return () => socket.off('kiosk:gm65_routed', onGm65Routed);
+  }, [socket, targetGate]);
+
   const lastScannedPlateRef = useRef(null);
   const lastErrorPlateAtRef = useRef({ plate: null, at: 0 });
   const scanStartedAtRef = useRef(0);
@@ -434,13 +464,13 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
       if (!currentRemoteFrame && !hasLocalVideo) return;
 
       const now = Date.now();
+      if (now < resumeCooldownUntilRef.current) return;
       const heartbeatDue = now - lastAiScanAtRef.current >= 1500; // Mỗi 1.5 giây quét AI
       if (!heartbeatDue) return;
 
       lastAiScanAtRef.current = now;
       scanStartedAtRef.current = now;
       isScanningRef.current = true;
-      setIsScanning(true);
 
       try {
         let result = null;
@@ -489,6 +519,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
               lastScannedPlateRef.current?.plate === formatted &&
               Date.now() - (lastScannedPlateRef.current?.at || 0) < 3000;
             if (!recentlyScanned && !recentlyFailedSamePlate) {
+              setIsScanning(true);
               lastScannedPlateRef.current = { plate: formatted, at: Date.now() };
               await handlePlateDetected(formatted, result.imageBase64);
             }

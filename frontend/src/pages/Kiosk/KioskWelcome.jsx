@@ -43,6 +43,9 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const [, setScanMessage] = useState('Scanning Plate...');
   const [showFullModal, setShowFullModal] = useState(false);
   const [showAlreadyInsideModal, setShowAlreadyInsideModal] = useState(false);
+  const [blockingTimedOut, setBlockingTimedOut] = useState(false);
+  const blockedStartAtRef = useRef(null);
+  const blockedPlateRef = useRef('');
   const [inlineNotice, setInlineNotice] = useState(null);
   const [mismatchData, setMismatchData] = useState(null);
   const videoRef = useRef(null);
@@ -357,8 +360,29 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       return true;
     }
 
+    const triggerAlreadyInsideNotice = (plateKey = '') => {
+      const cleanKey = String(plateKey || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      if (!blockedStartAtRef.current || (cleanKey && blockedPlateRef.current && blockedPlateRef.current !== cleanKey)) {
+        blockedStartAtRef.current = Date.now();
+        blockedPlateRef.current = cleanKey;
+      }
+      if (Date.now() - blockedStartAtRef.current >= 180000) {
+        setShowAlreadyInsideModal(false);
+        setBlockingTimedOut(true);
+        if (socket) {
+          socket.emit('kiosk:passage_timeout_alert', {
+            gate: String(targetGate || 'ENTRY_1').toUpperCase(),
+            licensePlate: formatted,
+            timestamp: Date.now(),
+          });
+        }
+      } else {
+        setShowAlreadyInsideModal(true);
+      }
+    };
+
     if (verifyData.isActive) {
-      setShowAlreadyInsideModal(true);
+      triggerAlreadyInsideNotice(formatted);
       updateFormData({ licensePlate: formatted, entryImageBase64: imageBase64 });
       return true;
     }
@@ -513,8 +537,8 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       bookingMode: 'hourly',
       membershipType: verifyData.membershipType || null,
     });
-    // Biển số xe vãng lai đã quét thành công -> Tự động chuyển thẳng sang Bước 2 (Chọn vị trí đỗ)
-    onStart(2);
+    // Chỉ nhảy thẳng sang Step 2 nếu hệ thống đã có sẵn SĐT của xe; nếu chưa có SĐT thì vào Step 1 để nhập SĐT trước
+    onStart(verifyData.phone ? 2 : 1);
     return true;
   };
 
@@ -599,6 +623,11 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         }
       }
 
+      // Xe đã lùi ra khỏi khung hình (không còn biển số) -> xóa trạng thái kẹt 3 phút
+      blockedStartAtRef.current = null;
+      blockedPlateRef.current = '';
+      setBlockingTimedOut(false);
+
       // Nếu sau 3 lần quét vẫn chưa đọc được biển số, chỉ chuyển sang Step 1 nếu khách chủ động bấm
       await checkFullPromise;
       if (isParkingFullRef.current) {
@@ -616,6 +645,17 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   };
 
   const modalOpenRef = useRef(false);
+  const resumeCooldownUntilRef = useRef(Date.now() + 1200);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    socket.emit('kiosk:returned_home', {
+      gate: String(targetGate || 'ENTRY_1').toUpperCase(),
+      timestamp: Date.now(),
+    });
+    return undefined;
+  }, [socket, targetGate]);
+
   useEffect(() => {
     modalOpenRef.current = Boolean(showFullModal || showAlreadyInsideModal || inlineNotice || mismatchData);
   }, [showFullModal, showAlreadyInsideModal, inlineNotice, mismatchData]);
@@ -623,6 +663,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   // Tự động quét biển số khi có frame camera (khách đến Kiosk không cần bấm Click to Start)
   useEffect(() => {
     const interval = setInterval(() => {
+      if (Date.now() < resumeCooldownUntilRef.current) return;
       if (isScanningRef.current || qrProcessingRef.current || modalOpenRef.current) return;
       const hasFrame = Boolean(remoteFrameRef.current || videoRef.current?.videoWidth);
       if (hasFrame) {
@@ -847,6 +888,26 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
 
   useQrScannerListener(handleHardwareQrScan, !showFullModal && !showAlreadyInsideModal && !inlineNotice && !mismatchData);
 
+  // Nhận lệnh điều phối từ Shared GM65 Smart Router (cắm ở máy Staff)
+  const handleHardwareQrScanRef = useRef(handleHardwareQrScan);
+  useEffect(() => {
+    handleHardwareQrScanRef.current = handleHardwareQrScan;
+  });
+  useEffect(() => {
+    if (!socket) return undefined;
+    const normGate = String(targetGate || 'ENTRY_1').toUpperCase();
+    const onGm65Routed = (data) => {
+      if (!data?.qrPayload || data.direction !== 'CHECK_IN') return;
+      if (String(data.gate || '').toUpperCase() !== normGate) return;
+      if (data.imageBase64) {
+        remoteFrameRef.current = data.imageBase64;
+      }
+      handleHardwareQrScanRef.current?.(data.qrPayload);
+    };
+    socket.on('kiosk:gm65_routed', onGm65Routed);
+    return () => socket.off('kiosk:gm65_routed', onGm65Routed);
+  }, [socket, targetGate]);
+
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
       {/* Background Image */}
@@ -914,12 +975,27 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       <ParkingFullModal
         isOpen={showAlreadyInsideModal}
         title="ALREADY INSIDE"
-        message="This vehicle is already inside the parking lot!"
+        message="This vehicle is already inside the parking lot! Please reverse and clear the lane."
         onClose={() => {
           setShowAlreadyInsideModal(false);
-          window.location.replace(basePath);
         }}
       />
+
+      {blockingTimedOut && (
+        <div className="fixed inset-0 z-[1050] bg-black/85 backdrop-blur-sm flex items-center justify-center p-6 select-none">
+          <div className="max-w-lg w-full bg-[#111827] border-2 border-red-500 rounded-3xl p-8 text-center shadow-2xl">
+            <h2 className="text-2xl font-black text-red-400 uppercase tracking-wide mb-3">
+              Entry Lane Blocked (3+ Min)
+            </h2>
+            <p className="text-white text-base font-semibold leading-relaxed mb-2">
+              This vehicle is already checked into the parking lot. Please reverse and clear the entry lane immediately.
+            </p>
+            <p className="text-gray-400 text-sm">
+              Do not tap the screen. This alert clears automatically once the vehicle leaves the camera zone.
+            </p>
+          </div>
+        </div>
+      )}
 
       <ParkingFullModal
         isOpen={!!inlineNotice}

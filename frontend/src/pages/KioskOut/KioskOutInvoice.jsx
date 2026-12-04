@@ -191,22 +191,28 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
     if (!sessionData || !sessionData.session?._id) return undefined;
     const currentSessionId = sessionData.session._id;
     if (autoCheckoutTriggeredRef.current === currentSessionId) return undefined;
-    autoCheckoutTriggeredRef.current = currentSessionId;
 
     const timerIds = [];
     if (sessionData.isEarlyExit) {
-      timerIds.push(setTimeout(() => setIsEarlyExitModalOpen(true), 0));
-    }
-    // If AutoPay is allowed AND it's not an early exit, auto-trigger checkout
-    if (sessionData.canAutoPay && !sessionData.isEarlyExit) {
-      const timerId = setTimeout(() => handleCheckout('wallet', false), 50);
-      timerIds.push(timerId);
-    } else if (!sessionData.canAutoPay && sessionData.amountToPay > 0 && !sessionData.isEarlyExit) {
-      const timerId = setTimeout(() => handleCheckout('vietqr', false), 50);
-      timerIds.push(timerId);
-    } else if (sessionData.amountToPay <= 0 && !sessionData.isEarlyExit) {
-      const timerId = setTimeout(() => handleCheckout('free', false), 50);
-      timerIds.push(timerId);
+      timerIds.push(setTimeout(() => {
+        autoCheckoutTriggeredRef.current = currentSessionId;
+        setIsEarlyExitModalOpen(true);
+      }, 0));
+    } else if (sessionData.canAutoPay) {
+      timerIds.push(setTimeout(() => {
+        autoCheckoutTriggeredRef.current = currentSessionId;
+        handleCheckout('wallet', false);
+      }, 50));
+    } else if (sessionData.amountToPay > 0) {
+      timerIds.push(setTimeout(() => {
+        autoCheckoutTriggeredRef.current = currentSessionId;
+        handleCheckout('vietqr', false);
+      }, 50));
+    } else {
+      timerIds.push(setTimeout(() => {
+        autoCheckoutTriggeredRef.current = currentSessionId;
+        handleCheckout('free', false);
+      }, 50));
     }
 
     return () => timerIds.forEach((timerId) => clearTimeout(timerId));

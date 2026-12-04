@@ -785,6 +785,203 @@ router.post('/camera-live-frame', (req, res) => {
   return res.json({ success: true });
 });
 
+// Kiểm tra trạng thái Staff có đang bật Camera Gate Control hay không (khóa/mở Kiosk)
+router.get('/kiosk-lock-status', (req, res) => {
+  const getKioskGateStatus = req.app.get('getKioskGateStatus');
+  const status = typeof getKioskGateStatus === 'function'
+    ? getKioskGateStatus()
+    : { unlocked: false, activeStaffCount: 0 };
+  return res.json({ success: true, ...status });
+});
+
+// Shared GM65 Smart Router: Nhận QR từ 1 đầu đọc GM65 cắm ở máy Staff và tự điều phối về đúng cổng Kiosk
+router.post('/gm65-smart-route', protect, authorize('staff', 'admin'), async (req, res) => {
+  try {
+    const axios = require('axios');
+    const mongoose = require('mongoose');
+    const Session = require('../models/Session');
+    const Booking = require('../models/Booking');
+    const Vehicle = require('../models/Vehicle');
+    const parkingPassService = require('../services/parkingPassService');
+    const { parseAndVerifyBookingQr } = require('../services/bookingQrService');
+    const { parseAndVerifyAnyMembershipQr } = require('../services/membershipQrService');
+    const { parseAndVerifySessionExitQr } = require('../services/sessionQrService');
+    const { normalizeLicensePlate, arePlatesMatching } = require('../utils/licensePlateUtils');
+
+    const rawInput = String(req.body?.qrPayload || '').trim();
+    const frames = req.body?.frames || {};
+    if (!rawInput) {
+      return res.status(400).json({ success: false, message: 'QR payload is required.' });
+    }
+
+    let trimmed = rawInput;
+    if (trimmed.startsWith('{')) {
+      try {
+        const obj = JSON.parse(trimmed);
+        trimmed = String(obj.qrPayload || obj.payload || obj.qrCode || obj.bookingId || obj.passId || trimmed).trim();
+      } catch (_) {}
+    }
+
+    let direction = null; // 'CHECK_IN' | 'CHECK_OUT'
+    let expectedPlates = [];
+    let isValidCredential = false;
+
+    if (trimmed.startsWith('VALO_SESSION_EXIT:')) {
+      const parsed = parseAndVerifySessionExitQr(trimmed);
+      const sess = await Session.findOne({ _id: parsed.sessionId, status: 'active' }).select('licensePlate').lean();
+      if (!sess) {
+        return res.status(404).json({ success: false, message: 'No active parking session found for this exit QR.' });
+      }
+      isValidCredential = true;
+      direction = 'CHECK_OUT';
+      if (sess.licensePlate) expectedPlates.push(normalizeLicensePlate(sess.licensePlate));
+    } else if (trimmed.startsWith('VALO_PASS') || trimmed.startsWith('VALO_BOOKING')) {
+      let ticket = null;
+      try {
+        ticket = await parkingPassService.resolveParkingCredential(trimmed);
+      } catch (err) {
+        if (trimmed.startsWith('VALO_BOOKING:')) {
+          const parsed = parseAndVerifyBookingQr(trimmed);
+          const booking = parsed?.bookingId ? await Booking.findById(parsed.bookingId).populate('vehicleId').lean() : null;
+          if (!booking) throw err;
+          const plate = booking.vehicleId?.licensePlate || booking.licensePlate || '';
+          const activeSess = await Session.findOne({
+            $or: [{ bookingId: booking._id }, ...(plate ? [{ licensePlate: normalizeLicensePlate(plate) }] : [])],
+            status: 'active',
+          }).select('licensePlate').lean();
+          isValidCredential = true;
+          direction = activeSess ? 'CHECK_OUT' : 'CHECK_IN';
+          if (plate) expectedPlates.push(normalizeLicensePlate(plate));
+        } else {
+          throw err;
+        }
+      }
+      if (ticket) {
+        isValidCredential = true;
+        direction = ticket.allowedActions?.includes('CHECK_OUT') ? 'CHECK_OUT' : 'CHECK_IN';
+        if (ticket.licensePlate) expectedPlates.push(normalizeLicensePlate(ticket.licensePlate));
+      }
+    } else if (trimmed.startsWith('VALO_MEMBERSHIP')) {
+      const parsed = parseAndVerifyAnyMembershipQr(trimmed);
+      if (!parsed?.userId) {
+        return res.status(400).json({ success: false, message: 'Invalid VIP membership QR code.' });
+      }
+      isValidCredential = true;
+      const [vehicles, activeSessions] = await Promise.all([
+        Vehicle.find({ owner: parsed.userId, status: 'approved' }).select('licensePlate').lean(),
+        Session.find({ userId: parsed.userId, status: 'active' }).select('licensePlate').lean(),
+      ]);
+      expectedPlates = [...new Set([
+        ...vehicles.map((v) => normalizeLicensePlate(v.licensePlate)),
+        ...activeSessions.map((s) => normalizeLicensePlate(s.licensePlate)),
+      ].filter(Boolean))];
+      direction = activeSessions.length > 0 ? 'CHECK_OUT' : 'CHECK_IN';
+    } else if (/^[a-f0-9]{24}$/i.test(trimmed) && mongoose.Types.ObjectId.isValid(trimmed)) {
+      const booking = await Booking.findById(trimmed).populate('vehicleId').lean();
+      if (booking) {
+        isValidCredential = true;
+        const plate = booking.vehicleId?.licensePlate || booking.licensePlate || '';
+        const activeSess = await Session.findOne({ bookingId: booking._id, status: 'active' }).select('licensePlate').lean();
+        direction = activeSess ? 'CHECK_OUT' : 'CHECK_IN';
+        if (plate) expectedPlates.push(normalizeLicensePlate(plate));
+      } else {
+        const sess = await Session.findOne({ _id: trimmed, status: 'active' }).select('licensePlate').lean();
+        if (sess) {
+          isValidCredential = true;
+          direction = 'CHECK_OUT';
+          if (sess.licensePlate) expectedPlates.push(normalizeLicensePlate(sess.licensePlate));
+        }
+      }
+    }
+
+    if (!isValidCredential) {
+      return res.status(400).json({ success: false, message: 'Invalid or unrecognized Valo Parking QR code.' });
+    }
+
+    // Helper quét nhanh frame AI để tìm xem xe đang đứng ở camera cổng nào (khi có 2 cổng cùng chiều)
+    const scanGateFrame = async (gateKey, imgBase64) => {
+      if (!imgBase64) return { gate: gateKey, plate: null };
+      try {
+        const aiServiceUrl = (process.env.AI_SERVICE_URL || 'http://localhost:8000').trim().replace(/\/+(scan|api)?\/?$/i, '');
+        const cleanB64 = imgBase64.replace(/^data:image\/\w+;base64,/, '');
+        const aiRes = await axios.post(`${aiServiceUrl}/scan`, { image: cleanB64 }, {
+          headers: { 'ngrok-skip-browser-warning': 'true' },
+          timeout: 6000,
+        });
+        const raw = aiRes.data?.plate || aiRes.data?.licensePlate;
+        return { gate: gateKey, plate: raw ? normalizeLicensePlate(raw) : null };
+      } catch {
+        return { gate: gateKey, plate: null };
+      }
+    };
+
+    let targetGate = direction === 'CHECK_OUT' ? 'EXIT_1' : 'ENTRY_1';
+    let matchedDetectedPlate = null;
+
+    if (currentLaneMode === 'STANDARD') {
+      targetGate = direction === 'CHECK_OUT' ? 'EXIT_1' : 'ENTRY_1';
+    } else if (
+      (currentLaneMode === 'PEAK_ENTRY' && direction === 'CHECK_IN') ||
+      (currentLaneMode === 'PEAK_EXIT' && direction === 'CHECK_OUT')
+    ) {
+      const [leftScan, rightScan] = await Promise.all([
+        scanGateFrame('ENTRY_1', frames.ENTRY_1),
+        scanGateFrame('EXIT_1', frames.EXIT_1),
+      ]);
+      const leftMatched = leftScan.plate && expectedPlates.some((p) => arePlatesMatching(p, leftScan.plate));
+      const rightMatched = rightScan.plate && expectedPlates.some((p) => arePlatesMatching(p, rightScan.plate));
+
+      if (leftMatched && !rightMatched) {
+        targetGate = 'ENTRY_1';
+        matchedDetectedPlate = leftScan.plate;
+      } else if (rightMatched && !leftMatched) {
+        targetGate = 'EXIT_1';
+        matchedDetectedPlate = rightScan.plate;
+      } else if (leftMatched && rightMatched) {
+        targetGate = direction === 'CHECK_OUT' ? 'EXIT_1' : 'ENTRY_1';
+        matchedDetectedPlate = targetGate === 'EXIT_1' ? rightScan.plate : leftScan.plate;
+      } else {
+        targetGate = direction === 'CHECK_OUT' ? 'EXIT_1' : 'ENTRY_1';
+      }
+    } else if (currentLaneMode === 'PEAK_ENTRY' && direction === 'CHECK_OUT') {
+      return res.status(409).json({
+        success: false,
+        message: 'Parking lot is currently in 2-Entry mode (PEAK_ENTRY). Switch to Standard or Peak Exit to check out.',
+      });
+    } else if (currentLaneMode === 'PEAK_EXIT' && direction === 'CHECK_IN') {
+      return res.status(409).json({
+        success: false,
+        message: 'Parking lot is currently in 2-Exit mode (PEAK_EXIT). Switch to Standard or Peak Entry to check in.',
+      });
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('kiosk:gm65_routed', {
+        gate: targetGate,
+        direction,
+        qrPayload: trimmed,
+        detectedPlate: matchedDetectedPlate,
+        imageBase64: frames[targetGate] || null,
+        timestamp: Date.now(),
+      });
+    }
+
+    return res.json({
+      success: true,
+      targetGate,
+      direction,
+      licensePlate: expectedPlates[0] || matchedDetectedPlate || null,
+      laneMode: currentLaneMode,
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 400).json({
+      success: false,
+      message: error.message || 'Failed to route GM65 QR scan.',
+    });
+  }
+});
+
 module.exports = {
   router,
   triggerBarrierOpen

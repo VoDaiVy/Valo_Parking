@@ -1680,7 +1680,7 @@ def _extract_valid_plate_from_easyocr(ocr_rows):
     all_texts = [r[1] for r in non_noise_rows]
     all_txt = "".join(all_texts)
     candidate = parse_vietnamese_plate_lines(all_texts, all_txt) or clean_plate_text(all_txt, all_texts)
-    if candidate and len(candidate.replace("-", "").replace(".", "")) >= 6:
+    if candidate and _is_valid_vn_province_plate(candidate):
         conf = max([float(r[2]) for r in non_noise_rows] or [0.85])
         return candidate, all_txt, conf
 
@@ -1694,7 +1694,7 @@ def _extract_valid_plate_from_easyocr(ocr_rows):
     valid_texts = [r[1] for r in valid_rows]
     txt = "".join(valid_texts)
     candidate = parse_vietnamese_plate_lines(valid_texts, txt) or clean_plate_text(txt, valid_texts)
-    if candidate and len(candidate.replace("-", "").replace(".", "")) >= 6:
+    if candidate and _is_valid_vn_province_plate(candidate):
         conf = max([float(r[2]) for r in valid_rows] or [0.85])
         return candidate, txt, conf
     return None, "", 0.0

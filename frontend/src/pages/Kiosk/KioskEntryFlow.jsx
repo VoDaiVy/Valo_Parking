@@ -219,9 +219,9 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
     if (canFastPassNow) {
       navigate(`${basePath}/step3`);
-    } else if (isWalkIn) {
-      // Xe vãng lai: Tự động chuyển thẳng sang màn hình chọn ô đỗ (Step 2) với biển số đã điền sẵn!
-      navigate(`${basePath}/step2`);
+    } else if (isWalkIn && !verifyData.phone) {
+      // Xe vãng lai chưa có SĐT: đưa vào Step 1 (đã điền sẵn biển số) để nhập SĐT trước khi chọn ô
+      navigate(`${basePath}/step1`);
     } else {
       navigate(`${basePath}/step2`);
     }

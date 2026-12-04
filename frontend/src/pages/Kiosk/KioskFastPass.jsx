@@ -34,6 +34,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
   const [activeSessions, setActiveSessions] = useState([]);
   const [availableSlots, setAvailableSlots] = useState(null);
   const [activeHolds, setActiveHolds] = useState([]);
+  const [passageTimedOut, setPassageTimedOut] = useState(false);
   const [vipRedirectInfo, setVipRedirectInfo] = useState(null);
   const [currentSlot, setCurrentSlot] = useState(successSession?.parkingSlot || formData.selectedSlot);
   const hasStartedRef = useRef(false);
@@ -66,14 +67,15 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
     const target = targetGate || 'ENTRY_1';
     const processGateState = (gateData) => {
       if (!gateData || (gateData.gate && gateData.gate !== target)) return;
-      if (gateData.open) {
+      if (gateData.open || gateData.holdOpen) {
         hasSeenOpenRef.current = true;
         return;
       }
       const closedAfterMount = Boolean(gateData.forceClose)
         && Number(gateData.timestamp || 0) >= mountTimeRef.current;
       if (hasSeenOpenRef.current || closedAfterMount) {
-        // Xe đã qua cổng và barrier đã đóng xuống -> lập tức quay về màn hình ban đầu
+        // Xe đã qua cảm biến chống kẹp và barrier đã đóng xuống hẳn -> lập tức quay về màn hình chính
+        setPassageTimedOut(false);
         returnToStart();
       }
     };
@@ -97,10 +99,17 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
     checkBarrier();
     const interval = setInterval(checkBarrier, 1000);
 
-    // Bộ đếm an toàn 35s chỉ kích hoạt nếu ESP32 mất kết nối hoàn toàn
-    const maxTimeoutTimer = setTimeout(() => {
-      returnToStart();
-    }, 35000);
+    // Cảnh báo quá 3 phút (180s) nếu xe vẫn chưa đi qua barrier (không tự thoát mù)
+    const overdueTimer = setTimeout(() => {
+      setPassageTimedOut(true);
+      if (socket) {
+        socket.emit('kiosk:passage_timeout_alert', {
+          gate: target,
+          licensePlate: formData?.licensePlate || '',
+          timestamp: Date.now(),
+        });
+      }
+    }, 180000);
 
     // 2. Lắng nghe real-time qua Socket.IO
     const handleBarrierControl = (data) => {
@@ -113,7 +122,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
 
     return () => {
       clearInterval(interval);
-      clearTimeout(maxTimeoutTimer);
+      clearTimeout(overdueTimer);
       if (socket) {
         socket.off('gate:barrier_control', handleBarrierControl);
       }
@@ -341,6 +350,25 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
           </div>
         )}
       </div>
+
+      {passageTimedOut && (
+        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 select-none">
+          <div className="max-w-lg w-full bg-[#111827] border-2 border-amber-500 rounded-3xl p-8 text-center shadow-2xl">
+            <div className="w-16 h-16 mx-auto mb-5 rounded-full bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+              <AlertTriangle size={32} />
+            </div>
+            <h2 className="text-2xl font-black text-amber-400 uppercase tracking-wide mb-3">
+              Passage Time Exceeded
+            </h2>
+            <p className="text-white text-base font-semibold leading-relaxed mb-2">
+              Please drive forward and clear the barrier zone immediately.
+            </p>
+            <p className="text-gray-400 text-sm">
+              Do not tap the screen. The kiosk will automatically reset once your vehicle has passed and the barrier closes.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
