@@ -3,12 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
 import KioskExitFlow from './KioskExitFlow';
+import KioskSecurityLockScreen, { useKioskGateLock } from '../../components/kiosk/KioskSecurityLockScreen';
 
 const LazyKioskEntryFlow = lazy(() => import('../Kiosk/KioskEntryFlow'));
 
 export default function KioskOutFlow({ assignedGate = 'EXIT_1', basePath = '/kiosk-out', isTidalReversed = false }) {
   const navigate = useNavigate();
   const socket = useSocket();
+  const { isUnlocked, checking } = useKioskGateLock();
   const [laneMode, setLaneMode] = useState('STANDARD');
   const currentModeRef = useRef('STANDARD');
 
@@ -53,6 +55,10 @@ export default function KioskOutFlow({ assignedGate = 'EXIT_1', basePath = '/kio
       if (channel) channel.close();
     };
   }, [socket, isTidalReversed, basePath, navigate]);
+
+  if (!isUnlocked) {
+    return <KioskSecurityLockScreen checking={checking} gateLabel={`GATE ${assignedGate}`} />;
+  }
 
   // Nếu bãi xe đang ở chế độ Cao điểm Vào (PEAK_ENTRY) và màn hình này là Cổng Phải (EXIT_1 đảo chiều):
   // Tự động chuyển luồng hiển thị sang Kiosk Vào nhưng gắn chặt với Barrier Phải (assignedGate)

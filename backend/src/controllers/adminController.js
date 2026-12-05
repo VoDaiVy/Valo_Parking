@@ -537,7 +537,12 @@ exports.updateUser = async (req, res, next) => {
         .json({ success: false, message: "User not found" });
     }
 
-    const prevStatus = user.status;
+    if (role !== undefined && !['customer', 'staff', 'admin'].includes(role)) {
+      return res.status(400).json({ success: false, message: 'Invalid user role.' });
+    }
+    if (role === 'admin' && user.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Promoting accounts to admin is disabled.' });
+    }
     if (role !== undefined) user.role = role;
     if (status !== undefined) user.status = status;
     await user.save();

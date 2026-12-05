@@ -27,6 +27,7 @@ import BarrierAuditLogsModal from './components/BarrierAuditLogsModal';
 import { EntryLaneConsole, ExitLaneConsole } from './components/GateLaneConsoles';
 import { useEntryLaneController, useExitLaneController } from './components/useGateLaneControllers';
 import { STAFF_THEME } from './components/staffTheme';
+import { useStaffCamera } from '../../contexts/StaffCameraContext';
 
 export default function GateControl() {
   const { t } = useTranslation();
@@ -49,6 +50,7 @@ export default function GateControl() {
   const [activeSessionsList, setActiveSessionsList] = useState([]);
 
   // ─── CAMERA SNAPSHOT & STREAM STATE ───
+  const staffCamera = useStaffCamera();
   const [entrySnapshot, setEntrySnapshot] = useState(null);
   const [entryCameraActive, setEntryCameraActive] = useState(true);
   const [exitSnapshot, setExitSnapshot] = useState(null);
@@ -82,6 +84,16 @@ export default function GateControl() {
   const pendingStreamMapRef = useRef({});
   const clearGateLaneRef = useRef(null);
   const prevGatesOpenRef = useRef({ ENTRY_1: false, EXIT_1: false });
+  const pendingClearTimersRef = useRef({});
+
+  const scheduleClearGateLane = useCallback((gateKey) => {
+    const norm = String(gateKey || 'ENTRY_1').toUpperCase();
+    if (pendingClearTimersRef.current[norm]) return;
+    pendingClearTimersRef.current[norm] = setTimeout(() => {
+      delete pendingClearTimersRef.current[norm];
+      clearGateLaneRef.current?.(norm);
+    }, 2500);
+  }, []);
 
   // ─── 1. FETCH STATUS VÀ SOCKET LẮNG NGHE ───
   const fetchBarrierStatus = useCallback(async () => {
@@ -98,7 +110,7 @@ export default function GateControl() {
           const isOpenNow = Boolean(data.gates[g]?.open || data.gates[g]?.holdOpen);
           prevGatesOpenRef.current[g] = isOpenNow;
           if (wasOpen && !isOpenNow) {
-            clearGateLaneRef.current?.(g);
+            scheduleClearGateLane(g);
           }
         });
         if (data.laneMode) {
@@ -186,10 +198,27 @@ export default function GateControl() {
             ...data
           }
         }));
-        if (data.open === false || data.isVehiclePassed) {
-          clearGateLaneRef.current?.(normGate);
+        if ((data.open === false && !data.holdOpen) || data.isVehiclePassed) {
+          scheduleClearGateLane(normGate);
         }
       }
+    };
+
+    const handleKioskReturnedHome = (data) => {
+      const normGate = String(data?.gate || 'ENTRY_1').toUpperCase();
+      if (pendingClearTimersRef.current[normGate]) {
+        clearTimeout(pendingClearTimersRef.current[normGate]);
+        delete pendingClearTimersRef.current[normGate];
+      }
+      clearGateLaneRef.current?.(normGate);
+    };
+
+    const handlePassageTimeoutAlert = (data) => {
+      const normGate = String(data?.gate || 'ENTRY_1').toUpperCase();
+      toast.error(
+        `Gate ${normGate}: Vehicle has exceeded 3 minutes at the barrier${data?.licensePlate ? ` (${data.licensePlate})` : ''}. Please check!`,
+        { id: `passage-timeout-${normGate}`, duration: 8000 }
+      );
     };
 
     const handleLaneModeChanged = (data) => {
@@ -201,12 +230,16 @@ export default function GateControl() {
     };
 
     socket.on('gate:barrier_control', handleBarrierControl);
+    socket.on('kiosk:returned_home', handleKioskReturnedHome);
+    socket.on('kiosk:passage_timeout_alert', handlePassageTimeoutAlert);
     socket.on('gate:lane_mode_changed', handleLaneModeChanged);
     return () => {
       socket.off('gate:barrier_control', handleBarrierControl);
+      socket.off('kiosk:returned_home', handleKioskReturnedHome);
+      socket.off('kiosk:passage_timeout_alert', handlePassageTimeoutAlert);
       socket.off('gate:lane_mode_changed', handleLaneModeChanged);
     };
-  }, [socket]);
+  }, [socket, scheduleClearGateLane]);
 
   const handleSwitchLaneMode = async (targetMode) => {
     if (targetMode === laneMode || isSwitchingLaneMode) return;
@@ -582,11 +615,79 @@ export default function GateControl() {
   }, [camerasReady, entryDeviceId, exitDeviceId, startCamera]);
 
   useEffect(() => {
+    staffCamera?.markForegroundActive?.(entryCameraActive || exitCameraActive);
+  }, [staffCamera, entryCameraActive, exitCameraActive]);
+
+  useEffect(() => {
+    staffCamera?.registerGateMeta?.({
+      entryDeviceId,
+      exitDeviceId,
+      cameraConfig: cameraConfigRef.current,
+      leftRole,
+      rightRole,
+      onCaptureFrames: () => ({
+        ENTRY_1: (entryVideoRef.current && entryVideoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
+          ? captureVideoLaneBase64(entryVideoRef.current, entryCanvasRef.current, 'entry', cameraConfigRef.current)
+          : null,
+        EXIT_1: (exitVideoRef.current && exitVideoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
+          ? captureVideoLaneBase64(exitVideoRef.current, exitCanvasRef.current, 'exit', cameraConfigRef.current)
+          : null,
+      }),
+      onForegroundToggle: async (enable) => {
+        if (enable) {
+          await startCamera('entry', entryDeviceId);
+          await startCamera('exit', exitDeviceId);
+        } else {
+          Object.values(streamPoolRef.current).forEach((s) => {
+            s?.getTracks?.().forEach((t) => t.stop());
+          });
+          streamPoolRef.current = {};
+          entryStreamRef.current = null;
+          exitStreamRef.current = null;
+          if (entryVideoRef.current) entryVideoRef.current.srcObject = null;
+          if (exitVideoRef.current) exitVideoRef.current.srcObject = null;
+          setEntryCameraActive(false);
+          setExitCameraActive(false);
+          staffCamera?.stopAllCameras?.();
+        }
+      },
+    });
+  }, [staffCamera, entryDeviceId, exitDeviceId, leftRole, rightRole, startCamera]);
+
+  useEffect(() => {
+    const claimed = staffCamera?.claimFromBackground?.();
+    if (claimed?.entryStream) {
+      entryStreamRef.current = claimed.entryStream;
+      if (entryVideoRef.current) {
+        entryVideoRef.current.srcObject = claimed.entryStream;
+        entryVideoRef.current.play().catch(() => {});
+      }
+      setEntryCameraActive(true);
+    }
+    if (claimed?.exitStream) {
+      exitStreamRef.current = claimed.exitStream;
+      if (exitVideoRef.current) {
+        exitVideoRef.current.srcObject = claimed.exitStream;
+        exitVideoRef.current.play().catch(() => {});
+      }
+      setExitCameraActive(true);
+    }
+
     const pool = streamPoolRef.current;
     return () => {
-      Object.values(pool).forEach((s) => {
-        s?.getTracks?.().forEach((t) => t.stop());
-      });
+      if (staffCamera?.handoffToBackground && (entryStreamRef.current || exitStreamRef.current)) {
+        staffCamera.handoffToBackground({
+          entryStream: entryStreamRef.current,
+          exitStream: exitStreamRef.current,
+          cameraConfig: cameraConfigRef.current,
+          leftRole,
+          rightRole,
+        });
+      } else {
+        Object.values(pool).forEach((s) => {
+          s?.getTracks?.().forEach((t) => t.stop());
+        });
+      }
     };
   }, []);
 
@@ -845,7 +946,8 @@ export default function GateControl() {
       toast.dismiss('gate-scan-EXIT_1');
       toast.dismiss('exit-lookup-EXIT_1');
     }
-  }, [leftCtrl, rightCtrl, setEntrySnapshot, setExitSnapshot]);
+    staffCamera?.clearGateLaneState?.(gate);
+  }, [leftCtrl, rightCtrl, setEntrySnapshot, setExitSnapshot, staffCamera]);
 
   useEffect(() => {
     clearGateLaneRef.current = handleClearGateLane;
@@ -899,6 +1001,36 @@ export default function GateControl() {
     };
   });
 
+  const latestControllersRef = useRef({ leftCtrl, rightCtrl, leftRole, rightRole });
+  useEffect(() => {
+    latestControllersRef.current = { leftCtrl, rightCtrl, leftRole, rightRole };
+  }, [leftCtrl, rightCtrl, leftRole, rightRole]);
+
+  // Restore saved gate lane inputs when returning from another Staff tab, and persist on leave
+  useEffect(() => {
+    const savedEntry = staffCamera?.getGateLaneState?.('ENTRY_1');
+    if (savedEntry && savedEntry.role === leftRole) {
+      leftCtrl.restoreState?.(savedEntry);
+      if (savedEntry.needsVerify && savedEntry.plate) {
+        leftCtrl.verifyPlate?.(savedEntry.plate, savedEntry.snapshot || null);
+      }
+    }
+    const savedExit = staffCamera?.getGateLaneState?.('EXIT_1');
+    if (savedExit && savedExit.role === rightRole) {
+      rightCtrl.restoreState?.(savedExit);
+      if (savedExit.needsVerify && savedExit.plate) {
+        rightCtrl.lookupSession?.(savedExit.plate, savedExit.snapshot || null);
+      }
+    }
+
+    return () => {
+      const { leftCtrl: lc, rightCtrl: rc } = latestControllersRef.current;
+      staffCamera?.saveGateLaneState?.('ENTRY_1', lc?.getPersistState?.());
+      staffCamera?.saveGateLaneState?.('EXIT_1', rc?.getPersistState?.());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!autoScanDual) return undefined;
     const timer = setInterval(() => {
@@ -906,16 +1038,19 @@ export default function GateControl() {
       const tasks = [];
 
       const entryVideo = entryVideoRef.current;
+      const isLeftBarrierOpen = Boolean(gatesState.ENTRY_1?.open || gatesState.ENTRY_1?.holdOpen);
       const entryCooldown = leftCtrl.plate ? 3000 : 1200;
       if (
+        !isLeftBarrierOpen &&
         entryVideo &&
         entryVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
         !leftCtrl.scanLockRef.current &&
         now - lastAutoEntryAtRef.current >= entryCooldown
       ) {
         const sig = computeLaneFrameSignature(entryVideo, 'entry', cameraConfigRef.current);
-        const shouldScanLeft = !entryMotionSigRef.current || hasLaneMotionChanged(entryMotionSigRef.current, sig) || (!leftCtrl.plate && !leftCtrl.isScanning);
-        if (shouldScanLeft) {
+        const motionChanged = !entryMotionSigRef.current || hasLaneMotionChanged(entryMotionSigRef.current, sig);
+        // Nếu đã có biển số: chỉ quét lại khi khung hình thay đổi (để phát hiện xe rời đi và tự reset), không spam khi xe đứng yên
+        if (motionChanged || !leftCtrl.plate) {
           entryMotionSigRef.current = sig;
           lastAutoEntryAtRef.current = now;
           tasks.push(handleScanBothRef.current.left?.(true));
@@ -923,16 +1058,18 @@ export default function GateControl() {
       }
 
       const exitVideo = exitVideoRef.current;
+      const isRightBarrierOpen = Boolean(gatesState.EXIT_1?.open || gatesState.EXIT_1?.holdOpen);
       const exitCooldown = rightCtrl.plate ? 3000 : 1200;
       if (
+        !isRightBarrierOpen &&
         exitVideo &&
         exitVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
         !rightCtrl.scanLockRef.current &&
         now - lastAutoExitAtRef.current >= exitCooldown
       ) {
         const sig = computeLaneFrameSignature(exitVideo, 'exit', cameraConfigRef.current);
-        const shouldScanRight = !exitMotionSigRef.current || hasLaneMotionChanged(exitMotionSigRef.current, sig) || (!rightCtrl.plate && !rightCtrl.isScanning);
-        if (shouldScanRight) {
+        const motionChanged = !exitMotionSigRef.current || hasLaneMotionChanged(exitMotionSigRef.current, sig);
+        if (motionChanged || !rightCtrl.plate) {
           exitMotionSigRef.current = sig;
           lastAutoExitAtRef.current = now;
           tasks.push(handleScanBothRef.current.right?.(true));
@@ -945,7 +1082,7 @@ export default function GateControl() {
     }, 800);
 
     return () => clearInterval(timer);
-  }, [autoScanDual, leftCtrl, rightCtrl]);
+  }, [autoScanDual, leftCtrl, rightCtrl, staffCamera, gatesState]);
 
   // Read query parameters from URL (e.g. from Realtime Gate Spotlight Modal)
   const [searchParams] = useSearchParams();
@@ -1021,13 +1158,13 @@ export default function GateControl() {
         if (payload.phone) targetCtrl.setPhone(payload.phone);
         if (payload.assignedSlot) targetCtrl.setSlotCode(payload.assignedSlot);
         targetCtrl.verifyPlate(detectedPlate, payload.entryImageBase64 || null, false, payload.phone || null);
-        toast(`[${targetGate}] Vehicle scanned: ${formattedPlate}`, { id: `remote-detect-${targetGate}`, icon: '🚗', duration: 3500 });
       } else {
         targetCtrl.setPlate(formattedPlate);
         if (payload.hasSession !== false) {
           targetCtrl.lookupSession(detectedPlate, payload.exitImageBase64 || null, true);
+        } else {
+          toast.error(`[${targetGate} • Check-out] ${formattedPlate} — ${payload.errorMessage || 'No active session found.'}`, { id: `gate-event-${targetGate}`, duration: 4500 });
         }
-        toast(`[${targetGate}] Exit vehicle scanned: ${formattedPlate}`, { id: `remote-detect-${targetGate}`, icon: '🚗', duration: 3500 });
       }
     };
 

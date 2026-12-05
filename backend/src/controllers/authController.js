@@ -24,6 +24,19 @@ const getAllowedGoogleClientIds = () =>
 
 const googleClient = new OAuth2Client();
 
+const saveRefreshSession = async (user, tokenValue, replaceExisting = false) => {
+  const { exp } = verifyRefreshToken(tokenValue);
+  if (replaceExisting && user.role !== 'admin') {
+    await UserToken.deleteMany({ userId: user._id, type: 'refresh' });
+  }
+  await UserToken.create({
+    userId: user._id,
+    type: 'refresh',
+    tokenValue,
+    expiresAt: new Date(exp * 1000),
+  });
+};
+
 /**
  * @desc    Register a new user
  * @route   POST /api/auth/register
@@ -76,16 +89,7 @@ const register = async (req, res, next) => {
     const accessToken = generateAccessToken(user);
     const refreshToken = generateRefreshToken(user);
 
-    // Save refresh token to DB
-    const refreshExpiry = new Date();
-    refreshExpiry.setDate(refreshExpiry.getDate() + 7); // 7 days
-
-    await UserToken.create({
-      userId: user._id,
-      type: 'refresh',
-      tokenValue: refreshToken,
-      expiresAt: refreshExpiry,
-    });
+    await saveRefreshSession(user, refreshToken);
 
     // Fire-and-forget: send welcome notification
     notifTriggers.notifyRegistrationSuccess(req.app, user._id);
@@ -165,19 +169,7 @@ const login = async (req, res, next) => {
     const accessToken = generateAccessToken(user);
     const refreshToken = generateRefreshToken(user);
 
-    // Remove old refresh tokens for this user
-    await UserToken.deleteMany({ userId: user._id, type: 'refresh' });
-
-    // Save new refresh token
-    const refreshExpiry = new Date();
-    refreshExpiry.setDate(refreshExpiry.getDate() + 7);
-
-    await UserToken.create({
-      userId: user._id,
-      type: 'refresh',
-      tokenValue: refreshToken,
-      expiresAt: refreshExpiry,
-    });
+    await saveRefreshSession(user, refreshToken, true);
 
     const userDetail = await UserDetail.findOne({ userId: user._id });
     const fullName = userDetail ? `${userDetail.firstName || ''} ${userDetail.lastName || ''}`.trim() : '';
@@ -237,7 +229,7 @@ const refreshAccessToken = async (req, res, next) => {
       tokenValue: refreshToken,
     });
 
-    if (!storedToken) {
+    if (!storedToken || new Date(storedToken.expiresAt).getTime() <= Date.now()) {
       return res.status(401).json({
         success: false,
         message: 'Refresh token not found. Please login again.',
@@ -277,6 +269,10 @@ const refreshAccessToken = async (req, res, next) => {
 const logout = async (req, res, next) => {
   try {
     const { refreshToken } = req.body;
+
+    if (req.user.role === 'admin' && (typeof refreshToken !== 'string' || !refreshToken.trim())) {
+      return res.status(400).json({ success: false, message: 'Refresh token is required to log out this admin session.' });
+    }
 
     if (refreshToken) {
       // Delete specific refresh token
@@ -384,7 +380,8 @@ const googleLogin = async (req, res, next) => {
         audience: allowedAudiences.length === 1 ? allowedAudiences[0] : allowedAudiences,
       });
       payload = ticket.getPayload();
-    } catch {
+    } catch (verifyErr) {
+      console.error('[Auth] googleLogin verifyIdToken failed:', verifyErr?.message || verifyErr);
       return res.status(401).json({
         success: false,
         message: 'Invalid Google token.',
@@ -398,10 +395,14 @@ const googleLogin = async (req, res, next) => {
 
     if (user) {
       // Link googleId if not already linked
-      if (!user.googleId) {
-        user.googleId = googleId;
+      const wasEmailVerified = Boolean(user.isEmailVerified);
+      if (!user.googleId || !wasEmailVerified) {
+        user.googleId = user.googleId || googleId;
         user.isEmailVerified = true;
         await user.save();
+        if (!wasEmailVerified) {
+          notifTriggers.notifyEmailVerified(req.app, user._id);
+        }
       }
 
       if (!user.status) {
@@ -469,6 +470,7 @@ const googleLogin = async (req, res, next) => {
         lastName,
         avatar: picture || '',
       });
+      notifTriggers.notifyRegistrationSuccess(req.app, user._id);
       aiNotificationEvents.notifyUserRegisteredSafely(user, req.app);
     }
 
@@ -476,17 +478,7 @@ const googleLogin = async (req, res, next) => {
     const accessToken = generateAccessToken(user);
     const refreshToken = generateRefreshToken(user);
 
-    await UserToken.deleteMany({ userId: user._id, type: 'refresh' });
-
-    const refreshExpiry = new Date();
-    refreshExpiry.setDate(refreshExpiry.getDate() + 7);
-
-    await UserToken.create({
-      userId: user._id,
-      type: 'refresh',
-      tokenValue: refreshToken,
-      expiresAt: refreshExpiry,
-    });
+    await saveRefreshSession(user, refreshToken, true);
 
     const userDetailFinal = await UserDetail.findOne({ userId: user._id });
     const fullName = userDetailFinal ? `${userDetailFinal.firstName || ''} ${userDetailFinal.lastName || ''}`.trim() : '';

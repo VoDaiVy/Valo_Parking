@@ -4,7 +4,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import ParkingMapViewer from '../../components/ParkingMapViewer';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
-import { formatLicensePlateDisplay } from '../../utils/licensePlate';
+import { formatLicensePlateDisplay, normalizeLicensePlate } from '../../utils/licensePlate';
+import { isDistinctTailgatingPlate } from '../../utils/tailgatingUtils';
 
 const resolveZoneLabel = (slotRecord, slotCode) => {
   const rawZoneName = slotRecord?.zoneID?.zoneName;
@@ -34,6 +35,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
   const [activeSessions, setActiveSessions] = useState([]);
   const [availableSlots, setAvailableSlots] = useState(null);
   const [activeHolds, setActiveHolds] = useState([]);
+  const [passageTimedOut, setPassageTimedOut] = useState(false);
   const [vipRedirectInfo, setVipRedirectInfo] = useState(null);
   const [currentSlot, setCurrentSlot] = useState(successSession?.parkingSlot || formData.selectedSlot);
   const hasStartedRef = useRef(false);
@@ -41,6 +43,9 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
   const hasSeenOpenRef = useRef(false);
   const isRedirectingRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
+  const liveFrameRef = useRef(null);
+  const tailgatingCandidateRef = useRef({ plate: '', count: 0 });
+  const tailgatingTriggeredRef = useRef(false);
 
   useEffect(() => {
     onCompleteRef.current = onComplete;
@@ -66,14 +71,15 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
     const target = targetGate || 'ENTRY_1';
     const processGateState = (gateData) => {
       if (!gateData || (gateData.gate && gateData.gate !== target)) return;
-      if (gateData.open) {
+      if (gateData.open || gateData.holdOpen) {
         hasSeenOpenRef.current = true;
         return;
       }
       const closedAfterMount = Boolean(gateData.forceClose)
         && Number(gateData.timestamp || 0) >= mountTimeRef.current;
       if (hasSeenOpenRef.current || closedAfterMount) {
-        // Xe đã qua cổng và barrier đã đóng xuống -> lập tức quay về màn hình ban đầu
+        // Xe đã qua cảm biến chống kẹp và barrier đã đóng xuống hẳn -> lập tức quay về màn hình chính
+        setPassageTimedOut(false);
         returnToStart();
       }
     };
@@ -95,12 +101,19 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
 
     // Initial check immediately
     checkBarrier();
-    const interval = setInterval(checkBarrier, 300);
+    const interval = setInterval(checkBarrier, 1000);
 
-    // Bộ đếm an toàn 35s chỉ kích hoạt nếu ESP32 mất kết nối hoàn toàn
-    const maxTimeoutTimer = setTimeout(() => {
-      returnToStart();
-    }, 35000);
+    // Cảnh báo quá 3 phút (180s) nếu xe vẫn chưa đi qua barrier (không tự thoát mù)
+    const overdueTimer = setTimeout(() => {
+      setPassageTimedOut(true);
+      if (socket) {
+        socket.emit('kiosk:passage_timeout_alert', {
+          gate: target,
+          licensePlate: formData?.licensePlate || '',
+          timestamp: Date.now(),
+        });
+      }
+    }, 180000);
 
     // 2. Lắng nghe real-time qua Socket.IO
     const handleBarrierControl = (data) => {
@@ -113,12 +126,101 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
 
     return () => {
       clearInterval(interval);
-      clearTimeout(maxTimeoutTimer);
+      clearTimeout(overdueTimer);
       if (socket) {
         socket.off('gate:barrier_control', handleBarrierControl);
       }
     };
   }, [socket, returnToStart, targetGate]);
+
+  // Anti-Tailgating Monitor: Quét nhanh khi đang hướng dẫn Xe A vào bãi, nếu phát hiện Xe B khác biệt nối đuôi -> đóng barrier (Cách A) & chuyển luồng ngay sang Xe B
+  useEffect(() => {
+    if (!socket || status !== 'ready') return undefined;
+    const normGate = String(targetGate || 'ENTRY_1').toUpperCase();
+    const cameraLane = normGate === 'EXIT_1' ? 'exit' : 'entry';
+    const currentPlate = normalizeLicensePlate(issuedSession?.licensePlate || formData?.licensePlate || '');
+    if (!currentPlate) return undefined;
+
+    const handleLiveFrame = (data) => {
+      const dataGate = String(data?.gate || '').toUpperCase();
+      if ((dataGate === normGate || (!dataGate && data?.lane === cameraLane)) && data?.frameBase64) {
+        liveFrameRef.current = data.frameBase64;
+      }
+    };
+    socket.on('gate:live_frame', handleLiveFrame);
+
+    let scanning = false;
+    const scanTimer = setInterval(async () => {
+      if (scanning || tailgatingTriggeredRef.current || isRedirectingRef.current) return;
+      const frame = liveFrameRef.current;
+      if (!frame) return;
+
+      scanning = true;
+      try {
+        const res = await fetch(`${API_BASE}/ai/scan-plate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: frame, lane: cameraLane, gate: normGate }),
+        });
+        const data = await res.json();
+        const raw = data?.plate || data?.licensePlate || data?.data?.licensePlate || data?.data?.plate;
+        const detected = normalizeLicensePlate(raw || '');
+
+        if (detected && isDistinctTailgatingPlate(currentPlate, detected)) {
+          if (tailgatingCandidateRef.current.plate === detected) {
+            tailgatingCandidateRef.current.count += 1;
+          } else {
+            tailgatingCandidateRef.current = { plate: detected, count: 1 };
+          }
+
+          if (tailgatingCandidateRef.current.count >= 2) {
+            tailgatingTriggeredRef.current = true;
+            isRedirectingRef.current = true;
+
+            // 1. Đóng barrier an toàn (Cách A) + báo Staff
+            await fetch(`${API_BASE}/iot/tailgating-handoff`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ gate: normGate, previousPlate: currentPlate, newPlate: detected }),
+            }).catch(() => {});
+
+            // 2. Xác thực Xe B và chuyển ngay màn hình Kiosk sang xử lý Xe B (không hiển thị chữ "bám đuôi" cho khách)
+            const verifyRes = await fetch(`${API_BASE}/sessions/verify-plate`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ licensePlate: detected, gate: normGate }),
+            });
+            const verifyJson = await verifyRes.json().catch(() => ({}));
+            const verifyData = verifyJson?.success ? verifyJson.data : null;
+
+            if (verifyData && !verifyData.isActive) {
+              window.dispatchEvent(new CustomEvent('valo:kiosk_tailgating_entry', {
+                detail: {
+                  gate: normGate,
+                  licensePlate: formatLicensePlateDisplay(detected) || detected,
+                  verifyData,
+                  entryImageBase64: frame,
+                },
+              }));
+            } else {
+              returnToStart();
+            }
+          }
+        } else {
+          tailgatingCandidateRef.current = { plate: '', count: 0 };
+        }
+      } catch {
+        // ignore transient AI scan error
+      } finally {
+        scanning = false;
+      }
+    }, 1200);
+
+    return () => {
+      clearInterval(scanTimer);
+      socket.off('gate:live_frame', handleLiveFrame);
+    };
+  }, [socket, status, targetGate, issuedSession?.licensePlate, formData?.licensePlate, returnToStart]);
 
   useEffect(() => {
     if (successSession) {
@@ -341,6 +443,25 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
           </div>
         )}
       </div>
+
+      {passageTimedOut && (
+        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 select-none">
+          <div className="max-w-lg w-full bg-[#111827] border-2 border-amber-500 rounded-3xl p-8 text-center shadow-2xl">
+            <div className="w-16 h-16 mx-auto mb-5 rounded-full bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+              <AlertTriangle size={32} />
+            </div>
+            <h2 className="text-2xl font-black text-amber-400 uppercase tracking-wide mb-3">
+              Passage Time Exceeded
+            </h2>
+            <p className="text-white text-base font-semibold leading-relaxed mb-2">
+              Please drive forward and clear the barrier zone immediately.
+            </p>
+            <p className="text-gray-400 text-sm">
+              Do not tap the screen. The kiosk will automatically reset once your vehicle has passed and the barrier closes.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

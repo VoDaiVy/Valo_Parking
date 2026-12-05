@@ -6,7 +6,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Outlet, NavLink, useNavigate } from "react-router-dom";
 import { apiFetch } from "../services/api";
 import { logoutUser } from "../services/authService";
-import { clearAuthSession, notifyAuthChange } from "../services/authStorage";
+import { clearAuthSession, getStoredUser, notifyAuthChange, setStoredUser } from "../services/authStorage";
 import logoImg from "../assets/images/logo.png";
 import { useNotifications } from "../hooks/useNotifications";
 import { useViolationBadge } from "../hooks/useViolationBadge";
@@ -18,6 +18,7 @@ import { getIssueReportLink, getSafeStaffDeepLink } from "../utils/staffDeepLink
 import ValoAICopilot from "../features/valo-ai/components/ValoAICopilot";
 import { getSafeCustomerNotificationLink } from "../utils/notificationLinks";
 import RealtimeGateSpotlightModal from '../components/staff/RealtimeGateSpotlightModal';
+import { StaffCameraProvider, useStaffCamera } from '../contexts/StaffCameraContext';
 import { scopeAdminTypography } from './adminTypography';
 import '../styles/adminTypography.css';
 import '../styles/adminScrolling.css';
@@ -251,13 +252,12 @@ const NAV_LABEL_KEYS = {
   'Notification Management': 'nav.notificationManagement',
 };
 
-export default function DashboardLayout() {
+function DashboardLayoutInner() {
+  const staffCamera = useStaffCamera();
   const { t } = useLanguage();
   const copilotContentRef = useRef(null);
   const navigate = useNavigate();
-  const [user, setUser] = useState(() =>
-    JSON.parse(sessionStorage.getItem("valo_user") || "{}"),
-  );
+  const [user, setUser] = useState(() => getStoredUser() || {});
   const [collapsed, setCollapsed] = useState(false);
   const [staffDrawerOpen, setStaffDrawerOpen] = useState(false);
   const staffDrawerRef = useRef(null);
@@ -348,14 +348,17 @@ export default function DashboardLayout() {
     };
   }, [densityClass]);
 
-  // Listen for auth changes (including profile updates)
+  // Listen for auth changes (including profile updates and cross-tab storage updates)
   useEffect(() => {
     const handleAuthChange = () => {
-      setUser(JSON.parse(sessionStorage.getItem("valo_user") || "{}"));
+      setUser(getStoredUser() || {});
     };
     window.addEventListener("valo_auth_change", handleAuthChange);
-    return () =>
+    window.addEventListener("storage", handleAuthChange);
+    return () => {
       window.removeEventListener("valo_auth_change", handleAuthChange);
+      window.removeEventListener("storage", handleAuthChange);
+    };
   }, []);
 
   // Fetch profile if avatar or membership metadata is missing
@@ -380,9 +383,8 @@ export default function DashboardLayout() {
             avatar: freshAvatar,
             avatarUrl: freshAvatar,
           };
-          sessionStorage.setItem("valo_user", JSON.stringify(updatedUser));
+          setStoredUser(updatedUser, { emit: true });
           setUser(updatedUser);
-          notifyAuthChange();
         }
       } catch (err) {
         console.error("Failed fetching profile for avatar sync", err);
@@ -425,12 +427,16 @@ export default function DashboardLayout() {
 
   const handleLogout = async () => {
     try {
+      staffCamera?.stopAllCameras?.();
+    } catch (_) {}
+    try {
       await logoutUser();
     } catch {
       // Still clear local auth state if the server logout request fails.
     }
-    clearAuthSession();
-    navigate("/login");
+    clearAuthSession({ emit: false });
+    navigate("/login", { replace: true });
+    window.setTimeout(notifyAuthChange, 0);
   };
 
   return (
@@ -570,6 +576,24 @@ export default function DashboardLayout() {
                 {theme.badge.label}
               </span>
             </div>
+
+            {/* Gate Camera Toggle Button (Staff only) */}
+            {role === 'staff' && (
+              <button
+                type="button"
+                onClick={() => staffCamera?.toggleGateCameras?.()}
+                className={`flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
+                  staffCamera?.hasLiveCameras
+                    ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/25'
+                    : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
+                }`}
+                title={staffCamera?.hasLiveCameras ? "Gate Camera is Live (Click to turn off & lock Kiosk)" : "Gate Camera is Off (Click to turn on & unlock Kiosk)"}
+                aria-label="Toggle Gate Camera"
+              >
+                <span className={`w-2 h-2 rounded-full ${staffCamera?.hasLiveCameras ? 'bg-emerald-400 animate-pulse' : 'bg-gray-500'}`} />
+                <span className="hidden md:inline">{staffCamera?.hasLiveCameras ? 'Camera Live' : 'Camera Off'}</span>
+              </button>
+            )}
 
             {/* Report Issue (Staff only) */}
             {role === 'staff' && (
@@ -819,5 +843,13 @@ export default function DashboardLayout() {
       {/* Realtime Gate Spotlight Live Modal (Staff only) */}
       {role === 'staff' && <RealtimeGateSpotlightModal />}
     </div>
+  );
+}
+
+export default function DashboardLayout() {
+  return (
+    <StaffCameraProvider>
+      <DashboardLayoutInner />
+    </StaffCameraProvider>
   );
 }

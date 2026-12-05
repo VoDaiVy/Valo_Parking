@@ -64,17 +64,37 @@ export function useQrScannerListener(onScan, enabled = true) {
         return;
       }
 
-      // Printable characters
+      // Printable characters (with fallback from event.code when Vietnamese IME emits 'Process')
+      let char = null;
       if (event.key && event.key.length === 1) {
+        char = event.key;
+      } else if (event.key === 'Process' || event.key === 'Unidentified') {
+        const code = event.code || '';
+        if (/^Key[A-Z]$/.test(code)) {
+          char = event.shiftKey ? code.slice(3) : code.slice(3).toLowerCase();
+        } else if (/^Digit\d$/.test(code)) {
+          char = code.slice(5);
+        } else if (code === 'Minus') {
+          char = event.shiftKey ? '_' : '-';
+        } else if (code === 'Semicolon') {
+          char = event.shiftKey ? ':' : ';';
+        } else if (code === 'Period') {
+          char = '.';
+        } else if (code === 'Slash') {
+          char = '/';
+        }
+      }
+
+      if (char) {
         // If slow manual typing (user typing manually on keyboard > 400ms per key), reset buffer
         if (timeDiff > MAX_INTERVAL_MS && bufferRef.current.length > 0) {
           bufferRef.current = '';
         }
-        bufferRef.current += event.key;
+        bufferRef.current += char;
 
         // Auto-trigger fallback only after 350ms of silence
         if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-        if (bufferRef.current.length >= 8) {
+        if (bufferRef.current.length >= MIN_LENGTH) {
           debounceTimerRef.current = setTimeout(() => {
             triggerScan();
           }, 350);

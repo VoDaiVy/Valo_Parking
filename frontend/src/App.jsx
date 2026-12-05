@@ -9,6 +9,7 @@ import DashboardLayout from "./layouts/DashboardLayout";
 
 // Guard
 import ProtectedRoute from "./components/ProtectedRoute";
+import CrossTabAuthSync from "./components/CrossTabAuthSync";
 
 // Pages – Guest
 import GuestHome from "./pages/Guest/GuestHome";
@@ -110,6 +111,7 @@ export default function App() {
   return (
     <SocketProvider>
       <BrowserRouter>
+        <CrossTabAuthSync />
         <GuestPageScrollbar />
         <Routes>
           {/* ── Standalone Kiosk app ── */}

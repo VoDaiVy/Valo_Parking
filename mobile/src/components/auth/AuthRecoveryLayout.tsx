@@ -1,3 +1,4 @@
+import { useLanguage } from '@/contexts/LanguageContext';
 import { AnimatedBackground, BrandHeader, AuthCard, PrimaryButton, authStyles } from './AuthVisuals';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -9,6 +10,7 @@ import { COLORS } from '@/constants/theme';
 export function AuthRecoveryLayout({ children, icon, title, description, onBack, showBackButton = true }: {
   children: ReactNode; icon: ComponentProps<typeof Ionicons>['name']; title: string; description: string; onBack: () => void; showBackButton?: boolean;
 }) {
+  const { t: translateUi } = useLanguage();
   return <SafeAreaView style={recoveryStyles.safe}>
     <StatusBar barStyle="light-content" />
     <LinearGradient colors={[COLORS.background, COLORS.surface, COLORS.goldTint]} locations={[0, 0.62, 1]} style={StyleSheet.absoluteFill} />
@@ -27,7 +29,7 @@ export function AuthRecoveryLayout({ children, icon, title, description, onBack,
           {children}
           <Pressable accessibilityRole="button" onPress={onBack} style={recoveryStyles.returnLink}><Ionicons name="arrow-back" size={16} color={COLORS.textSecondary} /><Text style={recoveryStyles.returnText}>Back to sign in</Text></Pressable>
           </AuthCard>
-          <Text style={authStyles.footer}>2026 VALO Parking - All rights reserved</Text>
+          <Text style={authStyles.footer}>{translateUi("2026 VALO Parking - All rights reserved")}</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

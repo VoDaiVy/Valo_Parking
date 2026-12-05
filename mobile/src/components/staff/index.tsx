@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
-  Modal,
   Pressable,
   PressableProps,
   StyleProp,
@@ -15,7 +14,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppSheet } from '@/components/common/AppSheet';
 
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 
@@ -452,22 +451,14 @@ export function ConfirmationPanel({
 }) {
   const { t: translateUi } = useLanguage();
   return (
-    <Modal animationType="slide" onRequestClose={onCancel} transparent visible={visible}>
-      <View style={styles.modalOverlay}>
-        <Pressable accessibilityLabel={translateUi("Close confirmation")} onPress={onCancel} style={StyleSheet.absoluteFill} />
-        <SafeAreaView edges={['bottom']} style={styles.panelSafe}>
-          <View style={styles.panel}>
-            <View style={styles.panelHandle} />
-            <Text style={styles.panelTitle}>{title}</Text>
-            {message ? <Text style={styles.panelMessage}>{message}</Text> : null}
-            <View style={styles.panelActions}>
-              <ActionButton label={translateUi(cancelLabel)} onPress={onCancel} secondary tone="muted" />
-              <ActionButton label={translateUi(confirmLabel)} loading={loading} onPress={onConfirm} tone={tone} />
-            </View>
-          </View>
-        </SafeAreaView>
-      </View>
-    </Modal>
+    <AppSheet visible={visible} onClose={onCancel} title={title} busy={loading}
+      footer={<View style={styles.panelActions}>
+        <ActionButton label={translateUi(cancelLabel)} disabled={loading} onPress={onCancel} secondary tone="muted" />
+        <ActionButton label={translateUi(confirmLabel)} loading={loading} onPress={onConfirm} tone={tone} />
+      </View>}
+    >
+      {message ? <Text style={styles.panelMessage}>{message}</Text> : null}
+    </AppSheet>
   );
 }
 
@@ -549,7 +540,7 @@ const styles = StyleSheet.create({
   metricDot: { borderRadius: 4, height: 8, width: 8 },
   metricLabel: { color: COLORS.textMuted, flex: 1, fontSize: FONT_SIZES.xs, fontWeight: '800', textTransform: 'uppercase' },
   metricValue: { fontSize: 25, fontWeight: '700', letterSpacing: 0, marginTop: 7 },
-  buttonWrap: { borderRadius: RADIUS.md, flex: 1, minWidth: 0 },
+  buttonWrap: { borderRadius: RADIUS.md, flex: 1, minWidth: 120 },
   button: {
     alignItems: 'center',
     borderRadius: RADIUS.md,
@@ -559,7 +550,7 @@ const styles = StyleSheet.create({
     minHeight: 52,
     paddingHorizontal: SPACING.md,
   },
-  buttonText: { color: COLORS.textInverse, flexShrink: 1, fontSize: FONT_SIZES.md, fontWeight: '700' },
+  buttonText: { color: COLORS.textInverse, flexShrink: 1, textAlign: 'center', fontSize: FONT_SIZES.md, fontWeight: '700' },
   row: {
     alignItems: 'center',
     borderBottomColor: COLORS.border,
@@ -633,5 +624,5 @@ const styles = StyleSheet.create({
   },
   panelTitle: { color: COLORS.textPrimary, fontSize: FONT_SIZES.xl, fontWeight: '700' },
   panelMessage: { color: COLORS.textSecondary, fontSize: FONT_SIZES.sm, lineHeight: 20 },
-  panelActions: { flexDirection: 'row', gap: SPACING.sm },
+  panelActions: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm },
 });

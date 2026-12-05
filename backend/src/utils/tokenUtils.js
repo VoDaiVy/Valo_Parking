@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { randomUUID } = require('node:crypto');
 
 /**
  * Generate Access Token (short-lived)
@@ -27,6 +28,7 @@ const generateRefreshToken = (user) => {
   return jwt.sign(
     {
       id: user._id,
+      ...(user.role === 'admin' ? { jti: randomUUID() } : {}),
     },
     process.env.JWT_REFRESH_SECRET,
     {

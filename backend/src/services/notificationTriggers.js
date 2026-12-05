@@ -132,6 +132,7 @@ async function notifyEmailVerified(app, userId) {
     if (notification) {
       const io = getIO(app);
       if (io) await emitNotification(io, userId, notification);
+      queueNotificationEmail(userId, 'account.email_verified');
       await updateRuleLastTriggered('account.email_verified');
     }
   } catch (err) {
@@ -153,6 +154,7 @@ async function notifyPasswordChanged(app, userId) {
     if (notification) {
       const io = getIO(app);
       if (io) await emitNotification(io, userId, notification);
+      queueNotificationEmail(userId, 'account.password_changed');
       await updateRuleLastTriggered('account.password_changed');
     }
   } catch (err) {
@@ -537,6 +539,11 @@ async function createDirectBookingNotification(
   { eventType, referenceSuffix, templateKey, templateData = {} }
 ) {
   if (!userId || !bookingDetails?.bookingId) return null;
+
+  const recipientExists = await User.exists({ _id: userId, status: { $ne: false } });
+  if (!recipientExists) {
+    return null;
+  }
 
   const notification = await notificationService.createAutoNotification(
     eventType,

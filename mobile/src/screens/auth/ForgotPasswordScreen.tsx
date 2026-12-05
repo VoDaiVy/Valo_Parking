@@ -1,3 +1,4 @@
+import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useState } from 'react';
@@ -11,6 +12,7 @@ import { isValidEmail } from '@/utils/validation';
 type Props = NativeStackScreenProps<AuthStackParamList, 'ForgotPassword'>;
 
 export const ForgotPasswordScreen = ({ navigation }: Props) => {
+  const { t: translateUi } = useLanguage();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -36,7 +38,7 @@ export const ForgotPasswordScreen = ({ navigation }: Props) => {
 
   const backToLogin = () => navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
   return <AuthRecoveryLayout showBackButton={false} icon="key-outline" title="Forgot your password?" description="No worries. Enter your account email and we'll send you a code to reset your password." onBack={backToLogin}>
-    <Text style={styles.label}>Email address</Text>
+    <Text style={styles.label}>{translateUi("Email address")}</Text>
     <View style={[styles.inputWrap, error ? { borderColor: COLORS.error } : undefined]}>
       <Ionicons name="mail-outline" size={20} color={COLORS.textMuted} />
       <TextInput accessibilityLabel="Email address" autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" textContentType="emailAddress" placeholder="you@example.com" placeholderTextColor={COLORS.textMuted} editable={!loading} style={styles.input} value={email} onChangeText={(value) => { setEmail(value); setError(''); }} returnKeyType="send" onSubmitEditing={handleSubmit} />

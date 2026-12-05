@@ -46,6 +46,7 @@ export function useEntryLaneController({
 
   const scanLockRef = useRef(false);
   const snapshotRef = useRef(snapshot);
+  const plateRef = useRef(plate);
   const phoneRef = useRef(phone);
   const otherSelectedSlotKeyRef = useRef('');
   const lastVerifiedPlateRef = useRef('');
@@ -59,6 +60,10 @@ export function useEntryLaneController({
   useEffect(() => {
     snapshotRef.current = snapshot;
   }, [snapshot]);
+
+  useEffect(() => {
+    plateRef.current = plate;
+  }, [plate]);
 
   useEffect(() => {
     phoneRef.current = phone;
@@ -177,22 +182,24 @@ export function useEntryLaneController({
           });
         }
 
+        const formattedPlate = formatLicensePlateDisplay(cleanPlate);
+        const toastId = `gate-event-${gate}`;
         if (v.isActive) {
-          toast.error(`[${gate}] Warning: Vehicle already has an active session in the lot.`, { id: `entry-verify-${gate}` });
+          toast.error(`[${gate} • Check-in] ${formattedPlate} — Already inside the parking lot.`, { id: toastId, duration: 4500 });
         } else if (v.isPausedResume) {
           if (v.slotAutoReallocated) {
-            toast.success(`[${gate}] Paused booking resumed! Replacement slot ${v.assignedSlot} auto-assigned.`, { id: `entry-verify-${gate}` });
+            toast.success(`[${gate} • Check-in] ${formattedPlate} — Paused booking resumed (Slot ${v.assignedSlot} auto-assigned).`, { id: toastId, duration: 4500 });
           } else {
-            toast.success(`[${gate}] Paused booking resumed! Slot ${v.assignedSlot} retained.`, { id: `entry-verify-${gate}` });
+            toast.success(`[${gate} • Check-in] ${formattedPlate} — Paused booking resumed (Slot ${v.assignedSlot} retained).`, { id: toastId, duration: 4500 });
           }
         } else if (v.isMonthly) {
-          toast.success(`[${gate}] VIP Member (${v.membershipType || 'Monthly Pass'}) verified.`, { id: `entry-verify-${gate}` });
+          toast.success(`[${gate} • Check-in] ${formattedPlate} — VIP Member (${v.membershipType || 'Monthly Pass'}).`, { id: toastId, duration: 4500 });
         } else if (v.hasPreBooking) {
-          toast.success(`[${gate}] Pre-booking found (Slot: ${v.assignedSlot || 'Reallocate'}).`, { id: `entry-verify-${gate}` });
+          toast.success(`[${gate} • Check-in] ${formattedPlate} — Pre-booked (Slot: ${v.assignedSlot || 'Reallocate'}).`, { id: toastId, duration: 4500 });
         } else if (v.isVIP) {
-          toast.success(`[${gate}] VIP Member verified.`, { id: `entry-verify-${gate}` });
+          toast.success(`[${gate} • Check-in] ${formattedPlate} — VIP Member verified.`, { id: toastId, duration: 4500 });
         } else if (!isSilent) {
-          toast(`[${gate}] Valid walk-in vehicle. Ready to assign slot.`, { id: `entry-verify-${gate}` });
+          toast.success(`[${gate} • Check-in] ${formattedPlate} — Walk-in guest (Ready for slot).`, { id: toastId, duration: 4500 });
         }
       }
     } catch (e) {
@@ -258,7 +265,7 @@ export function useEntryLaneController({
         emptyFramesCountRef.current = 0;
 
         // Nếu xe vẫn là xe cũ đang đứng ở cổng và input đã có biển số -> Bỏ qua không spam thông báo
-        if (isAuto && plate && normalizeLicensePlate(plate) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
+        if (isAuto && plateRef.current && normalizeLicensePlate(plateRef.current) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
           return;
         }
 
@@ -267,7 +274,6 @@ export function useEntryLaneController({
         const formatted = formatLicensePlateDisplay(detectedPlate);
         setPlate(formatted);
         setDismissSameOwnerBooking(false);
-        toast.success(`[${gate}] Detected entry plate: ${formatted}`, { id: `gate-scan-${gate}` });
 
         await verifyPlate(detectedPlate, imageToScan);
       } catch (err) {
@@ -533,6 +539,28 @@ export function useEntryLaneController({
     return () => clearTimeout(timer);
   }, [activeSessionsList.length, slotPickerOpen, effectiveFloorId, fetchFloorSlotOptions]);
 
+  const getPersistState = useCallback(() => ({
+    role: 'entry',
+    plate,
+    phone,
+    floorId: effectiveFloorId,
+    slotCode,
+    verifyData,
+    snapshot: snapshotRef.current || null,
+  }), [plate, phone, effectiveFloorId, slotCode, verifyData]);
+
+  const restoreState = useCallback((saved) => {
+    if (!saved || !saved.plate) return;
+    lastScannedPlateRef.current = normalizeLicensePlate(saved.plate);
+    lastVerifiedPlateRef.current = normalizeLicensePlate(saved.plate);
+    setPlate(saved.plate);
+    if (saved.phone) setPhone(saved.phone);
+    if (saved.floorId) setFloorId(saved.floorId);
+    if (saved.slotCode) setSlotCode(saved.slotCode);
+    if (saved.verifyData) setVerifyData(saved.verifyData);
+    if (saved.snapshot) setSnapshot(saved.snapshot);
+  }, [setSnapshot]);
+
   const selectedSlotKey =
     effectiveFloorId && slotCode ? `${String(effectiveFloorId)}:${normalizeSlotCodeLocal(slotCode)}` : '';
 
@@ -569,6 +597,8 @@ export function useEntryLaneController({
     scanPlate,
     checkIn,
     reset,
+    getPersistState,
+    restoreState,
   };
 }
 
@@ -596,6 +626,7 @@ export function useExitLaneController({
 
   const scanLockRef = useRef(false);
   const snapshotRef = useRef(snapshot);
+  const plateRef = useRef(plate);
   const lastScannedPlateRef = useRef('');
   const emptyFramesCountRef = useRef(0);
   const isAutoSettingPlateRef = useRef(false);
@@ -603,6 +634,14 @@ export function useExitLaneController({
   useEffect(() => {
     snapshotRef.current = snapshot;
   }, [snapshot]);
+
+  useEffect(() => {
+    plateRef.current = plate;
+  }, [plate]);
+
+  useEffect(() => {
+    plateRef.current = plate;
+  }, [plate]);
 
   const reset = useCallback(() => {
     scanLockRef.current = false;
@@ -747,7 +786,7 @@ export function useExitLaneController({
         emptyFramesCountRef.current = 0;
 
         // Nếu xe vẫn là xe cũ đang đứng ở cổng và input đã có biển số -> Bỏ qua không spam thông báo
-        if (isAuto && plate && normalizeLicensePlate(plate) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
+        if (isAuto && plateRef.current && normalizeLicensePlate(plateRef.current) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
           return;
         }
 
@@ -756,7 +795,6 @@ export function useExitLaneController({
         const formatted = formatLicensePlateDisplay(detectedPlate);
         isAutoSettingPlateRef.current = true;
         setPlate(formatted);
-        toast.success(`[${gate}] Detected exit plate: ${formatted}`, { id: `gate-scan-${gate}` });
 
         await lookupSession(detectedPlate, imageToScan, isAuto);
       } catch (err) {
@@ -884,6 +922,28 @@ export function useExitLaneController({
     return () => clearTimeout(timer);
   }, [plate, lookupSession]);
 
+  const getPersistState = useCallback(() => ({
+    role: 'exit',
+    plate,
+    invoiceData,
+    statusInfo,
+    cashReceivedAmount,
+    depositChangeToWallet,
+    snapshot: snapshotRef.current || null,
+  }), [plate, invoiceData, statusInfo, cashReceivedAmount, depositChangeToWallet]);
+
+  const restoreState = useCallback((saved) => {
+    if (!saved || !saved.plate) return;
+    isAutoSettingPlateRef.current = true;
+    lastScannedPlateRef.current = normalizeLicensePlate(saved.plate);
+    setPlate(saved.plate);
+    if (saved.invoiceData) setInvoiceData(saved.invoiceData);
+    if (saved.statusInfo) setStatusInfo(saved.statusInfo);
+    if (saved.cashReceivedAmount) setCashReceivedAmount(saved.cashReceivedAmount);
+    if (saved.depositChangeToWallet !== undefined) setDepositChangeToWallet(Boolean(saved.depositChangeToWallet));
+    if (saved.snapshot) setSnapshot(saved.snapshot);
+  }, [setSnapshot]);
+
   return {
     gate,
     cameraLane,
@@ -902,5 +962,7 @@ export function useExitLaneController({
     scanPlate,
     checkOut,
     reset,
+    getPersistState,
+    restoreState,
   };
 }
