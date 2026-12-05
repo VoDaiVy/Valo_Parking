@@ -85,9 +85,9 @@ const NAV_CONFIG = {
       to: "/admin/sessions",
     },
     {
-      label: "Pricing",
-      icon: <DollarSign size={18} />,
-      to: "/admin/pricing",
+      label: "Vehicles & 3D",
+      icon: <Car size={18} />,
+      to: "/admin/vehicle-models",
     },
     {
       label: "Ticket Packages",
@@ -102,9 +102,9 @@ const NAV_CONFIG = {
     { label: "Services", icon: <Wrench size={18} />, to: "/admin/services" },
     { label: "Policies", icon: <ScrollText size={18} />, to: "/admin/policies" },
     {
-      label: "Vehicles & 3D",
-      icon: <Car size={18} />,
-      to: "/admin/vehicle-models",
+      label: "Pricing",
+      icon: <DollarSign size={18} />,
+      to: "/admin/pricing",
     },
     { label: "Vouchers", icon: <Gift size={18} />, to: "/admin/vouchers" },
     { label: "Customer Feedback", icon: <BookOpen size={18} />, to: "/admin/feedbacks" },
