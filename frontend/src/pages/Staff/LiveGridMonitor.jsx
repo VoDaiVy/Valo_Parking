@@ -321,6 +321,23 @@ export default function LiveGridMonitor() {
     return () => clearInterval(timer);
   }, [activeHolds.length, selectedSlot?.isHeld]);
 
+  // Only show holds on Live Grid if unexpired and active for the current live window (now .. now + 60s)
+  // Holds scheduled for a future time (e.g. 09:00) will appear as Held starting from their scheduled startTime.
+  const liveActiveHolds = useMemo(() => {
+    const windowEndMs = nowMs + 60 * 1000;
+    return activeHolds.filter((h) => {
+      if (h?.expiresAt && new Date(h.expiresAt).getTime() <= nowMs) return false;
+      if (h?.startTime && h?.endTime) {
+        const startMs = new Date(h.startTime).getTime();
+        const endMs = new Date(h.endTime).getTime();
+        if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
+          return startMs < windowEndMs && endMs > nowMs;
+        }
+      }
+      return true;
+    });
+  }, [activeHolds, nowMs]);
+
   const formatCountdown = (expiresAt) => {
     if (!expiresAt) return '00:00';
     const diffSec = Math.max(0, Math.floor((new Date(expiresAt).getTime() - nowMs) / 1000));
@@ -461,10 +478,10 @@ export default function LiveGridMonitor() {
           </span>
         </div>
 
-        {activeHolds.length > 0 && (
+        {liveActiveHolds.length > 0 && (
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-500/15 border border-orange-500/40 text-orange-300 text-xs font-bold">
             <Clock size={13} className="text-orange-400 animate-pulse" />
-            <span>{activeHolds.length} Held</span>
+            <span>{liveActiveHolds.length} Held</span>
           </div>
         )}
 
@@ -600,7 +617,7 @@ export default function LiveGridMonitor() {
             activeSessions={activeSessions}
             dbSlots={dbSlots}
             availableSlots={availableSlots}
-            activeHolds={activeHolds}
+            activeHolds={liveActiveHolds}
             activeBookings={activeBookings}
             aiSlotStatuses={aiSlotStatuses}
             loading={loading}
@@ -819,7 +836,7 @@ export default function LiveGridMonitor() {
                       ) : selectedSlot.isHeld ? (
                         (() => {
                           const liveHold =
-                            activeHolds.find(
+                            liveActiveHolds.find(
                               (h) =>
                                 String(h.floorId) === String(selectedSlot.floorId) &&
                                 String(h.slotCode).toUpperCase() === String(selectedSlot.id).toUpperCase()

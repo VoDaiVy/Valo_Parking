@@ -14,6 +14,7 @@ router.get('/suggest-slot', bookingController.suggestSmartSlot);
 
 // Khóa ô đỗ tạm thời (Guest & User)
 router.get('/pricing-config', softProtect, bookingController.getPricingConfig);
+router.post('/quote', softProtect, bookingController.quoteBooking);
 router.get('/active-holds', softProtect, bookingController.getActiveHolds);
 router.post('/hold', softProtect, bookingCreationLimiter, requireBookingAccess, bookingController.createBookingHold);
 router.delete('/holds/:holdId', softProtect, bookingController.releaseBookingHold);
@@ -38,7 +39,6 @@ router.post('/:id/feedback', authorize('customer'), require('../controllers/feed
 router.get('/:id/feedback', authorize('customer'), require('../controllers/feedbackController').get);
 router.get('/:id/qr', bookingController.getBookingQr);
 router.get('/:id/cancel-quote', bookingController.quoteBookingCancellation);
-router.post('/quote', bookingController.quoteBooking);
 router.post('/', bookingCreationLimiter, requireBookingAccess, requirePolicyAcceptance({ action: 'booking:create' }), bookingController.createBooking);
 router.post('/bulk', bookingCreationLimiter, requireBookingAccess, requirePolicyAcceptance({ action: 'booking:create' }), bookingController.createBulkBooking);
 router.post('/bulk/quote', requireBookingAccess, bookingController.quoteBulkBooking);
