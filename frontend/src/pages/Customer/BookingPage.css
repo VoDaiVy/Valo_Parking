@@ -51,11 +51,15 @@
   .booking-amount { grid-column: 2; }
 }
 @media (min-width: 1024px) {
-  .booking-record { grid-template-columns: 44px minmax(110px, 1fr) minmax(130px, 1.1fr) minmax(100px, .8fr) minmax(95px, .7fr) minmax(290px, 1.8fr); min-height: 76px; padding: 12px 14px; gap: 8px; }
+  .booking-rows {
+    grid-template-columns: max-content minmax(110px, 1fr) minmax(130px, 1.1fr) minmax(100px, .8fr) minmax(95px, .7fr) max-content;
+    column-gap: 8px;
+  }
+  .booking-record { grid-column: 1 / -1; grid-template-columns: subgrid; min-height: 76px; padding: 12px 14px; gap: 8px; }
   .booking-amount, .booking-time, .booking-actions { grid-column: auto; }
   .booking-status { justify-self: start; }
   .booking-actions { grid-column: 6; grid-row: 1; }
-  .booking-action-buttons { justify-content: flex-end; }
+  .booking-action-buttons { flex-wrap: nowrap; justify-content: flex-end; }
   .booking-actions button { min-height: 34px; padding: 6px 10px; line-height: 20px; }
   .booking-notes { grid-column: 2 / -1; grid-row: 2; }
   .booking-pagination { margin-top: 12px; }
@@ -64,12 +68,13 @@
 /* Adapt to the content width left by either expanded or collapsed navigation. */
 .booking-list { container-type: inline-size; }
 @media (min-width: 1024px) {
-  @container (max-width: 899px) {
+  @container (max-width: 999px) {
+    .booking-rows { grid-template-columns: minmax(0, 1fr); }
     .booking-record { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); }
     .booking-amount { grid-column: 2; }
     .booking-status { grid-column: 3; justify-self: end; }
     .booking-actions { grid-column: 1 / -1; grid-row: auto; }
-    .booking-action-buttons { justify-content: flex-start; }
+    .booking-action-buttons { flex-wrap: wrap; justify-content: flex-start; }
     .booking-notes { grid-column: 1 / -1; grid-row: auto; }
   }
 }

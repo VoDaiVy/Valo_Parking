@@ -34,7 +34,7 @@ import { getMyVouchers } from '../../services/loyaltyService';
 import { findAiBookingVoucherOffer, aiVoucherOfferMessage, aiVoucherEligibilityMessage, applyAiVoucherToDraft, routeAiVoucherOfferReply, isAiVoucherOfferCurrent, clarifyAiVoucherOffer } from '../../utils/aiBookingVouchers';
 import { activeAiBookingServices, hasAiBookingServices, createAiBookingServiceOffer, isAiBookingServiceOfferCurrent, withAiBookingServiceOffer, routeAiBookingServiceOfferReply, resolveAiBookingServiceNameReply, aiBookingServiceOfferMessage } from '../../utils/aiBookingServices';
 import { addVehicle, deleteVehicle, updateVehicle } from '../../services/vehicleService';
-import { aiAvailabilityReply, checkAiAvailability, confirmAiBooking, confirmAiExistingAction, findAiActionBookings, isVipBookingRestriction, prepareAiBooking, prepareAiExistingAction } from '../../utils/aiBookingFlow';
+import { aiAvailabilityReply, checkAiAvailability, confirmAiBooking, confirmAiExistingAction, findAiActionBookings, isVipBookingRestriction, prepareAiBooking, prepareAiExistingAction, removeAiBookingVouchers } from '../../utils/aiBookingFlow';
 import {
   createAiBookingSpeaker,
 } from '../../utils/aiBookingVoice';
@@ -842,6 +842,14 @@ export default function AiBookingPanel({
   const presentBookingPreview = async (checked, currentDraft, { prefix = '', services, vouchers, offer = true, includeSummary = true } = {}) => {
     const request = requestRef.current;
     const epoch = conversationEpochRef.current;
+    if (checked.removedVoucherIndexes?.length) {
+      currentDraft = removeAiBookingVouchers(currentDraft, checked.removedVoucherIndexes);
+      updateDraft(currentDraft);
+      const voucherNotice = languageRef.current === 'en'
+        ? 'The previous voucher no longer meets the updated booking conditions, so it was removed.'
+        : 'Mã giảm giá trước đó không còn đủ điều kiện sau khi cập nhật booking nên đã được gỡ bỏ.';
+      prefix = [prefix, voucherNotice].filter(Boolean).join('\n');
+    }
     const catalogTask = servicesRef.current.length
       ? Promise.resolve(servicesRef.current)
       : (servicesRequestRef.current || getServices(true, { signal: globalThis.AbortSignal?.timeout?.(5000) }))
@@ -1184,7 +1192,7 @@ export default function AiBookingPanel({
       busyRef.current = true; setBusy(true);
       try {
         const checked = await prepareAiBooking(withVoucher, gateway, vehiclesRef.current);
-        if (!checked.items) {
+        if (!checked.items || checked.removedVoucherIndexes?.length) {
           await say(languageRef.current === 'en' ? 'This voucher can no longer be applied. Please check the booking again.' : 'Mã giảm giá hiện không thể áp dụng. Vui lòng kiểm tra lại booking.');
           return;
         }
@@ -1978,6 +1986,9 @@ export default function AiBookingPanel({
         if (result.refreshed.vipPlateRequired) {
           askForAnotherPlate(result.refreshed.vipPlateRequired);
           return;
+        }
+        if (result.refreshed.removedVoucherIndexes?.length) {
+          updateDraft((current) => removeAiBookingVouchers(current, result.refreshed.removedVoucherIndexes));
         }
         updatePreview(result.refreshed.items ? result.refreshed : null);
         setConflicts(result.refreshed.conflicts || []);

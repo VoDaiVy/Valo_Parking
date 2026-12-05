@@ -16,6 +16,27 @@ const draftPlates = (draft) => suppliedDraftPlates(draft).filter(isValidLicenseP
 const draftReservationItems = (draft) => (Array.isArray(draft?.reservationItems)
   ? draft.reservationItems.filter((item) => item && typeof item === 'object').slice(0, MAX_AI_BOOKING_ITEMS)
   : []);
+const isRejectedVoucherQuote = (error) => /^(?:VOUCHER_|BOOKING_VOUCHER_EXISTS$)/.test(String(error?.code || ''));
+
+export function removeAiBookingVouchers(draft = {}, indexes = []) {
+  const rejected = new Set(indexes.filter(Number.isInteger));
+  if (!rejected.size) return draft;
+  const next = { ...draft };
+  if (rejected.has(0)) {
+    delete next.voucherId;
+    delete next.voucherName;
+  }
+  if (Array.isArray(draft.reservationItems)) {
+    next.reservationItems = draft.reservationItems.map((item, index) => {
+      if (!rejected.has(index) || !item || typeof item !== 'object') return item;
+      const clean = { ...item };
+      delete clean.voucherId;
+      delete clean.voucherName;
+      return clean;
+    });
+  }
+  return next;
+}
 const keyOf = (slot) => `${slot.floorId}:${normalize(slot.slotCode)}`;
 const isCompatibleSlot = (slot, vehicleType) => {
   const type = normalize(slot.slotType);
@@ -574,7 +595,7 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
   }
   if (conflicts.length || candidates.length !== requestSpecs.length) return { conflicts, bookingConflicts, suggestions, days };
 
-  const items = candidates.map((candidate, index) => ({
+  let items = candidates.map((candidate, index) => ({
     clientItemId: `ai-${index}-${candidate.date}-${candidate.vehicle.licensePlate}`,
     ...candidate.vehicle,
     floorId: candidate.slot.floorId,
@@ -591,8 +612,25 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
     bookingMode: candidate.bookingMode,
     floorName: candidate.slot.floorName,
   }));
-  const quote = await gateway.quoteBulkBooking({ bookingSource: 'AI_QUICK', items });
-  const itemErrors = quote.data?.data?.itemErrors || [];
+  let quote = await gateway.quoteBulkBooking({ bookingSource: 'AI_QUICK', items });
+  let itemErrors = quote.data?.data?.itemErrors || [];
+  let removedVoucherIndexes = [];
+  if (quote.ok && itemErrors.length) {
+    removedVoucherIndexes = [...new Set(itemErrors.filter(isRejectedVoucherQuote).map((error) => (
+      items.findIndex((item) => item.voucherId && item.clientItemId === error.clientItemId)
+    )).filter((index) => index >= 0))];
+    if (removedVoucherIndexes.length) {
+      const rejected = new Set(removedVoucherIndexes);
+      items = items.map((item, index) => {
+        if (!rejected.has(index)) return item;
+        const clean = { ...item };
+        delete clean.voucherId;
+        return clean;
+      });
+      quote = await gateway.quoteBulkBooking({ bookingSource: 'AI_QUICK', items });
+      itemErrors = quote.data?.data?.itemErrors || [];
+    }
+  }
   const vipError = itemErrors.find(isVipBookingRestriction);
   if (vipError) {
     const vipItem = items.find((item) => item.clientItemId === vipError.clientItemId);
@@ -619,6 +657,7 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
     return {
       conflicts: itemErrors.map((error) => localizeAiBookingMessage(error.message)),
       bookingConflicts,
+      itemErrors,
       days,
     };
   }
@@ -634,7 +673,8 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
   const durationMinutes = durations.every((duration) => duration === durations[0]) ? durations[0] : null;
   const suggestVipPackage = durations.some((duration) => duration > 7 * 24 * 60);
   return { items, days, bookingMode: 'CONTINUOUS', suggestVipPackage,
-    durationMinutes, total, walletBalance: Number(wallet.data?.data?.balance || 0), quotes: quote.data.data.items };
+    durationMinutes, total, walletBalance: Number(wallet.data?.data?.balance || 0), quotes: quote.data.data.items,
+    removedVoucherIndexes };
 }
 
 export async function confirmAiBooking(preview, draft, gateway, vehicles, idempotencyKey) {
