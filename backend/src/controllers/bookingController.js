@@ -2719,6 +2719,8 @@ exports.createBookingHold = async (req, res, next) => {
         holdId: newHold._id,
         floorId: newHold.floorId,
         slotCode: newHold.slotCode,
+        startTime: newHold.startTime,
+        endTime: newHold.endTime,
         expiresAt: newHold.expiresAt,
         createdAt: newHold.createdAt,
         bookingSource: newHold.bookingSource || 'WEB_BOOKING',
