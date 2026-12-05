@@ -41,7 +41,6 @@ import {
   Home,
   User,
   Wallet,
-  Settings,
   History,
   // Manager icons
   MonitorCheck,
@@ -86,9 +85,9 @@ const NAV_CONFIG = {
       to: "/admin/sessions",
     },
     {
-      label: "Pricing",
-      icon: <DollarSign size={18} />,
-      to: "/admin/pricing",
+      label: "Vehicles & 3D",
+      icon: <Car size={18} />,
+      to: "/admin/vehicle-models",
     },
     {
       label: "Ticket Packages",
@@ -103,9 +102,9 @@ const NAV_CONFIG = {
     { label: "Services", icon: <Wrench size={18} />, to: "/admin/services" },
     { label: "Policies", icon: <ScrollText size={18} />, to: "/admin/policies" },
     {
-      label: "Vehicles & 3D",
-      icon: <Car size={18} />,
-      to: "/admin/vehicle-models",
+      label: "Pricing",
+      icon: <DollarSign size={18} />,
+      to: "/admin/pricing",
     },
     { label: "Vouchers", icon: <Gift size={18} />, to: "/admin/vouchers" },
     { label: "Customer Feedback", icon: <BookOpen size={18} />, to: "/admin/feedbacks" },
@@ -177,11 +176,6 @@ const NAV_CONFIG = {
     { label: "History", icon: <History size={18} />, to: "/customer/history" },
     { label: "Wallet", icon: <Wallet size={18} />, to: "/customer/wallet" },
     { label: "Rewards", icon: <Gift size={18} />, to: "/customer/rewards" },
-    {
-      label: "Settings",
-      icon: <Settings size={18} />,
-      to: "/customer/settings",
-    },
   ],
 };
 
@@ -248,7 +242,6 @@ const NAV_LABEL_KEYS = {
   History: 'nav.history',
   Wallet: 'nav.wallet',
   Rewards: 'nav.rewards',
-  Settings: 'nav.settings',
   'Notification Management': 'nav.notificationManagement',
 };
 

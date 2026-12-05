@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findAiBookingVoucherOffer, applyAiVoucherToDraft, routeAiVoucherOfferReply, isAiVoucherOfferCurrent, aiVoucherOfferMessage, aiVoucherEligibilityMessage, clarifyAiVoucherOffer } from './aiBookingVouchers.js';
-import { prepareAiBooking, confirmAiBooking, checkAiAvailability, aiAvailabilityReply } from './aiBookingFlow.js';
+import { prepareAiBooking, confirmAiBooking, checkAiAvailability, aiAvailabilityReply, removeAiBookingVouchers } from './aiBookingFlow.js';
 import { detectDirectParkingLookup, parkingAvailabilityReply, slotStatusReply } from './aiParkingLookup.js';
 import { bookingPreviewSummary, routeBookingReply } from './aiBookingConversation.js';
 import { prepareAiBookingReply } from './aiBookingMessages.js';
@@ -167,6 +167,28 @@ test('applying one code preserves each car schedule, services and other voucher 
   const draft = { requestedVehicleCount: 2, reservationItems: [{ licensePlate: '33C3333', startTime: '07:00', serviceIds: ['wash'] }, { licensePlate: '44F4444', startTime: '09:00', serviceIds: ['charge'], voucherId: 'other-code' }] };
   const result = applyAiVoucherToDraft(draft, { voucherId: 'unit-voucher', voucherName: 'Unit discount' });
   assert.equal(result.reservationItems[0].voucherId, 'unit-voucher'); assert.equal(result.reservationItems[1].voucherId, 'other-code'); assert.equal(result.reservationItems[1].startTime, '09:00'); assert.deepEqual(result.reservationItems[0].serviceIds, ['wash']); assert.equal(draft.reservationItems[0].voucherId, undefined);
+});
+test('removing a service automatically drops a voucher that no longer meets its minimum', async () => {
+  const { gateway } = bookingGateway();
+  const booking = { startDate: '2099-11-20', endDate: '2099-11-20', startTime: '07:00', endTime: '08:00',
+    licensePlate: '33C3333', serviceIds: [], voucherId: 'minimum-voucher', voucherName: 'Minimum reward' };
+  let quotes = 0;
+  gateway.quoteBulkBooking = async ({ items }) => {
+    quotes += 1;
+    if (items[0].voucherId) return ok({ grandTotal: 0, items: [], itemErrors: [{
+      clientItemId: items[0].clientItemId, code: 'VOUCHER_MINIMUM_AMOUNT', message: 'Minimum booking amount is 25000 VND',
+    }] });
+    return ok({ grandTotal: 20000, itemErrors: [], items: [{ clientItemId: items[0].clientItemId, totalAmount: 20000 }] });
+  };
+  const checked = await prepareAiBooking(booking, gateway, [], now);
+  assert.equal(quotes, 2);
+  assert.deepEqual(checked.removedVoucherIndexes, [0]);
+  assert.equal(checked.total, 20000);
+  assert.equal(checked.items[0].voucherId, undefined);
+  const cleaned = removeAiBookingVouchers(booking, checked.removedVoucherIndexes);
+  assert.equal(cleaned.voucherId, undefined);
+  assert.equal(cleaned.voucherName, undefined);
+  assert.equal(booking.voucherId, 'minimum-voucher');
 });
 test('stale, expired or history-restored offer keys cannot be accepted against a different preview', () => {
   const offer = { previewKey: 'current', expiresAt: '2099-12-01' };

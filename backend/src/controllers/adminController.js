@@ -295,8 +295,28 @@ exports.syncAllVehicleModels = async (req, res, next) => {
  */
 exports.listUsers = async (req, res, next) => {
   try {
+    const { getPublishedBookingCreationLimits } = require('../services/bookingCreationLimitService');
+    const limits = await getPublishedBookingCreationLimits();
     const users = await User.aggregate([
-      { $project: { password: 0, expoPushTokens: 0 } },
+      {
+        $set: {
+          bookingCreationCooldown: {
+            $cond: [
+              { $and: [
+                { $literal: Boolean(limits) },
+                { $eq: ["$role", "customer"] },
+                { $gt: ["$bookingCreationState.blockedUntil", Date.now()] },
+              ] },
+              {
+                startedAt: { $toDate: "$bookingCreationState.blockedAt" },
+                endsAt: { $toDate: "$bookingCreationState.blockedUntil" },
+              },
+              "$$REMOVE",
+            ],
+          },
+        },
+      },
+      { $project: { password: 0, expoPushTokens: 0, bookingCreationState: 0 } },
       {
         $lookup: {
           from: "userdetails",

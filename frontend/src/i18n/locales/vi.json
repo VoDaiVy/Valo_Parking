@@ -1,4 +1,17 @@
 {
+  "accountBookingRestriction": {
+    "clearCooldown": "Gỡ hạn chế đặt chỗ",
+    "clearReason": "Lý do gỡ hạn chế",
+    "confirmClear": "Xác nhận gỡ hạn chế",
+    "blockedOrRestricted": "Tài khoản bị khóa hoặc hạn chế",
+    "cooldown": "Đang chờ do giới hạn đặt chỗ",
+    "cooldownReason": "Lý do: Đã đạt giới hạn số lượt tạo đặt chỗ",
+    "automatic": "Tự động hạn chế đặt chỗ",
+    "restricted": "Đang bị hạn chế đặt chỗ",
+    "appliedAt": "Ngày hạn chế: {{date}}",
+    "endsAt": "Hạn chế đến {{date}}",
+    "reason": "Lý do: {{reason}}"
+  },
   "common": {
     "language": "Ngôn ngữ",
     "english": "Tiếng Anh",
@@ -517,8 +530,7 @@
     "heroTitle": "Kỷ nguyên mới của",
     "heroTitleAccent": "Đỗ xe thông minh.",
     "heroDescription": "Check-in không chạm bằng camera AI. Xem tình trạng chỗ trống theo thời gian thực. Thanh toán một chạm qua VALO Wallet.",
-    "platePlaceholder": "Nhập biển số xe (ví dụ: 43A-123.45)...",
-    "check": "Kiểm tra",
+    "viewParkingMap": "Xem bản đồ bãi đỗ",
     "liveGridMap": "Bản đồ chỗ đỗ trực tiếp",
     "viewInteractiveMap": "Nhấn để xem bản đồ tương tác đầy đủ",
     "currentParkingStatus": "Tình trạng bãi đỗ hiện tại",
