@@ -608,6 +608,45 @@ async function checkPendingSubscriptions() {
   }
 }
 
+async function checkExpiredHolds(app) {
+  try {
+    const BookingHold = require('../models/BookingHold');
+    const now = new Date();
+    const expiredHolds = await BookingHold.find({
+      status: 'active',
+      expiresAt: { $lte: now },
+    })
+      .select('_id floorId slotCode')
+      .lean();
+
+    if (expiredHolds.length === 0) return;
+
+    const expiredIds = expiredHolds.map((hold) => hold._id);
+    const updateResult = await BookingHold.updateMany(
+      { _id: { $in: expiredIds }, status: 'active' },
+      { $set: { status: 'expired' } }
+    );
+
+    if (updateResult.modifiedCount > 0) {
+      const io = app?.get?.('io');
+      if (io) {
+        expiredHolds.forEach((hold) => {
+          io.emit('booking:hold_released', {
+            holdId: hold._id,
+            floorId: hold.floorId,
+            slotCode: hold.slotCode,
+            reason: 'expired',
+          });
+        });
+        io.emit('parking:slots_updated');
+      }
+      console.log(`[ParkingScheduler] Đã giải phóng ${updateResult.modifiedCount} BookingHold hết hạn.`);
+    }
+  } catch (err) {
+    console.error('[ParkingScheduler] Lỗi checkExpiredHolds:', err.message);
+  }
+}
+
 /**
  * Start the parking session scheduler
  * @param {Express.Application} app - Express app instance (for io access)
@@ -628,6 +667,9 @@ function startScheduler(app) {
   );
   checkBookings(app).catch((err) =>
     console.error('[ParkingScheduler] Initial checkBookings error:', err.message)
+  );
+  checkExpiredHolds(app).catch((err) =>
+    console.error('[ParkingScheduler] Initial checkExpiredHolds error:', err.message)
   );
   checkExpiredContracts(app).catch((err) =>
     console.error('[ParkingScheduler] Initial contract expiration error:', err.message)
@@ -655,6 +697,9 @@ function startScheduler(app) {
     );
     checkBookings(app).catch((err) =>
       console.error('[ParkingScheduler] Interval checkBookings error:', err.message)
+    );
+    checkExpiredHolds(app).catch((err) =>
+      console.error('[ParkingScheduler] Interval checkExpiredHolds error:', err.message)
     );
     checkExpiredMembershipTransfers().catch((err) =>
       console.error('[ParkingScheduler] Transfer hold interval error:', err.message)
@@ -699,6 +744,7 @@ module.exports = {
   stopScheduler,
   checkActiveSessions,
   checkBookings,
+  checkExpiredHolds,
   checkExpiredContracts,
   checkExpiredMembershipTransfers,
   checkVIPSubscriptions,

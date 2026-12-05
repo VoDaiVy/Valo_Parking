@@ -827,15 +827,70 @@ export default function CreateBookingPage() {
   const [liveMapSlots, setLiveMapSlots] = useState(null);
   const showLiveMap = true;
   const socket = useSocket();
+  const realtimeSyncRef = useRef({
+    fetchActiveHoldsData: null,
+    handleFindSlots: null,
+    fetchLiveMapData: null,
+  });
 
   useEffect(() => {
     if (!socket) return;
     const handleRestriction = (restriction) => {
       setProfile(prev => prev ? { ...prev, bookingRestriction: restriction } : prev);
     };
+    const handleHoldCreated = (payload) => {
+      if (payload?.holdId && payload?.slotCode) {
+        setActiveHolds((prev) => {
+          const filtered = prev.filter(
+            (h) => !(
+              String(h.floorId) === String(payload.floorId)
+              && String(h.slotCode).toUpperCase() === String(payload.slotCode).toUpperCase()
+              && String(h.holdId) === String(payload.holdId)
+            )
+          );
+          return [...filtered, payload];
+        });
+      }
+      realtimeSyncRef.current.fetchActiveHoldsData?.();
+      realtimeSyncRef.current.handleFindSlots?.();
+      realtimeSyncRef.current.fetchLiveMapData?.();
+    };
+    const handleHoldReleased = (payload) => {
+      if (payload?.holdId || payload?.slotCode) {
+        setActiveHolds((prev) =>
+          prev.filter((h) => {
+            if (payload.holdId && String(h.holdId) === String(payload.holdId)) return false;
+            if (
+              !payload.holdId
+              && payload.slotCode
+              && String(h.floorId) === String(payload.floorId)
+              && String(h.slotCode).toUpperCase() === String(payload.slotCode).toUpperCase()
+            ) {
+              return false;
+            }
+            return true;
+          })
+        );
+      }
+      realtimeSyncRef.current.fetchActiveHoldsData?.();
+      realtimeSyncRef.current.handleFindSlots?.();
+      realtimeSyncRef.current.fetchLiveMapData?.();
+    };
+    const handleSlotsUpdated = () => {
+      realtimeSyncRef.current.fetchActiveHoldsData?.();
+      realtimeSyncRef.current.handleFindSlots?.();
+      realtimeSyncRef.current.fetchLiveMapData?.();
+    };
+
     socket.on('user:bookingRestriction', handleRestriction);
+    socket.on('booking:hold_created', handleHoldCreated);
+    socket.on('booking:hold_released', handleHoldReleased);
+    socket.on('parking:slots_updated', handleSlotsUpdated);
     return () => {
       socket.off('user:bookingRestriction', handleRestriction);
+      socket.off('booking:hold_created', handleHoldCreated);
+      socket.off('booking:hold_released', handleHoldReleased);
+      socket.off('parking:slots_updated', handleSlotsUpdated);
     };
   }, [socket]);
 
@@ -904,6 +959,27 @@ export default function CreateBookingPage() {
 
     return () => window.clearTimeout(timerId);
   }, [cartItems]);
+
+  const [holdClockMs, setHoldClockMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (activeHolds.length === 0) return undefined;
+    const expiryTimes = activeHolds
+      .map((h) => (h?.expiresAt ? new Date(h.expiresAt).getTime() : Infinity))
+      .filter((ts) => Number.isFinite(ts));
+    if (expiryTimes.length === 0) return undefined;
+
+    const nextExpiry = Math.min(...expiryTimes);
+    const delay = Math.max(0, nextExpiry - Date.now());
+    const timerId = window.setTimeout(() => {
+      const now = Date.now();
+      setHoldClockMs(now);
+      setActiveHolds((prev) => prev.filter((h) => !h?.expiresAt || new Date(h.expiresAt).getTime() > now));
+      realtimeSyncRef.current.fetchActiveHoldsData?.();
+      realtimeSyncRef.current.handleFindSlots?.();
+    }, delay + 100);
+
+    return () => window.clearTimeout(timerId);
+  }, [activeHolds]);
 
   const fetchActiveSessions = async () => {
     try {
@@ -1032,7 +1108,7 @@ export default function CreateBookingPage() {
         setParkingQuote({
           key: parkingQuoteKey,
           error: true,
-          validationMessage: response.status === 400 ? response.data?.message : null,
+          validationMessage: [400, 401, 403].includes(response.status) ? response.data?.message : null,
         });
       }
     }, 200);
@@ -1085,6 +1161,20 @@ export default function CreateBookingPage() {
         .reduce((total, service) => total + Number(service.price || 0), 0),
     [effectiveSelectedServices, freeServiceId, services]
   );
+
+  const visibleActiveHolds = useMemo(() => {
+    return activeHolds.filter((h) => {
+      if (h?.expiresAt && new Date(h.expiresAt).getTime() <= holdClockMs) return false;
+      if (h?.startTime && h?.endTime && startMs > 0 && endMs > startMs) {
+        const holdStart = new Date(h.startTime).getTime();
+        const holdEnd = new Date(h.endTime).getTime();
+        if (Number.isFinite(holdStart) && Number.isFinite(holdEnd)) {
+          return holdStart < endMs && holdEnd > startMs;
+        }
+      }
+      return true;
+    });
+  }, [activeHolds, holdClockMs, startMs, endMs]);
 
   const editingCartItem = editingClientItemId
     ? cartItems.find((item) => item.clientItemId === editingClientItemId)
@@ -1369,6 +1459,14 @@ export default function CreateBookingPage() {
       }
     }
   };
+
+  useEffect(() => {
+    realtimeSyncRef.current = {
+      fetchActiveHoldsData,
+      handleFindSlots: durationMinutes >= MIN_BOOKING_DURATION_MINUTES && startMs > Date.now() ? handleFindSlots : null,
+      fetchLiveMapData,
+    };
+  });
 
 
   const handleAddOrUpdateCartItem = async () => {
@@ -1892,7 +1990,7 @@ export default function CreateBookingPage() {
           onMapFloorSelect={setCurrentFloorId}
           mapActiveSessions={activeSessions}
           mapDbSlots={dbSlots}
-          mapActiveHolds={activeHolds}
+          mapActiveHolds={visibleActiveHolds}
           bookingRestriction={profile?.bookingRestriction}
         /> : <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 flex-1 lg:min-h-0">
           <section className="xl:col-span-4 flex flex-col gap-4 xl:overflow-y-auto time-scrollbar xl:pr-2 pb-4 h-full">
@@ -2353,7 +2451,7 @@ export default function CreateBookingPage() {
                 onFloorSelect={setCurrentFloorId}
                 activeSessions={activeSessions}
                 dbSlots={dbSlots}
-                activeHolds={activeHolds}
+                activeHolds={visibleActiveHolds}
                 liveSlots={showLiveMap ? liveMapSlots : null}
                 availableSlots={slots}
                 allowScheduledAvailabilityOverride={true}
