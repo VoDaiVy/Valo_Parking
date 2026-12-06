@@ -573,9 +573,7 @@ exports.verifyPlate = async (req, res, next) => {
           if (!registeredOwnerName) {
             registeredOwnerName = bUserDetail?.fullName || bUser?.fullName || bUser?.username || 'Customer';
           }
-          if (!phone) {
-            phone = bUserDetail?.phone || booking.phone || null;
-          }
+          phone = bUserDetail?.phone || booking.phone || null;
           const hasDbForBookingWallet = mongoose.connection?.readyState === 1 || walletService.getOrCreateWallet?.name !== 'getOrCreateWallet';
           if (hasDbForBookingWallet) {
             const bWallet = await walletService.getOrCreateWallet(booking.userId);
