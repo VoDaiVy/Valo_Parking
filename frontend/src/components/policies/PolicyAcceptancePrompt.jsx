@@ -25,6 +25,30 @@ export default function PolicyAcceptancePrompt({
     return () => window.clearTimeout(timerId);
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const scrollContainers = [
+      document.documentElement,
+      document.body,
+      ...document.querySelectorAll('.dashboard-page-content'),
+    ];
+    const previousOverflow = scrollContainers.map((element) => ({
+      element,
+      overflow: element.style.overflow,
+    }));
+
+    scrollContainers.forEach((element) => {
+      element.style.overflow = 'hidden';
+    });
+
+    return () => {
+      previousOverflow.forEach(({ element, overflow }) => {
+        element.style.overflow = overflow;
+      });
+    };
+  }, [open]);
+
   if (!open) return null;
 
   const rawUser = sessionStorage.getItem('valo_user');
@@ -85,7 +109,7 @@ export default function PolicyAcceptancePrompt({
         </div>
 
         {/* Content Body */}
-        <div className="relative max-h-[55vh] overflow-y-auto px-6 py-6 sm:px-8 scroll-smooth">
+        <div className="scrollbar-hidden relative max-h-[55vh] overflow-y-auto overscroll-contain px-6 py-6 sm:px-8 scroll-smooth">
           {items.length === 0 ? (
             <div className="flex items-center gap-3 rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-5 text-emerald-400">
               <CheckCircle2 size={24} />
