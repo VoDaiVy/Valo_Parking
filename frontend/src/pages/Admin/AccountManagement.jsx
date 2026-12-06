@@ -880,7 +880,7 @@ export default function AccountManagement() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={closePanel}
-              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm"
+              className="account-detail-backdrop fixed inset-0 z-40 touch-none bg-black/40 backdrop-blur-sm"
             />
             <motion.div
               initial={{ x: '100%' }}
@@ -900,7 +900,7 @@ export default function AccountManagement() {
               </div>
 
               {/* Panel Body */}
-              <div className="flex-1 overflow-y-auto">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                 <div className="p-5 space-y-5">
                   {/* Avatar & Header Info */}
                   <div className="flex flex-col items-center text-center">

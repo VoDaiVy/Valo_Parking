@@ -1,4 +1,10 @@
-/* Only the Staff Session Details dialog and its existing assistant trigger. */
+:is(html, body, .dashboard-page-content):has(.g4-session-details),
+body[data-valo-typography] .g3-session-page:has(.g4-session-details),
+body[data-valo-typography] .dashboard-page-content .g3-management-page.g3-session-page:has(.g4-session-details) .g3-session-panel .g3-table-scroll {
+  overflow: hidden;
+}
+
+/* Staff Session Details theme and its existing assistant trigger. */
 body[data-valo-typography="staff"] .g4-session-details .g4-session-dialog {
   background: #080B0F;
   border-color: rgba(16, 185, 129, 0.40);

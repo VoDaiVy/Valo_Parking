@@ -522,8 +522,8 @@ export default function SessionManagement() {
       {/* Detail Modal */}
       {selectedSession && (
         <div className="g4-session-details fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="g4-session-dialog flex w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#ffd555]/15 bg-[#111111] text-white shadow-2xl">
-            <div className="g4-session-header flex items-center justify-between border-b border-[#ffd555]/15 bg-[#14120c] p-6">
+          <div className="g4-session-dialog flex max-h-[calc(100dvh-2rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#ffd555]/15 bg-[#111111] text-white shadow-2xl">
+            <div className="g4-session-header flex shrink-0 items-center justify-between border-b border-[#ffd555]/15 bg-[#14120c] p-6">
               <div>
                 <h3 className="g4-session-title text-xl font-bold text-[#ffd555]">{t('sessionManagementUi.sessionDetails', { defaultValue: 'Session Details' })}</h3>
                 <p className="g4-session-subtitle text-sm text-white/40">{t('sessionManagementUi.vehicleLabel', { defaultValue: 'Vehicle {{plate}}', plate: selectedSession.licensePlate })}</p>
@@ -546,7 +546,7 @@ export default function SessionManagement() {
               </button>
             </div>
             
-            <div className="g4-session-body p-6 grid grid-cols-2 gap-8">
+            <div className="g4-session-body grid min-h-0 grid-cols-2 gap-8 overflow-y-auto overscroll-contain p-6">
               <div className="col-span-2">
                 <PackageParkingBreakdown pricing={selectedSession.pricingBreakdown} paymentStatus={selectedSession.paymentStatus} />
               </div>
@@ -619,7 +619,7 @@ export default function SessionManagement() {
               </div>
             </div>
 
-            <div className="g4-session-footer flex justify-end border-t border-white/[0.07] bg-[#0d0d0d] p-6">
+            <div className="g4-session-footer flex shrink-0 justify-end border-t border-white/[0.07] bg-[#0d0d0d] p-6">
               <button 
                 onClick={() => selectManualSession(null)}
                 className="g4-session-close rounded-xl bg-[#ffd555] px-6 py-2.5 font-bold text-[#080808] transition-colors hover:bg-[#ffe58a]"

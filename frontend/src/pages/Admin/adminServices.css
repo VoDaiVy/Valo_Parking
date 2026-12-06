@@ -117,3 +117,46 @@ body[data-valo-typography="admin"] .admin-services .service-profile button:focus
 body[data-valo-typography="admin"] .admin-services .service-profile-content > * { flex-shrink: 0; }
 
 .admin-services .services-row.service-ai-highlight > td { background: rgba(255, 213, 85, 0.18); box-shadow: inset 0 1px rgba(255, 213, 85, 0.5), inset 0 -1px rgba(255, 213, 85, 0.5); }
+:is(html, body, .dashboard-page-content):has(.admin-services :is(.service-editor-overlay, .service-profile)),
+body[data-valo-typography="admin"] .admin-services:has(:is(.service-editor-overlay, .service-profile)) :is(.services-main, .services-table-scroll) {
+  overflow: hidden;
+}
+
+.service-editor-overlay input[type="number"] {
+  appearance: textfield;
+}
+
+.service-editor-overlay input[type="number"]::-webkit-inner-spin-button,
+.service-editor-overlay input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.service-name-suggestions {
+  z-index: 80;
+  width: var(--input-width);
+  box-sizing: border-box;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgb(255 213 85 / 22%);
+  border-radius: 12px;
+  background: #1a2025;
+  color: #edf0f3;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 50%);
+}
+
+.service-name-suggestion {
+  padding: 9px 12px;
+  overflow: hidden;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-name-suggestion[data-focus] {
+  background: rgb(255 213 85 / 12%);
+  color: #ffe083;
+}

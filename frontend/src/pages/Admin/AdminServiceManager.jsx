@@ -2,7 +2,7 @@ import { useCountUp } from '../../components/numberAnimation';
 import { serviceName, serviceDescription } from '../../utils/servicePresentation';
 import { useState, useEffect, useMemo, useRef, Fragment } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Menu, Transition } from '@headlessui/react';
+import { Combobox, ComboboxInput, ComboboxOption, ComboboxOptions, Menu, Transition } from '@headlessui/react';
 import { 
   Pencil, Trash2, Plus, X, CheckCircle, 
   Package, Clock, DollarSign, Sparkles, ImagePlus, 
@@ -119,6 +119,17 @@ const AdminServiceManager = () => {
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState('');
   const [formError, setFormError] = useState('');
+
+  const serviceNameSuggestions = useMemo(() => {
+    if (!isModalOpen) return [];
+
+    const query = formData.name.trim().toLocaleLowerCase();
+    const names = new Set(services.map((service) => service.name?.trim()).filter(Boolean));
+    return [...names].filter((name) => {
+      const normalizedName = name.toLocaleLowerCase();
+      return normalizedName !== query && normalizedName.includes(query);
+    }).slice(0, 4);
+  }, [isModalOpen, services, formData.name]);
   
   // Drag & drop state
   const [isDragging, setIsDragging] = useState(false);
@@ -541,7 +552,7 @@ const AdminServiceManager = () => {
           <motion.div key="view-modal-container" className="fixed inset-0 z-[60]">
             <motion.div 
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} 
-              className="absolute inset-0 bg-black/70"
+              className="absolute inset-0 touch-none bg-black/70"
               onClick={() => setIsViewModalOpen(false)}
             />
             <motion.div 
@@ -553,7 +564,7 @@ const AdminServiceManager = () => {
                 <h3 id="service-profile-title">{t('serviceUi.serviceProfile')}</h3>
                 <button type="button" onClick={() => setIsViewModalOpen(false)} className="service-profile-close" aria-label={t('serviceUi.closeProfile')}><X size={18} aria-hidden="true" /></button>
               </header>
-              <div className="service-profile-content">
+              <div className="service-profile-content overscroll-contain">
                 <div className="service-profile-identity">
                   <img src={viewingService.imageUrl} alt={serviceName(viewingService, t)} />
                   <div className="min-w-0">
@@ -593,10 +604,10 @@ const AdminServiceManager = () => {
       {/* ── Add/Edit Modal (Max 820px) ── */}
       <AnimatePresence>
         {isModalOpen && (
-          <motion.div key="add-modal-container" className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+          <motion.div key="add-modal-container" className="service-editor-overlay fixed inset-0 z-[70] flex items-center justify-center p-4">
             <motion.div 
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} 
-              className="absolute inset-0 bg-black/70"
+              className="absolute inset-0 touch-none bg-black/70"
               onClick={closeModal}
             />
             <motion.div 
@@ -614,7 +625,7 @@ const AdminServiceManager = () => {
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto custom-scrollbar p-6 relative">
+              <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-hidden p-6">
                 {formError && (
                   <div className="mb-5 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 flex items-start gap-2 text-sm">
                     <AlertTriangle size={16} className="shrink-0 mt-0.5" />
@@ -622,7 +633,7 @@ const AdminServiceManager = () => {
                   </div>
                 )}
 
-                <form id="serviceForm" onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                <form id="serviceForm" autoComplete="off" onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
                   {/* Left Col: Upload & Live Preview */}
                   <div className="lg:col-span-5 space-y-6">
                     <div>
@@ -687,8 +698,32 @@ const AdminServiceManager = () => {
                   {/* Right Col: Form Fields */}
                   <div className="lg:col-span-7 space-y-4">
                     <div>
-                      <label className={labelClass}>{t('serviceUi.serviceName')}</label>
-                      <input type="text" name="name" value={formData.name} onChange={handleInputChange} className={inputClass} placeholder={t('serviceUi.serviceNamePlaceholder')} required />
+                      <label htmlFor="service-editor-name" className={labelClass}>{t('serviceUi.serviceName')}</label>
+                      <Combobox immediate value={formData.name} onChange={(name) => setFormData((prev) => ({ ...prev, name: name ?? '' }))}>
+                        <ComboboxInput
+                          id="service-editor-name"
+                          name="name"
+                          autoComplete="off"
+                          displayValue={(name) => name}
+                          onChange={handleInputChange}
+                          className={inputClass}
+                          placeholder={t('serviceUi.serviceNamePlaceholder')}
+                          required
+                        />
+                        {serviceNameSuggestions.length > 0 && (
+                          <ComboboxOptions
+                            anchor={{ to: 'bottom start', gap: '6px', padding: '12px' }}
+                            modal={false}
+                            className="service-name-suggestions scrollbar-hidden"
+                          >
+                            {serviceNameSuggestions.map((name) => (
+                              <ComboboxOption key={name} value={name} title={name} className="service-name-suggestion">
+                                {name}
+                              </ComboboxOption>
+                            ))}
+                          </ComboboxOptions>
+                        )}
+                      </Combobox>
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">
