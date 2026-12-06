@@ -1,11 +1,19 @@
-/* Only the Staff Session Details dialog and its existing assistant trigger. */
+:is(html, body, .dashboard-page-content):has(.g4-session-details),
+body[data-valo-typography] .g3-session-page:has(.g4-session-details),
+body[data-valo-typography] .dashboard-page-content .g3-management-page.g3-session-page:has(.g4-session-details) .g3-session-panel .g3-table-scroll {
+  overflow: hidden;
+}
+
+/* Staff Session Details theme and its existing assistant trigger. */
 body[data-valo-typography="staff"] .g4-session-details .g4-session-dialog {
+  max-width: min(760px, calc(100vw - 32px));
   background: #080B0F;
   border-color: rgba(16, 185, 129, 0.40);
   color: #F5F7FA;
   font-family: Montserrat, sans-serif;
   box-shadow: 0 20px 60px #00000060, 0 0 0 1px #10B9810A;
 }
+body[data-valo-typography="staff"] .g4-session-details :is(.g4-session-header, .g4-session-footer) { padding: 14px 16px; }
 body[data-valo-typography="staff"] .g4-session-details .g4-session-header {
   background: #092019;
   border-bottom-color: rgba(84, 227, 176, 0.15);
@@ -13,11 +21,15 @@ body[data-valo-typography="staff"] .g4-session-details .g4-session-header {
 }
 body[data-valo-typography="staff"] .g4-session-details .g4-session-title { color: #F5F7FA; }
 body[data-valo-typography="staff"] .g4-session-details .g4-session-subtitle { color: #9AADC0; }
-body[data-valo-typography="staff"] .g4-session-details .g4-session-body { background: #0B1015; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-body { gap: 16px; padding: 16px; background: #0B1015; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-pricing:empty { display: none; }
 body[data-valo-typography="staff"] .g4-session-details .g4-session-body h4 { color: #F5F7FA; }
 body[data-valo-typography="staff"] .g4-session-details .g4-session-icon { background: #10B98112; color: #54E3B0; box-shadow: inset 0 0 0 1px #10B98140; }
 body[data-valo-typography="staff"] .g4-session-details .g4-session-time,
 body[data-valo-typography="staff"] .g4-session-details .g4-session-image { background: #0D1519; border-color: rgba(84, 227, 176, 0.15); }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-time { padding: 12px; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-image { height: 200px; min-height: 0; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-image img { max-height: 100%; }
 body[data-valo-typography="staff"] .g4-session-details .g4-session-time p:first-child,
 body[data-valo-typography="staff"] .g4-session-details .g4-session-image > div { color: #9AADC0; }
 body[data-valo-typography="staff"] .g4-session-details .g4-session-time p:last-child { color: #F5F7FA; }

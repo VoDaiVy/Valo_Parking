@@ -558,11 +558,11 @@ function DashboardLayoutInner() {
 
           {/* Right zone */}
           <div className="staff-shell-toolbar flex items-center gap-3">
-            <LanguageSwitch variant="dark" size="sm" />
+            <LanguageSwitch variant="dark" size="sm" className="staff-shell-control" />
 
             {/* Role badge */}
             <div
-              className={`staff-shell-role-badge flex items-center gap-2 px-3 py-1.5 rounded-lg border ${theme.headerBadgeCls}`}
+              className={`staff-shell-control staff-shell-role-badge flex items-center gap-2 px-3 py-1.5 rounded-lg border ${theme.headerBadgeCls}`}
             >
               <ShieldCheck size={13} />
               <span className="text-xs font-bold uppercase">
@@ -575,7 +575,7 @@ function DashboardLayoutInner() {
               <button
                 type="button"
                 onClick={() => staffCamera?.toggleGateCameras?.()}
-                className={`flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
+                className={`staff-shell-control flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
                   staffCamera?.hasLiveCameras
                     ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/25'
                     : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
@@ -592,7 +592,7 @@ function DashboardLayoutInner() {
             {role === 'staff' && (
               <button
                 onClick={() => setReportModalOpen(true)}
-                className="flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 hover:text-orange-300 border border-orange-500/20 transition-all font-semibold text-xs"
+                className="staff-shell-control staff-shell-report-button flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 hover:text-orange-300 border border-orange-500/20 transition-all font-semibold text-xs"
                 title="Report an Issue"
                 aria-label="Report an issue"
               >
