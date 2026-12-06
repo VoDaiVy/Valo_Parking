@@ -1860,7 +1860,8 @@ exports.createKioskSession = async (req, res, next) => {
       }
 
       let reservationUserId = userId;
-      if (!reservationUserId && cleanPlate) {
+      const isOperatorCheckIn = Boolean(req.user && ['staff', 'admin'].includes(req.user.role));
+      if ((!reservationUserId || isOperatorCheckIn) && cleanPlate) {
         const matchedVehicle = await Vehicle.findOne({
           licensePlate: cleanPlate,
           status: 'approved',
