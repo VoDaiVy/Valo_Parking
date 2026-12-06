@@ -699,8 +699,13 @@ exports.deleteUser = async (req, res, next) => {
     await Vehicle.deleteMany({ owner: userId });
     await BookingHold.deleteMany({ userId: userId });
 
-    // 3. Remove access entitlements; retain subscriptions and renewal payments.
+    // 3. Remove access entitlements and deactivate active subscriptions; retain subscriptions and renewal payments for audit.
+    const Subscription = require('../models/Subscription');
     await MembershipSlotEntitlement.deleteMany({ ownerId: userId });
+    await Subscription.updateMany(
+      { user: userId, status: { $in: ['active', 'pending'] } },
+      { $set: { status: 'cancelled' } }
+    );
     
     // 4. Free up VIP Slots
     await Slot.updateMany(
