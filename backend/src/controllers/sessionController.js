@@ -1926,8 +1926,7 @@ exports.createKioskSession = async (req, res, next) => {
           }
 
           const isBlocked = ['maintenance', 'occupied'].includes(slotDoc.status)
-            || Boolean(slotDoc.aiObservation?.occupied)
-            || (slotDoc.status === 'booked' && !activeBooking);
+            || Boolean(slotDoc.aiObservation?.occupied);
           if (isBlocked) {
             throw Object.assign(new Error('Ô đỗ vừa được hệ thống đánh dấu không khả dụng'), {
               statusCode: 409,
