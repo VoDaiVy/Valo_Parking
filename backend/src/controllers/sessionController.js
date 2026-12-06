@@ -617,11 +617,11 @@ exports.verifyPlate = async (req, res, next) => {
         }).select('_id status aiObservation').lean(),
         (hasRealDb || isHoldMocked)
           ? BookingHold.findOne({
-            floorId: floorIdVal,
-            slotCode: normalizedSlot,
-            status: 'active',
-            expiresAt: { $gt: now },
-          }).select('_id licensePlate').lean()
+              floorId: floorIdVal,
+              slotCode: normalizedSlot,
+              status: 'active',
+              expiresAt: { $gt: now },
+            }).select('_id licensePlate').lean()
           : Promise.resolve(null),
       ]);
 
@@ -1315,7 +1315,7 @@ exports.createKioskSession = async (req, res, next) => {
         slotCode: existingSession.parkingSlot || null,
         reason: `Phương tiện ${cleanPlate} cố tình quét mã check-in barrier khi đang có phiên đỗ hoạt động trong bãi!`,
         app: req.app,
-      }).catch(() => { });
+      }).catch(() => {});
       return res.status(400).json({
         success: false,
         message: 'Phương tiện này đang có lịch sử đỗ xe hoạt động trong bãi.'
@@ -2207,8 +2207,7 @@ exports.kioskExitScan = async (req, res, next) => {
       const credential = await verifyCurrentMembershipQr(trimmedPayload);
       if (req.kioskDevice && !licensePlate) return res.status(400).json({ success: false, message: 'Capture the vehicle plate before membership checkout.' });
       const plateHint = detectedPlate || licensePlate;
-      let matches = await Session.find({
-        userId: credential.userId, type: 'SUBSCRIPTION', status: 'active',
+      let matches = await Session.find({ userId: credential.userId, type: 'SUBSCRIPTION', status: 'active',
         ...(credential.subscriptionId ? { subscriptionId: credential.subscriptionId } : {}),
         ...(sessionId ? { _id: sessionId } : {}), ...(plateHint ? { licensePlate: normalizeLicensePlate(plateHint) } : {}),
       }).limit(2);
