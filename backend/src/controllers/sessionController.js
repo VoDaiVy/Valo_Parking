@@ -1859,10 +1859,21 @@ exports.createKioskSession = async (req, res, next) => {
         }
       }
 
+      let reservationUserId = userId;
+      if (!reservationUserId && cleanPlate) {
+        const matchedVehicle = await Vehicle.findOne({
+          licensePlate: cleanPlate,
+          status: 'approved',
+        }).select('owner').lean();
+        if (matchedVehicle?.owner) {
+          reservationUserId = matchedVehicle.owner;
+        }
+      }
+
       await authorizeSlotReservation({
         floorId: finalFloorId,
         slotCode: normalizedFinalSlot,
-        userId,
+        userId: reservationUserId,
         licensePlate: cleanPlate,
         at: new Date(),
       });
