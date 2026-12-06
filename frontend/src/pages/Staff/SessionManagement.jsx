@@ -547,7 +547,7 @@ export default function SessionManagement() {
             </div>
             
             <div className="g4-session-body grid min-h-0 grid-cols-2 gap-8 overflow-y-auto overscroll-contain p-6">
-              <div className="col-span-2">
+              <div className="g4-session-pricing col-span-full">
                 <PackageParkingBreakdown pricing={selectedSession.pricingBreakdown} paymentStatus={selectedSession.paymentStatus} />
               </div>
               {/* Entry Info */}
