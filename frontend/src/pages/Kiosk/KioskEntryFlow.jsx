@@ -66,6 +66,14 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   const [successSession, setSuccessSession] = useState(null); // stores the successful session data
   const [kioskAlert, setKioskAlert] = useState(null);
   const lastEntrySyncRef = useRef({ key: '', at: 0 });
+  const activeStepRef = useRef('welcome');
+
+  useEffect(() => {
+    if (location.pathname.includes('/step3')) activeStepRef.current = 'step3';
+    else if (location.pathname.includes('/step2')) activeStepRef.current = 'step2';
+    else if (location.pathname.includes('/step1')) activeStepRef.current = 'step1';
+    else activeStepRef.current = 'welcome';
+  }, [location.pathname]);
 
   // Shared State across steps
   const [formData, setFormData] = useState(createEmptyKioskFormData);
@@ -83,6 +91,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   };
 
   const handleNext = (step) => {
+    activeStepRef.current = `step${step}`;
     navigate(`${basePath}/step${step}`);
   };
 
@@ -128,9 +137,10 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     if (!verifyData) return;
 
     const onIdleEntryScreen =
-      location.pathname === basePath ||
+      (activeStepRef.current === 'welcome' || activeStepRef.current === 'step1') &&
+      (location.pathname === basePath ||
       location.pathname === `${basePath}/` ||
-      location.pathname === `${basePath}/step1`;
+      location.pathname === `${basePath}/step1`);
 
     if (verifyData.isActive) {
       if (onIdleEntryScreen) {
@@ -220,11 +230,14 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     });
 
     if (canFastPassNow) {
+      activeStepRef.current = 'step3';
       navigate(`${basePath}/step3`);
     } else if (isWalkIn && !verifyData.phone) {
       // Xe vãng lai chưa có SĐT: đưa vào Step 1 (đã điền sẵn biển số) để nhập SĐT trước khi chọn ô
+      activeStepRef.current = 'step1';
       navigate(`${basePath}/step1`);
     } else {
+      activeStepRef.current = 'step2';
       navigate(`${basePath}/step2`);
     }
   }, [location.pathname, navigate, successSession, basePath, assignedGate]);
@@ -506,6 +519,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   };
 
   const handleDirectFastPass = (sessionData, newFormData) => {
+    activeStepRef.current = 'step3';
     if (newFormData) {
       setFormData(prev => ({ ...prev, ...newFormData }));
     }
