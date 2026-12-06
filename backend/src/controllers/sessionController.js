@@ -1290,9 +1290,23 @@ exports.createKioskSession = async (req, res, next) => {
       if (!qrTicket.allowedActions.includes('CHECK_IN') || normalizeLicensePlate(qrTicket.licensePlate) !== cleanPlate) return res.status(409).json({ success: false, message: 'Ticket is not valid for check-in of this vehicle' });
     }
 
-    // Đề phòng xe check-in trùng
+    // Đề phòng xe check-in trùng (nếu vừa mới check-in trong 8 giây ở cùng cổng do race condition giữa Welcome/FastPass -> replay 200)
     const existingSession = await Session.findOne({ licensePlate: cleanPlate, status: 'active' });
     if (existingSession) {
+      const targetGateNormalized = String(req.kioskDevice?.gate || entryGate || 'ENTRY_1').toUpperCase();
+      const existingGateNormalized = String(existingSession.entryGate || '').toUpperCase();
+      const ageMs = Date.now() - new Date(existingSession.checkInTime).getTime();
+      if (ageMs >= 0 && ageMs < 8000 && (!existingGateNormalized || existingGateNormalized === targetGateNormalized)) {
+        return res.status(200).json({
+          success: true,
+          replayed: true,
+          message: 'Check-in đã được xử lý trước đó',
+          data: {
+            ...toKioskSession(existingSession),
+            exitQrPayload: buildSessionExitQrPayload(existingSession),
+          },
+        });
+      }
       const abuseDetectionService = require('../services/abuseDetectionService');
       abuseDetectionService.recordCheckInViolation({
         type: 'DUPLICATE_CHECKIN_IN_LOT',
@@ -1409,7 +1423,7 @@ exports.createKioskSession = async (req, res, next) => {
     const hasActiveVipEntitlement = Boolean(
       await MembershipSlotEntitlement.exists({
         $or: [
-          ...(req.body.userId ? [{ userId: req.body.userId }] : []),
+          ...(req.body.userId ? [{ ownerId: req.body.userId }] : []),
           ...(req.body.floorId && req.body.parkingSlot ? [{
             floorId: req.body.floorId,
             slotCode: String(req.body.parkingSlot).trim().toUpperCase(),
