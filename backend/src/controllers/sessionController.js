@@ -448,31 +448,33 @@ exports.verifyPlate = async (req, res, next) => {
       }
     }
 
-    // Tìm SĐT trong các session cũ hoặc hồ sơ tài khoản liên kết để tự điền (ưu tiên SĐT mới nhất trên hệ thống)
-    const pastSession = await Session.findOne({
-      $or: [
-        { licensePlate: cleanPlate },
-        { licensePlate: fuzzyPlateRegex },
-        { licensePlate: { $in: plateVariants } },
-      ],
-    }).sort({ checkInTime: -1 }).select('phone userId').lean();
+    // Chỉ fallback SĐT từ session cũ nếu xe chưa đăng ký thuộc chủ sở hữu nào (walk-in)
+    if (!isRegisteredVehicle) {
+      const pastSession = await Session.findOne({
+        $or: [
+          { licensePlate: cleanPlate },
+          { licensePlate: fuzzyPlateRegex },
+          { licensePlate: { $in: plateVariants } },
+        ],
+      }).sort({ checkInTime: -1 }).select('phone userId').lean();
 
-    if (!phone && pastSession?.userId) {
-      const [pastUserDetail, pastUser] = await Promise.all([
-        UserDetail.findOne({ userId: pastSession.userId }).select('phone fullName').lean(),
-        User.findById(pastSession.userId).select('phone fullName username').lean(),
-      ]);
-      phone = pastUserDetail?.phone || pastUser?.phone || null;
-      if (!registeredOwnerName && (pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username)) {
-        registeredOwnerName = pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username;
+      if (!phone && pastSession?.userId) {
+        const [pastUserDetail, pastUser] = await Promise.all([
+          UserDetail.findOne({ userId: pastSession.userId }).select('phone fullName').lean(),
+          User.findById(pastSession.userId).select('phone fullName username').lean(),
+        ]);
+        phone = pastUserDetail?.phone || pastUser?.phone || null;
+        if (!registeredOwnerName && (pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username)) {
+          registeredOwnerName = pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username;
+        }
+        if (!userId) {
+          userId = pastSession.userId;
+        }
       }
-      if (!userId) {
-        userId = pastSession.userId;
-      }
-    }
 
-    if (!phone && pastSession?.phone) {
-      phone = pastSession.phone;
+      if (!phone && pastSession?.phone) {
+        phone = pastSession.phone;
+      }
     }
 
     // Tra cứu thông tin người dùng qua SĐT nếu chưa tìm thấy bằng xe đã đăng ký
@@ -571,9 +573,7 @@ exports.verifyPlate = async (req, res, next) => {
           if (!registeredOwnerName) {
             registeredOwnerName = bUserDetail?.fullName || bUser?.fullName || bUser?.username || 'Customer';
           }
-          if (!phone) {
-            phone = bUserDetail?.phone || booking.phone || null;
-          }
+          phone = bUserDetail?.phone || booking.phone || null;
           const hasDbForBookingWallet = mongoose.connection?.readyState === 1 || walletService.getOrCreateWallet?.name !== 'getOrCreateWallet';
           if (hasDbForBookingWallet) {
             const bWallet = await walletService.getOrCreateWallet(booking.userId);
@@ -1859,10 +1859,22 @@ exports.createKioskSession = async (req, res, next) => {
         }
       }
 
+      let reservationUserId = userId;
+      const isOperatorCheckIn = Boolean(req.user && ['staff', 'admin'].includes(req.user.role));
+      if ((!reservationUserId || isOperatorCheckIn) && cleanPlate) {
+        const matchedVehicle = await Vehicle.findOne({
+          licensePlate: cleanPlate,
+          status: 'approved',
+        }).select('owner').lean();
+        if (matchedVehicle?.owner) {
+          reservationUserId = matchedVehicle.owner;
+        }
+      }
+
       await authorizeSlotReservation({
         floorId: finalFloorId,
         slotCode: normalizedFinalSlot,
-        userId,
+        userId: reservationUserId,
         licensePlate: cleanPlate,
         at: new Date(),
       });

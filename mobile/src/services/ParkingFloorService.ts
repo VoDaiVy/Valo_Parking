@@ -20,8 +20,10 @@ class ParkingFloorService {
   }
 
   async getFloorById(floorId: string) {
-    const response = await apiClient.get<APIResponse<ParkingFloor>>(`/parking-floors/${floorId}`);
-    return response.data;
+    const floors = await this.getParkingFloors();
+    const floor = floors.find((item) => (item._id || item.id) === floorId);
+    if (!floor) throw new Error('Parking floor not found');
+    return floor;
   }
 
   async getSlotsByFloor(floorId: string) {

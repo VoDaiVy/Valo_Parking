@@ -143,6 +143,8 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
       return;
     }
 
+    if (!onIdleEntryScreen) return;
+
     const hasReservedSlot = Boolean(
       verifyData.hasPreBooking ||
       verifyData.isVIP ||

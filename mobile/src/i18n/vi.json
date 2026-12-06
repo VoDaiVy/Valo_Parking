@@ -1,4 +1,8 @@
 {
+  "View parking location": "Xem vị trí trong bãi",
+  "Parking location": "Vị trí đỗ xe",
+  "Unable to load parking location.": "Không thể tải vị trí đỗ xe.",
+  "Your parking space is highlighted on the map.": "Ô đỗ của bạn được tô nổi bật trên sơ đồ.",
   "Hold/Booked": "Giữ chỗ/Đã đặt",
   "Live status update failed. Retrying...": "Chưa cập nhật được trạng thái live. Đang thử lại...",
   "This vehicle already has a booking overlapping these times. Change the time or vehicle.": "Xe này đã có booking trùng khung giờ. Vui lòng đổi thời gian hoặc chọn xe khác.",
