@@ -174,17 +174,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
           }
 
           if (tailgatingCandidateRef.current.count >= 2) {
-            tailgatingTriggeredRef.current = true;
-            isRedirectingRef.current = true;
-
-            // 1. Đóng barrier an toàn (Cách A) + báo Staff
-            await fetch(`${API_BASE}/iot/tailgating-handoff`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ gate: normGate, previousPlate: currentPlate, newPlate: detected }),
-            }).catch(() => {});
-
-            // 2. Xác thực Xe B và chuyển ngay màn hình Kiosk sang xử lý Xe B (không hiển thị chữ "bám đuôi" cho khách)
+            // Xác thực Xe B trước khi chuyển luồng; nếu không hợp lệ (đọc nhiễu) thì giữ nguyên màn hình chào đón chờ cảm biến xe qua cổng
             const verifyRes = await fetch(`${API_BASE}/sessions/verify-plate`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -194,6 +184,17 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
             const verifyData = verifyJson?.success ? verifyJson.data : null;
 
             if (verifyData && !verifyData.isActive) {
+              tailgatingTriggeredRef.current = true;
+              isRedirectingRef.current = true;
+
+              // 1. Đóng barrier an toàn (Cách A) + báo Staff
+              await fetch(`${API_BASE}/iot/tailgating-handoff`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ gate: normGate, previousPlate: currentPlate, newPlate: detected }),
+              }).catch(() => {});
+
+              // 2. Chuyển ngay màn hình Kiosk sang xử lý Xe B (không hiển thị chữ "bám đuôi" cho khách)
               window.dispatchEvent(new CustomEvent('valo:kiosk_tailgating_entry', {
                 detail: {
                   gate: normGate,
@@ -203,7 +204,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
                 },
               }));
             } else {
-              returnToStart();
+              tailgatingCandidateRef.current = { plate: '', count: 0 };
             }
           }
         } else {
