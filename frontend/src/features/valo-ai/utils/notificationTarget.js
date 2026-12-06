@@ -48,8 +48,7 @@ export const notificationClickTarget = (item, role) => {
   }
   const target = notificationTarget(route);
   if (target?.split('?')[0] === '/admin/sessions') {
-    // This phase enables only Admin NEW_SESSION; other events keep opening detail.
-    if (role !== 'admin' || item.notificationType !== 'NEW_SESSION') return null;
+    if (!['admin', 'staff'].includes(role) || item.notificationType !== 'NEW_SESSION') return null;
     const sessionId = new URLSearchParams(target.split('?')[1]).get('sessionId');
     if (item.entityId && String(item.entityId).toLowerCase() !== sessionId.toLowerCase()) return null;
   }

@@ -51,6 +51,7 @@ const ROLES = {
 };
 
 const PAGE_SIZE = 10;
+const hasBookingRestriction = (user) => user.bookingRestriction?.blocked === true || Boolean(user.bookingCreationCooldown);
 
 // --- Animated Counter ---------------------------------------------------------
 
@@ -140,7 +141,7 @@ function StatCard({ icon: Icon, label, value, sub, toneClass, subTone = 'text-em
 }
 
 export default function AccountManagement() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const authHeader = { Authorization: `Bearer ${localStorage.getItem('accessToken')}` };
 
   // -- State --
@@ -180,10 +181,10 @@ export default function AccountManagement() {
     const generation = ++userRequest.current;
     try {
       setLoading(true);
-      const [resUsers, resReviews] = await Promise.all([
-        apiFetch('/admin/users', { cache: 'no-store', headers: authHeader }),
-        apiFetch('/admin/users/booking-review', { cache: 'no-store', headers: authHeader }).catch(() => null),
-      ]);
+      // Booking review applies and expires automatic restrictions before returning.
+      const resReviews = await apiFetch('/admin/users/booking-review', { cache: 'no-store', headers: authHeader }).catch(() => null);
+      if (generation !== userRequest.current) return;
+      const resUsers = await apiFetch('/admin/users', { cache: 'no-store', headers: authHeader });
       if (generation !== userRequest.current) return;
       if (resUsers.ok && resUsers.data?.success) {
         setUsers(resUsers.data.data);
@@ -191,8 +192,13 @@ export default function AccountManagement() {
       }
       if (resReviews?.ok && Array.isArray(resReviews.data?.data)) {
         setBookingReviews(new Map(resReviews.data.data.map(row => [row.userId, row])));
+        return Boolean(resUsers.ok && resUsers.data?.success);
       }
-    } catch (e) { console.error(e); }
+      return false;
+    } catch (e) {
+      console.error(e);
+      if (generation === userRequest.current) return false;
+    }
     finally { if (generation === userRequest.current) setLoading(false); }
   };
 
@@ -219,21 +225,15 @@ export default function AccountManagement() {
 
     reviewRequest.current = true;
     setReviewLoading(true);
+    setFilterRole('customer');
+    setFilterStatus('all');
+    setSearchTerm('');
+    setReviewOnly(true);
+    setPage(1);
     try {
-      const result = await apiFetch('/admin/users/booking-review', { cache: 'no-store', headers: authHeader });
-      if (!result.ok || !Array.isArray(result.data?.data)) {
-        showToast(result.data?.message || t('accountManagementExtra.bookingReviewUnavailable', { defaultValue: 'Booking review is unavailable.' }), 'error');
-        return;
+      if (await fetchUsers() === false) {
+        showToast(t('accountManagementExtra.bookingReviewUnavailable', { defaultValue: 'Booking review is unavailable.' }), 'error');
       }
-      setBookingReviews(new Map(result.data.data.map(row => [row.userId, row])));
-      setFilterRole('customer');
-      setFilterStatus('all');
-      setSearchTerm('');
-      setReviewOnly(true);
-      setPage(1);
-    } catch (error) {
-      console.error(error);
-      showToast(t('accountManagementExtra.bookingReviewUnavailable', { defaultValue: 'Booking review is unavailable.' }), 'error');
     } finally {
       reviewRequest.current = false;
       setReviewLoading(false);
@@ -425,7 +425,7 @@ export default function AccountManagement() {
     const d = new Date(u.createdAt); const now = new Date();
     return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
   }).length;
-  const blockedCount = users.filter(u => !u.status || u.bookingRestriction?.blocked === true).length;
+  const blockedCount = users.filter(u => !u.status || hasBookingRestriction(u)).length;
   const pendingCount = users.filter(u => u.emailVerified === false).length;
 
   let filtered = users.filter(u => {
@@ -433,12 +433,17 @@ export default function AccountManagement() {
     const name = `${u.profile?.firstName || ''} ${u.profile?.lastName || ''}`.toLowerCase();
     const matchSearch = !term || name.includes(term) || (u.email || '').toLowerCase().includes(term) || (u.profile?.phone || '').includes(term);
     const matchRole = filterRole === 'all' || u.role === filterRole;
-    const matchStatus = filterStatus === 'all' || (filterStatus === 'active' && u.status === true && !u.bookingRestriction?.blocked) || (filterStatus === 'blocked' && (!u.status || u.bookingRestriction?.blocked === true));
-    return matchSearch && matchRole && matchStatus && (!reviewOnly || bookingReviews?.has(u._id) || u.bookingRestriction?.blocked);
+    const restricted = hasBookingRestriction(u);
+    const matchStatus = filterStatus === 'all' || (filterStatus === 'active' && u.status === true && !restricted) || (filterStatus === 'blocked' && (!u.status || restricted));
+    return matchSearch && matchRole && matchStatus && (!reviewOnly || bookingReviews?.has(u._id) || restricted);
   });
 
   filtered.sort((a, b) => {
-    let diff = new Date(b.createdAt) - new Date(a.createdAt);
+    if (reviewOnly) {
+      const restrictionOrder = Number(hasBookingRestriction(b)) - Number(hasBookingRestriction(a));
+      if (restrictionOrder) return restrictionOrder;
+    }
+    const diff = new Date(b.createdAt) - new Date(a.createdAt);
     return sortOrder === 'newest' ? diff : -diff;
   });
 
@@ -446,6 +451,9 @@ export default function AccountManagement() {
   const pageUsers = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   const formatDate = (d) => !d ? 'N/A' : new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const restrictionDateTime = new Intl.DateTimeFormat(language === 'vi' ? 'vi-VN' : 'en-GB', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
+  });
   const displayName = (u) => `${u?.profile?.firstName || ''} ${u?.profile?.lastName || ''}`.trim() || u?.username || u?.email || '-';
   const initials = (u) => displayName(u).charAt(0).toUpperCase();
   const avatarGrad = (u) => (ROLES[u?.role] || ROLES.customer).gradient;
@@ -530,7 +538,7 @@ export default function AccountManagement() {
             <div className="grid grid-cols-2 lg:grid-cols-4">
               <StatCard index={0} icon={Users} label={t('accountManagement.stats.totalAccounts')} value={totalAccounts} sub={t('accountManagement.stats.managedUsers')} toneClass="bg-blue-500/10 text-blue-300" loading={loading} />
               <StatCard index={1} icon={UserPlus} label={t('accountManagement.stats.newThisMonth')} value={newThisMonth} sub={t('accountManagement.stats.recentlyJoined')} toneClass="bg-purple-500/10 text-purple-300" loading={loading} />
-              <StatCard index={2} icon={UserX} label={t('accountManagement.stats.blockedAccounts')} value={blockedCount} sub={blockedCount > 0 ? t('accountManagement.stats.requiresReview') : t('accountManagement.stats.allUsersActive')} toneClass="bg-red-500/10 text-red-300" subTone={blockedCount > 0 ? "text-red-400" : "text-emerald-300"} loading={loading} />
+              <StatCard index={2} icon={UserX} label={t('accountBookingRestriction.blockedOrRestricted')} value={blockedCount} sub={blockedCount > 0 ? t('accountManagement.stats.requiresReview') : t('accountManagement.stats.allUsersActive')} toneClass="bg-red-500/10 text-red-300" subTone={blockedCount > 0 ? "text-red-400" : "text-emerald-300"} loading={loading} />
               <StatCard index={3} icon={Clock} label={t('accountManagement.stats.pendingVerify')} value={pendingCount} sub={pendingCount > 0 ? t('accountManagement.stats.awaitingAction') : t('accountManagement.stats.fullyVerified')} toneClass="bg-yellow-500/10 text-yellow-300" subTone={pendingCount > 0 ? "text-amber-400" : "text-emerald-300"} loading={loading} />
             </div>
           </div>
@@ -722,7 +730,10 @@ export default function AccountManagement() {
               {!loading && pageUsers.map(u => {
                 const isActive = panelUser?._id === u._id;
                 const review = bookingReviews?.get(u._id);
-                const isBlocked = u.bookingRestriction?.blocked === true;
+                const restriction = u.bookingRestriction;
+                const cooldown = u.bookingCreationCooldown;
+                const isBlocked = hasBookingRestriction(u);
+                const isAutomatic = restriction?.blocked && Boolean(restriction.changedAt) && !restriction.changedBy;
                 const isFlagged = review?.flagged === true;
                 const hasPastFlag = !isFlagged && Boolean(review?.lastFlaggedAt);
 
@@ -751,20 +762,40 @@ export default function AccountManagement() {
                     <td className="px-4 py-3">
                       {isBlocked ? (
                         <div className="flex flex-col gap-1 items-start max-w-full min-w-0 overflow-hidden">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 border border-rose-500/60 text-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.35)] shrink-0">
+                          {restriction?.blocked && <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 border border-rose-500/60 text-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.35)] shrink-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
-                            {t('accountManagementExtra.blockedViolation', { defaultValue: 'VIOLATION / RESTRICTED' })}
-                          </span>
-                          {u.bookingRestriction?.bannedUntil && (
-                            <span className="text-[10px] text-amber-300/90 font-mono">
-                              Banned until: {formatDate(u.bookingRestriction.bannedUntil)}
+                            {isAutomatic ? t('accountBookingRestriction.automatic') : t('accountBookingRestriction.restricted')}
+                          </span>}
+                          {restriction?.blocked && restriction.changedAt && (
+                            <span className="text-[11px] text-rose-200">
+                              {t('accountBookingRestriction.appliedAt', { date: restrictionDateTime.format(new Date(restriction.changedAt)) })}
                             </span>
                           )}
-                          {u.bookingRestriction?.reason && (
-                            <div className="flex items-center gap-1 text-[11px] font-semibold text-rose-400 max-w-full min-w-0 overflow-hidden" title={u.bookingRestriction.reason}>
-                              <AlertTriangle size={11} className="shrink-0 text-rose-400" />
-                              <span className="truncate block min-w-0">{u.bookingRestriction.reason}</span>
-                            </div>
+                          {restriction?.blocked && restriction.bannedUntil && (
+                            <span className="text-[11px] text-amber-300/90">
+                              {t('accountBookingRestriction.endsAt', { date: restrictionDateTime.format(new Date(restriction.bannedUntil)) })}
+                            </span>
+                          )}
+                          {restriction?.blocked && restriction.reason && (
+                            <p className="max-w-sm break-words text-[11px] font-semibold text-rose-300">
+                              {t('accountBookingRestriction.reason', { reason: restriction.reason })}
+                            </p>
+                          )}
+                          {cooldown && (
+                            <>
+                              <span className="inline-flex rounded-full border border-amber-500/60 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+                                {t('accountBookingRestriction.cooldown')}
+                              </span>
+                              <p className="text-[11px] text-amber-200">{t('accountBookingRestriction.cooldownReason')}</p>
+                              {cooldown.startedAt && (
+                                <span className="text-[11px] text-amber-200">
+                                  {t('accountBookingRestriction.appliedAt', { date: restrictionDateTime.format(new Date(cooldown.startedAt)) })}
+                                </span>
+                              )}
+                              <span className="text-[11px] text-amber-300">
+                                {t('accountBookingRestriction.endsAt', { date: restrictionDateTime.format(new Date(cooldown.endsAt)) })}
+                              </span>
+                            </>
                           )}
                           {(review?.totalCancelledBookings > 0 || review?.totalCancelledOrders > 0) && (
                             <span className="text-[11px] text-white/50 truncate block max-w-full">
@@ -895,6 +926,13 @@ export default function AccountManagement() {
                         <AccountBookingReview
                           key={panelUser._id}
                           userId={panelUser._id}
+                          bookingCreationCooldown={panelUser.bookingCreationCooldown}
+                          onCooldownCleared={() => {
+                            const userId = panelUser._id;
+                            setUsers(current => current.map(user => user._id === userId ? { ...user, bookingCreationCooldown: null } : user));
+                            setPanelUser(current => current?._id === userId ? { ...current, bookingCreationCooldown: null } : current);
+                            fetchUsers();
+                          }}
                           onRestriction={bookingRestriction => {
                             const userId = panelUser._id;
                             setUsers(current => current.map(user => user._id === userId ? { ...user, bookingRestriction } : user));

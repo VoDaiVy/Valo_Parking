@@ -62,6 +62,7 @@ const bookingReview = require("../controllers/accountBookingReviewController");
 router.get("/users/booking-review", bookingReview.list);
 router.get("/users/:id/booking-review", bookingReview.detail);
 router.put("/users/:id/booking-restriction", bookingReview.setRestriction);
+router.post("/users/:id/booking-creation-cooldown/clear", bookingReview.clearBookingCreationCooldown);
 router.put(
   "/users/:id/status",
   require("../controllers/adminController").updateUserStatus,

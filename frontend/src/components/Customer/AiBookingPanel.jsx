@@ -34,7 +34,7 @@ import { getMyVouchers } from '../../services/loyaltyService';
 import { findAiBookingVoucherOffer, aiVoucherOfferMessage, aiVoucherEligibilityMessage, applyAiVoucherToDraft, routeAiVoucherOfferReply, isAiVoucherOfferCurrent, clarifyAiVoucherOffer } from '../../utils/aiBookingVouchers';
 import { activeAiBookingServices, hasAiBookingServices, createAiBookingServiceOffer, isAiBookingServiceOfferCurrent, withAiBookingServiceOffer, routeAiBookingServiceOfferReply, resolveAiBookingServiceNameReply, aiBookingServiceOfferMessage } from '../../utils/aiBookingServices';
 import { addVehicle, deleteVehicle, updateVehicle } from '../../services/vehicleService';
-import { aiAvailabilityReply, checkAiAvailability, confirmAiBooking, confirmAiExistingAction, findAiActionBookings, isVipBookingRestriction, prepareAiBooking, prepareAiExistingAction } from '../../utils/aiBookingFlow';
+import { aiAvailabilityReply, checkAiAvailability, confirmAiBooking, confirmAiExistingAction, findAiActionBookings, isVipBookingRestriction, prepareAiBooking, prepareAiExistingAction, removeAiBookingVouchers } from '../../utils/aiBookingFlow';
 import {
   createAiBookingSpeaker,
 } from '../../utils/aiBookingVoice';
@@ -313,6 +313,7 @@ export default function AiBookingPanel({
   const voiceEnabledRef = useRef(true);
   const requestRef = useRef(0);
   const confirmationKeyRef = useRef(null);
+  const pendingPolicyActionRef = useRef(null);
   const busyRef = useRef(false);
   const conversationRef = useRef(null);
   const messagesRef = useRef([{ ...welcomeMessage }]);
@@ -841,6 +842,14 @@ export default function AiBookingPanel({
   const presentBookingPreview = async (checked, currentDraft, { prefix = '', services, vouchers, offer = true, includeSummary = true } = {}) => {
     const request = requestRef.current;
     const epoch = conversationEpochRef.current;
+    if (checked.removedVoucherIndexes?.length) {
+      currentDraft = removeAiBookingVouchers(currentDraft, checked.removedVoucherIndexes);
+      updateDraft(currentDraft);
+      const voucherNotice = languageRef.current === 'en'
+        ? 'The previous voucher no longer meets the updated booking conditions, so it was removed.'
+        : 'Mã giảm giá trước đó không còn đủ điều kiện sau khi cập nhật booking nên đã được gỡ bỏ.';
+      prefix = [prefix, voucherNotice].filter(Boolean).join('\n');
+    }
     const catalogTask = servicesRef.current.length
       ? Promise.resolve(servicesRef.current)
       : (servicesRequestRef.current || getServices(true, { signal: globalThis.AbortSignal?.timeout?.(5000) }))
@@ -1183,7 +1192,7 @@ export default function AiBookingPanel({
       busyRef.current = true; setBusy(true);
       try {
         const checked = await prepareAiBooking(withVoucher, gateway, vehiclesRef.current);
-        if (!checked.items) {
+        if (!checked.items || checked.removedVoucherIndexes?.length) {
           await say(languageRef.current === 'en' ? 'This voucher can no longer be applied. Please check the booking again.' : 'Mã giảm giá hiện không thể áp dụng. Vui lòng kiểm tra lại booking.');
           return;
         }
@@ -1907,6 +1916,7 @@ export default function AiBookingPanel({
         return;
       }
       if (isPolicyAcceptanceRequired(response.data)) {
+        pendingPolicyActionRef.current = () => startTopUpForShortfall(amountToTopUp);
         setPolicyItems(extractMissingPolicies(response.data));
         setConversationPhase('WAITING_CONFIRMATION');
         return;
@@ -1977,6 +1987,9 @@ export default function AiBookingPanel({
           askForAnotherPlate(result.refreshed.vipPlateRequired);
           return;
         }
+        if (result.refreshed.removedVoucherIndexes?.length) {
+          updateDraft((current) => removeAiBookingVouchers(current, result.refreshed.removedVoucherIndexes));
+        }
         updatePreview(result.refreshed.items ? result.refreshed : null);
         setConflicts(result.refreshed.conflicts || []);
         rememberSlotSuggestion(result.refreshed);
@@ -1995,9 +2008,17 @@ export default function AiBookingPanel({
         await completeCurrentSession();
       }
     } catch (caught) {
-      if (isPolicyAcceptanceRequired(caught.responseData)) setPolicyItems(extractMissingPolicies(caught.responseData));
-      if (isVipBookingRestriction(caught.responseData || caught)) askForAnotherPlate(currentPreview.items[0]?.licensePlate);
-      else reportError(caught.message || 'Không thể tạo booking. Vui lòng thử lại.');
+      if (isPolicyAcceptanceRequired(caught.responseData)) {
+        // Resume the checkout interrupted by policy acceptance. Keep the
+        // post-payment bypass because the preview still has the old balance.
+        pendingPolicyActionRef.current = () => confirmCreationRef.current?.({ skipWalletCheck });
+        setPolicyItems(extractMissingPolicies(caught.responseData));
+        setConversationPhase('WAITING_CONFIRMATION');
+      } else if (isVipBookingRestriction(caught.responseData || caught)) {
+        askForAnotherPlate(currentPreview.items[0]?.licensePlate);
+      } else {
+        reportError(caught.message || 'Không thể tạo booking. Vui lòng thử lại.');
+      }
     } finally { busyRef.current = false; setBusy(false); resumeVoiceIfReady(); }
   };
   useEffect(() => { confirmCreationRef.current = confirmCreation; });
@@ -2682,7 +2703,26 @@ export default function AiBookingPanel({
         }}
       />
 
-      <PolicyAcceptancePrompt open={policyItems.length > 0} missingPolicies={policyItems} onClose={() => setPolicyItems([])} onAccepted={() => { setPolicyItems([]); say(languageRef.current === 'vi' ? 'Đã chấp nhận chính sách. Vui lòng xác nhận booking lại.' : 'The policies have been accepted. Please confirm the booking again.'); }} />
+      <PolicyAcceptancePrompt
+        open={policyItems.length > 0}
+        missingPolicies={policyItems}
+        onClose={() => {
+          pendingPolicyActionRef.current = null;
+          setPolicyItems([]);
+        }}
+        onAccepted={() => {
+          const resumeAction = pendingPolicyActionRef.current;
+          pendingPolicyActionRef.current = null;
+          setPolicyItems([]);
+          if (resumeAction) {
+            resumeAction();
+          } else {
+            say(languageRef.current === 'vi'
+              ? 'Đã chấp nhận chính sách.'
+              : 'The policies have been accepted.');
+          }
+        }}
+      />
     </div>
   );
 }
