@@ -448,31 +448,33 @@ exports.verifyPlate = async (req, res, next) => {
       }
     }
 
-    // Tìm SĐT trong các session cũ hoặc hồ sơ tài khoản liên kết để tự điền (ưu tiên SĐT mới nhất trên hệ thống)
-    const pastSession = await Session.findOne({
-      $or: [
-        { licensePlate: cleanPlate },
-        { licensePlate: fuzzyPlateRegex },
-        { licensePlate: { $in: plateVariants } },
-      ],
-    }).sort({ checkInTime: -1 }).select('phone userId').lean();
+    // Chỉ fallback SĐT từ session cũ nếu xe chưa đăng ký thuộc chủ sở hữu nào (walk-in)
+    if (!isRegisteredVehicle) {
+      const pastSession = await Session.findOne({
+        $or: [
+          { licensePlate: cleanPlate },
+          { licensePlate: fuzzyPlateRegex },
+          { licensePlate: { $in: plateVariants } },
+        ],
+      }).sort({ checkInTime: -1 }).select('phone userId').lean();
 
-    if (!phone && pastSession?.userId) {
-      const [pastUserDetail, pastUser] = await Promise.all([
-        UserDetail.findOne({ userId: pastSession.userId }).select('phone fullName').lean(),
-        User.findById(pastSession.userId).select('phone fullName username').lean(),
-      ]);
-      phone = pastUserDetail?.phone || pastUser?.phone || null;
-      if (!registeredOwnerName && (pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username)) {
-        registeredOwnerName = pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username;
+      if (!phone && pastSession?.userId) {
+        const [pastUserDetail, pastUser] = await Promise.all([
+          UserDetail.findOne({ userId: pastSession.userId }).select('phone fullName').lean(),
+          User.findById(pastSession.userId).select('phone fullName username').lean(),
+        ]);
+        phone = pastUserDetail?.phone || pastUser?.phone || null;
+        if (!registeredOwnerName && (pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username)) {
+          registeredOwnerName = pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username;
+        }
+        if (!userId) {
+          userId = pastSession.userId;
+        }
       }
-      if (!userId) {
-        userId = pastSession.userId;
-      }
-    }
 
-    if (!phone && pastSession?.phone) {
-      phone = pastSession.phone;
+      if (!phone && pastSession?.phone) {
+        phone = pastSession.phone;
+      }
     }
 
     // Tra cứu thông tin người dùng qua SĐT nếu chưa tìm thấy bằng xe đã đăng ký
