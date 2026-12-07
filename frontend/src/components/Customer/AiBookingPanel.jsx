@@ -31,7 +31,7 @@ import { getMyParkingHistory } from '../../services/sessionService';
 import { getLiveMapData } from '../../services/parkingFloorService';
 import { getServices } from '../../services/extraServiceApi';
 import { getMyVouchers } from '../../services/loyaltyService';
-import { findAiBookingVoucherOffer, aiVoucherOfferMessage, aiVoucherEligibilityMessage, applyAiVoucherToDraft, routeAiVoucherOfferReply, isAiVoucherOfferCurrent, clarifyAiVoucherOffer } from '../../utils/aiBookingVouchers';
+import { findAiBookingVoucherOffer, aiVoucherOfferMessage, aiVoucherEligibilityMessage, applyAiVoucherToDraft, routeAiVoucherOfferReply, isAiVoucherOfferCurrent, matchesAiVoucherCheckout, clarifyAiVoucherOffer } from '../../utils/aiBookingVouchers';
 import { activeAiBookingServices, hasAiBookingServices, createAiBookingServiceOffer, isAiBookingServiceOfferCurrent, withAiBookingServiceOffer, routeAiBookingServiceOfferReply, resolveAiBookingServiceNameReply, aiBookingServiceOfferMessage } from '../../utils/aiBookingServices';
 import { addVehicle, deleteVehicle, updateVehicle } from '../../services/vehicleService';
 import { aiAvailabilityReply, checkAiAvailability, confirmAiBooking, confirmAiExistingAction, findAiActionBookings, isVipBookingRestriction, prepareAiBooking, prepareAiExistingAction, removeAiBookingVouchers } from '../../utils/aiBookingFlow';
@@ -40,7 +40,7 @@ import {
 } from '../../utils/aiBookingVoice';
 import { createAutoLanguageVoiceSession } from '../../utils/aiBookingAutoVoice';
 import { createBookingTurnQueue, mayConfirmQueuedBooking } from '../../utils/aiBookingTurnQueue';
-import { applyBookingDraftField, applyMapSlotSelectionToDraft, applySingleVehicleSelectionToDraft, applySlotSuggestionToDraft, bookingPreviewSummary, bookingSuccessSummary, isUnchangedBookingContinuation, isUnclearAiFailure, resolveContextualVehicleReply, routeAssistantActionReply, routeBookingReply, vipPlatePrompt, isVipDecline } from '../../utils/aiBookingConversation';
+import { applyBookingDraftField, applyMapSlotSelectionToDraft, applySingleVehicleSelectionToDraft, applySlotSuggestionToDraft, bookingPreviewSummary, bookingSuccessSummary, isUnchangedBookingContinuation, isUnclearAiFailure, resolveContextualVehicleReply, routeAssistantActionReply, routeBookingReply, routeParkingContinuationReply, vipPlatePrompt, isVipDecline } from '../../utils/aiBookingConversation';
 import VipPackageModal from './VipPackageModal';
 import { localizeAiBookingMessage, prepareAiBookingReply } from '../../utils/aiBookingMessages';
 import { detectRequestedConversationLanguage, resolveBookingTurnLanguage, isLanguageOnlyRequest } from '../../utils/aiBookingLanguage';
@@ -309,6 +309,7 @@ export default function AiBookingPanel({
   const phaseRef = useRef('IDLE');
   const intentRef = useRef('UNKNOWN');
   const confirmationPendingRef = useRef(false);
+  const parkingContinuationRef = useRef(null);
   const pendingAssistantActionRef = useRef(null);
   const voiceEnabledRef = useRef(true);
   const requestRef = useRef(0);
@@ -489,6 +490,7 @@ export default function AiBookingPanel({
   };
   const updateLanguage = (value) => {
     const next = value === 'en' ? 'en' : 'vi';
+    // eslint-disable-next-line react-hooks/immutability
     languageRef.current = next;
     setLanguage(next);
     if (draftRef.current?.__language !== next || draftRef.current?.__languageLocked !== false) {
@@ -884,7 +886,7 @@ export default function AiBookingPanel({
     if (request !== requestRef.current || epoch !== conversationEpochRef.current || previewRef.current !== checked) return;
     if (catalog.length) { servicesRef.current = catalog; setServices(catalog); }
     if (suggestion) {
-      const action = { ...suggestion, previewKey: confirmationKeyRef.current };
+      const action = { ...suggestion, previewKey: confirmationKeyRef.current, checkoutOffered: true };
       pendingAssistantActionRef.current = action; setPendingAssistantAction(action);
       updateDraft((current) => ({ ...current, assistantContext: { ...(current.assistantContext || {}), pendingAction: action } }));
       setAssistantInfo({ intent: 'CHECK_VOUCHERS', intents: ['CHECK_VOUCHERS'], message: aiVoucherOfferMessage(action, languageRef.current, checked.items.length) });
@@ -914,16 +916,95 @@ export default function AiBookingPanel({
     setTarget(null); setActionQuote(null); setEdit(null);
     confirmationPendingRef.current = false;
     confirmationKeyRef.current = null;
+    parkingContinuationRef.current = null;
+    updateDraft(current => ({ ...current, assistantContext: {
+      ...(current.assistantContext || {}), parkingContinuationPending: false,
+    } }));
+    confirmationKeyRef.current = null;
     setConversationPhase('IDLE');
     say('Đã dừng thao tác. Booking hiện tại chưa bị thay đổi.');
   };
   const clearResult = () => {
+    parkingContinuationRef.current = null;
     confirmationPendingRef.current = false;
     updateDraft((current) => withoutPendingSlotSuggestion(current));
     updatePreview(null); setConflicts([]); setAvailability(null); setChoices([]); setTarget(null);
     setActionQuote(null); setEdit(null); setSuccess(null); setError(''); setManualSuggestion(false);
     setAssistantInfo(null); setPendingAssistantAction(null); pendingAssistantActionRef.current = null;
     confirmationKeyRef.current = null;
+  };
+  const prepareBookingPreview = (current = draftRef.current) =>
+    prepareAiBooking(current, gateway, vehiclesRef.current, undefined, { offerContinuation: true });
+
+  const presentParkingContinuation = async (result) => {
+    clearResult();
+    setConversationPhase('IDLE');
+    const proposal = result.parkingContinuation;
+    parkingContinuationRef.current = proposal ? { ...proposal, request: requestRef.current } : null;
+    updateDraft(current => ({ ...current, assistantContext: {
+      ...(current.assistantContext || {}), parkingContinuationPending: Boolean(proposal),
+    } }));
+    if (result.existingBooking) {
+      const booking = result.existingBooking;
+      await say(languageRef.current === 'en'
+        ? `${booking.licensePlate} already has a booking for that time in space ${booking.parkingSlot}.`
+        : `Xe ${booking.licensePlate} đã có lượt đặt trong khung giờ đó ở ô ${booking.parkingSlot}.`);
+      return;
+    }
+    const { booking, start, end } = proposal;
+    const startTime = vnParts(start);
+    const endTime = vnParts(end);
+    const bookingDescription = languageRef.current === 'en'
+      ? (booking.isCurrentlyParked
+        ? `${booking.licensePlate} is still in the parking lot and has a reservation for space ${booking.parkingSlot}.`
+        : `${booking.licensePlate} already has a paid reservation in space ${booking.parkingSlot}.`)
+      : (booking.isCurrentlyParked
+        ? `Xe ${booking.licensePlate} vẫn đang trong bãi và có lượt đặt ở ô ${booking.parkingSlot}.`
+        : `Xe ${booking.licensePlate} đã có lượt đặt được thanh toán ở ô ${booking.parkingSlot}.`);
+    await say(languageRef.current === 'en'
+      ? `${bookingDescription} That booking ends at ${startTime.time} on ${startTime.date}. Would you like to extend space ${booking.parkingSlot} until ${endTime.time} on ${endTime.date}, or make a new booking? Say “extend” or “new booking”.`
+      : `${bookingDescription} Lượt đó kết thúc lúc ${startTime.time} ngày ${startTime.date}. Bạn muốn gia hạn ô ${booking.parkingSlot} đến ${endTime.time} ngày ${endTime.date}, hay tạo lượt đặt riêng? Hãy nói “gia hạn” hoặc “đặt mới”.`);
+  };
+
+  const selectParkingExtension = async (proposal) => {
+    if (busyRef.current) return;
+    const { booking, start, end } = proposal;
+    const request = requestRef.current;
+    const originalStart = vnParts(bookingStart(booking));
+    const newEnd = vnParts(end);
+    const extensionEdit = {
+      startDate: originalStart.date, startTime: originalStart.time,
+      endDate: newEnd.date, endTime: newEnd.time, expectedPreviousEnd: start,
+    };
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const quote = await prepareAiExistingAction('MODIFY_BOOKING', booking, gateway, extensionEdit);
+      if (request !== requestRef.current) return;
+      intentRef.current = 'MODIFY_BOOKING';
+      setIntent('MODIFY_BOOKING');
+      setTarget(booking);
+      setEdit(extensionEdit);
+      setActionQuote({ ...quote, editKey: JSON.stringify(extensionEdit) });
+      confirmationKeyRef.current = newClientSessionId();
+      confirmationPendingRef.current = true;
+      setConversationPhase('WAITING_CONFIRMATION');
+      const adjustment = languageRef.current === 'en'
+        ? (quote.extraAmount > 0 ? `Additional fee ${money(quote.extraAmount)}.` : quote.refundAmount > 0 ? `Estimated refund ${money(quote.refundAmount)}.` : 'No price difference.')
+        : (quote.extraAmount > 0 ? `Phí thêm ${money(quote.extraAmount)}.` : quote.refundAmount > 0 ? `Dự kiến hoàn ${money(quote.refundAmount)}.` : 'Không phát sinh chênh lệch.');
+      await say(languageRef.current === 'en'
+        ? `Extend space ${booking.parkingSlot} until ${newEnd.time} on ${newEnd.date}. ${adjustment} Say “confirm” to extend or “new booking” to switch.`
+        : `Gia hạn ô ${booking.parkingSlot} đến ${newEnd.time} ngày ${newEnd.date}. ${adjustment} Hãy nói “đồng ý” để gia hạn hoặc “đặt mới” để chuyển lựa chọn.`);
+    } catch (caught) {
+      if (request !== requestRef.current) return;
+      await say(languageRef.current === 'en'
+        ? `I could not prepare the extension. ${caught.message} Say “new booking” to check a separate booking.`
+        : `Chưa thể gia hạn. ${caught.message} Bạn có thể nói “đặt mới” để kiểm tra lượt đặt riêng.`);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      resumeVoiceIfReady();
+    }
   };
   const resetConversation = ({ keepMessages = false, keepLocal = false } = {}) => {
     setVoicePlaybackError('');
@@ -1070,6 +1151,10 @@ export default function AiBookingPanel({
     setHasStarted(true);
     setResumeCandidate(null);
     clearResult();
+    if (restored.bookingDraft?.assistantContext?.parkingContinuationPending) {
+      await refreshPreview();
+      return;
+    }
     const restoredAction = restored.bookingDraft?.assistantContext?.pendingAction;
     if (isReadyAssistantAction(restoredAction)) {
       const lastReply = [...restoredMessages].reverse().find((message) => message.role === 'assistant');
@@ -1093,8 +1178,9 @@ export default function AiBookingPanel({
     busyRef.current = true;
     setBusy(true);
     try {
-      const checked = await prepareAiBooking(restored.bookingDraft || {}, gateway, vehiclesRef.current);
-      if (checked.items) {
+      const checked = await prepareBookingPreview(restored.bookingDraft || {});
+      if (checked.parkingContinuation || checked.existingBooking) await presentParkingContinuation(checked);
+      else if (checked.items) {
         rememberSlotSuggestion(null);
         updatePreview(checked);
         confirmationKeyRef.current = restored.bookingDraft?.__confirmationKey || newClientSessionId();
@@ -1176,13 +1262,18 @@ export default function AiBookingPanel({
     return localizeAiBookingMessage(message);
   };
 
-  const confirmAssistantAction = async () => {
+  const confirmAssistantAction = async ({ bookWithVoucher = false } = {}) => {
     const action = pendingAssistantActionRef.current;
     if (!action || busyRef.current) return;
     if (action.type === 'APPLY_VOUCHER') {
+      const offeredPreview = previewRef.current;
+      const epoch = conversationEpochRef.current;
+      let checkoutReady = false;
       pendingAssistantActionRef.current = null; setPendingAssistantAction(null); setAssistantInfo(null);
       updateDraft((current) => ({ ...current, assistantContext: { ...(current.assistantContext || {}), pendingAction: null } }));
       if (!isAiVoucherOfferCurrent(action, previewRef.current, confirmationKeyRef.current)) {
+        clearResult();
+        setConversationPhase('IDLE');
         await say(languageRef.current === 'en' ? 'Please check the latest booking price before selecting a voucher.' : 'Vui lòng kiểm tra lại giá booking mới nhất trước khi chọn mã giảm giá.');
         return;
       }
@@ -1192,18 +1283,27 @@ export default function AiBookingPanel({
       busyRef.current = true; setBusy(true);
       try {
         const checked = await prepareAiBooking(withVoucher, gateway, vehiclesRef.current);
+        if (epoch !== conversationEpochRef.current || previewRef.current !== offeredPreview) return;
         if (!checked.items || checked.removedVoucherIndexes?.length) {
+          clearResult();
+          setConversationPhase('IDLE');
           await say(languageRef.current === 'en' ? 'This voucher can no longer be applied. Please check the booking again.' : 'Mã giảm giá hiện không thể áp dụng. Vui lòng kiểm tra lại booking.');
           return;
         }
         updateDraft(withVoucher);
-        await presentBookingPreview(checked, withVoucher, { offer: false, prefix: languageRef.current === 'en'
+        checkoutReady = bookWithVoucher && action.checkoutOffered && matchesAiVoucherCheckout(offeredPreview, action, checked);
+        if (checkoutReady) updatePreview(checked);
+        else await presentBookingPreview(checked, withVoucher, { offer: false, prefix: languageRef.current === 'en'
           ? `Selected voucher ${action.voucherName}. The booking has not been created.`
           : `Đã chọn mã ${action.voucherName}. Chưa tạo booking.` });
       } catch (caught) {
+        if (epoch !== conversationEpochRef.current) return;
         updateDraft(withoutVoucher);
+        clearResult();
+        setConversationPhase('IDLE');
         reportError(caught.message);
       } finally { busyRef.current = false; setBusy(false); resumeVoiceIfReady(); }
+      if (checkoutReady) await confirmCreation();
       return;
     }
     busyRef.current = true;
@@ -1310,7 +1410,10 @@ export default function AiBookingPanel({
     setPrompt('');
     const confirmation = confirmationContext();
     confirmation.ready = confirmation.ready && !turnQueueRef.current?.busy;
-    const queued = turnQueueRef.current?.enqueue({ id, text: displayedText, language: turnLanguage, confirmation });
+    const queued = turnQueueRef.current?.enqueue({
+      id, text: displayedText, language: turnLanguage, confirmation,
+      continuationKey: turnQueueRef.current?.busy ? null : parkingContinuationRef.current?.key,
+    });
     voiceSessionRef.current?.pause(); speakerRef.current?.cancel();
     speechPendingRef.current = pendingRepliesRef.current > 0; speakingRef.current = false; setSpeaking(false);
     return queued;
@@ -1349,18 +1452,45 @@ export default function AiBookingPanel({
     handlingInputRef.current = true;
     voiceSessionRef.current?.pause();
     speakerRef.current?.cancel();
+    const pendingContinuation = parkingContinuationRef.current;
+    const continuation = pendingContinuation?.request === requestRef.current ? pendingContinuation : null;
+    const continuationReply = continuation ? routeParkingContinuationReply(text) : 'other';
+    const hasExtensionQuote = Boolean(target && edit?.expectedPreviousEnd && confirmationPendingRef.current);
+    if (continuation && (continuationReply === 'new' || (!hasExtensionQuote && continuationReply !== 'other'))) {
+      handlingInputRef.current = false;
+      if (continuationReply === 'clarify' || turn.continuationKey !== continuation.key) {
+        await say(languageRef.current === 'en' ? 'Please choose “extend” or “new booking”.' : 'Bạn muốn gia hạn hay đặt mới? Hãy nói “gia hạn” hoặc “đặt mới”.');
+      } else if (continuationReply === 'extend') {
+        await selectParkingExtension(continuation);
+      } else {
+        updateDraft(current => ({ ...current, assistantContext: {
+          ...(current.assistantContext || {}), newBookingContinuationKey: continuation.key, parkingContinuationPending: false,
+        } }));
+        await refreshPreview({ separateBooking: true });
+      }
+      resumeVoiceIfReady();
+      return;
+    }
+    const hasPendingServiceSelection = Boolean(draftRef.current.assistantContext?.pendingServiceSelection);
     const contextRoute = routeBookingReply(confirmationPendingRef.current ? 'WAITING_CONFIRMATION' : phaseRef.current, text, {
       hasSlotSuggestion: bookingSlotSuggestions(draftRef.current).length > 0,
-      hasPendingServiceSelection: Boolean(draftRef.current.assistantContext?.pendingServiceSelection),
+      hasPendingServiceSelection,
       hasBookingContext: Boolean(draftRef.current.startDate || draftRef.current.licensePlate || draftRef.current.licensePlates?.length || draftRef.current.reservationItems?.length),
+      readyCreation: confirmationPendingRef.current && Boolean(previewRef.current?.items?.length)
+        && (!pendingAssistantActionRef.current || pendingAssistantActionRef.current.type === 'APPLY_VOUCHER')
+        && !['CANCEL_BOOKING', 'MODIFY_BOOKING'].includes(intentRef.current),
     });
-    const voucherReply = pendingAssistantActionRef.current?.type === 'APPLY_VOUCHER' ? routeAiVoucherOfferReply(text) : null;
+    const isQuestion = /\?\s*$/.test(text);
+    const voucherReply = pendingAssistantActionRef.current?.type === 'APPLY_VOUCHER' ? (isQuestion ? 'other' : routeAiVoucherOfferReply(text)) : null;
     const pendingServiceOffer = draftRef.current.assistantContext?.serviceOffer;
-    const serviceOfferCurrent = !pendingAssistantActionRef.current && isAiBookingServiceOfferCurrent(pendingServiceOffer, previewRef.current, confirmationKeyRef.current);
+    const serviceOfferCurrent = !pendingAssistantActionRef.current && !hasPendingServiceSelection
+      && isAiBookingServiceOfferCurrent(pendingServiceOffer, previewRef.current, confirmationKeyRef.current);
     const namedService = serviceOfferCurrent ? resolveAiBookingServiceNameReply(text, pendingServiceOffer, servicesRef.current) : null;
-    const serviceReply = serviceOfferCurrent ? routeAiBookingServiceOfferReply(text) : 'other';
+    const serviceReply = serviceOfferCurrent && !isQuestion ? routeAiBookingServiceOfferReply(text) : 'other';
+    const confirmBooking = contextRoute === 'confirm_booking' && (serviceReply !== 'accept' || pendingServiceOffer.checkoutOffered);
     if (namedService) text = `${languageRef.current === 'en' ? 'add service' : 'thêm dịch vụ'} ${namedService.name}`;
-    const route = contextRoute === 'recall_context' ? contextRoute : namedService ? 'interpret' : serviceReply === 'accept' ? 'choose_service' : serviceReply === 'decline' ? 'skip_services'
+    const route = hasExtensionQuote && (continuationReply === 'extend' || continuationReply === 'clarify') ? 'confirm'
+      : contextRoute === 'recall_context' || confirmBooking ? contextRoute : namedService ? 'interpret' : serviceReply === 'accept' ? 'choose_service' : serviceReply === 'decline' ? 'skip_services'
       : voucherReply === 'accept' ? 'confirm' : voucherReply === 'decline' ? 'cancel'
       : voucherReply === 'other' && routeAssistantActionReply(text) === 'confirm' ? 'clarify_voucher' : pendingAssistantActionRef.current
       ? routeAssistantActionReply(text)
@@ -1381,14 +1511,14 @@ export default function AiBookingPanel({
           prefix: languageRef.current === 'en' ? 'Okay, I will keep your booking without extra services.' : 'Được, mình giữ nguyên lượt đặt chỗ và không thêm dịch vụ.',
         });
       }
-      else if (route === 'confirm') {
+      else if (route === 'confirm' || route === 'confirm_booking') {
         handlingInputRef.current = false;
         if (!mayConfirmQueuedBooking(turn.confirmation, confirmationContext())) {
           await say(languageRef.current === 'en'
             ? 'Please review the latest details and confirm again. Your earlier confirmation was not applied because the request was still processing or has changed.'
             : 'Vui lòng xem lại thông tin mới nhất rồi xác nhận lại. Xác nhận trước đó chưa được áp dụng vì yêu cầu vẫn đang xử lý hoặc đã thay đổi.');
         }
-        else if (pendingAssistantActionRef.current) await confirmAssistantAction();
+        else if (pendingAssistantActionRef.current) await confirmAssistantAction({ bookWithVoucher: route === 'confirm_booking' });
         else if (target && ['CANCEL_BOOKING', 'MODIFY_BOOKING'].includes(intentRef.current)) await confirmExistingAction();
         else await confirmCreation();
       }
@@ -1549,6 +1679,7 @@ export default function AiBookingPanel({
     const previousEdit = edit;
     const previousActionQuote = actionQuote;
     const previousPendingAction = pendingAssistantActionRef.current;
+    const previousContinuation = parkingContinuationRef.current;
     const previousSuccess = success;
     const restorePreviousConversationState = () => {
       intentRef.current = previousIntent;
@@ -1557,6 +1688,7 @@ export default function AiBookingPanel({
       setEdit(previousEdit);
       setActionQuote(previousActionQuote);
       pendingAssistantActionRef.current = previousPendingAction;
+      parkingContinuationRef.current = previousContinuation ? { ...previousContinuation, request: requestRef.current } : null;
       setPendingAssistantAction(previousPendingAction);
       setSuccess(previousSuccess);
       updateDraft({ ...previousDraft, __language: languageRef.current, __languageLocked: false });
@@ -1746,9 +1878,10 @@ export default function AiBookingPanel({
         }
       }
       if (nextIntent === 'CREATE_BOOKING') {
-        const nextPreview = await prepareAiBooking(nextDraft, gateway, vehiclesRef.current);
+        const nextPreview = await prepareBookingPreview(nextDraft);
         if (request !== requestRef.current) return;
-        if (nextPreview.vipPlateRequired) askForAnotherPlate(nextPreview.vipPlateRequired);
+        if (nextPreview.parkingContinuation || nextPreview.existingBooking) await presentParkingContinuation(nextPreview);
+        else if (nextPreview.vipPlateRequired) askForAnotherPlate(nextPreview.vipPlateRequired);
         else if (nextPreview.missing) {
           setAwaitingField(nextPreview.awaitingField);
           setConversationPhase('IDLE');
@@ -1807,9 +1940,14 @@ export default function AiBookingPanel({
     }
   };
 
-  const refreshPreview = async () => {
+  const refreshPreview = async ({ separateBooking = false } = {}) => {
     if (busyRef.current || pendingRepliesRef.current > 0) return;
     beginSession();
+    parkingContinuationRef.current = null;
+    setTarget(null); setActionQuote(null); setEdit(null);
+    updateDraft(current => ({ ...current, assistantContext: {
+      ...(current.assistantContext || {}), parkingContinuationPending: false,
+    } }));
     intentRef.current = 'CREATE_BOOKING';
     setIntent('CREATE_BOOKING');
     busyRef.current = true;
@@ -1820,9 +1958,10 @@ export default function AiBookingPanel({
     confirmationPendingRef.current = false;
     setConversationPhase('PROCESSING');
     try {
-      const checked = await prepareAiBooking(draftRef.current, gateway, vehiclesRef.current);
+      const checked = await prepareBookingPreview();
       if (request !== requestRef.current) return;
-      if (checked.vipPlateRequired) askForAnotherPlate(checked.vipPlateRequired);
+      if (checked.parkingContinuation || checked.existingBooking) await presentParkingContinuation(checked);
+      else if (checked.vipPlateRequired) askForAnotherPlate(checked.vipPlateRequired);
       else if (checked.missing) { setAwaitingField(checked.awaitingField); setConversationPhase('IDLE'); say(checked.missing.join(' ')); }
       else if (checked.conflicts) { rememberSlotSuggestion(checked); rememberBookingConflict(checked); setConflicts(checked.conflicts); setConversationPhase('IDLE'); say(checked.conflicts.join('\n')); }
       else {
@@ -1833,7 +1972,9 @@ export default function AiBookingPanel({
           delete assistantContext.lastBookingConflict;
           return { ...rest, assistantContext, vehicleId: checked.items[0]?.vehicleId || '', licensePlate: checked.items[0]?.licensePlate || current.licensePlate };
         });
-        await presentBookingPreview(checked, draftRef.current);
+        await presentBookingPreview(checked, draftRef.current, { prefix: separateBooking
+          ? (languageRef.current === 'en' ? 'This is a separate booking.' : 'Đây là lượt đặt riêng.')
+          : '' });
       }
     } catch (caught) {
       if (request === requestRef.current) {
@@ -1967,11 +2108,6 @@ export default function AiBookingPanel({
       await say(aiVoucherOfferMessage(pendingAssistantActionRef.current, languageRef.current, currentPreview.items.length));
       return;
     }
-    const shortfall = Math.max(Number(currentPreview.total || 0) - Number(currentPreview.walletBalance || 0), 0);
-    if (!skipWalletCheck && shortfall > 0) {
-      await startTopUpForShortfall(shortfall);
-      return;
-    }
     busyRef.current = true;
     voiceSessionRef.current?.pause();
     setBusy(true); setError(''); setConversationPhase('CONFIRMING');
@@ -1983,6 +2119,10 @@ export default function AiBookingPanel({
       await saveSnapshot();
       const result = await confirmAiBooking(currentPreview, draftRef.current, bookingGateway, vehiclesRef.current, confirmationKeyRef.current);
       if (result.refreshed) {
+        if (result.refreshed.parkingContinuation || result.refreshed.existingBooking) {
+          await presentParkingContinuation(result.refreshed);
+          return;
+        }
         if (result.refreshed.vipPlateRequired) {
           askForAnotherPlate(result.refreshed.vipPlateRequired);
           return;
@@ -2008,7 +2148,9 @@ export default function AiBookingPanel({
         await completeCurrentSession();
       }
     } catch (caught) {
-      if (isPolicyAcceptanceRequired(caught.responseData)) {
+      if (!skipWalletCheck && caught.walletShortfall > 0) {
+        await startTopUpForShortfall(caught.walletShortfall);
+      } else if (isPolicyAcceptanceRequired(caught.responseData)) {
         // Resume the checkout interrupted by policy acceptance. Keep the
         // post-payment bypass because the preview still has the old balance.
         pendingPolicyActionRef.current = () => confirmCreationRef.current?.({ skipWalletCheck });
@@ -2096,11 +2238,37 @@ export default function AiBookingPanel({
       const result = await confirmAiExistingAction(intent, target, edit, gateway, actionQuote);
       setSuccess(result);
       setTarget(null); setChoices([]); setActionQuote(null);
+      parkingContinuationRef.current = null;
+      if (edit?.expectedPreviousEnd) updateDraft(current => ({ ...current, assistantContext: {
+        ...(current.assistantContext || {}), parkingContinuationPending: false,
+      } }));
       confirmationPendingRef.current = false;
       setConversationPhase('SUCCESS');
-      say(intent === 'CANCEL_BOOKING' ? 'Booking đã được hủy.' : 'Booking đã được cập nhật.');
+      say(edit?.expectedPreviousEnd
+        ? (languageRef.current === 'en' ? 'Your parking booking has been extended.' : 'Đã gia hạn lượt đỗ hiện tại.')
+        : intent === 'CANCEL_BOOKING' ? 'Booking đã được hủy.' : 'Booking đã được cập nhật.');
       await completeCurrentSession();
-    } catch (caught) { reportError(caught.message); }
+    } catch (caught) {
+      if (!edit?.expectedPreviousEnd) reportError(caught.message);
+      else if (caught.responseData?.code === 'BOOKING_MODIFICATION_PRICE_CHANGED' && caught.responseData.data) {
+        const updatedQuote = caught.responseData.data;
+        setActionQuote({ ...updatedQuote, editKey: JSON.stringify(edit) });
+        confirmationKeyRef.current = newClientSessionId();
+        confirmationPendingRef.current = true;
+        setConversationPhase('WAITING_CONFIRMATION');
+        await say(languageRef.current === 'en'
+          ? `The extension price changed. The new total is ${money(updatedQuote.newPrice)}. Please confirm again.`
+          : `Giá gia hạn đã thay đổi. Tổng mới là ${money(updatedQuote.newPrice)}. Vui lòng xác nhận lại.`);
+      } else {
+        setTarget(null); setActionQuote(null); setEdit(null);
+        confirmationPendingRef.current = false;
+        confirmationKeyRef.current = null;
+        setConversationPhase('IDLE');
+        await say(languageRef.current === 'en'
+          ? `I could not extend the booking. ${caught.message} Say “new booking” to check a separate booking.`
+          : `Chưa thể gia hạn. ${caught.message} Bạn có thể nói “đặt mới” để kiểm tra lượt đặt riêng.`);
+      }
+    }
     finally { busyRef.current = false; setBusy(false); resumeVoiceIfReady(); }
   };
 
