@@ -25,7 +25,7 @@ function TimeColumn({ label, options, value, onChange }) {
   </div>;
 }
 
-function Calendar({ value, onChange, label, close, mode, language, nowValue, panelClassName }) {
+function Calendar({ value, onChange, label, close, mode, language, nowValue, panelClassName, min, max }) {
   const localize = (en, vn) => language === 'vi' ? vn : en;
   const locale = language === 'vi' ? vi : enUS;
   const selected = value ? new Date(value) : nowValue ? new Date(nowValue()) : new Date();
@@ -33,7 +33,8 @@ function Calendar({ value, onChange, label, close, mode, language, nowValue, pan
   const [focused, setFocused] = useState(selected);
   const cells = useRef(new Map());
   const first = startOfWeek(startOfMonth(month), { weekStartsOn: 1 });
-  const update = (date) => onChange(format(date, "yyyy-MM-dd'T'HH:mm"));
+  const clamp = date => new Date(Math.max(min ? new Date(min).getTime() : -Infinity, Math.min(max ? new Date(max).getTime() : Infinity, date.getTime())));
+  const update = (date) => onChange(format(clamp(date), "yyyy-MM-dd'T'HH:mm"));
   const move = (date) => {
     setFocused(date);
     setMonth(startOfMonth(date));
@@ -62,8 +63,9 @@ function Calendar({ value, onChange, label, close, mode, language, nowValue, pan
         {Array.from({ length: 7 }, (_, day) => {
           const date = addDays(first, week * 7 + day);
           const key = format(date, 'yyyy-MM-dd');
+          const unavailable = (min && key < min.slice(0, 10)) || (max && key > max.slice(0, 10));
           return <div role="gridcell" aria-selected={isSameDay(date, selected)} key={key}>
-            <button type="button" ref={el => { if (el) cells.current.set(key, el); else cells.current.delete(key); }}
+            <button type="button" disabled={Boolean(unavailable)} ref={el => { if (el) cells.current.set(key, el); else cells.current.delete(key); }}
               tabIndex={isSameDay(date, focused) ? 0 : -1} data-selected={isSameDay(date, selected)} data-outside={!isSameMonth(date, month)}
               aria-current={isSameDay(date, new Date()) ? 'date' : undefined} aria-label={format(date, 'EEEE, MMMM d, yyyy', { locale })}
               onKeyDown={event => onKeyDown(event, date)} onClick={() => {
@@ -93,14 +95,14 @@ function Calendar({ value, onChange, label, close, mode, language, nowValue, pan
   </PopoverPanel>;
 }
 
-export default function AdminDateTimePicker({ value, onChange, label, mode, language = 'en', disabled = false, nowValue, panelClassName }) {
+export default function AdminDateTimePicker({ value, onChange, label, mode, language = 'en', disabled = false, nowValue, panelClassName, min, max }) {
   return <Popover className="admin-datetime">
     {({ open, close }) => <>
       <PopoverButton type="button" disabled={disabled} className="admin-datetime-trigger" aria-label={label}>
         <CalendarDays size={18} aria-hidden="true" />
         <span>{mode === 'time' ? (value ? format(new Date(value), 'HH:mm') : language === 'vi' ? 'Ch\u1ecdn gi\u1edd' : 'Choose time') : (value ? format(new Date(value), 'dd MMM yyyy', { locale: language === 'vi' ? vi : enUS }) : language === 'vi' ? 'Ch\u1ecdn ng\u00e0y' : 'Choose date')}{!mode && <small>{value ? format(new Date(value), 'HH:mm') : 'Choose time'}</small>}</span>
       </PopoverButton>
-      {open && <Calendar value={value} onChange={onChange} label={label} close={close} mode={mode} language={language} nowValue={nowValue} panelClassName={panelClassName} />}
+      {open && <Calendar value={value} onChange={onChange} label={label} close={close} mode={mode} language={language} nowValue={nowValue} panelClassName={panelClassName} min={min} max={max} />}
     </>}
   </Popover>;
 }
