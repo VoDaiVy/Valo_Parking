@@ -2050,9 +2050,12 @@ def process_slot_alpr(crop_img, slot_code=""):
     allowlist = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
     try:
+        enhanced_180 = cv2.rotate(enhanced, cv2.ROTATE_180)
         for img_pass, base_conf in (
             (enhanced, 0.94),
+            (enhanced_180, 0.94),
             (cv2.threshold(enhanced, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1], 0.92),
+            (cv2.threshold(enhanced_180, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1], 0.92),
         ):
             res = ocr_engine.readtext(
                 img_pass, allowlist=allowlist, paragraph=False, detail=1,
@@ -2212,11 +2215,12 @@ async def scan_parking_slots(request: ScanSlotsRequest):
                             slot_prof = fg_profiles.get(matched_slot)
                             if slot_prof is not None and slot_prof.get('core_fg', 0.0) < 0.22 and yolo_conf < 0.72:
                                 continue
-                            pad = 10
-                            cx1 = max(0, x1 - pad)
-                            cy1 = max(0, y1 - pad)
-                            cx2 = min(img_w, x2 + pad)
-                            cy2 = min(img_h, y2 + pad)
+                            pad_x = max(12, int(bw * 0.12))
+                            pad_y = max(10, int(bh * 0.12))
+                            cx1 = max(0, x1 - pad_x)
+                            cy1 = max(0, y1 - pad_y)
+                            cx2 = min(img_w, x2 + pad_x)
+                            cy2 = min(img_h, y2 + pad_y)
                             plate_crop = img[cy1:cy2, cx1:cx2]
 
                             if matched_slot not in slot_plate_map or yolo_conf > slot_plate_map[matched_slot]['yolo_conf']:
@@ -2265,8 +2269,8 @@ async def scan_parking_slots(request: ScanSlotsRequest):
             inner_crop = None
 
             if len(pts) == 4:
-                # Giữ vùng cắt nằm gọn trong ô (0.95) để fallback OCR không đọc nhầm biển số xe ở ô kế bên
-                crop = _crop_slot_perspective(img, pts, img_w, img_h, expand=0.95)
+                # Mở rộng nhẹ (1.02) cho crop OCR để không cắt mất biển số sát vạch đầu/đuôi ô, giữ inner_crop 0.88 để chống thị sai
+                crop = _crop_slot_perspective(img, pts, img_w, img_h, expand=1.02)
                 inner_crop = _crop_slot_perspective(img, pts, img_w, img_h, expand=0.88)
             if crop is None and len(pts) >= 3:
                 pts_np = np.array(pts, dtype=np.int32)
@@ -2633,33 +2637,39 @@ def _process_plate_ocr_fast(plate_crop, slot_code=""):
         return None, 0.0
 
     try:
-        # Pass 1: CLAHE dịu sắc nét tự nhiên
-        plate1, conf1 = _run_ocr(enhanced)
-        if plate1:
-            return plate1, conf1
+        enhanced_180 = cv2.rotate(enhanced, cv2.ROTATE_180)
 
-        # Pass 2: Unsharp mask nhẹ (tránh làm vỡ nét chữ nhỏ ở mép khung)
-        blur = cv2.GaussianBlur(enhanced, (0, 0), 1.2)
-        unsharp = cv2.addWeighted(enhanced, 1.45, blur, -0.45, 0)
-        plate2, conf2 = _run_ocr(unsharp, thresh=0.20, low_text=0.16, link=0.15)
-        if plate2:
-            return plate2, conf2
+        # Pass 1: CLAHE dịu sắc nét tự nhiên (0° trước, rồi 180° cho xe quay ngược đầu)
+        for img_p in (enhanced, enhanced_180):
+            plate1, conf1 = _run_ocr(img_p)
+            if plate1:
+                return plate1, conf1
 
-        # Pass 3: Otsu + Adaptive binary cho thẻ trắng bị lóa đèn / tối góc
-        _, otsu = cv2.threshold(enhanced, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        plate3, conf3 = _run_ocr(otsu, thresh=0.20, low_text=0.16, link=0.15)
-        if plate3:
-            return plate3, conf3
+        # Pass 2: Unsharp mask nhẹ (0° và 180°)
+        for img_p in (enhanced, enhanced_180):
+            blur = cv2.GaussianBlur(img_p, (0, 0), 1.2)
+            unsharp = cv2.addWeighted(img_p, 1.45, blur, -0.45, 0)
+            plate2, conf2 = _run_ocr(unsharp, thresh=0.20, low_text=0.16, link=0.15)
+            if plate2:
+                return plate2, conf2
 
-        # Pass 4: Xoay nhẹ ±10° khi thẻ bị nghiêng do xe đỗ chéo ở rìa (B5 / C2)
+        # Pass 3: Otsu binary cho thẻ trắng bị lóa đèn / tối góc (0° và 180°)
+        for img_p in (enhanced, enhanced_180):
+            _, otsu = cv2.threshold(img_p, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            plate3, conf3 = _run_ocr(otsu, thresh=0.20, low_text=0.16, link=0.15)
+            if plate3:
+                return plate3, conf3
+
+        # Pass 4: Xoay nhẹ ±10° khi thẻ bị nghiêng do xe đỗ chéo ở rìa (0° và 180°)
         sh, sw = enhanced.shape[:2]
         center = (sw / 2.0, sh / 2.0)
-        for angle in (-10.0, 10.0):
-            M = cv2.getRotationMatrix2D(center, angle, 1.0)
-            rot = cv2.warpAffine(enhanced, M, (sw, sh), borderMode=cv2.BORDER_REPLICATE)
-            plate_r, conf_r = _run_ocr(rot, thresh=0.20, low_text=0.16, link=0.15)
-            if plate_r:
-                return plate_r, conf_r
+        for img_p in (enhanced, enhanced_180):
+            for angle in (-10.0, 10.0):
+                M = cv2.getRotationMatrix2D(center, angle, 1.0)
+                rot = cv2.warpAffine(img_p, M, (sw, sh), borderMode=cv2.BORDER_REPLICATE)
+                plate_r, conf_r = _run_ocr(rot, thresh=0.20, low_text=0.16, link=0.15)
+                if plate_r:
+                    return plate_r, conf_r
     except Exception:
         pass
 
