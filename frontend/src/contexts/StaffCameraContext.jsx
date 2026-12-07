@@ -226,11 +226,13 @@ export function StaffCameraProvider({ children }) {
     const toastId = toast.loading('Routing GM65 QR scan...');
     try {
       const frames = captureBothGateFrames();
+      const token = localStorage.getItem('accessToken');
       const res = await apiFetch('/iot/gm65-smart-route', {
         method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: JSON.stringify({ qrPayload, frames }),
       });
-      const data = await res.json();
+      const data = res.data || {};
       if (!res.ok || !data.success) {
         toast.error(data.message || 'Invalid Valo Parking QR code.', { id: toastId });
         return;
