@@ -16,6 +16,33 @@ const Vehicle = require('../models/Vehicle');
 const Service = require('../models/Service');
 const UserVoucher = require('../models/UserVoucher');
 const controller = require('../controllers/aiBookingController');
+const { quoteBookingTimeModification } = require('../services/bookingTimeModificationService');
+
+test('a continuation quote rejects checkout, changed end time and another booking for the same plate', async (t) => {
+  const booking = {
+    _id: 'current', userId: 'owner', status: 'ACTIVE', licensePlate: '99A-280.96',
+    scheduledStart: new Date('2099-12-07T10:00:00Z'), scheduledEnd: new Date('2099-12-07T11:00:00Z'),
+  };
+  const request = {
+    booking, userId: 'owner', newEnd: '2099-12-07T12:00:00Z',
+    expectedPreviousEnd: '2099-12-07T11:00:00Z', bookingSource: 'AI_QUICK',
+  };
+  let parked = false;
+  t.mock.method(Session, 'exists', async (filter) => {
+    assert.deepEqual(filter, { bookingId: booking._id, status: 'active', checkOutTime: null });
+    return parked ? { _id: 'parking-session' } : null;
+  });
+  await assert.rejects(quoteBookingTimeModification(request), { code: 'BOOKING_CONTINUATION_CHANGED' });
+  parked = true;
+  await assert.rejects(quoteBookingTimeModification({ ...request, expectedPreviousEnd: '2099-12-07T11:30:00Z' }), { code: 'BOOKING_CONTINUATION_CHANGED' });
+  t.mock.method(Booking, 'exists', async (filter) => {
+    assert.ok(filter.licensePlate.test('99A28096'));
+    assert.ok(!filter.licensePlate.test('99A280960'));
+    assert.equal(+filter.scheduledEnd.$gt, +booking.scheduledEnd);
+    return { _id: 'another-booking' };
+  });
+  await assert.rejects(quoteBookingTimeModification(request), { code: 'VEHICLE_BOOKING_OVERLAP' });
+});
 
 test('a lookup asks for one plate without dumping inventory and remembers what the plate is for', async (t) => {
   const vehicles = Array.from({ length: 25 }, (_, index) => ({ status: 'approved', licensePlate: `43A${String(10000 + index)}` }));
