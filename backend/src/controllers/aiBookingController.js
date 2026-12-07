@@ -122,7 +122,6 @@ exports.interpret = async (req, res) => {
         'CHECK_WALLET_BALANCE',
         'LIST_MY_VEHICLES',
         'CHECK_BOOKING_STATUS',
-        'CHECK_UPCOMING_BOOKING',
         'CHECK_PAYMENT_STATUS',
         'CHECK_TRANSACTION_HISTORY',
         'CANCEL_BOOKING',

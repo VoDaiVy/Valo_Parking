@@ -16,6 +16,31 @@ export const resolveSocketServerUrl = (apiBaseUrl = API_BASE) =>
 
 let isRefreshing = false;
 let refreshPromise = null;
+const TOKEN_REFRESH_SKEW_MS = 30_000;
+
+const readBearerToken = (authorization) => {
+  const match = typeof authorization === "string"
+    ? authorization.match(/^Bearer\s+(.+)$/i)
+    : null;
+  return match?.[1] || "";
+};
+
+const accessTokenNeedsRefresh = (token, now = Date.now()) => {
+  if (!token || typeof atob !== "function") return false;
+
+  try {
+    const payloadPart = token.split(".")[1];
+    if (!payloadPart) return false;
+    const normalized = payloadPart.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const payload = JSON.parse(atob(padded));
+    return Number.isFinite(payload.exp)
+      && payload.exp * 1000 <= now + TOKEN_REFRESH_SKEW_MS;
+  } catch {
+    // Let the server validate malformed/non-JWT credentials and keep the 401 fallback below.
+    return false;
+  }
+};
 
 /**
  * Refresh the access token using the refresh token
@@ -75,11 +100,38 @@ async function refreshToken() {
  */
 export async function apiFetch(endpoint, options = {}, _isRetry = false) {
   const { headers = {}, ...rest } = options;
+  let requestHeaders = { ...headers };
+
+  // Avoid an expected 401 in the browser console when a JWT has already expired.
+  // refreshToken() is shared, so simultaneous requests only perform one refresh.
+  if (!_isRetry && endpoint !== "/auth/refresh-token") {
+    const suppliedToken = readBearerToken(requestHeaders.Authorization);
+    const currentToken = localStorage.getItem("accessToken") || "";
+    const token = currentToken || suppliedToken;
+
+    if (suppliedToken && currentToken && suppliedToken !== currentToken) {
+      requestHeaders.Authorization = `Bearer ${currentToken}`;
+    }
+
+    if (readBearerToken(requestHeaders.Authorization) && accessTokenNeedsRefresh(token)) {
+      try {
+        const newToken = await refreshToken();
+        requestHeaders.Authorization = `Bearer ${newToken}`;
+      } catch (error) {
+        return {
+          ok: false,
+          status: 401,
+          data: { success: false, message: "Your session has expired. Please log in again." },
+          error,
+        };
+      }
+    }
+  }
 
   let res;
   try {
     res = await fetch(`${API_BASE}${endpoint}`, {
-      headers: { "Content-Type": "application/json", ...headers },
+      headers: { "Content-Type": "application/json", ...requestHeaders },
       ...rest,
     });
   } catch (error) {
@@ -110,7 +162,7 @@ export async function apiFetch(endpoint, options = {}, _isRetry = false) {
     try {
       const newToken = await refreshToken();
       // Retry the request with the new token
-      const newHeaders = { ...headers };
+      const newHeaders = { ...requestHeaders };
       if (newHeaders.Authorization) {
         newHeaders.Authorization = `Bearer ${newToken}`;
       }
