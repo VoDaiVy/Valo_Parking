@@ -154,7 +154,7 @@ const assistantIntentLabelKeys = {
   CHECK_VEHICLE_PARKING_STATUS: "aiBookingUi.vehicleStatus", CHECK_VEHICLE_ENTRY_TIME: "aiBookingUi.entryTime",
   CHECK_VEHICLE_EXIT_TIME: "aiBookingUi.exitTime", CHECK_VEHICLE_LOCATION: "aiBookingUi.vehicleLocation",
   CHECK_VEHICLE_DURATION: "aiBookingUi.parkingDuration", CHECK_PARKING_FEE: "aiBookingUi.parkingFee",
-  CHECK_BOOKING_STATUS: "aiBookingUi.bookingStatus", CHECK_UPCOMING_BOOKING: "aiBookingUi.upcomingBooking",
+  CHECK_BOOKING_STATUS: "aiBookingUi.bookingStatus",
   CHECK_PARKING_AVAILABILITY: "aiBookingUi.availability", CHECK_SLOT_STATUS: "aiBookingUi.slotStatus",
   CHECK_WALLET_BALANCE: "aiBookingUi.walletBalance", CHECK_PAYMENT_STATUS: "aiBookingUi.payment",
   CHECK_TRANSACTION_HISTORY: "aiBookingUi.transactions", LIST_MY_VEHICLES: "aiBookingUi.yourVehicles",
