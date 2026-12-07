@@ -12,6 +12,8 @@
 .admin-datetime-panel button { display: grid; place-items: center; min-height: 38px; width: 100%; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .admin-datetime-panel header button { width: 44px; }
 .admin-datetime-panel button:hover { background: #ffffff12; }
+.admin-datetime-panel button:disabled { opacity: .3; cursor: not-allowed; background: transparent; }
+.admin-datetime-trigger:disabled { opacity: .5; cursor: not-allowed; }
 .admin-datetime-week, .admin-datetime-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .admin-datetime-weekdays { margin-top: 8px; text-align: center; color: #aaa; font-size: 11px; line-height: 32px; }
 .admin-datetime-panel [data-outside="true"] { color: #929292; }
