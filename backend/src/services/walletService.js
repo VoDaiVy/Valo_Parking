@@ -144,7 +144,7 @@ const creditWallet = async (userId, amount, type, description, options = {}) => 
     const wallet = await getOrCreateWallet(userId, { session });
 
     // Check wallet status
-    if (wallet.status === 'frozen') {
+    if (wallet.status === 'frozen' && options.refSource !== 'booking_vietqr_credit') {
       throw Object.assign(new Error('Wallet is frozen'), { statusCode: 403 });
     }
 
@@ -345,40 +345,22 @@ const createPendingTopUp = async (userId, amount, payosOrderCode, payosPaymentLi
  * @param {string} payosReference - Bank transaction reference
  * @returns {Object} { transaction, newBalance }
  */
-const completePendingTopUp = async (payosOrderCode, payosReference) => {
-  const transaction = await WalletTransaction.findOne({
-    payosOrderCode,
-    type: 'TOP_UP',
-  });
-
-  if (!transaction) {
-    throw Object.assign(new Error('Transaction not found'), { statusCode: 404 });
-  }
-
-  // Idempotency: if already completed, return existing data
-  if (transaction.status === 'COMPLETED') {
-    const wallet = await Wallet.findById(transaction.walletId);
-    return {
-      transaction,
-      newBalance: wallet.balance,
-      alreadyProcessed: true,
-    };
-  }
-
-  if (transaction.status !== 'PENDING') {
-    throw Object.assign(new Error('Transaction is not in PENDING status'), { statusCode: 400 });
-  }
-
-  // Use MongoDB transaction to atomically update wallet + transaction
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  try {
+const completePendingTopUp = async (payosOrderCode, payosReference, { bookingExpired = false } = {}) => {
+  return mongoose.connection.transaction(async (session) => {
+    const transaction = await WalletTransaction.findOne({ payosOrderCode, type: 'TOP_UP' }).session(session);
+    if (!transaction) throw Object.assign(new Error('Transaction not found'), { statusCode: 404 });
     const wallet = await Wallet.findById(transaction.walletId).session(session);
     if (!wallet) {
       throw Object.assign(new Error('Wallet not found'), { statusCode: 404 });
     }
 
+    if (transaction.status === 'COMPLETED') {
+      return { transaction, newBalance: wallet.balance, alreadyProcessed: true };
+    }
+    const lateBookingPayment = transaction.status === 'CANCELLED' && transaction.bookingCheckout?.state === 'closed';
+    if (transaction.status !== 'PENDING' && !lateBookingPayment) {
+      throw Object.assign(new Error('Transaction is not in PENDING status'), { statusCode: 400 });
+    }
     const newBalance = wallet.balance + transaction.amount;
 
     // Update wallet balance and totalTopUp
@@ -395,21 +377,24 @@ const completePendingTopUp = async (payosOrderCode, payosReference) => {
     transaction.status = 'COMPLETED';
     transaction.balanceAfter = newBalance;
     transaction.payosReference = payosReference || null;
+    const paymentExpired = transaction.bookingCheckout && (bookingExpired
+      || (lateBookingPayment && transaction.bookingCheckout.closeReason === 'expired'));
+    if (lateBookingPayment || paymentExpired) {
+      transaction.set('bookingCheckout.state', 'wallet_only');
+      if (paymentExpired) transaction.set('bookingCheckout.walletOnlyReason', 'expired');
+    }
     await transaction.save({ session });
-
-    await session.commitTransaction();
+    const notification = lateBookingPayment || paymentExpired
+      ? await require('./bookingPaymentNotification').recordWalletCredit(transaction, session, paymentExpired)
+      : null;
 
     return {
       transaction,
       newBalance,
       alreadyProcessed: false,
+      notification,
     };
-  } catch (error) {
-    await session.abortTransaction();
-    throw error;
-  } finally {
-    session.endSession();
-  }
+  });
 };
 
 /**

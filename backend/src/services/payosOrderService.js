@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const lastOrders = new Map();
 function generateOrderCode(kind) {
-  const namespace = { purchase: 100, subscriptionRenewal: 200, entitlementRenewal: 300, checkout: 400 }[kind];
+  const namespace = { purchase: 100, subscriptionRenewal: 200, entitlementRenewal: 300, checkout: 400, booking: 500 }[kind];
   if (!namespace) throw new Error('Unknown payment order namespace');
   const base = Date.now() * 1000 + namespace;
   const previous = lastOrders.get(kind) || 0;

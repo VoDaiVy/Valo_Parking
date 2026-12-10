@@ -27,6 +27,7 @@ import {
   quoteBookingTimeModification, quoteBulkBooking, releaseBookingHold,
 } from '../../services/bookingService';
 import { createTopUpUrl, getTopUpStatus, getWalletInfo } from '../../services/walletService';
+import { usePaymentTimeLeft } from '../../utils/usePaymentTimeLeft';
 import { getMyParkingHistory } from '../../services/sessionService';
 import { getLiveMapData } from '../../services/parkingFloorService';
 import { getServices } from '../../services/extraServiceApi';
@@ -44,7 +45,7 @@ import { applyBookingDraftField, applyMapSlotSelectionToDraft, applySingleVehicl
 import VipPackageModal from './VipPackageModal';
 import { localizeAiBookingMessage, prepareAiBookingReply } from '../../utils/aiBookingMessages';
 import { detectRequestedConversationLanguage, resolveBookingTurnLanguage, isLanguageOnlyRequest } from '../../utils/aiBookingLanguage';
-import { clearPendingBookingPayment, readPendingBookingPayment, writePendingBookingPayment } from '../../utils/pendingBookingPayment';
+import { clearPendingBookingPayment, expiredBookingPaymentMessage, readPendingBookingPayment, writePendingBookingPayment } from '../../utils/pendingBookingPayment';
 import {
   BOOKING_TIME_STEP_MINUTES,
   addBookingCalendarDays,
@@ -256,6 +257,7 @@ export default function AiBookingPanel({
   const [replyPending, setReplyPending] = useState(false);
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
   const [topUpData, setTopUpData] = useState(() => readPendingBookingPayment('quick'));
+  const paymentTime = usePaymentTimeLeft(topUpData?.expiresAt);
   const [showTopUpModal, setShowTopUpModal] = useState(() => Boolean(readPendingBookingPayment('quick')));
   const [topUpLoading, setTopUpLoading] = useState(false);
   const [topUpSuccess, setTopUpSuccess] = useState(false);
@@ -2035,6 +2037,9 @@ export default function AiBookingPanel({
   };
 
   const startTopUpForShortfall = async (shortfall) => {
+    if (topUpLoading || showTopUpModal) return;
+    const currentPreview = previewRef.current;
+    if (!currentPreview?.items?.length) return;
     let amountToTopUp = Math.ceil(Number(shortfall));
     if (amountToTopUp > 0 && amountToTopUp < 2000) amountToTopUp = 2000;
     if (!Number.isFinite(amountToTopUp) || amountToTopUp <= 0) {
@@ -2046,9 +2051,21 @@ export default function AiBookingPanel({
     setTopUpLoading(true);
     setError('');
     setConversationPhase('PROCESSING');
+    const checkoutItems = [];
+    let paymentCreated = false;
     try {
-      const response = await createTopUpUrl(amountToTopUp, { purpose: 'booking_shortfall' });
+      for (const item of currentPreview.items) {
+        const held = await gateway.createBookingHold({ ...item, bookingSource: 'AI_QUICK' });
+        const holdId = held.data?.data?._id;
+        if (!held.ok || !holdId) throw new Error(held.data?.message || 'Không thể giữ ô đỗ để thanh toán.');
+        checkoutItems.push({ ...item, holdId });
+      }
+      const response = await createTopUpUrl(amountToTopUp, {
+        purpose: 'booking_shortfall',
+        checkout: { bookingSource: 'AI_QUICK', expectedTotal: currentPreview.total, items: checkoutItems },
+      });
       if (response.ok && response.data?.data) {
+        paymentCreated = true;
         setTopUpData(response.data.data);
         writePendingBookingPayment('quick', response.data.data);
         setTopUpSuccess(false);
@@ -2073,9 +2090,10 @@ export default function AiBookingPanel({
         return;
       }
       reportError(paymentError || 'Không thể tạo mã QR thanh toán.');
-    } catch {
-      reportError('Lỗi mạng khi tạo mã QR thanh toán.');
+    } catch (error) {
+      reportError(error.message || 'Lỗi mạng khi tạo mã QR thanh toán.');
     } finally {
+      if (!paymentCreated) await Promise.allSettled(checkoutItems.map(item => gateway.releaseBookingHold(item.holdId)));
       setTopUpLoading(false);
     }
   };
@@ -2086,18 +2104,21 @@ export default function AiBookingPanel({
     try {
       if (orderCode) {
         const response = await getTopUpStatus(orderCode, true);
-        if (!response.ok) setError(response.data?.message || 'Không thể hủy giao dịch đang chờ.');
+        if (!response.ok || response.data?.data?.status !== 'CANCELLED') {
+          setError(response.data?.message || 'Không thể hủy giao dịch đang chờ.');
+          return;
+        }
       }
-    } catch {
-      setError('Lỗi mạng khi hủy giao dịch đang chờ.');
-    } finally {
       setShowTopUpModal(false);
       setTopUpData(null);
       clearPendingBookingPayment('quick');
       setTopUpSuccess(false);
-      setTopUpLoading(false);
       setConversationPhase('WAITING_CONFIRMATION');
       resumeVoiceIfReady();
+    } catch {
+      setError('Lỗi mạng khi hủy giao dịch đang chờ.');
+    } finally {
+      setTopUpLoading(false);
     }
   };
 
@@ -2175,17 +2196,35 @@ export default function AiBookingPanel({
       polling = true;
       try {
         const response = await getTopUpStatus(topUpData.orderCode);
-        const status = String(response.data?.data?.status || '').toUpperCase();
+        if (cancelled) return;
+        const payment = response.data?.data;
+        const status = String(payment?.status || '').toUpperCase();
+        if (payment?.expiresAt && payment.expiresAt !== topUpData.expiresAt && payment.bookingStatus === 'waiting') {
+          const updated = { ...topUpData, expiresAt: payment.expiresAt };
+          writePendingBookingPayment('quick', updated);
+          setTopUpData(updated);
+        }
+        if (payment?.bookingStatus === 'waiting') return;
         if (['COMPLETED', 'SUCCESS', 'PAID'].includes(status)) {
           setTopUpSuccess(true);
-          if (previewRef.current && confirmationPendingRef.current) {
+          if (payment.bookingStatus === 'booked') {
+            const bookedItems = previewRef.current?.items;
+            setSuccess(payment.booking || true);
+            updatePreview(null);
+            confirmationPendingRef.current = false;
+            setConversationPhase('SUCCESS');
+            if (bookedItems?.length) say(bookingSuccessSummary(bookedItems, languageRef.current));
+            await completeCurrentSession();
+          } else if (!payment.bookingStatus && previewRef.current && confirmationPendingRef.current) {
             await confirmCreationRef.current?.({ skipWalletCheck: true });
           } else {
             setConversationPhase('IDLE');
             setAssistantInfo({
               intent: 'WALLET_BALANCE',
               intents: ['WALLET_BALANCE'],
-              message: 'Tiền đã được cộng vào ví. Hãy tiếp tục yêu cầu đang lưu để hệ thống kiểm tra lại chỗ và giá trước khi đặt.',
+              message: payment.walletOnlyReason === 'expired'
+                ? expiredBookingPaymentMessage(languageRef.current)
+                : 'Tiền đã được cộng vào ví. Hãy tiếp tục yêu cầu đang lưu để hệ thống kiểm tra lại chỗ và giá trước khi đặt.',
             });
           }
           if (!cancelled) {
@@ -2213,7 +2252,7 @@ export default function AiBookingPanel({
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [showTopUpModal, topUpData?.orderCode]);
+  }, [showTopUpModal, topUpData]);
 
   const confirmExistingAction = async () => {
     if (!target || busyRef.current) return;
@@ -2825,17 +2864,23 @@ export default function AiBookingPanel({
               {conversationUi.topUpPrefix} <span className="font-bold text-gray-900">{money(topUpData.amount)}</span> {conversationUi.topUpSuffix}
             </p>
 
-            <div className="mb-4 rounded-2xl border border-gray-100 bg-gray-50 p-4 shadow-inner">
+            {!paymentTime?.expired && <div className="mb-4 rounded-2xl border border-gray-100 bg-gray-50 p-4 shadow-inner">
               {topUpData.qrCode ? (
                 <QRCodeSVG value={String(topUpData.qrCode)} size={200} />
               ) : (
                 <div className="flex h-[200px] w-[200px] items-center justify-center text-sm font-medium text-gray-400">{conversationUi.noQr}</div>
               )}
-            </div>
+            </div>}
 
-            <p className="mb-6 text-xs font-medium text-gray-500">
+            {!paymentTime?.expired && <p className="mb-6 text-xs font-medium text-gray-500">
               {conversationUi.scanQr}<br />
               {topUpData.checkoutUrl && <>{conversationUi.alternatively} <a href={topUpData.checkoutUrl} target="_blank" rel="noreferrer" className="font-bold text-blue-500 hover:underline">{conversationUi.checkout}</a>.</>}
+            </p>}
+            <p className="mb-4 text-sm font-semibold tabular-nums">
+              {paymentTime ? (paymentTime.expired
+                ? (language === 'vi' ? 'QR đã hết hạn. Đang kiểm tra giao dịch…' : 'QR expired. Checking payment…')
+                : (language === 'vi' ? 'Thời gian thanh toán còn ' : 'Time to pay: ') + paymentTime.label)
+                : (language === 'vi' ? 'Chưa có thông tin hạn thanh toán.' : 'Payment deadline is unavailable.')}
             </p>
 
             <div className="mb-6 flex items-center justify-center gap-2 text-sm font-black text-yellow-600">

@@ -278,8 +278,10 @@ function DashboardLayoutInner() {
   } =
     useNotifications({ contextRole: user?.role });
 
-  const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead);
   const role = user?.role;
+  const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead, {
+    walletCreditUserId: role === 'customer' ? user._id || user.id : undefined,
+  });
   const { sidebarCount: violationSidebarCount, dismissSidebar: dismissViolationSidebar } = useViolationBadge(role);
   useEffect(() => {
     if (!staffDrawerOpen) return;

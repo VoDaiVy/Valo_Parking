@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../../components/Navbar';
 import ParkingMapGrid from '../../components/ParkingMapGrid';
@@ -37,13 +37,14 @@ const MapFloorPicker = ({ floors, value, onChange }) => {
   };
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className="relative min-w-0" ref={dropdownRef}>
       <button
         type="button"
+        aria-label={t('map.selectFloor')}
         aria-expanded={isOpen}
         aria-haspopup="listbox"
         onClick={() => setIsOpen((current) => !current)}
-        className="flex h-11 min-w-[116px] items-center justify-between rounded-xl border border-transparent bg-gray-100 px-3 text-left text-sm font-bold text-gray-800 outline-none transition hover:border-gold/40 hover:bg-white focus:border-gold focus:ring-1 focus:ring-gold"
+        className="flex h-10 w-full min-w-28 items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3 text-left text-sm font-bold text-gray-800 outline-none transition hover:border-gold/40 hover:bg-white focus:border-gold focus:ring-1 focus:ring-gold"
       >
         <span className="min-w-0 truncate">{selectedFloor?.name || t('map.selectFloor')}</span>
         <ChevronDown
@@ -55,7 +56,7 @@ const MapFloorPicker = ({ floors, value, onChange }) => {
       {isOpen && (
         <div
           role="listbox"
-          className="absolute left-0 top-full z-50 mt-2 max-h-56 min-w-full overflow-y-auto rounded-2xl border border-gray-100 bg-white py-2 shadow-2xl animate-in fade-in zoom-in-95 duration-100"
+          className="absolute left-0 top-full z-50 mt-2 max-h-[min(14rem,35svh)] min-w-full max-w-[min(16rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-gray-100 bg-white py-2 shadow-xl"
         >
           {floors.map((floor) => {
             const isActive = floor._id === value;
@@ -72,7 +73,7 @@ const MapFloorPicker = ({ floors, value, onChange }) => {
                     : 'font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-900'
                 }`}
               >
-                <span>{floor.name}</span>
+                <span className="min-w-0 truncate">{floor.name}</span>
                 {isActive && <span className="ml-3 h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />}
               </button>
             );
@@ -108,11 +109,29 @@ export default function ParkingMap() {
   
   const [showGuestModal, setShowGuestModal] = useState(false);
   const [showForecastModal, setShowForecastModal] = useState(false);
+  const forecastCloseRef = useRef(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const totalSlots = liveData.length;
   const availableSlotsCount = liveData.filter(s => s.availabilityReason === 'available').length;
   const maintenanceSlotsCount = liveData.filter(s => s.availabilityReason === 'maintenance').length;
   const occupiedSlotsCount = liveData.filter(s => s.availabilityReason === 'occupied').length;
+
+  useLayoutEffect(() => {
+    if (!showForecastModal) return undefined;
+    const root = document.documentElement;
+    const previousFocus = document.activeElement;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setShowForecastModal(false);
+    };
+    root.classList.add('parking-map-forecast-open');
+    forecastCloseRef.current?.focus({ preventScroll: true });
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      root.classList.remove('parking-map-forecast-open');
+      document.removeEventListener('keydown', closeOnEscape);
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+  }, [showForecastModal]);
 
   useEffect(() => {
     document.title = "Live Parking Map - Valo Parking";
@@ -178,105 +197,89 @@ export default function ParkingMap() {
   };
 
   return (
-    <div className="h-screen bg-white font-sans flex flex-col overflow-hidden pt-[52px] sm:pt-[72px]">
-      <Navbar />
-
-      {/* Header Compact */}
-      <div className="bg-white border-b border-gray-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between shadow-sm z-10 shrink-0">
-        <div className="mb-3 sm:mb-0">
-          <h1 className="text-xl font-black text-gray-900 tracking-tight flex items-center gap-2">
-            <LayoutDashboard className="text-gold" size={24} />
-            {t('map.interactive')}
-          </h1>
-          <p className="text-xs text-gray-500 font-medium">{t('map.liveUpdates')}</p>
-        </div>
-        
-        <div className="flex gap-2 sm:gap-4 items-center">
-          <div className="flex flex-col items-center bg-gray-50 border border-gray-100 rounded-lg px-3 py-1.5 min-w-[80px]">
-            <span className="text-sm font-black text-gray-900">{totalSlots}</span>
-            <span className="text-[9px] font-bold text-gray-500 uppercase tracking-widest">{t('map.totalSlots')}</span>
+    <div className="bg-white font-sans">
+      <div className="sticky top-0 z-[60] bg-white">
+        <Navbar inFlow />
+        <div className="relative z-30 border-y border-gray-200 bg-white shadow-sm">
+          <div className="mx-auto grid max-w-7xl gap-3 px-4 py-3 sm:px-8 lg:grid-cols-[1fr_auto_auto] lg:items-center lg:gap-5">
+            <div className="min-w-0">
+              <h1 className="flex items-center gap-2 text-lg font-black tracking-tight text-gray-900">
+                <LayoutDashboard className="shrink-0 text-gold" size={22} />
+                {t('map.interactive')}
+              </h1>
+              <p className="text-xs font-medium text-gray-500">{t('map.liveUpdates')}</p>
+            </div>
+            <div className="order-last grid grid-cols-4 gap-1.5 sm:gap-2 lg:order-none">
+              {[
+                { key: 'totalSlots', count: totalSlots, color: 'border-gray-100 bg-gray-50 text-gray-700' },
+                { key: 'available', count: availableSlotsCount, color: 'border-emerald-100 bg-emerald-50 text-emerald-700' },
+                { key: 'occupied', count: occupiedSlotsCount, color: 'border-rose-100 bg-rose-50 text-rose-700' },
+                { key: 'maintenance', count: maintenanceSlotsCount, color: 'border-amber-100 bg-amber-50 text-amber-700' },
+              ].map(({ key, count, color }) => (
+                <div key={key} className={`flex min-w-0 flex-col items-center rounded-lg border px-1.5 py-1.5 text-center lg:min-w-20 ${color}`}>
+                  <span className="text-sm font-black tabular-nums">{count}</span>
+                  <span className="text-[10px] font-semibold leading-tight">{t(`map.${key}`)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="flex min-w-0 items-center justify-between gap-2 lg:justify-end">
+              {floors.length > 0 && (
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 text-xs font-bold text-gray-500">{t('map.floor')}</span>
+                  <MapFloorPicker floors={floors} value={currentFloorId || ''} onChange={setCurrentFloorId} />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowForecastModal(true)}
+                className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-gold/40 bg-gold/10 px-3 text-xs font-bold text-gray-900 transition hover:bg-gold"
+              >
+                <Sparkles size={15} className="text-gold" />
+                <span className="hidden sm:inline">{t('map.aiForecast')}</span>
+                <span className="sm:hidden">{t('map.aiShort')}</span>
+              </button>
+            </div>
           </div>
-          <div className="flex flex-col items-center bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-1.5 min-w-[80px]">
-            <span className="text-sm font-black text-emerald-600">{availableSlotsCount}</span>
-            <span className="text-[9px] font-bold text-emerald-600 uppercase tracking-widest">{t('map.available')}</span>
-          </div>
-          <div className="flex flex-col items-center bg-rose-50 border border-rose-100 rounded-lg px-3 py-1.5 min-w-[80px]">
-            <span className="text-sm font-black text-rose-600">{occupiedSlotsCount}</span>
-            <span className="text-[9px] font-bold text-rose-600 uppercase tracking-widest">{t('map.occupied')}</span>
-          </div>
-          <div className="flex flex-col items-center bg-amber-50 border border-amber-100 rounded-lg px-3 py-1.5 min-w-[80px]">
-            <span className="text-sm font-black text-amber-600">{maintenanceSlotsCount}</span>
-            <span className="text-[9px] font-bold text-amber-600 uppercase tracking-widest">{t('map.maintenance')}</span>
-          </div>
-
-          {/* AI 24h Forecast Button */}
-          <button
-            type="button"
-            onClick={() => setShowForecastModal(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-gold/20 to-amber-400/20 border border-gold/40 text-gray-900 font-bold text-xs hover:bg-gold hover:text-black transition shadow-sm ml-1"
-          >
-            <Sparkles size={15} className="text-gold" />
-            <span className="hidden sm:inline">{t('map.aiForecast')}</span>
-            <span className="sm:hidden">{t('map.aiShort')}</span>
-          </button>
         </div>
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 relative overflow-hidden bg-[#f8fafc]">
+      <div className="relative isolate h-[clamp(22rem,65svh,46rem)] overflow-hidden bg-[#f8fafc]">
         {floors.length === 0 ? (
           <div className="absolute inset-0 flex items-center justify-center text-gray-400 font-medium">
             {t('map.loading')}
           </div>
         ) : (
-          <>
-            <ParkingMapGrid
-              floors={floors}
-              currentFloorId={currentFloorId}
-              onFloorSelect={setCurrentFloorId}
-              onSlotClick={handleSlotSelect}
-              dbSlots={dbSlots}
-              availableSlots={availableSlotsList}
-              is2DMode={true}
-            />
-
-            {/* Floor Selector Floating */}
-            <div className="absolute top-4 left-4 z-40 bg-white/90 backdrop-blur-md p-2 rounded-xl border border-gray-200 shadow-sm flex items-center gap-2">
-               <span className="text-xs font-bold text-gray-500 ml-2">{t('map.floor').toUpperCase()}:</span>
-               <MapFloorPicker
-                 floors={floors}
-                 value={currentFloorId || ""}
-                 onChange={setCurrentFloorId}
-               />
-            </div>
-
-            {/* Status Legend Floating */}
-            <div className="absolute bottom-4 left-4 z-40 bg-white/95 backdrop-blur-md p-4 rounded-2xl border border-gray-100 shadow-xl flex flex-col gap-2.5">
-               <h4 className="text-[10px] font-black text-gold tracking-widest uppercase mb-1">{t('map.statusLegend')}</h4>
-               <div className="flex items-center gap-3">
-                 <div className="w-5 h-5 rounded-md bg-white border-[2px] border-slate-300 shadow-sm"></div>
-                 <span className="text-xs font-bold text-gray-700">{t('map.available')}</span>
-               </div>
-               <div className="flex items-center gap-3">
-                 <div className="w-5 h-5 rounded-md bg-red-100 border-[2px] border-red-500 shadow-sm"></div>
-                 <span className="text-xs font-bold text-red-600">{t('map.occupied')}</span>
-               </div>
-               <div className="flex items-center gap-3">
-                 <div className="w-5 h-5 rounded-md bg-cyan-100 border-[2px] border-cyan-500 shadow-sm"></div>
-                 <span className="text-xs font-bold text-cyan-600">{t('map.selected')}</span>
-               </div>
-               <div className="flex items-center gap-3">
-                 <div className="w-5 h-5 rounded-md bg-yellow-100 border-[2px] border-yellow-500 shadow-sm"></div>
-                 <span className="text-xs font-bold text-yellow-600">{t('map.vipPass')}</span>
-               </div>
-               <div className="flex items-center gap-3">
-                 <div className="w-5 h-5 rounded-md bg-red-200 border-[2px] border-red-500 shadow-sm" style={{ backgroundImage: 'repeating-linear-gradient(45deg, rgba(239, 68, 68, 0.2), rgba(239, 68, 68, 0.2) 4px, rgba(127, 29, 29, 0.3) 4px, rgba(127, 29, 29, 0.3) 8px)' }}></div>
-                 <span className="text-xs font-bold text-red-700">{t('map.maintenance')}</span>
-               </div>
-            </div>
-          </>
+          <ParkingMapGrid
+            floors={floors}
+            currentFloorId={currentFloorId}
+            onFloorSelect={setCurrentFloorId}
+            onSlotClick={handleSlotSelect}
+            dbSlots={dbSlots}
+            availableSlots={availableSlotsList}
+            is2DMode={true}
+          />
         )}
       </div>
+      {floors.length > 0 && (
+        <div className="border-y border-gray-200 bg-white px-4 py-3">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            <h2 className="text-[10px] font-black uppercase tracking-widest text-gray-500">{t('map.statusLegend')}</h2>
+            {[
+              { key: 'available', color: 'border-slate-300 bg-white' },
+              { key: 'occupied', color: 'border-red-500 bg-red-100' },
+              { key: 'selected', color: 'border-cyan-500 bg-cyan-100' },
+              { key: 'vipPass', color: 'border-yellow-500 bg-yellow-100' },
+              { key: 'maintenance', color: 'border-red-500 bg-red-200 bg-[repeating-linear-gradient(45deg,transparent_0_3px,#f87171_3px_5px)]' },
+            ].map(({ key, color }) => (
+              <span key={key} className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700">
+                <span aria-hidden="true" className={`h-4 w-4 rounded border ${color}`} />
+                {t(`map.${key}`)}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Guest Modal */}
       {showGuestModal && (
@@ -315,32 +318,35 @@ export default function ParkingMap() {
 
       {/* AI 24h Forecast Modal */}
       {showForecastModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center overscroll-none p-4">
           <div
             className="absolute inset-0 bg-gray-900/50 backdrop-blur-sm transition-opacity"
             onClick={() => setShowForecastModal(false)}
           />
-          <div className="relative z-10 w-full max-w-2xl bg-white dark:bg-charcoal rounded-3xl overflow-hidden shadow-2xl border border-gray-200 dark:border-white/10 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between p-4 px-6 border-b border-gray-100 dark:border-white/10 bg-gray-50/70 dark:bg-transparent">
+          <div role="dialog" aria-modal="true" aria-labelledby="parking-map-forecast-title" className="relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-gray-200 bg-white shadow-2xl dark:border-white/10 dark:bg-charcoal animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex shrink-0 items-center justify-between border-b border-gray-100 bg-gray-50/70 p-4 sm:px-6 dark:border-white/10 dark:bg-transparent">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-gold/15 dark:bg-gold/20 flex items-center justify-center text-yellow-700 dark:text-gold shadow-sm">
                   <Sparkles size={18} />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-gray-900 dark:text-white text-base">{t('map.forecastTitle')}</h3>
+                  <h3 id="parking-map-forecast-title" className="font-extrabold text-gray-900 dark:text-white text-base">{t('map.forecastTitle')}</h3>
                   <p className="text-[11px] font-semibold text-gray-400">
                     {t('map.forecastOverview')}
                   </p>
                 </div>
               </div>
               <button
+                ref={forecastCloseRef}
+                type="button"
+                aria-label={t('common.close')}
                 onClick={() => setShowForecastModal(false)}
                 className="p-2 text-gray-400 hover:text-gray-700 dark:hover:text-white rounded-full hover:bg-gray-100 dark:hover:bg-white/10 transition"
               >
                 <X size={20} />
               </button>
             </div>
-            <div className="p-4 sm:p-6 max-h-[80vh] overflow-y-auto time-scrollbar">
+            <div className="scrollbar-hidden min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6" tabIndex={0}>
               <AIBusynessForecast vehicleType="all" />
             </div>
           </div>
