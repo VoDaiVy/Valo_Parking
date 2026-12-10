@@ -2561,7 +2561,7 @@ exports.resolveViolation = async (req, res) => {
       });
     }
 
-    if (action === 'ISSUE_WARNING' || action === 'DISMISS' || action === 'SELF_CORRECTED') {
+    if (action === 'ISSUE_WARNING' || action === 'DISMISS' || action === 'SELF_CORRECTED' || action === 'MANUAL_RESOLVE') {
       const isDismiss = action === 'DISMISS';
       const isSelfCorrected = action === 'SELF_CORRECTED';
       const targetStatus = isDismiss ? 'DISMISSED' : 'RESOLVED';
@@ -2570,6 +2570,7 @@ exports.resolveViolation = async (req, res) => {
       if (!noteText) {
         if (isSelfCorrected) noteText = `Driver moved vehicle back to assigned slot (confirmed by Staff ${resolvedByName})`;
         else if (isDismiss) noteText = `Staff ${resolvedByName} dismissed the alert`;
+        else if (action === 'MANUAL_RESOLVE') noteText = `Staff ${resolvedByName} reviewed and manually resolved an AI detection error`;
         else noteText = `Staff ${resolvedByName} contacted driver / issued warning citation`;
       }
 
@@ -2639,6 +2640,7 @@ exports.resolveViolation = async (req, res) => {
       let successMsg = 'Driver warning / citation recorded!';
       if (isSelfCorrected) successMsg = 'Confirmed self-correction and closed violation alert!';
       else if (isDismiss) successMsg = 'Alert dismissed and slot occupancy locked safely!';
+      else if (action === 'MANUAL_RESOLVE') successMsg = 'AI alert manually resolved and recorded in violation history.';
 
       return res.status(200).json({
         success: true,

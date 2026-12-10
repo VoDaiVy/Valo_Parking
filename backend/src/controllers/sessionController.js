@@ -36,6 +36,7 @@ const { normalizePhone, getPhoneRegex, getPhoneVariants, getPhoneSearchCondition
 const { triggerBarrierOpen } = require('../routes/iotRoutes');
 const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const { toPublicActiveSession, toKioskSession } = require('../utils/publicParkingDto');
+const { enrichActiveSessionAccounts } = require('../services/activeSessionAccountService');
 const {
   createKioskPaymentIntent,
   attachProviderPayment,
@@ -3704,9 +3705,13 @@ exports.getActiveParkingStatus = async (req, res, next) => {
       .populate('userId', 'fullName username email phone')
       .lean();
 
+    const data = activeSessions.map(toPublicActiveSession);
+    const staffData = ['staff', 'admin'].includes(req.user?.role)
+      ? await enrichActiveSessionAccounts(data)
+      : data;
     res.status(200).json({
       success: true,
-      data: activeSessions.map(toPublicActiveSession),
+      data: staffData,
     });
   } catch (error) {
     console.error('Error getting active parking status:', error);

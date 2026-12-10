@@ -34,6 +34,7 @@ import {
 } from '../../../services/aiSurveillanceService';
 import { formatLicensePlateDisplay } from '../../../utils/licensePlate';
 import toast from 'react-hot-toast';
+import ViolationNotifyModal from './ViolationNotifyModal';
 
 const PAGE_SIZE = 30;
 
@@ -104,6 +105,9 @@ export default function GlobalViolationHistoryModal({
   const [serverEmptySlotPendingCount, setServerEmptySlotPendingCount] = useState(0);
 
   const [selectedLog, setSelectedLog] = useState(null);
+  const [notificationLogId, setNotificationLogId] = useState(null);
+  const closeNotification = useCallback(() => setNotificationLogId(null), []);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
@@ -246,6 +250,7 @@ export default function GlobalViolationHistoryModal({
 
   useEffect(() => {
     if (!isOpen) {
+      setNotificationLogId(null);
       if (listAbortRef.current) listAbortRef.current.abort();
       if (evidenceAbortRef.current) evidenceAbortRef.current.abort();
       setTimeFilter('today');
@@ -569,6 +574,10 @@ export default function GlobalViolationHistoryModal({
 
   const handleDismissOrWarning = async (log, actionType) => {
     if (!log) return;
+    if (actionType === 'ISSUE_WARNING') {
+      setNotificationLogId(log._id);
+      return;
+    }
     setActionLoading(true);
     try {
       let defaultNote = '';
@@ -577,6 +586,8 @@ export default function GlobalViolationHistoryModal({
         defaultNote = `Confirmed driver self-corrected and moved to assigned slot${correctSlot ? ` (${correctSlot})` : ''}`;
       } else if (actionType === 'DISMISS') {
         defaultNote = 'Violation alert dismissed by staff';
+      } else if (actionType === 'MANUAL_RESOLVE') {
+        defaultNote = 'Staff manually reviewed the evidence and resolved this alert as an AI detection error.';
       } else {
         defaultNote = 'Staff contacted driver / issued warning to move vehicle';
       }
@@ -676,6 +687,14 @@ export default function GlobalViolationHistoryModal({
                 </span>
               </h2>
               <p className="text-xs text-slate-400">Monitor camera snapshots, vehicle matching, and violation audit logs</p>
+              {notificationLogId && (
+                <ViolationNotifyModal
+                  key={notificationLogId}
+                  logId={notificationLogId}
+                  onClose={closeNotification}
+                  onNotified={() => fetchLogs({ targetPage: 1, append: false })}
+                />
+              )}
             </div>
           </div>
 
@@ -1404,6 +1423,14 @@ export default function GlobalViolationHistoryModal({
                 </div>
 
                 {/* Resolution Status / Trail */}
+                {selectedLog.status === 'PENDING' && selectedLog.notificationSummary?.notifiedAt && (
+                  <div className="rounded-xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-sm text-amber-200">
+                    <p className="font-semibold">Owner notified · Awaiting correction</p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {new Date(selectedLog.notificationSummary.notifiedAt).toLocaleString(undefined, { timeZone: 'Asia/Ho_Chi_Minh' })}
+                    </p>
+                  </div>
+                )}
                 {selectedLog.status === 'RESOLVED' && (
                   <div className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/40 space-y-1.5 text-xs text-emerald-200">
                     <div className="flex items-center gap-2 font-bold text-emerald-400">
@@ -1551,7 +1578,7 @@ export default function GlobalViolationHistoryModal({
                       </div>
                     ) : (
                       /* Scenario D: Vehicle is physically still at the wrong slot */
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <button
                           type="button"
                           onClick={() => handleReassign(selectedLog)}
@@ -1570,6 +1597,16 @@ export default function GlobalViolationHistoryModal({
                         >
                           <Phone size={15} />
                           <span>Notify / Issue Warning</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDismissOrWarning(selectedLog, 'MANUAL_RESOLVE')}
+                          disabled={actionLoading}
+                          title="Manually resolve this alert after reviewing an AI detection error"
+                          className="flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-slate-800 px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-sky-200 transition hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:opacity-50 cursor-pointer"
+                        >
+                          <CheckCircle2 size={15} />
+                          <span>Resolve</span>
                         </button>
                       </div>
                     )}

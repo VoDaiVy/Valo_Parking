@@ -790,8 +790,11 @@ export default function LiveGridMonitor() {
                           )}
                           <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">License Plate</span><span className="font-mono text-sm font-semibold text-white bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700/50">{selectedSlot.session.licensePlate}</span></div>
                           <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Phone</span><span className="font-medium text-white">{selectedSlot.session.phone || <span className="text-slate-500 italic">Walk-in</span>}</span></div>
-                          {selectedSlot.session.userId?.email && (
-                            <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Email</span><span className="font-medium text-emerald-400">{selectedSlot.session.userId.email}</span></div>
+                          {(selectedSlot.session.account?.fullName || selectedSlot.session.userId?.fullName || selectedSlot.session.userId?.username) && (
+                            <div className="flex justify-between items-center gap-3 pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Customer</span><span className="font-medium text-white text-right">{selectedSlot.session.account?.fullName || selectedSlot.session.userId?.fullName || selectedSlot.session.userId?.username}</span></div>
+                          )}
+                          {(selectedSlot.session.account?.email || selectedSlot.session.userId?.email) && (
+                            <div className="flex justify-between items-center gap-3 pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Email</span><span className="min-w-0 break-all text-right font-medium text-emerald-400">{selectedSlot.session.account?.email || selectedSlot.session.userId.email}</span></div>
                           )}
                           <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Vehicle Type</span><span className="font-medium text-white uppercase">{selectedSlot.session.vehicleType || 'Car'}</span></div>
                           <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Check-in Time</span><span className="font-medium text-white">{new Date(selectedSlot.session.checkInTime).toLocaleString('en-US')}</span></div>

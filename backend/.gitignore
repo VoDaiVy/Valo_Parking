@@ -47,6 +47,8 @@ __tests__/
 !/src/tests/autoRewards.integration.test.js
 !/src/tests/bookingCreationLimits.unit.test.js
 !/src/tests/revenueAttribution.unit.test.js
+!/src/tests/violationNotification.unit.test.js
+!/src/tests/activeSessionAccount.unit.test.js
 *.spec.*
 
 # Temp files

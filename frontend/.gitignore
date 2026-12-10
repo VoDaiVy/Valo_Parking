@@ -18,6 +18,7 @@ __tests__/
 !src/components/AIBusynessForecast.test.jsx
 !src/components/AnimatedNumber.test.jsx
 !src/pages/Staff/StaffCheckoutModal.test.jsx
+!src/pages/Staff/components/ViolationNotifyModal.test.jsx
 *.spec.*
 
 *.local
