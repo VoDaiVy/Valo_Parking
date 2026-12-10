@@ -3,6 +3,7 @@ const Entitlement = require('../models/MembershipSlotEntitlement');
 const Subscription = require('../models/Subscription');
 const Vehicle = require('../models/Vehicle');
 const User = require('../models/User');
+const BookingHold = require('../models/BookingHold');
 const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
 
 const id = (value) => String(value?._id || value || '');
@@ -11,7 +12,7 @@ const deny = (message, code, statusCode = 409) => Object.assign(new Error(messag
 // Lock the physical slot before reading rights. Activation/transfer also write this
 // document, so transactions cannot commit authorization against stale ownership.
 async function checkReservation({ floorId, slotCode, userId, vehicleId, licensePlate,
-  at = new Date(), end = null, purpose = 'entry', session = null }) {
+  at = new Date(), end = null, purpose = 'entry', session = null, paymentOrderCode = null, paymentBookingId = null }) {
   if (!floorId || !slotCode) return null;
   floorId = floorId?._id || floorId;
   slotCode = String(slotCode).trim().toUpperCase();
@@ -22,6 +23,16 @@ async function checkReservation({ floorId, slotCode, userId, vehicleId, licenseP
   if (!slot) throw deny('The parking slot no longer exists.', 'RESERVATION_SLOT_NOT_FOUND');
   const from = new Date(at);
   const until = end ? new Date(end) : from;
+  if (['booking', 'booking_time_change'].includes(purpose) && end && await BookingHold.exists({
+    floorId, slotCode, status: 'active', expiresAt: { $gt: new Date() },
+    $or: [
+      { paymentOrderCode: { $exists: true, $ne: paymentOrderCode } },
+      { paymentBookingId: { $exists: true, $ne: paymentBookingId } },
+    ],
+    startTime: { $lt: until }, endTime: { $gt: from },
+  }).session(session)) {
+    throw deny('This parking space is held for payment.', 'SLOT_PAYMENT_IN_PROGRESS');
+  }
   const validity = { validFrom: end ? { $lt: until } : { $lte: from }, expireAt: { $gt: from } };
   const rights = await Entitlement.find({ floorId, slotCode,
     status: { $in: ['active', 'transfer_locked'] }, ...validity }).session(session).lean();

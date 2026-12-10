@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findAiBookingVoucherOffer, applyAiVoucherToDraft, routeAiVoucherOfferReply, isAiVoucherOfferCurrent, aiVoucherOfferMessage, aiVoucherEligibilityMessage, clarifyAiVoucherOffer } from './aiBookingVouchers.js';
-import { prepareAiBooking, confirmAiBooking, checkAiAvailability, aiAvailabilityReply, removeAiBookingVouchers } from './aiBookingFlow.js';
+import { findAiBookingVoucherOffer, applyAiVoucherToDraft, routeAiVoucherOfferReply, isAiVoucherOfferCurrent, matchesAiVoucherCheckout, aiVoucherOfferMessage, aiVoucherEligibilityMessage, clarifyAiVoucherOffer } from './aiBookingVouchers.js';
+import { prepareAiBooking, confirmAiBooking, checkAiAvailability, aiAvailabilityReply, removeAiBookingVouchers, prepareAiExistingAction, confirmAiExistingAction } from './aiBookingFlow.js';
 import { detectDirectParkingLookup, parkingAvailabilityReply, slotStatusReply } from './aiParkingLookup.js';
-import { bookingPreviewSummary, routeBookingReply } from './aiBookingConversation.js';
+import { bookingPreviewSummary, routeBookingReply, routeParkingContinuationReply } from './aiBookingConversation.js';
 import { prepareAiBookingReply } from './aiBookingMessages.js';
 import { activeAiBookingServices, hasAiBookingServices, createAiBookingServiceOffer, isAiBookingServiceOfferCurrent, withAiBookingServiceOffer, routeAiBookingServiceOfferReply, resolveAiBookingServiceNameReply, aiBookingServiceOfferMessage } from './aiBookingServices.js';
 const ok = (data) => ({ ok: true, data: { success: true, data } });
@@ -16,7 +16,7 @@ test('a real active catalog offers optional services before booking confirmation
   const booking = { licensePlate: '33C3333', startDate: '2099-11-20', startTime: '07:00', endTime: '08:00' };
   const before = structuredClone({ booking, preview });
   const offer = createAiBookingServiceOffer(preview, booking, serviceCatalog, 'preview-1');
-  assert.deepEqual(offer, { status: 'offered', previewKey: 'preview-1', serviceIds: ['test-wash'] });
+  assert.deepEqual(offer, { status: 'offered', previewKey: 'preview-1', checkoutOffered: true, serviceIds: ['test-wash'] });
   const updated = withAiBookingServiceOffer(booking, offer);
   assert.equal(updated.assistantContext.serviceOffer, offer);
   assert.deepEqual({ booking, preview }, before);
@@ -24,7 +24,7 @@ test('a real active catalog offers optional services before booking confirmation
     const summary = bookingPreviewSummary(preview, booking, language, { askConfirmation: false });
     const question = aiBookingServiceOfferMessage(language);
     assert.doesNotMatch(summary, /xác nhận|confirm this booking/);
-    assert.match(question, language === 'vi' ? /muốn dùng thêm dịch vụ/ : /add any VALO/);
+    assert.match(question, language === 'vi' ? /xác nhận đặt chỗ theo giá trên/ : /confirm at the quoted price/);
     assert.equal(prepareAiBookingReply(question, language).needsTranslation, false);
     assert.equal(prepareAiBookingReply(aiBookingServiceOfferMessage(language, { selecting: true }), language).needsTranslation, false);
   }
@@ -122,7 +122,7 @@ test('screenshot reward explains a 50000 minimum against a 30000 quote instead o
   }, { vouchers: [reward], now });
   assert.equal(offer.discount, 20000);
   assert.equal(offer.total, 30000);
-  assert.match(aiVoucherOfferMessage(offer, 'vi'), /có muốn dùng mã này không/);
+  assert.match(aiVoucherOfferMessage(offer, 'vi'), /có muốn đặt chỗ với mã này không/);
   for (const reply of ['sử dụng', 'sửa dụng', 'use it']) assert.equal(routeAiVoucherOfferReply(reply), 'accept');
 });
 test('no inventory, expired/reserved/revoked vouchers or unmet per-vehicle minimum produce no offer', async () => {
@@ -288,6 +288,35 @@ test('a short Vietnamese booking confirmation is valid only against the current 
   assert.equal(routeBookingReply('WAITING_CONFIRMATION', 'đặt', { hasPendingServiceSelection: true }), 'interpret');
 });
 
+test('natural Vietnamese and English approvals confirm a ready booking without overriding edits or optional selections', () => {
+  const options = { readyCreation: true, hasBookingContext: true };
+  for (const reply of [
+    'đồng ý', 'tôi đồng ý', 'được', 'được, đặt đi', 'đặt đi', 'đặt cho tôi', 'đặt xe cho tôi',
+    'đặt ô đó', 'đặt ô đỗ đó', 'đặt ô đỗ này', 'đặt ô đó đó', 'đặt chỗ này giúp mình nhé',
+    'vâng, đặt luôn nhé!', 'dạ', 'có', 'đúng', 'ok', 'yes please', 'book it', 'go ahead',
+  ]) {
+    assert.equal(routeBookingReply('WAITING_CONFIRMATION', reply, options), 'confirm_booking', reply);
+    assert.notEqual(routeBookingReply('IDLE', reply, { hasBookingContext: true }), 'confirm_booking', reply);
+  }
+  for (const reply of [
+    'đặt ô đó được không?', 'đặt xe cho tôi?', 'đặt xe cho tôi ngày mai',
+    'đồng ý nhưng đổi giờ sang 19h', 'đặt ô A3', 'đừng đặt', 'dùng mã', 'thêm dịch vụ',
+  ]) assert.notEqual(routeBookingReply('WAITING_CONFIRMATION', reply, options), 'confirm_booking', reply);
+  assert.equal(routeBookingReply('WAITING_CONFIRMATION', 'đặt đi', { ...options, hasPendingServiceSelection: true }), 'interpret');
+  assert.equal(routeBookingReply('IDLE', 'đặt ô đó', { hasSlotSuggestion: true }), 'accept_suggestion');
+});
+
+test('confirming an offered voucher requires the same booking details and the displayed discounted total', () => {
+  const offer = { voucherId: 'unit-voucher', total: 35000 };
+  const checked = { ...preview, total: offer.total, items: preview.items.map((item, index) => index === 0
+    ? { ...item, voucherId: offer.voucherId } : item) };
+  assert.equal(matchesAiVoucherCheckout(preview, offer, checked), true);
+  assert.equal(matchesAiVoucherCheckout(preview, offer, { ...checked, total: 36000 }), false);
+  assert.equal(matchesAiVoucherCheckout(preview, offer, { ...checked, removedVoucherIndexes: [0] }), false);
+  assert.equal(matchesAiVoucherCheckout(preview, offer, { ...checked, items: [{ ...checked.items[0], slotCode: 'B9' }, ...checked.items.slice(1)] }), false);
+  assert.equal(matchesAiVoucherCheckout(preview, offer, { ...checked, items: [{ ...checked.items[0], voucherId: 'other' }, ...checked.items.slice(1)] }), false);
+});
+
 test('generic requests for parking are interpreted rather than treated as confirmation or slot selection', () => {
   for (const phase of ['IDLE', 'WAITING_CONFIRMATION']) {
     for (const text of ['tôi muốn đặt 1 bãi đỗ vào ngày mai', 'tôi muốn đặt 1 ô đỗ cho xe 11A11111', 'đặt một chỗ đỗ ngày mai lúc 4h đến 5h tối', 'tôi muốn đặt 1 ô đỗ ngay bây giờ', 'đặt 1 ô', 'đổi ô sang A1']) {
@@ -323,6 +352,118 @@ function bookingGateway() {
   };
   return { gateway, quoteCount: () => quotes };
 }
+
+test('a parked vehicle with a booking ending at 18:00 offers extension before quoting a separate 18:00 booking', async () => {
+  const { gateway, quoteCount } = bookingGateway();
+  const request = { ...draft, licensePlate: '33C3333', licensePlates: ['33C3333'], requestedVehicleCount: 1, startTime: '18:00', endTime: '19:00' };
+  const existing = {
+    _id: 'current-booking', licensePlate: '33C-3333', status: 'ACTIVE', parkingSlot: 'A2',
+    scheduledStart: '2099-11-20T10:00:00.000Z', scheduledEnd: '2099-11-20T11:00:00.000Z', isCurrentlyParked: true,
+  };
+  let bookings = [existing];
+  gateway.getMyBookings = async (options) => { assert.equal(options.includeParkingStatus, true); return ok(bookings); };
+  const prepare = (value = request) => prepareAiBooking(value, gateway, [], now, { offerContinuation: true });
+  const offered = (await prepare()).parkingContinuation;
+  assert.equal(offered.booking._id, existing._id);
+  assert.equal(offered.booking.parkingSlot, 'A2');
+  assert.equal(offered.end, '2099-11-20T12:00:00.000Z');
+  assert.equal(quoteCount(), 0);
+  bookings = [{ ...existing, parkingSlot: 'B5' }];
+  assert.equal((await prepare()).parkingContinuation.booking.parkingSlot, 'B5');
+  bookings = [existing];
+
+  const calls = [];
+  gateway.quoteBookingTimeModification = async (id, payload) => { calls.push({ id, payload }); return ok({ newPrice: 40000, extraAmount: 20000 }); };
+  gateway.extendBooking = async (id, payload) => { calls.push({ id, payload }); return ok({ id }); };
+  const edit = {
+    startDate: request.startDate, startTime: '17:00',
+    endDate: request.endDate, endTime: request.endTime, expectedPreviousEnd: offered.start,
+  };
+  const quote = await prepareAiExistingAction('MODIFY_BOOKING', existing, gateway, edit);
+  assert.equal(calls.length, 1);
+  await confirmAiExistingAction('MODIFY_BOOKING', existing, edit, gateway, quote);
+  assert.deepEqual(calls.map(({ id, payload }) => [id, payload.newStart, payload.newEnd, payload.expectedPreviousEnd, payload.expectedNewPrice]), [
+    [existing._id, existing.scheduledStart, offered.end, offered.start, undefined],
+    [existing._id, existing.scheduledStart, offered.end, offered.start, 40000],
+  ]);
+  assert.ok((await prepare({ ...request, assistantContext: { newBookingContinuationKey: offered.key } })).items);
+  assert.ok((await prepare({ ...request, endTime: '20:00', assistantContext: { newBookingContinuationKey: offered.key } })).parkingContinuation);
+  bookings = [{ ...existing, isCurrentlyParked: false }];
+  assert.ok((await prepare()).items);
+  const paid = { ...existing, status: 'PAID', isCurrentlyParked: false, isOwnedByRequester: true };
+  bookings = [paid];
+  const paidOffer = (await prepare()).parkingContinuation;
+  assert.equal(paidOffer.booking.status, 'PAID');
+  assert.equal(paidOffer.booking.isCurrentlyParked, false);
+  assert.ok((await prepare({ ...request, assistantContext: { newBookingContinuationKey: paidOffer.key } })).items);
+  bookings = [{ ...paid, scheduledStart: '2099-11-20T12:00:00.000Z', scheduledEnd: '2099-11-20T13:00:00.000Z' }];
+  const eveningOffer = (await prepare({ ...request, startTime: '20:00', endTime: '21:00' })).parkingContinuation;
+  assert.equal(eveningOffer.start, '2099-11-20T13:00:00.000Z');
+  assert.equal(eveningOffer.end, '2099-11-20T14:00:00.000Z');
+  bookings = [{ ...paid, isOwnedByRequester: false }];
+  assert.ok((await prepare()).items);
+  bookings = [existing];
+  assert.ok((await prepare({ ...request, startTime: '18:30' })).items);
+  assert.ok((await prepare({ ...request, licensePlate: '44F4444', licensePlates: ['44F4444'] })).items);
+  bookings = [existing, { ...existing, _id: 'already-booked', status: 'PAID', scheduledStart: offered.start, scheduledEnd: offered.end }];
+  assert.equal((await prepare()).existingBooking._id, 'already-booked');
+});
+
+test('the continuation question requires the user to choose a branch explicitly', () => {
+  for (const text of ['gia hạn', 'gia hạn thêm giờ', 'đồng ý, gia hạn đi', 'extend this booking']) assert.equal(routeParkingContinuationReply(text), 'extend', text);
+  for (const text of ['đặt mới', 'đặt booking mới', 'tạo lượt đặt mới', 'book a new one']) assert.equal(routeParkingContinuationReply(text), 'new', text);
+  for (const text of ['đồng ý', 'được', 'đặt đi']) assert.equal(routeParkingContinuationReply(text), 'clarify', text);
+  for (const text of ['đặt mới?', 'gia hạn được không?', 'đổi giờ ra 20h']) assert.equal(routeParkingContinuationReply(text), 'other', text);
+});
+
+test('the same plate and adjacent time trigger the question across different slots and on fresh confirmation', async () => {
+  const { gateway } = bookingGateway();
+  const requested = {
+    startDate: '2099-11-20', endDate: '2099-11-20', startTime: '18:00', endTime: '19:00',
+    licensePlate: '99a28096', floorName: 'Floor 1', slotCode: 'A2',
+  };
+  const previous = {
+    _id: 'booking-in-b5', licensePlate: '99A-280.96', parkingSlot: 'B5', floorId: { name: 'Floor 2' },
+    scheduledStart: '2099-11-20T10:00:00.000Z', scheduledEnd: '2099-11-20T11:00:00.000Z',
+    status: 'PAID', isOwnedByRequester: true,
+  };
+  const prepare = (value = requested) => prepareAiBooking(value, gateway, [], now, { offerContinuation: true });
+  const stalePreview = await prepare();
+  assert.equal(stalePreview.items[0].slotCode, 'A2');
+  gateway.getMyBookings = async () => ok([previous]);
+
+  const offer = (await prepare()).parkingContinuation;
+  assert.equal(offer.booking.parkingSlot, 'B5');
+  assert.equal((await prepare({ ...requested, slotCode: 'A1' })).parkingContinuation.key, offer.key);
+  const rechecked = await confirmAiBooking(stalePreview, requested, gateway, [], 'recheck');
+  assert.equal(rechecked.refreshed.parkingContinuation.key, offer.key);
+
+  const anotherDate = { ...requested, startDate: '2099-11-21', endDate: '2099-11-21' };
+  assert.ok((await prepare(anotherDate)).items);
+  assert.ok((await prepare({ ...requested, licensePlate: '44R4444' })).items);
+
+  const chosen = { ...requested, assistantContext: { newBookingContinuationKey: offer.key } };
+  const newPreview = await prepare(chosen);
+  assert.equal(newPreview.items[0].slotCode, 'A2');
+  let orders = 0;
+  gateway.createBookingHold = async () => ok({ _id: 'new-hold' });
+  gateway.createBulkBooking = async ({ items }) => { orders++; return ok({ bookings: items }); };
+  assert.ok((await confirmAiBooking(newPreview, chosen, gateway, [], 'new-booking')).success);
+  assert.equal(orders, 1);
+});
+
+test('booking confirmation checks for the continuation choice before reporting a wallet shortfall', async () => {
+  const { gateway } = bookingGateway();
+  const request = { ...draft, licensePlate: '33C3333', licensePlates: ['33C3333'], requestedVehicleCount: 1 };
+  gateway.getWalletInfo = async () => ok({ balance: 1000 });
+  const checked = await prepareAiBooking(request, gateway, [], now);
+  await assert.rejects(confirmAiBooking(checked, request, gateway, [], 'shortfall'), { walletShortfall: 19000 });
+  gateway.getMyBookings = async () => ok([{
+    _id: 'prior', status: 'PAID', isOwnedByRequester: true, licensePlate: '33C-3333', parkingSlot: 'B5',
+    scheduledStart: '2099-11-19T23:00:00.000Z', scheduledEnd: '2099-11-20T00:00:00.000Z',
+  }]);
+  assert.ok((await confirmAiBooking(checked, request, gateway, [], 'shortfall')).refreshed.parkingContinuation);
+});
 test('multi-car booking assigns distinct slots, retains plate order and does not create bookings', async () => {
   const { gateway } = bookingGateway(); const result = await prepareAiBooking(draft, gateway, [], now);
   assert.deepEqual(result.items.map((item) => item.licensePlate), draft.licensePlates); assert.equal(new Set(result.items.map((item) => item.slotCode)).size, 2); assert.equal(result.total, 40000);
@@ -408,6 +549,28 @@ test('a multi-car voucher discount must still be reviewed and explicitly confirm
   gateway.quoteBulkBooking = async ({ items }) => ok({ items: items.map((item) => ({ clientItemId: item.clientItemId, totalAmount: item.voucherId ? 15000 : 20000 })), grandTotal: 35000 });
   const result = await confirmAiBooking(original, withVoucher, gateway, [], 'same-key');
   assert.equal(result.refreshed.total, 35000); assert.equal(result.success, undefined);
+});
+
+test('confirming the displayed voucher quote creates one booking order at the discounted total', async () => {
+  const { gateway } = bookingGateway();
+  const original = await prepareAiBooking(draft, gateway, [], now);
+  gateway.quoteBulkBooking = async ({ items }) => ok({
+    items: items.map(({ clientItemId, voucherId }) => ({
+      clientItemId, voucherId, totalAmount: voucherId ? 15000 : 20000, voucherDiscount: voucherId ? 5000 : 0,
+    })),
+    grandTotal: 35000,
+  });
+  const offer = await findAiBookingVoucherOffer(original, draft, gateway, { vouchers: [code()], now });
+  const withVoucher = applyAiVoucherToDraft(draft, offer);
+  const checked = await prepareAiBooking(withVoucher, gateway, [], now);
+  assert.equal(matchesAiVoucherCheckout(original, offer, checked), true);
+  const orders = [];
+  gateway.createBookingHold = async ({ slotCode }) => ok({ _id: slotCode });
+  gateway.createBulkBooking = async (order) => { orders.push(order); return ok({ bookings: order.items }); };
+  assert.ok((await confirmAiBooking(checked, withVoucher, gateway, [], 'voucher-checkout')).success);
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].expectedTotal, offer.total);
+  assert.deepEqual(orders[0].items.map(({ voucherId }) => voucherId), [offer.voucherId, undefined]);
 });
 test('discount questions pass through in every booking phase and offer summaries do not also ask to book', () => {
   for (const phase of ['IDLE', 'WAITING_CONFIRMATION']) for (const text of ['tôi còn thẻ giảm giá nào không', 'tôi có mã giảm giá không', 'Do I have any vouchers?']) assert.equal(routeBookingReply(phase, text), 'interpret', text);

@@ -29,7 +29,8 @@ const walletTransactionSchema = new mongoose.Schema(
       required: [true, 'Amount is required'],
       validate: {
         validator(amount) {
-          return this.type === 'TRANSFER_FEE' ? amount > 0 : amount >= 1000;
+          return this.type === 'TRANSFER_FEE' || this.refSource === 'booking_vietqr_credit'
+            ? amount > 0 : amount >= 1000;
         },
         message(props) {
           return props.value > 0 && props.value < 1000
@@ -73,6 +74,10 @@ const walletTransactionSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    bookingCheckout: {
+      type: mongoose.Schema.Types.Mixed,
+      default: undefined,
+    },
     // Refund reference
     refSource: {
       type: String,
@@ -100,6 +105,8 @@ const walletTransactionSchema = new mongoose.Schema(
 // Indexes for common queries
 walletTransactionSchema.index({ userId: 1, createdAt: -1 });
 walletTransactionSchema.index({ status: 1 });
+walletTransactionSchema.index({ 'bookingCheckout.state': 1, 'bookingCheckout.expiresAt': 1 });
+walletTransactionSchema.index({ 'bookingCheckout.state': 1, 'bookingCheckout.nextCheckAt': 1, createdAt: -1 });
 walletTransactionSchema.index(
   { idempotencyKey: 1 },
   {

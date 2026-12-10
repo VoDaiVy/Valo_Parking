@@ -113,8 +113,8 @@ export const getBookingOrder = (orderId) =>
     headers: authHeader(),
   });
 
-export const getMyBookings = () =>
-  apiFetch('/bookings/my', {
+export const getMyBookings = ({ includeParkingStatus = false } = {}) =>
+  apiFetch(`/bookings/my${includeParkingStatus ? '?includeParkingStatus=true' : ''}`, {
     method: 'GET',
     headers: authHeader(),
   });

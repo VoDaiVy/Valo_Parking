@@ -342,6 +342,7 @@ const bookingModificationPayload = (booking, edit) => {
     newStart: start.toISOString(),
     newEnd: end.toISOString(),
     bookingSource: 'AI_QUICK',
+    ...(edit?.expectedPreviousEnd ? { expectedPreviousEnd: edit.expectedPreviousEnd } : {}),
   };
 };
 
@@ -364,6 +365,7 @@ export async function confirmAiExistingAction(intent, booking, edit, gateway, qu
       newStart: payload.newStart,
       newEnd: payload.newEnd,
       bookingSource: 'AI_QUICK',
+      ...(payload.expectedPreviousEnd ? { expectedPreviousEnd: payload.expectedPreviousEnd } : {}),
       ...(quote?.newPrice !== undefined ? { expectedNewPrice: quote.newPrice } : {}),
     });
   } else {
@@ -377,7 +379,7 @@ function rangesOverlap(startA, endA, startB, endB) {
   return startA < endB && endA > startB;
 }
 
-export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now()) {
+export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(), { offerContinuation = false } = {}) {
   const missing = getMissingBookingFields(draft, vehicles, now);
   if (missing.length) return { missing, awaitingField: getAwaitingBookingField(draft, vehicles, now) };
   const explicitItems = draftReservationItems(draft);
@@ -448,9 +450,33 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
   if (!explicitItems.length && bookingVehicles.length > 1 && draft.slotCode) {
     return { conflicts: ['Không thể dùng cùng một ô cho nhiều xe. Vui lòng để trống ô đỗ để hệ thống xếp một ô riêng cho mỗi xe.'], days };
   }
-  const bookingResult = await gateway.getMyBookings();
+  const checkContinuation = offerContinuation && requestSpecs.length === 1;
+  const bookingResult = await gateway.getMyBookings(checkContinuation ? { includeParkingStatus: true } : undefined);
   if (!bookingResult.ok) throw resultError(bookingResult, 'Không thể kiểm tra booking hiện tại.');
   const existing = bookingResult.data?.data || [];
+  if (checkContinuation) {
+    const [request] = requestSpecs;
+    // The new slot and floor are preferences for a separate booking. The
+    // preceding booking is identified by the plate and its actual end time.
+    const start = new Date(`${request.date}T${request.startTime}:00+07:00`).toISOString();
+    const end = new Date(`${request.endDate}T${request.endTime}:00+07:00`).toISOString();
+    const sameVehicle = existing.filter((booking) => activeStatus.has(normalize(booking.status))
+      && normalizePlate(booking.licensePlate) === normalizePlate(request.vehicle.licensePlate));
+    const duplicate = sameVehicle.find((booking) => Date.parse(booking.scheduledStart) === Date.parse(start)
+      && Date.parse(booking.scheduledEnd) === Date.parse(end));
+    if (duplicate) return { existingBooking: duplicate };
+    const adjacent = sameVehicle.filter((booking) => booking._id
+      && Date.parse(booking.scheduledEnd) === Date.parse(start));
+    const current = adjacent.find((booking) => booking.isCurrentlyParked === true
+      && ['ACTIVE', 'PAUSED'].includes(normalize(booking.status)))
+      || adjacent.find((booking) => booking.isOwnedByRequester === true && normalize(booking.status) === 'PAID');
+    if (current) {
+      const key = JSON.stringify([current._id, normalizePlate(current.licensePlate), start, end]);
+      if (draft.assistantContext?.newBookingContinuationKey !== key) {
+        return { parkingContinuation: { booking: current, key, start, end } };
+      }
+    }
+  }
   const candidates = [];
   const conflicts = [];
   const bookingConflicts = [];
@@ -678,11 +704,14 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
 }
 
 export async function confirmAiBooking(preview, draft, gateway, vehicles, idempotencyKey) {
-  const fresh = await prepareAiBooking(draft, gateway, vehicles);
-  if (fresh.missing || fresh.conflicts || fresh.vipPlateRequired) return { refreshed: fresh };
+  const fresh = await prepareAiBooking(draft, gateway, vehicles, undefined, { offerContinuation: true });
+  if (!fresh.items) return { refreshed: fresh };
   const same = fresh.total === preview.total && JSON.stringify(fresh.items) === JSON.stringify(preview.items);
   if (!same) return { refreshed: fresh };
-  if (fresh.walletBalance < fresh.total) throw new Error(`Số dư ví chưa đủ. Cần thêm ${(fresh.total - fresh.walletBalance).toLocaleString('vi-VN')} VND.`);
+  if (fresh.walletBalance < fresh.total) {
+    const walletShortfall = fresh.total - fresh.walletBalance;
+    throw Object.assign(new Error(`Số dư ví chưa đủ. Cần thêm ${walletShortfall.toLocaleString('vi-VN')} VND.`), { walletShortfall });
+  }
   const holds = [];
   try {
     for (const item of fresh.items) {

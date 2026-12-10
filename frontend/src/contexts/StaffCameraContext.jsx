@@ -226,11 +226,13 @@ export function StaffCameraProvider({ children }) {
     const toastId = toast.loading('Routing GM65 QR scan...');
     try {
       const frames = captureBothGateFrames();
+      const token = localStorage.getItem('accessToken');
       const res = await apiFetch('/iot/gm65-smart-route', {
         method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: JSON.stringify({ qrPayload, frames }),
       });
-      const data = await res.json();
+      const data = res.data || {};
       if (!res.ok || !data.success) {
         toast.error(data.message || 'Invalid Valo Parking QR code.', { id: toastId });
         return;
@@ -238,6 +240,67 @@ export function StaffCameraProvider({ children }) {
       const gateLabel = data.targetGate === 'EXIT_1' ? 'Right Gate (EXIT_1)' : 'Left Gate (ENTRY_1)';
       const actionLabel = data.direction === 'CHECK_OUT' ? 'Check-Out' : 'Check-In';
       toast.success(`GM65 → ${actionLabel} at ${gateLabel}${data.licensePlate ? ` (${data.licensePlate})` : ''}`, { id: toastId });
+
+      // Kiểm tra trạng thái IoT Bridge/ESP32: nếu IoT hoạt động thì tự động check-in & mở barrier (kể cả khi Kiosk tắt),
+      // còn nếu IoT offline thì giữ nguyên để Staff tự check-in / mở cổng bằng tay hoặc mobile.
+      if (data.direction === 'CHECK_IN' && data.licensePlate) {
+        const targetGate = data.targetGate || 'ENTRY_1';
+        const capturedImg = frames[targetGate] || null;
+        setTimeout(async () => {
+          try {
+            const [barrierRes, verifyRes] = await Promise.all([
+              apiFetch(`/iot/barrier-status?gate=${targetGate}`),
+              apiFetch('/sessions/verify-plate', {
+                method: 'POST',
+                body: JSON.stringify({ licensePlate: data.licensePlate }),
+              }),
+            ]);
+            const espStatus = barrierRes.data?.espStatus || {};
+            const isIotActive = Boolean(espStatus.espOnline || espStatus.bridgeOnline);
+            if (!isIotActive) {
+              toast(`IoT Barrier offline — Staff please check in ${data.licensePlate} manually.`, {
+                id: `gm65-iot-offline-${data.licensePlate}`,
+                icon: '⚠️',
+              });
+              return;
+            }
+
+            const v = verifyRes.data?.data;
+            if (!verifyRes.ok || !v || v.isActive) return;
+
+            if ((v.hasPreBooking || v.isMonthly) && v.assignedSlot && v.assignedFloorId && !v.requiresSlotReallocation) {
+              const entryRes = await apiFetch('/sessions/kiosk-entry', {
+                method: 'POST',
+                headers: {
+                  ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                  'Idempotency-Key': `gm65-fallback:${targetGate}:${data.licensePlate}:${Math.floor(Date.now() / 10000)}`,
+                },
+                body: JSON.stringify({
+                  qrPayload,
+                  licensePlate: data.licensePlate,
+                  phone: v.phone || '',
+                  parkingSlot: v.assignedSlot,
+                  floorId: v.assignedFloorId,
+                  durationHours: v.bookingDurationHours || 1,
+                  bookingId: v.bookingId || null,
+                  bookingMode: v.bookingMode || 'hourly',
+                  ticketPackageId: v.bookingTicketPackageId || v.pricingPackage?._id || null,
+                  isAutoReallocated: Boolean(v.slotAutoReallocated),
+                  entryGate: targetGate,
+                  entryImageBase64: capturedImg,
+                }),
+              });
+              if (entryRes.ok && entryRes.data?.success) {
+                toast.success(`GM65 Auto Check-in: ${data.licensePlate} → Slot ${v.assignedSlot} (${gateLabel} opened)`, {
+                  id: `gm65-checkin-${data.licensePlate}`,
+                });
+              }
+            }
+          } catch {
+            // ignore fallback error
+          }
+        }, 900);
+      }
     } catch (err) {
       toast.error(err?.message || 'Unable to route GM65 QR scan.', { id: toastId });
     } finally {

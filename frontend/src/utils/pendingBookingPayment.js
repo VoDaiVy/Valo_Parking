@@ -1,6 +1,10 @@
 const PREFIX = 'valo_pending_booking_payment';
 const TTL_MS = 60 * 60 * 1000;
 
+export const expiredBookingPaymentMessage = (language) => language === 'vi'
+  ? 'Phiên thanh toán đã hết hạn. Tiền đã được cộng vào ví VALO của bạn. Bạn có thể dùng số dư này để đặt chỗ lại.'
+  : 'The payment window expired. Your payment was credited to your VALO wallet. You can use the balance to book again.';
+
 const ownerId = (storage) => {
   try {
     const user = JSON.parse(storage?.getItem('valo_user') || 'null');

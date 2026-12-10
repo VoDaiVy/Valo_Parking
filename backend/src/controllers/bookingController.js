@@ -12,6 +12,9 @@ const Vehicle = require('../models/Vehicle');
 const ParkingFloor = require('../models/ParkingFloor');
 const { assertPublishedSlot } = require('../services/publishedParkingSlotService');
 const { authorizeSlotReservation } = require('../services/slotReservationAuthorizationService');
+const { assertBookingSlotAvailable } = require('../services/bookingSlotCommitService');
+const directBookingPayment = require('../services/directBookingPaymentService');
+const { ensurePaymentLink } = require('../services/payOSOrderService');
 const Session = require('../models/Session');
 const MembershipSlotEntitlement = require('../models/MembershipSlotEntitlement');
 const Slot = require('../models/Slot');
@@ -36,7 +39,6 @@ const {
 const {
   attachPaidBookingSnapshots,
   getEffectiveRefundPolicySnapshot,
-  transitionPendingBookingToPaid,
 } = require('../services/paidBookingPolicyService');
 const { isValidCarLicensePlate, normalizeLicensePlate } = require('../utils/licensePlateUtils');
 const { validateBookingTimeRange } = require('../utils/bookingTimeValidation');
@@ -746,7 +748,8 @@ exports.createBooking = async (req, res, next) => {
   let idempotencyKey = '';
   let idempotencyRequestHash = null;
   try {
-    const { vehicleId, floorId, parkingSlot, scheduledStart, scheduledEnd, paymentMethod, voucherId } = req.body;
+    const { vehicleId, floorId, scheduledStart, scheduledEnd, paymentMethod, voucherId } = req.body;
+    const parkingSlot = normalizeSlotCode(req.body.parkingSlot ?? '');
     const userId = req.user._id;
     idempotencyKey = String(req.get('Idempotency-Key') || '').trim();
     idempotencyRequestHash = idempotencyKey ? buildBookingRequestHash(req.body) : null;
@@ -981,15 +984,13 @@ exports.createBooking = async (req, res, next) => {
           return sendBookingCreationLimit(res, blockedUntil);
         }
         await assertPublishedSlot(floorId, parkingSlot, paymentSession);
-        await authorizeSlotReservation({
+        await assertBookingSlotAvailable({
           floorId,
           slotCode: parkingSlot,
           userId,
           vehicleId: vehicle._id,
           licensePlate: vehicle.licensePlate,
-          at: start,
-          end,
-          purpose: 'booking',
+          start, end, checkCartHolds: true,
           session: paymentSession,
         });
         if (voucherId) {
@@ -1045,85 +1046,47 @@ exports.createBooking = async (req, res, next) => {
       }).catch(err => console.error('Error sending notifyBookingSuccess:', err));
 
     } else if (paymentMethod === 'vietqr') {
-      if (!voucherId) {
-        const blockedUntil = await mongoose.connection.transaction(async (reservationSession) => {
-          const retryAt = await reserveBookingCreation(req.user, reservationSession);
-          if (retryAt) return retryAt;
-          await assertPublishedSlot(floorId, parkingSlot, reservationSession);
-          await authorizeSlotReservation({
-            floorId,
-            slotCode: parkingSlot,
-            userId,
-            vehicleId: vehicle._id,
-            licensePlate: vehicle.licensePlate,
-            at: start,
-            end,
-            purpose: 'booking',
-            session: reservationSession,
-          });
-          await persistServices(reservationSession);
-          await newBooking.save({ session: reservationSession });
-          return null;
+      const blockedUntil = await mongoose.connection.transaction(async (reservationSession) => {
+        const retryAt = await reserveBookingCreation(req.user, reservationSession);
+        if (retryAt) return retryAt;
+        await assertPublishedSlot(floorId, parkingSlot, reservationSession);
+        await assertBookingSlotAvailable({
+          floorId,
+          slotCode: parkingSlot,
+          userId,
+          vehicleId: vehicle._id,
+          licensePlate: vehicle.licensePlate,
+          start, end, includePending: true, checkCartHolds: true,
+          session: reservationSession,
         });
-        if (blockedUntil) return sendBookingCreationLimit(res, blockedUntil);
-      }
-      if (voucherId) {
-        const voucherSession = await mongoose.startSession();
-        try {
-          voucherSession.startTransaction();
-          const blockedUntil = await reserveBookingCreation(req.user, voucherSession);
-          if (blockedUntil) {
-            await voucherSession.commitTransaction();
-            return sendBookingCreationLimit(res, blockedUntil);
-          }
-          await assertPublishedSlot(floorId, parkingSlot, voucherSession);
-          await authorizeSlotReservation({
-            floorId,
-            slotCode: parkingSlot,
-            userId,
-            vehicleId: vehicle._id,
-            licensePlate: vehicle.licensePlate,
-            at: start,
-            end,
-            purpose: 'booking',
-            session: voucherSession,
-          });
+        if (voucherId) {
           await voucherService.validateAndApplyVoucher({
-            voucherId,
-            booking: newBooking,
-            serviceIds: selectedIds,
-            session: voucherSession,
+            voucherId, booking: newBooking, serviceIds: selectedIds, session: reservationSession,
           });
-          prepaidAmount = newBooking.prepaidAmount;
-          await persistServices(voucherSession);
-          await newBooking.save({ session: voucherSession });
-          await voucherSession.commitTransaction();
-        } catch (error) {
-          await voucherSession.abortTransaction();
-          throw error;
-        } finally {
-          await voucherSession.endSession();
         }
-      }
-      // Thanh toán qua VietQR (payOS)
+        prepaidAmount = newBooking.prepaidAmount;
+        if (prepaidAmount > 0) await directBookingPayment.reserveHold(newBooking, reservationSession);
+        await persistServices(reservationSession);
+        if (prepaidAmount > 0) {
+          await newBooking.save({ session: reservationSession });
+        } else {
+          newBooking.status = 'PAID';
+          await attachPaidBookingSnapshots(newBooking, {
+            parkingAmount: 0, serviceAmount: 0, source: 'calculated', session: reservationSession,
+          });
+          await voucherService.markVoucherUsed({ bookingId: newBooking._id, session: reservationSession });
+        }
+        return null;
+      });
+      if (blockedUntil) return sendBookingCreationLimit(res, blockedUntil);
       if (prepaidAmount === 0) {
-        const paidFreeBooking = await transitionPendingBookingToPaid(newBooking, {
-          parkingAmount: 0,
-          serviceAmount: 0,
-          source: 'calculated',
-        });
-        newBooking.set(paidFreeBooking.booking.toObject());
-        await voucherService.markVoucherUsed({ bookingId: newBooking._id });
-        queuePaidBookingRewards(newBooking._id, req.app);
+        notifyDirectBookingPaid(newBooking, req.app);
       } else {
-        const orderCode = Number(
-          `${Date.now().toString().slice(-8)}${Math.floor(Math.random() * 100).toString().padStart(2, '0')}`
-        );
-
         const clientUrl = getPrimaryClientUrl();
         const paymentData = {
-          orderCode,
+          orderCode: newBooking.vietqrOrderCode,
           amount: prepaidAmount,
+          expiredAt: Math.floor(newBooking.vietqrExpiresAt.getTime() / 1000),
           description: `VALO Booking`,
           returnUrl: `${clientUrl}/customer/booking`,
           cancelUrl: `${clientUrl}/customer/booking?cancel=true`,
@@ -1138,19 +1101,17 @@ exports.createBooking = async (req, res, next) => {
 
         let paymentLink;
         try {
-          paymentLink = await payos.paymentRequests.create(paymentData);
+          paymentLink = await ensurePaymentLink(paymentData);
         } catch (error) {
-          newBooking.status = 'CANCELLED';
-          await newBooking.save();
-          await voucherService.releaseVoucherReservation({ bookingId: newBooking._id });
+          await directBookingPayment.close(newBooking._id, req.app);
           throw error;
         }
 
-        newBooking.vietqrOrderCode = orderCode;
         newBooking.vietqrPaymentLinkId = paymentLink.paymentLinkId;
         newBooking.vietqrCheckoutUrl = paymentLink.checkoutUrl; // Store temporary for response
         newBooking.vietqrQrCode = paymentLink.qrCode; // Store temporary for response
         await newBooking.save();
+        req.app.get('io')?.emit('parking:slots_updated');
       }
     } else {
       return res.status(400).json({ success: false, message: 'Invalid payment method' });
@@ -1189,6 +1150,7 @@ exports.createBooking = async (req, res, next) => {
         data: {
           bookingId: newBooking._id,
           orderCode: newBooking.vietqrOrderCode,
+          expiresAt: newBooking.vietqrExpiresAt,
           amount: prepaidAmount,
           checkoutUrl: newBooking.vietqrCheckoutUrl,
           qrCode: newBooking.vietqrQrCode,
@@ -1225,112 +1187,65 @@ exports.createBooking = async (req, res, next) => {
  * @route   GET /api/bookings/status/:orderCode
  * @access  Private
  */
+function notifyDirectBookingPaid(booking, app) {
+  notifTriggers.notifyBookingSuccess(app, booking.userId, {
+    bookingId: booking._id.toString(),
+    slotInfo: booking.parkingSlot,
+  }).catch(error => console.error('Failed to notify booking success:', error));
+  notifyBookingPaidSafely(booking, app);
+  queuePaidBookingRewards(booking._id, app);
+  emitBookingChanged(app, booking, { action: 'paid' });
+}
+
+exports.reconcileDirectBookingPayments = (app) => directBookingPayment.reconcile(app, notifyDirectBookingPaid);
+
 exports.checkVietQRStatus = async (req, res, next) => {
   try {
-    const { orderCode } = req.params;
-    const booking = await Booking.findOne({ vietqrOrderCode: Number(orderCode), userId: req.user._id });
-
+    const orderCode = Number(req.params.orderCode);
+    const booking = await Booking.findOne({ vietqrOrderCode: orderCode, userId: req.user._id });
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Corresponding booking not found' });
     }
 
-    if (booking.status === 'PAID') {
-      return res.status(200).json({ success: true, status: 'PAID', data: booking });
-    }
-
-    if (booking.status === 'PENDING') {
-      try {
-        const payosInfo = await payos.paymentRequests.get(Number(orderCode));
-        if (payosInfo.status === 'PAID') {
-          const paidTransition = await transitionPendingBookingToPaid(booking, {
-            parkingAmount: booking.paymentBreakdownSnapshot?.parkingAmount ?? booking.prepaidAmount,
-            serviceAmount: booking.paymentBreakdownSnapshot?.serviceAmount ?? 0,
-            source: 'calculated',
-          });
-          const paidBooking = paidTransition.booking;
-
-          if (paidTransition.transitioned) {
-            // Gửi thông báo
-            notifTriggers.notifyBookingSuccess(req.app, paidBooking.userId, {
-              bookingId: paidBooking._id.toString(),
-              slotInfo: `${paidBooking.parkingSlot}`
-            }).catch(err => console.error('Error sending notifyBookingSuccess:', err));
-            notifyBookingPaidSafely(paidBooking, req.app);
-            queuePaidBookingRewards(paidBooking._id, req.app);
-          }
-
-          return res.status(200).json({
-            success: true,
-            status: paidBooking.status,
-            data: paidBooking,
-          });
-        } else if (['CANCELLED', 'EXPIRED'].includes(payosInfo.status)) {
-          booking.status = 'CANCELLED';
-          await booking.save();
-          await voucherService.releaseVoucherReservation({ bookingId: booking._id });
-          return res.status(200).json({ success: true, status: 'CANCELLED', data: booking });
-        }
-      } catch (payosError) {
-        console.error('Error checking PayOS status:', payosError.message);
-      }
-    }
-
-    res.status(200).json({ success: true, status: booking.status, data: booking });
+    const result = await directBookingPayment.refresh(booking, req.app);
+    if (result.transitioned) notifyDirectBookingPaid(result.booking, req.app);
+    return res.json({
+      success: true, status: result.booking.status, data: result.booking,
+      ...(result.booking.vietqrWalletCreditId ? { paymentOutcome: 'WALLET_CREDITED' } : {}),
+    });
   } catch (error) {
-    console.error('Error checkVietQRStatus:', error);
     next(error);
   }
 };
 
-/**
- * @desc    Webhook nhận callback từ payOS
- * @route   POST /api/bookings/webhook
- * @access  Public
- */
 exports.handleBookingWebhook = async (req, res, next) => {
+  let webhookData;
   try {
-    let webhookData;
-    try {
-      webhookData = await payos.webhooks.verify(req.body);
-    } catch (verifyError) {
-      console.error('❌ Webhook signature verification failed:', verifyError.message);
-      return res.status(400).json({ message: 'Invalid signature' });
+    webhookData = await payos.webhooks.verify(req.body);
+  } catch {
+    return res.status(400).json({ message: 'Invalid signature' });
+  }
+
+  if (['Ma giao dich thu nghiem', 'VQRIO123'].includes(webhookData.description) || webhookData.code !== '00') {
+    return res.json({ message: 'OK' });
+  }
+
+  try {
+    const { orderCode, amount, paymentLinkId, reference } = webhookData;
+    const booking = await Booking.findOne({ vietqrOrderCode: Number(orderCode) });
+    if (booking && !booking.paidAt && !booking.vietqrWalletCreditId && ['PENDING', 'CANCELLED'].includes(booking.status)) {
+      const exactTransfer = booking.vietqrPaymentLinkId && paymentLinkId === booking.vietqrPaymentLinkId
+        && Number(amount) === booking.prepaidAmount && reference;
+      const payment = exactTransfer ? {
+        status: 'PAID', id: paymentLinkId, orderCode, amount, amountPaid: amount,
+        transactions: [{ reference, transactionDateTime: webhookData.transactionDateTime }],
+      } : await payos.paymentRequests.get(Number(orderCode));
+      const result = await directBookingPayment.settle(booking, payment, req.app);
+      if (result.transitioned) notifyDirectBookingPaid(result.booking, req.app);
     }
-
-    if (['Ma giao dich thu nghiem', 'VQRIO123'].includes(webhookData.description)) {
-      return res.status(200).json({ message: 'OK - Test webhook' });
-    }
-
-    const { orderCode, code } = webhookData;
-
-    if (code === '00') {
-      const booking = await Booking.findOne({ vietqrOrderCode: orderCode, status: 'PENDING' });
-      if (booking) {
-        const paidTransition = await transitionPendingBookingToPaid(booking, {
-          parkingAmount: booking.paymentBreakdownSnapshot?.parkingAmount ?? booking.prepaidAmount,
-          serviceAmount: booking.paymentBreakdownSnapshot?.serviceAmount ?? 0,
-          source: 'calculated',
-        });
-        const paidBooking = paidTransition.booking;
-
-        if (paidTransition.transitioned) {
-          // Gửi thông báo đặt chỗ thành công
-          notifTriggers.notifyBookingSuccess(req.app, paidBooking.userId, {
-            bookingId: paidBooking._id.toString(),
-            slotInfo: `${paidBooking.parkingSlot}`
-          }).catch(err => console.error('Failed to notify success:', err));
-          notifyBookingPaidSafely(paidBooking, req.app);
-          queuePaidBookingRewards(paidBooking._id, req.app);
-        }
-
-        console.log(`✅ Webhook: Booking ${paidBooking._id} paid successfully.`);
-      }
-    }
-
-    res.status(200).json({ message: 'OK' });
+    return res.json({ message: 'OK' });
   } catch (error) {
-    console.error('Webhook error:', error.message);
-    res.status(200).json({ message: 'OK' }); // Always acknowledge to prevent retries
+    return next(error);
   }
 };
 
@@ -1423,6 +1338,7 @@ exports.quoteBookingTimeModification = async (req, res, next) => {
       userId: req.user._id,
       newStart: req.body?.newStart,
       newEnd: req.body?.newEnd,
+      expectedPreviousEnd: req.body?.expectedPreviousEnd,
       bookingSource: 'AI_QUICK',
     });
     res.status(200).json({ success: true, data: quote });
@@ -1441,9 +1357,17 @@ exports.quoteBookingTimeModification = async (req, res, next) => {
  * @route   PUT /api/bookings/:id/ai-time
  * @access  Private (Customer)
  */
+async function assertBookingTimeChangeAvailable(booking, start, end, session) {
+  await assertBookingSlotAvailable({
+    floorId: booking.floorId, slotCode: booking.parkingSlot, userId: booking.userId,
+    vehicleId: booking.vehicleId, licensePlate: booking.licensePlate,
+    start, end, bookingId: booking._id, purpose: 'booking_time_change', checkCartHolds: true, session,
+  });
+}
+
 exports.modifyAiBookingTime = async (req, res, next) => {
   try {
-    const { newStart, newEnd, expectedNewPrice, bookingSource } = req.body;
+    const { newStart, newEnd, expectedNewPrice, expectedPreviousEnd, bookingSource } = req.body;
     const isAiQuickRequest = bookingSource === 'AI_QUICK';
     if (!isAiQuickRequest) {
       return res.status(404).json({ success: false, message: 'Not found' });
@@ -1457,7 +1381,7 @@ exports.modifyAiBookingTime = async (req, res, next) => {
     let modificationQuote;
     try {
       modificationQuote = await quoteBookingTimeModification({
-        booking, userId: req.user._id, newStart, newEnd, bookingSource,
+        booking, userId: req.user._id, newStart, newEnd, expectedPreviousEnd, bookingSource,
       });
     } catch (quoteError) {
       return res.status(quoteError.statusCode || 400).json({
@@ -1491,9 +1415,10 @@ exports.modifyAiBookingTime = async (req, res, next) => {
 
     let modificationSession = null;
     try {
+      modificationSession = await mongoose.startSession();
+      modificationSession.startTransaction();
+      await assertBookingTimeChangeAvailable(booking, start, end, modificationSession);
       if (diff > 0) {
-        modificationSession = await mongoose.startSession();
-        modificationSession.startTransaction();
         await walletService.debitWallet(
           req.user._id,
           diff,
@@ -1508,8 +1433,6 @@ exports.modifyAiBookingTime = async (req, res, next) => {
       } else if (diff < 0) {
         // Hoàn lại tiền thừa
         const refundAmount = Math.abs(diff);
-        modificationSession = await mongoose.startSession();
-        modificationSession.startTransaction();
         await walletService.creditWallet(
           req.user._id,
           refundAmount,
@@ -1553,7 +1476,9 @@ exports.modifyAiBookingTime = async (req, res, next) => {
         {
           _id: booking._id,
           userId: req.user._id,
-          status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
+          ...(expectedPreviousEnd === undefined
+            ? { status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] } }
+            : { status: booking.status, scheduledEnd: new Date(expectedPreviousEnd) }),
           modificationCount: expectedModificationCount,
         },
         {
@@ -1696,9 +1621,11 @@ exports.modifyBookingTime = async (req, res, next) => {
         if (wallet.balance < diff) {
           return res.status(400).json({ success: false, message: `The new time incurs an additional fee of ${diff.toLocaleString()} VND, insufficient wallet balance. Please top up your wallet first.` });
         }
-
-        modificationSession = await mongoose.startSession();
-        modificationSession.startTransaction();
+      }
+      modificationSession = await mongoose.startSession();
+      modificationSession.startTransaction();
+      await assertBookingTimeChangeAvailable(booking, start, end, modificationSession);
+      if (diff > 0) {
         await walletService.debitWallet(
           req.user._id,
           diff,
@@ -1712,8 +1639,6 @@ exports.modifyBookingTime = async (req, res, next) => {
         );
       } else if (diff < 0) {
         const refundAmount = Math.abs(diff);
-        modificationSession = await mongoose.startSession();
-        modificationSession.startTransaction();
         await walletService.creditWallet(
           req.user._id,
           refundAmount,
@@ -1818,7 +1743,20 @@ exports.getMyBookings = async (req, res, next) => {
         { licensePlate: { $in: myVehicles } }
       ]
     }).sort({ createdAt: -1 }).populate('floorId', 'name floorNumber');
-    const data = await require('../services/feedbackService').attachFeedbackSummaries(bookings, req.user._id);
+    let data = await require('../services/feedbackService').attachFeedbackSummaries(bookings, req.user._id);
+    if (req.query?.includeParkingStatus === 'true') {
+      const ownedActiveIds = data.filter((booking) => String(booking.userId) === String(req.user._id)
+        && ['ACTIVE', 'PAUSED'].includes(booking.status)).map((booking) => booking._id);
+      const parkedIds = ownedActiveIds.length ? await Session.distinct('bookingId', {
+        bookingId: { $in: ownedActiveIds }, status: 'active', checkOutTime: null,
+      }) : [];
+      const parked = new Set(parkedIds.map(String));
+      data = data.map((booking) => ({
+        ...booking,
+        isOwnedByRequester: String(booking.userId) === String(req.user._id),
+        isCurrentlyParked: parked.has(String(booking._id)),
+      }));
+    }
     res.status(200).json({ success: true, data });
   } catch (error) {
     console.error('Error getMyBookings:', error);
@@ -2485,6 +2423,8 @@ exports.createBookingHold = async (req, res, next) => {
           _id: replaceHoldId,
           userId: req.user._id,
           status: 'active',
+          paymentOrderCode: { $exists: false },
+          paymentBookingId: { $exists: false },
           expiresAt: { $gt: now },
         });
         if (!replacementHold) {
@@ -2699,7 +2639,7 @@ exports.createBookingHold = async (req, res, next) => {
       }], { session: holdSession });
       if (replacementHold) {
         const replacementResult = await BookingHold.updateOne(
-          { _id: replacementHold._id, status: 'active' },
+          { _id: replacementHold._id, status: 'active', paymentOrderCode: { $exists: false }, paymentBookingId: { $exists: false } },
           { $set: { status: 'released' } },
           { session: holdSession },
         );
@@ -2803,8 +2743,14 @@ exports.releaseBookingHold = async (req, res, next) => {
       }
     }
 
+    const released = await BookingHold.updateOne(
+      { _id: hold._id, status: 'active', paymentOrderCode: { $exists: false }, paymentBookingId: { $exists: false } },
+      { $set: { status: 'released' } },
+    );
+    if (!released.modifiedCount) {
+      return res.status(409).json({ success: false, message: 'This hold changed or is being used for payment.' });
+    }
     hold.status = 'released';
-    await hold.save();
 
     // Gửi tín hiệu giải phóng ô Hold realtime qua Socket.IO
     const io = req.app.get('io');
@@ -2851,7 +2797,7 @@ exports.quoteBulkBooking = async (req, res, next) => {
     for (const item of items) {
       const vehicleId = item.vehicleId;
       const floorId = item.floorId;
-      const parkingSlot = item.parkingSlot || item.slotCode;
+      const parkingSlot = normalizeSlotCode(item.parkingSlot || item.slotCode);
       const scheduledStart = item.scheduledStart || item.startTime;
       const scheduledEnd = item.scheduledEnd || item.endTime;
       const services = normalizeServiceIds(item.services || item.serviceIds || []);
@@ -3042,13 +2988,13 @@ exports.quoteBulkBooking = async (req, res, next) => {
   }
 };
 
-exports.createBulkBooking = async (req, res, next) => {
+async function executeBulkBooking({ body, user, app }, { preparePayment, paymentOrderCode } = {}) {
   const session = await mongoose.startSession();
   session.startTransaction();
 
   try {
-    const { idempotencyKey, items, expectedTotal, bookingSource } = req.body;
-    const userId = req.user._id;
+    const { idempotencyKey, items, expectedTotal, bookingSource } = body;
+    const userId = user._id;
     const isAiQuickRequest = bookingSource === 'AI_QUICK';
 
     if (!items || items.length === 0) {
@@ -3068,8 +3014,12 @@ exports.createBulkBooking = async (req, res, next) => {
 
     // Check idempotency
     if (idempotencyKey) {
-      const existingOrder = await BookingOrder.findOne({ userId, idempotencyKey });
+      const existingOrder = await BookingOrder.findOne({ userId, idempotencyKey }).session(session);
       if (existingOrder) {
+        if (paymentOrderCode && existingOrder.metadata?.paymentOrderCode === paymentOrderCode) {
+          await session.commitTransaction();
+          return { transaction: existingOrder };
+        }
         throw new Error('Đơn hàng này đã được thanh toán');
       }
     }
@@ -3107,7 +3057,7 @@ exports.createBulkBooking = async (req, res, next) => {
     for (const item of items) {
       const vehicleId = item.vehicleId;
       const floorId = item.floorId;
-      const parkingSlot = item.parkingSlot || item.slotCode;
+      const parkingSlot = normalizeSlotCode(item.parkingSlot || item.slotCode);
       const scheduledStart = item.scheduledStart || item.startTime;
       const scheduledEnd = item.scheduledEnd || item.endTime;
       const services = normalizeServiceIds(item.services || item.serviceIds || []);
@@ -3197,16 +3147,6 @@ exports.createBulkBooking = async (req, res, next) => {
         });
       }
 
-      // Check slot occupation
-      const slotOverlapBooking = await Booking.findOne({
-        floorId,
-        parkingSlot,
-        status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
-        scheduledStart: { $lt: end },
-        scheduledEnd: { $gt: start }
-      }).session(session);
-      if (slotOverlapBooking) throw new Error(`Ô đỗ ${parkingSlot} đã có người đặt trong khung giờ đã chọn.`);
-
       // Check if vehicle is currently inside the parking lot (active Session)
       await assertVehicleNotInLot({
         Session: require('../models/Session'),
@@ -3216,16 +3156,15 @@ exports.createBulkBooking = async (req, res, next) => {
         isAiQuickRequest,
       });
 
-      await authorizeSlotReservation({
+      await assertBookingSlotAvailable({
         floorId,
         slotCode: parkingSlot,
         userId,
         vehicleId: vehicle._id,
         licensePlate: vehicle.licensePlate,
-        at: start,
-        end,
-        purpose: 'booking',
+        start, end, includePending: Boolean(preparePayment),
         session,
+        paymentOrderCode,
       });
 
       // Check subscription
@@ -3261,6 +3200,8 @@ exports.createBulkBooking = async (req, res, next) => {
         floorId,
         slotCode: parkingSlot,
         status: 'active',
+        paymentBookingId: { $exists: false },
+        paymentOrderCode: paymentOrderCode ?? { $exists: false },
         expiresAt: { $gt: new Date() }
       }).session(session);
       if (!bookingHold) {
@@ -3356,6 +3297,14 @@ exports.createBulkBooking = async (req, res, next) => {
 
     // Check wallet balance
     const wallet = await walletService.getOrCreateWallet(userId, { session });
+    if (preparePayment) {
+      const payment = await preparePayment({ bookingsToCreate, grandTotal, wallet, session });
+      await session.commitTransaction();
+      return payment;
+    }
+    if (paymentOrderCode && Number(expectedTotal) !== grandTotal) {
+      throw Object.assign(new Error('The booking price changed during payment.'), { statusCode: 409 });
+    }
     if (wallet.balance < grandTotal) {
       throw new Error('Số dư ví không đủ, vui lòng nạp thêm tiền');
     }
@@ -3366,6 +3315,7 @@ exports.createBulkBooking = async (req, res, next) => {
       status: 'paid',
       itemCount: bookingsToCreate.length,
       grandTotal,
+      ...(paymentOrderCode ? { metadata: { paymentOrderCode } } : {}),
       idempotencyKey: idempotencyKey || new mongoose.Types.ObjectId().toString()
     }], { session });
 
@@ -3435,6 +3385,7 @@ exports.createBulkBooking = async (req, res, next) => {
         adjustedTotal: bData.adjustedTotal,
         refundPolicySnapshot: bulkRefundPolicySnapshot,
         session,
+        paymentOrderCode,
       });
       await voucherService.markVoucherUsed({ bookingId: newBooking._id, session });
 
@@ -3445,7 +3396,7 @@ exports.createBulkBooking = async (req, res, next) => {
           newBooking.contractId = contract._id;
           await newBooking.save({ session });
           if (contract.status === 'DRAFT') {
-            await contractService.activateContract(contract._id, req.app);
+            await contractService.activateContract(contract._id, app);
           }
         }
       } catch (err) { }
@@ -3453,14 +3404,6 @@ exports.createBulkBooking = async (req, res, next) => {
       // Release hold if any
       if (bData.holdId) {
         await BookingHold.updateOne({ _id: bData.holdId }, { status: 'consumed' }, { session });
-      }
-
-      if (!isAiQuickRequest) {
-        notifTriggers.notifyBookingSuccess(req.app, userId, {
-          bookingId: newBooking._id.toString(),
-          slotInfo: `${bData.parkingSlot}`,
-        }).catch(() => { });
-        emitBookingChanged(req.app, newBooking, { action: 'created' });
       }
 
       createdBookingsResponse.push({
@@ -3477,33 +3420,35 @@ exports.createBulkBooking = async (req, res, next) => {
     }
 
     await session.commitTransaction();
-    session.endSession();
     paidBookings.forEach((booking) => {
-      if (isAiQuickRequest) {
-        notifTriggers.notifyBookingSuccess(req.app, userId, {
-          bookingId: booking._id.toString(),
-          slotInfo: `${booking.parkingSlot}`,
-        }).catch(() => { });
-        emitBookingChanged(req.app, booking, { action: 'created' });
-      }
-      notifyBookingPaidSafely(booking, req.app);
+      notifTriggers.notifyBookingSuccess(app, userId, {
+        bookingId: booking._id.toString(),
+        slotInfo: `${booking.parkingSlot}`,
+      }).catch(() => { });
+      emitBookingChanged(app, booking, { action: 'created' });
+      notifyBookingPaidSafely(booking, app);
     });
-    if (paidBookings.length) queuePaidBookingRewards(paidBookings.map((booking) => booking._id), req.app);
-
-
-    res.status(201).json({
-      success: true,
-      message: 'Đặt chỗ hàng loạt thành công',
-      data: {
-        transaction: newOrder[0],
-        bookings: createdBookingsResponse,
-        ...(isAiQuickRequest ? { grandTotal } : {}),
-      }
-    });
+    if (paidBookings.length) queuePaidBookingRewards(paidBookings.map((booking) => booking._id), app);
+    return {
+      transaction: newOrder[0],
+      bookings: createdBookingsResponse,
+      ...(isAiQuickRequest ? { grandTotal } : {}),
+    };
 
   } catch (error) {
-    await session.abortTransaction();
-    session.endSession();
+    if (session.inTransaction()) await session.abortTransaction();
+    throw error;
+  } finally {
+    await session.endSession();
+  }
+}
+
+exports.executeBulkBooking = executeBulkBooking;
+exports.createBulkBooking = async (req, res) => {
+  try {
+    const data = await executeBulkBooking(req);
+    res.status(201).json({ success: true, message: 'Đặt chỗ hàng loạt thành công', data });
+  } catch (error) {
     console.error('Error createBulkBooking:', error);
     const isAiQuickRequest = req.body?.bookingSource === 'AI_QUICK';
     res.status(isAiQuickRequest ? (error.statusCode || 400) : 400).json({

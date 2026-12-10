@@ -15,6 +15,13 @@ export function applyAiVoucherToDraft(draft, offer) {
   };
 }
 
+export function matchesAiVoucherCheckout(preview, offer, checked) {
+  if (!preview?.items?.length || !checked?.items?.length || checked.total !== offer.total
+    || checked.removedVoucherIndexes?.length) return false;
+  const [{ voucherId, ...firstItem }, ...remainingItems] = checked.items;
+  return voucherId === offer.voucherId && JSON.stringify([firstItem, ...remainingItems]) === JSON.stringify(preview.items);
+}
+
 export async function findAiBookingVoucherOffer(preview, draft, gateway, { vouchers, now = Date.now() } = {}) {
   if (!preview?.items?.length || hasAiBookingVoucher(draft, preview)) return null;
   if (!vouchers) {
@@ -52,8 +59,8 @@ export async function findAiBookingVoucherOffer(preview, draft, gateway, { vouch
 export function aiVoucherOfferMessage(offer, language = 'vi', count = 1) {
   const money = (amount) => `${Number(amount).toLocaleString(language === 'en' ? 'en-US' : 'vi-VN')} VND`;
   return language === 'en'
-    ? `You can use “${offer.voucherName}” to save ${money(offer.discount)}${count > 1 ? ' on the first vehicle' : ''}; the new total is ${money(offer.total)}. Would you like to apply this voucher? This only selects the discount; it does not confirm the booking.`
-    : `Bạn có thể dùng “${offer.voucherName}” để giảm ${money(offer.discount)}${count > 1 ? ' cho xe đầu tiên' : ''}, tổng còn ${money(offer.total)}. Bạn có muốn dùng mã này không? Thao tác này chỉ chọn mã giảm giá, chưa xác nhận đặt chỗ.`;
+    ? `“${offer.voucherName}” saves ${money(offer.discount)}${count > 1 ? ' on the first vehicle' : ''}, for a total of ${money(offer.total)}. Would you like to book with this voucher? Say “yes” or “book it” to confirm, “use the voucher” to select it for review, or “skip” to continue without it.`
+    : `Mã “${offer.voucherName}” giảm ${money(offer.discount)}${count > 1 ? ' cho xe đầu tiên' : ''}, tổng còn ${money(offer.total)}. Bạn có muốn đặt chỗ với mã này không? Nói “đồng ý” hoặc “đặt đi” để xác nhận, “dùng mã” để chọn mã và xem lại, hoặc “bỏ qua” để tiếp tục không dùng mã.`;
 }
 
 export function aiVoucherEligibilityMessage(preview, vouchers, language = 'vi', now = Date.now()) {

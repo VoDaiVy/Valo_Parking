@@ -25,6 +25,12 @@ html.guest-page-scrollbar-hidden::-webkit-scrollbar {
   display: none;
 }
 
+html.parking-map-forecast-open,
+html.parking-map-forecast-open body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 /* ── Change Password modal animations ── */
 @keyframes cp-slideDown {
   from {

@@ -9,6 +9,7 @@ import KioskLayout from './KioskLayout';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
 import { createBookingHold, releaseBookingHold } from '../../services/bookingService';
+import { formatLicensePlateDisplay } from '../../utils/licensePlate';
 
 
 const createRequestKey = () => {
@@ -56,7 +57,7 @@ const createEmptyKioskFormData = () => ({
   entryIdempotencyKey: createRequestKey(),
 });
 
-const KIOSK_IDLE_TIMEOUT_MS = 120000;
+const KIOSK_IDLE_TIMEOUT_MS = 300000;
 
 export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed }) {
   const navigate = useNavigate();
@@ -122,7 +123,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
       setFormData({
         ...createEmptyKioskFormData(),
         step3Mode: 'fastpass',
-        licensePlate: session.licensePlate || licensePlate,
+        licensePlate: formatLicensePlateDisplay(session.licensePlate || licensePlate) || session.licensePlate || licensePlate,
         selectedSlot: session.parkingSlot || '',
         floorId: session.floorId || '',
         isMonthly: session.type === 'SUBSCRIPTION',
@@ -196,7 +197,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     setFormData({
       ...createEmptyKioskFormData(),
       step3Mode: canFastPassNow ? 'fastpass' : 'policy',
-      licensePlate,
+      licensePlate: formatLicensePlateDisplay(licensePlate) || licensePlate,
       phone: verifyData.phone || '',
       entryImageBase64: entryImageBase64 || null,
       isMonthly: Boolean(verifyData.isMonthly),

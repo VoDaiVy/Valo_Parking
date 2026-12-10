@@ -16,6 +16,33 @@ const Vehicle = require('../models/Vehicle');
 const Service = require('../models/Service');
 const UserVoucher = require('../models/UserVoucher');
 const controller = require('../controllers/aiBookingController');
+const { quoteBookingTimeModification } = require('../services/bookingTimeModificationService');
+
+test('a continuation quote rejects checkout, changed end time and another booking for the same plate', async (t) => {
+  const booking = {
+    _id: 'current', userId: 'owner', status: 'ACTIVE', licensePlate: '99A-280.96',
+    scheduledStart: new Date('2099-12-07T10:00:00Z'), scheduledEnd: new Date('2099-12-07T11:00:00Z'),
+  };
+  const request = {
+    booking, userId: 'owner', newEnd: '2099-12-07T12:00:00Z',
+    expectedPreviousEnd: '2099-12-07T11:00:00Z', bookingSource: 'AI_QUICK',
+  };
+  let parked = false;
+  t.mock.method(Session, 'exists', async (filter) => {
+    assert.deepEqual(filter, { bookingId: booking._id, status: 'active', checkOutTime: null });
+    return parked ? { _id: 'parking-session' } : null;
+  });
+  await assert.rejects(quoteBookingTimeModification(request), { code: 'BOOKING_CONTINUATION_CHANGED' });
+  parked = true;
+  await assert.rejects(quoteBookingTimeModification({ ...request, expectedPreviousEnd: '2099-12-07T11:30:00Z' }), { code: 'BOOKING_CONTINUATION_CHANGED' });
+  t.mock.method(Booking, 'exists', async (filter) => {
+    assert.ok(filter.licensePlate.test('99A28096'));
+    assert.ok(!filter.licensePlate.test('99A280960'));
+    assert.equal(+filter.scheduledEnd.$gt, +booking.scheduledEnd);
+    return { _id: 'another-booking' };
+  });
+  await assert.rejects(quoteBookingTimeModification(request), { code: 'VEHICLE_BOOKING_OVERLAP' });
+});
 
 test('a lookup asks for one plate without dumping inventory and remembers what the plate is for', async (t) => {
   const vehicles = Array.from({ length: 25 }, (_, index) => ({ status: 'approved', licensePlate: `43A${String(10000 + index)}` }));
@@ -38,6 +65,54 @@ const now = new Date('2026-11-11T00:00:00Z');
 const queryOf = (value) => { const query = { sort: () => query, populate: () => query, lean: async () => value }; return query; };
 const parse = (prompt, draft = {}) => parseAssistantRequest({ prompt, draft, today: '2026-11-11', currentTime: '07:00' });
 const booking = { _id: '111111111111111111111111', userId: 'unit-owner', licensePlate: '43A11111', status: 'PAID', scheduledStart: '2099-11-11T00:00:00Z', scheduledEnd: '2099-11-12T01:00:00Z', floorId: { name: 'Floor 1' }, parkingSlot: 'A5' };
+
+test('same-day booking commands return a draft with upcoming lookups disabled', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-07T11:19:00Z') });
+  const lookup = t.mock.method(Booking, 'findOne', () => queryOf(booking));
+  const send = async (prompt, draft = {}) => {
+    let body;
+    const res = { json(value) { body = value; return this; }, status() { return this; } };
+    await controller.interpret({ body: { prompt, draft }, user: { _id: 'unit-owner' } }, res);
+    assert.equal(body.success, true);
+    return body.data;
+  };
+  const result = await send('Tôi muốn đặt chỗ hôm nay từ lúc 18h30 đến 19h30. cho xe có biển số 99A28096');
+  assert.equal(result.intent, 'CREATE_BOOKING');
+  assert.ok(!result.clarification);
+  assert.equal(result.draft.startDate, '2026-12-07');
+  assert.equal(result.draft.endDate, '2026-12-07');
+  assert.equal(result.draft.startTime, '18:30');
+  assert.equal(result.draft.endTime, '19:30');
+  assert.equal(result.draft.licensePlate, '99A28096');
+  for (const prompt of [
+    'đặt chỗ hôm nay',
+    'tôi muốn đặt chỗ ngày hôm nay',
+    '“Tôi muốn đặt chỗ ngày hôm nay”',
+    'tôi muốn đặt chỗ cho ngày hôm nay',
+    'muốn đặt chổ cho ngày hôm nay',
+    'đặt 1 ô đỗ cho ngày hôm nay',
+  ]) {
+    const first = await send(prompt);
+    assert.equal(first.intent, 'CREATE_BOOKING', prompt);
+    assert.equal(first.draft.startDate, '2026-12-07', prompt);
+    assert.equal(first.draft.endDate, '2026-12-07', prompt);
+    assert.ok(!first.draft.startTime, prompt);
+    assert.ok(!first.draft.licensePlate, prompt);
+    assert.ok(!first.assistantResult, prompt);
+    const next = await send('18h30 đến 19h30, biển số 99A28096', {
+      ...first.draft, __intent: first.intent,
+    });
+    assert.equal(next.intent, 'CREATE_BOOKING', prompt);
+    assert.equal(next.draft.startDate, '2026-12-07', prompt);
+    assert.equal(next.draft.startTime, '18:30', prompt);
+    assert.equal(next.draft.endTime, '19:30', prompt);
+    assert.equal(next.draft.licensePlate, '99A28096', prompt);
+  }
+  assert.equal(lookup.mock.callCount(), 0);
+  assert.equal(parse('hôm nay tôi có booking nào'), null);
+  assert.equal(parse('Show my upcoming booking'), null);
+  assert.equal(parse('xem trạng thái đặt chỗ xe 43A11111').intent, 'CHECK_BOOKING_STATUS');
+});
 
 test('parking availability questions use the requested dates, times and space without inheriting a prior booking', async () => {
   const draft = {
