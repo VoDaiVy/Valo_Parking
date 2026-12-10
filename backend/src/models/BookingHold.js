@@ -37,6 +37,8 @@ const bookingHoldSchema = new mongoose.Schema(
       type: Date,
       required: true,
     },
+    paymentOrderCode: Number,
+    paymentBookingId: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking' },
     status: {
       type: String,
       enum: ['active', 'released', 'consumed', 'expired'],
@@ -75,5 +77,6 @@ bookingHoldSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
 bookingHoldSchema.index({ floorId: 1, slotCode: 1, status: 1, expiresAt: 1 });
 bookingHoldSchema.index({ userId: 1, status: 1, expiresAt: 1 });
 bookingHoldSchema.index({ userId: 1, holdGroupId: 1 });
+bookingHoldSchema.index({ paymentOrderCode: 1 }, { sparse: true });
 
 module.exports = mongoose.model('BookingHold', bookingHoldSchema);

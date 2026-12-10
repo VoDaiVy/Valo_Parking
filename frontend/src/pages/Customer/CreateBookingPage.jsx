@@ -53,6 +53,8 @@ import {
 } from '../../services/bookingService';
 import { QRCodeSVG } from 'qrcode.react';
 import { createTopUpUrl, getTopUpStatus } from '../../services/walletService';
+import { usePaymentTimeLeft } from '../../utils/usePaymentTimeLeft';
+import { clearPendingBookingPayment, expiredBookingPaymentMessage, readPendingBookingPayment, writePendingBookingPayment } from '../../utils/pendingBookingPayment';
 import {
   filterUnexpiredBookingCart,
   readBookingCart,
@@ -800,8 +802,9 @@ export default function CreateBookingPage() {
   const [success, setSuccess] = useState('');
 
   // New states for Booking flow
-  const [showTopUpModal, setShowTopUpModal] = useState(false);
-  const [topUpData, setTopUpData] = useState(null); // { qrCode, checkoutUrl, amount }
+  const [showTopUpModal, setShowTopUpModal] = useState(() => Boolean(readPendingBookingPayment('web')));
+  const [topUpData, setTopUpData] = useState(() => readPendingBookingPayment('web'));
+  const paymentTime = usePaymentTimeLeft(topUpData?.expiresAt);
   const [topUpLoading, setTopUpLoading] = useState(false);
   const [topUpSuccess, setTopUpSuccess] = useState(false);
 
@@ -1338,7 +1341,7 @@ export default function CreateBookingPage() {
     };
   }, []);
 
-  const latestActions = useRef({ loadData, handleCreateBooking: null });
+  const latestActions = useRef({ loadData });
   useEffect(() => {
     latestActions.current.loadData = loadData;
   });
@@ -1346,23 +1349,48 @@ export default function CreateBookingPage() {
   useEffect(() => {
     if (!showTopUpModal || !topUpData?.orderCode) return undefined;
 
+    let checking = false;
+    let stopped = false;
     const intervalId = setInterval(async () => {
+      if (checking || stopped) return;
+      checking = true;
       try {
         const statusRes = await getTopUpStatus(topUpData.orderCode);
-        const txStatus = String(statusRes.data?.data?.status || "").toUpperCase();
+        if (stopped) return;
+        const payment = statusRes.data?.data;
+        const txStatus = String(payment?.status || "").toUpperCase();
+        if (payment?.expiresAt && payment.expiresAt !== topUpData.expiresAt && payment.bookingStatus === 'waiting') {
+          const updated = { ...topUpData, expiresAt: payment.expiresAt };
+          writePendingBookingPayment('web', updated);
+          setTopUpData(updated);
+        }
+        if (payment?.bookingStatus === 'waiting') return;
 
         if (["COMPLETED", "SUCCESS", "PAID"].includes(txStatus)) {
           clearInterval(intervalId);
           setTopUpSuccess(true);
-          await latestActions.current.loadData(true);
-          if (latestActions.current.handleCreateBooking) {
-            await latestActions.current.handleCreateBooking();
+          if (payment.bookingStatus === 'booked') {
+            if (payment.booking?.bookings?.length) {
+              setBookingInfo(payment.booking);
+              setShowSuccessModal(true);
+            }
+            setCartItems(current => current.filter(item => !topUpData.holdIds?.includes(item.holdId)));
+          } else if (payment.walletOnlyReason === 'expired') {
+            setError('');
+            setSuccess(expiredBookingPaymentMessage(language));
+          } else {
+            setError(language === 'vi'
+              ? 'Tiền đã được cộng vào ví. Vui lòng kiểm tra và chọn lại ô đỗ.'
+              : 'Funds were added to your wallet. Please check availability and select a space again.');
           }
+          clearPendingBookingPayment('web');
           setShowTopUpModal(false);
           setTopUpData(null);
           setTopUpSuccess(false);
+          await latestActions.current.loadData(true);
         } else if (["CANCELLED", "CANCELED", "FAILED"].includes(txStatus)) {
           clearInterval(intervalId);
+          clearPendingBookingPayment('web');
           setShowTopUpModal(false);
           setTopUpData(null);
           setTopUpSuccess(false);
@@ -1370,11 +1398,13 @@ export default function CreateBookingPage() {
         }
       } catch (err) {
         console.error("Polling error:", err);
+      } finally {
+        checking = false;
       }
     }, 3000);
 
-    return () => clearInterval(intervalId);
-  }, [showTopUpModal, topUpData?.orderCode, t]);
+    return () => { stopped = true; clearInterval(intervalId); };
+  }, [showTopUpModal, topUpData, language, t]);
 
   useEffect(() => {
     if (!showSuccessModal || !bookingInfo || telegramBookingId) return undefined;
@@ -1693,9 +1723,20 @@ export default function CreateBookingPage() {
     try {
       const topUpRes = await createTopUpUrl(amountToTopUp, {
         purpose: 'booking_shortfall',
+        checkout: {
+          bookingSource: 'WEB_BOOKING',
+          expectedTotal: cartGrandTotal,
+          items: cartApiItems.map(item => ({
+            ...item, holdId: cartItems.find(cartItem => cartItem.clientItemId === item.clientItemId)?.holdId,
+          })),
+        },
       });
       if (topUpRes.ok) {
-        setTopUpData(topUpRes.data?.data);
+        const payment = { ...topUpRes.data?.data, holdIds: cartItems.map(item => item.holdId) };
+        writePendingBookingPayment('web', payment);
+        setTopUpData(payment);
+        setCartItems(current => current.map(item => payment.holdIds.includes(item.holdId)
+          ? { ...item, holdExpiresAt: payment.expiresAt } : item));
         setShowTopUpModal(true);
       } else if (isPolicyAcceptanceRequired(topUpRes.data)) {
         setMissingPolicies(extractMissingPolicies(topUpRes.data));
@@ -1719,16 +1760,18 @@ export default function CreateBookingPage() {
     try {
       if (orderCode) {
         const cancelRes = await getTopUpStatus(orderCode, true);
-        if (!cancelRes.ok) {
+        if (!cancelRes.ok || cancelRes.data?.data?.status !== 'CANCELLED') {
           setError(cancelRes.data?.message || t('booking.couldNotCancelThePendingTopup'));
+          return;
         }
       }
-    } catch {
-      setError(t('booking.networkErrorWhileCancellingThePendingTopup'));
-    } finally {
+      clearPendingBookingPayment('web');
       setShowTopUpModal(false);
       setTopUpData(null);
       setTopUpSuccess(false);
+    } catch {
+      setError(t('booking.networkErrorWhileCancellingThePendingTopup'));
+    } finally {
       setTopUpLoading(false);
     }
   };
@@ -1910,10 +1953,6 @@ export default function CreateBookingPage() {
       setSubmitting(false);
     }
   };
-
-  useEffect(() => {
-    latestActions.current.handleCreateBooking = executeCheckoutCart;
-  });
 
   if (loading) {
     return (
@@ -2610,7 +2649,7 @@ export default function CreateBookingPage() {
               {t('booking.topUpRequired', { amount: formatMoney(topUpData.amount) })}
             </p>
 
-            <div className="bg-gray-50 border border-gray-100 p-4 rounded-2xl mb-4 shadow-inner">
+            {!paymentTime?.expired && <div className="bg-gray-50 border border-gray-100 p-4 rounded-2xl mb-4 shadow-inner">
               {topUpData.qrCode ? (
                 <QRCodeSVG value={topUpData.qrCode} size={200} />
               ) : (
@@ -2618,11 +2657,17 @@ export default function CreateBookingPage() {
                   {t('booking.noQr')}
                 </div>
               )}
-            </div>
+            </div>}
 
-            <p className="text-xs text-gray-500 font-medium mb-6">
+            {!paymentTime?.expired && <p className="text-xs text-gray-500 font-medium mb-6">
               {t('booking.scanToPay')}<br />
               Alternatively, <a href={topUpData.checkoutUrl} target="_blank" rel="noreferrer" className="text-blue-500 font-bold hover:underline">{t('booking.checkoutLink')}</a>.
+            </p>}
+            <p className="mb-4 text-sm font-semibold tabular-nums">
+              {paymentTime ? (paymentTime.expired
+                ? (language === 'vi' ? 'QR đã hết hạn. Đang kiểm tra giao dịch…' : 'QR expired. Checking payment…')
+                : (language === 'vi' ? 'Thời gian thanh toán còn ' : 'Time to pay: ') + paymentTime.label)
+                : (language === 'vi' ? 'Chưa có thông tin hạn thanh toán.' : 'Payment deadline is unavailable.')}
             </p>
 
             <div className="flex items-center justify-center gap-2 mb-6 text-sm text-gold font-black">

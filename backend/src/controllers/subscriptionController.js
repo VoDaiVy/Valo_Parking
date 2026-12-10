@@ -254,6 +254,11 @@ exports.handlePaymentWebhook = async (req, res, next) => {
       });
     }
 
+    // Booking handlers verify the link and transfer themselves. They can
+    // accept a matching signed transfer even after the link expires.
+    if (booking) return require('./bookingController').handleBookingWebhook(req, res, next);
+    if (topUp?.bookingCheckout) return require('./walletController').handleWebhook(req, res, next);
+
     const provider = await payos.paymentRequests.get(orderCode);
     assertPaymentMatches(provider, orderCode, expected);
     if (Number(payment.amount) !== expected
@@ -289,7 +294,6 @@ exports.handlePaymentWebhook = async (req, res, next) => {
       return res.json({ success: true });
     }
 
-    if (booking) return require('./bookingController').handleBookingWebhook(req, res, next);
     if (topUp) return require('./walletController').handleWebhook(req, res, next);
 
     req.user = { _id: purchase.user };
