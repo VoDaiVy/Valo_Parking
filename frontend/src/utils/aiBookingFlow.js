@@ -2,6 +2,7 @@ import { validDate, validTime } from './aiBookingValidation.js';
 import { isValidLicensePlate, normalizeLicensePlate } from './licensePlate.js';
 import { localizeAiBookingMessage } from './aiBookingMessages.js';
 import { MIN_BOOKING_DURATION_MINUTES, addBookingCalendarDays } from './bookingTimePolicy.js';
+import { findPreviousBookingForExtension } from './bookingContinuation.js';
 
 export const MAX_AI_BOOKING_ITEMS = 5;
 const activeStatus = new Set(['PAID', 'ACTIVE', 'PAUSED']);
@@ -465,15 +466,11 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
     const duplicate = sameVehicle.find((booking) => Date.parse(booking.scheduledStart) === Date.parse(start)
       && Date.parse(booking.scheduledEnd) === Date.parse(end));
     if (duplicate) return { existingBooking: duplicate };
-    const adjacent = sameVehicle.filter((booking) => booking._id
-      && Date.parse(booking.scheduledEnd) === Date.parse(start));
-    const current = adjacent.find((booking) => booking.isCurrentlyParked === true
-      && ['ACTIVE', 'PAUSED'].includes(normalize(booking.status)))
-      || adjacent.find((booking) => booking.isOwnedByRequester === true && normalize(booking.status) === 'PAID');
+    const current = findPreviousBookingForExtension(sameVehicle, request.vehicle.licensePlate, start, now);
     if (current) {
       const key = JSON.stringify([current._id, normalizePlate(current.licensePlate), start, end]);
       if (draft.assistantContext?.newBookingContinuationKey !== key) {
-        return { parkingContinuation: { booking: current, key, start, end } };
+        return { parkingContinuation: { booking: current, key, start, end, previousEnd: current.scheduledEnd } };
       }
     }
   }

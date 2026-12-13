@@ -1,6 +1,6 @@
 const Booking = require('../models/Booking');
 const Session = require('../models/Session');
-const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
+const { assertVehicleBookingAvailable } = require('./bookingSlotCommitService');
 const pricingEngine = require('./pricingEngine');
 const walletService = require('./walletService');
 const { findActiveSlotOwnership } = require('./membershipSlotOwnershipService');
@@ -8,6 +8,29 @@ const { findActiveSlotOwnership } = require('./membershipSlotOwnershipService');
 const fail = (message, statusCode = 400, code = 'BOOKING_MODIFICATION_INVALID') => {
   throw Object.assign(new Error(message), { statusCode, code });
 };
+
+const supportsBookingTimeModification = (source, expectedPreviousEnd) =>
+  source === 'AI_QUICK' || (source === 'MANUAL_CONTINUATION' && typeof expectedPreviousEnd === 'string');
+
+const BOOKING_LATE_CHECK_IN_MS = 15 * 60 * 1000;
+
+async function assertBookingContinuation(booking, expectedPreviousEnd, end, now = new Date(), session = null) {
+  const previousEnd = new Date(expectedPreviousEnd);
+  if (+previousEnd !== +booking.scheduledEnd || end <= previousEnd) {
+    fail('The original booking time changed. Please check it again.', 409, 'BOOKING_CONTINUATION_CHANGED');
+  }
+  if (now >= previousEnd) {
+    fail('The original booking has ended. Please make a separate booking.', 409, 'BOOKING_CONTINUATION_ENDED');
+  }
+  if (booking.status === 'PAID') {
+    if (+now > +booking.scheduledStart + BOOKING_LATE_CHECK_IN_MS) {
+      fail('The check-in window for the original booking has ended.', 409, 'BOOKING_CONTINUATION_CHECK_IN_EXPIRED');
+    }
+  } else if (!await Session.exists({ bookingId: booking._id, status: 'active', checkOutTime: null }).session(session)) {
+    fail('The vehicle is no longer in an active parking session.', 409, 'BOOKING_CONTINUATION_CHANGED');
+  }
+  return previousEnd;
+}
 
 const calculateModifiedBookingPrice = ({ booking, parkingPrice }) => {
   const newParkingAmount = Math.max(0, Number(parkingPrice) || 0);
@@ -39,8 +62,9 @@ const quoteBookingTimeModification = async ({
   now = new Date(),
   bookingSource,
 }) => {
-  const isAiQuickRequest = bookingSource === 'AI_QUICK';
-  if (!isAiQuickRequest) fail('Not found', 404, 'AI_QUICK_BOOKING_ONLY');
+  if (!supportsBookingTimeModification(bookingSource, expectedPreviousEnd)) {
+    fail('Not found', 404, 'AI_QUICK_BOOKING_ONLY');
+  }
   if (!booking) fail('Booking not found', 404, 'BOOKING_NOT_FOUND');
   if (!['PAID', 'ACTIVE', 'PAUSED'].includes(booking.status)) {
     fail('Booking can only be modified in PAID, ACTIVE, or PAUSED status');
@@ -48,35 +72,28 @@ const quoteBookingTimeModification = async ({
   if (booking.modificationCount >= 3) {
     fail('You have reached the limit of 3 modifications for this booking', 400, 'BOOKING_MODIFICATION_LIMIT');
   }
-  if (booking.status === 'PAID'
+  const isContinuation = expectedPreviousEnd !== undefined;
+  if (!isContinuation && booking.status === 'PAID'
     && booking.scheduledStart.getTime() - now.getTime() < 30 * 60 * 1000) {
     fail('Booking can only be modified at least 30 minutes before the original start time');
   }
 
-  const isContinuation = expectedPreviousEnd !== undefined;
   const start = booking.status === 'PAID' && !isContinuation ? new Date(newStart) : booking.scheduledStart;
   const end = new Date(newEnd);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) fail('Invalid booking time');
-  if (booking.status === 'PAID' && start <= now) fail('New time must be in the future');
+  if (!isContinuation && booking.status === 'PAID' && start <= now) fail('New time must be in the future');
+
+  const availabilityStart = isContinuation ? await assertBookingContinuation(booking, expectedPreviousEnd, end, now) : start;
 
   const durationMs = end.getTime() - start.getTime();
   if (durationMs <= 0 || end <= now) fail('Invalid new end time');
   if (durationMs < 30 * 60 * 1000) fail('Thời gian đặt chỗ phải tối thiểu 30 phút.');
 
   if (isContinuation) {
-    const previousEnd = new Date(expectedPreviousEnd);
-    if (Number(previousEnd) !== Number(booking.scheduledEnd) || end <= previousEnd
-      || (booking.status !== 'PAID' && !await Session.exists({ bookingId: booking._id, status: 'active', checkOutTime: null }))) {
-      fail('Lượt đặt đã thay đổi hoặc xe đã rời bãi. Hãy kiểm tra lại.', 409, 'BOOKING_CONTINUATION_CHANGED');
-    }
-    const otherBooking = await Booking.exists({
-      _id: { $ne: booking._id },
-      status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
-      licensePlate: new RegExp(`^${[...normalizeLicensePlate(booking.licensePlate)].join('[^A-Z0-9]*')}$`, 'i'),
-      scheduledStart: { $lt: end },
-      scheduledEnd: { $gt: previousEnd },
+    await assertVehicleBookingAvailable({
+      bookingId: booking._id, vehicleId: booking.vehicleId, licensePlate: booking.licensePlate,
+      start: availabilityStart, end,
     });
-    if (otherBooking) fail('Xe đã có lượt đặt trong khoảng thời gian gia hạn.', 409, 'VEHICLE_BOOKING_OVERLAP');
   }
 
   const subscriptionInfo = await findActiveSlotOwnership({
@@ -94,7 +111,7 @@ const quoteBookingTimeModification = async ({
     parkingSlot: booking.parkingSlot,
     status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
     scheduledStart: { $lt: end },
-    scheduledEnd: { $gt: start },
+    scheduledEnd: { $gt: availabilityStart },
   });
   if (slotOverlap) fail(
     'This slot already has another booking during the new time frame',
@@ -121,6 +138,7 @@ const quoteBookingTimeModification = async ({
   return {
     start,
     end,
+    availabilityStart,
     durationHours: pricing.durationHours,
     newParkingAmount,
     preservedNonParkingAmount,
@@ -133,4 +151,7 @@ const quoteBookingTimeModification = async ({
   };
 };
 
-module.exports = { calculateModifiedBookingPrice, quoteBookingTimeModification };
+module.exports = {
+  calculateModifiedBookingPrice, quoteBookingTimeModification, supportsBookingTimeModification,
+  assertBookingContinuation, BOOKING_LATE_CHECK_IN_MS,
+};

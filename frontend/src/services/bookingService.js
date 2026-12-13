@@ -170,6 +170,18 @@ export const quoteBookingTimeModification = (bookingId, payload) =>
     body: JSON.stringify(payload),
   });
 
+// Older servers expose the same continuation quote under the original source.
+// Retry only the read-only quote and carry its accepted source into confirmation.
+export async function quoteManualBookingContinuation(bookingId, times) {
+  let payload = { ...times, bookingSource: 'MANUAL_CONTINUATION' };
+  let response = await quoteBookingTimeModification(bookingId, payload);
+  if (response.status === 404 && response.data?.message === 'Not found') {
+    payload = { ...payload, bookingSource: 'AI_QUICK' };
+    response = await quoteBookingTimeModification(bookingId, payload);
+  }
+  return { payload, response };
+}
+
 export const modifyAiBookingTime = (bookingId, payload) =>
   apiFetch(`/bookings/${bookingId}/ai-time`, {
     method: 'PUT',

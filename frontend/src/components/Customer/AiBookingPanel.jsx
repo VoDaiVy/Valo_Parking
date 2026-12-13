@@ -953,8 +953,8 @@ export default function AiBookingPanel({
         : `Xe ${booking.licensePlate} đã có lượt đặt trong khung giờ đó ở ô ${booking.parkingSlot}.`);
       return;
     }
-    const { booking, start, end } = proposal;
-    const startTime = vnParts(start);
+    const { booking, previousEnd, end } = proposal;
+    const startTime = vnParts(previousEnd);
     const endTime = vnParts(end);
     const bookingDescription = languageRef.current === 'en'
       ? (booking.isCurrentlyParked
@@ -970,13 +970,13 @@ export default function AiBookingPanel({
 
   const selectParkingExtension = async (proposal) => {
     if (busyRef.current) return;
-    const { booking, start, end } = proposal;
+    const { booking, previousEnd, end } = proposal;
     const request = requestRef.current;
     const originalStart = vnParts(bookingStart(booking));
     const newEnd = vnParts(end);
     const extensionEdit = {
       startDate: originalStart.date, startTime: originalStart.time,
-      endDate: newEnd.date, endTime: newEnd.time, expectedPreviousEnd: start,
+      endDate: newEnd.date, endTime: newEnd.time, expectedPreviousEnd: previousEnd,
     };
     busyRef.current = true;
     setBusy(true);

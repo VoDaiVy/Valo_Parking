@@ -4,6 +4,7 @@ import { useLanguage } from '../../i18n/hooks/useLanguage';
 import TelegramReceiptModal from '../../components/TelegramReceiptModal';
 import TelegramReceiptButton from '../../components/TelegramReceiptButton';
 import BookingFeedbackModal from '../../components/Customer/BookingFeedbackModal';
+import ExtendParkingDialog from '../../components/Customer/ExtendParkingDialog';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -30,7 +31,6 @@ import {
 } from 'lucide-react';
 import {
   cancelBooking,
-  extendBooking,
   getBookingCancellationQuote,
   getBookingQr,
   getMyBookings,
@@ -105,13 +105,6 @@ const statusClass = (status) => {
   return 'bg-amber-500/10 text-amber-300 border border-amber-500/30';
 };
 
-const addMinutesLocalInput = (dateValue, minutes) => {
-  const date = new Date(dateValue);
-  date.setMinutes(date.getMinutes() + minutes);
-  const pad = (value) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
-
 const getBookingTiming = (booking) => {
   const now = new Date();
   const status = getBookingStatus(booking);
@@ -122,7 +115,7 @@ const getBookingTiming = (booking) => {
 
   return {
     canEditBeforeCheckIn: status === 'PAID' && now < start,
-    canExtend: ['PAID', 'ACTIVE', 'PAUSED'].includes(status),
+    canExtend: ['PAID', 'ACTIVE', 'PAUSED'].includes(status) && now < end,
     canComplete: false, // Customers cannot complete/check-out remotely. Must use Kiosk.
     isNearExpiry: status === 'ACTIVE' && minutesToEnd > 0 && minutesToEnd <= 30,
     minutesToStart,
@@ -195,7 +188,6 @@ export default function BookingPage() {
   const [vehicles, setVehicles] = useState([]);
   const [vehicleInput, setVehicleInput] = useState('');
   const [manualPlateInput, setManualPlateInput] = useState('');
-  const [extendEndTime, setExtendEndTime] = useState('');
   const [qrDialog, setQrDialog] = useState(null);
   const [telegramBookingId, setTelegramBookingId] = useState(null);
   const [qrLoading, setQrLoading] = useState(false);
@@ -306,8 +298,7 @@ export default function BookingPage() {
   };
 
   const openExtendDialog = (booking, minutes = 60) => {
-    setDialog({ type: 'extend', booking });
-    setExtendEndTime(addMinutesLocalInput(getBookingEnd(booking), minutes));
+    setDialog({ type: 'extend', booking, minutes });
     setError('');
   };
 
@@ -333,26 +324,6 @@ export default function BookingPage() {
     if (res) {
       setDialog(null);
       setSuccess(t('myBookings.vehicleUpdatedSuccessfully'));
-    }
-  };
-
-  const submitExtension = async () => {
-    if (!dialog?.booking || !extendEndTime) {
-      setError(t('myBookings.newEndTimeIsRequired'));
-      return;
-    }
-
-    const res = await runBookingAction(`extend-${dialog.booking._id}`, () =>
-      extendBooking(dialog.booking._id, {
-        newStart: new Date(getBookingStart(dialog.booking)).toISOString(),
-        newEnd: new Date(extendEndTime).toISOString(),
-      })
-    );
-
-    if (res) {
-      setDialog(null);
-      const extra = res.data?.data?.extraAmount || 0;
-      setSuccess(extra > 0 ? `Booking extended. Wallet charged ${formatMoney(extra)}.` : t('myBookings.bookingExtended'));
     }
   };
 
@@ -629,13 +600,34 @@ export default function BookingPage() {
 
       {linkedBookingId && !activeFeedbackBooking && <p role="alert" className="mt-4 text-rose-300">{t('myBookings.theLinkedBookingIsUnavailable')}</p>}
       {activeFeedbackBooking && <BookingFeedbackModal key={activeFeedbackBooking._id} booking={activeFeedbackBooking} refreshKey={feedbackLocation.key} onClose={closeFeedback} onSubmitted={() => loadData(true)} />}
-      {dialog && (
+      {dialog?.type === 'extend' && (
+        <ExtendParkingDialog
+          key={dialog.booking._id}
+          bookingId={dialog.booking._id}
+          start={getBookingStart(dialog.booking)}
+          end={getBookingEnd(dialog.booking)}
+          initialMinutes={dialog.minutes}
+          slotLabel={`${t('myBookings.slot')} ${getBookingSlot(dialog.booking)} - ${getBookingFloorLabel(dialog.booking, floorsById)}`}
+          onClose={() => setDialog(null)}
+          onExtended={(updatedBooking) => {
+            if (updatedBooking?._id) {
+              setBookings((current) => current.map((booking) => booking._id === updatedBooking._id
+                ? { ...booking, ...updatedBooking }
+                : booking));
+            }
+            setDialog(null);
+            setSuccess(t('myBookings.bookingExtended'));
+            void loadData(true);
+          }}
+        />
+      )}
+      {dialog?.type === 'plate' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#121212] p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4 mb-5">
               <div>
                 <h3 className="text-xl font-black text-white">
-                  {dialog.type === 'plate' ? t('customer.changePlate') : t('customer.extendParking')}
+                  {t('customer.changePlate')}
                 </h3>
                 <p className="text-sm text-white/45 mt-1">
                   {t('myBookings.slot')} {getBookingSlot(dialog.booking)} - {getBookingFloorLabel(dialog.booking, floorsById)}
@@ -657,7 +649,6 @@ export default function BookingPage() {
               </div>
             )}
 
-            {dialog.type === 'plate' ? (
               <div className="space-y-4">
                 <label className="block">
                   <span className="text-[11px] font-bold uppercase tracking-widest text-white/35">{t('customer.selectVehicle')}</span>
@@ -688,33 +679,6 @@ export default function BookingPage() {
                   </label>
                 )}
               </div>
-            ) : (
-              <div className="space-y-4">
-                <label className="block">
-                  <span className="text-[11px] font-bold uppercase tracking-widest text-white/35">{t('myBookings.newEndTime')}</span>
-                  <input
-                    type="datetime-local"
-                    value={extendEndTime}
-                    min={addMinutesLocalInput(getBookingEnd(dialog.booking), 30)}
-                    onChange={(event) => setExtendEndTime(event.target.value)}
-                    className="mt-2 w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white outline-none focus:border-yellow-400"
-                  />
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[30, 60, 120].map((minutes) => (
-                    <button
-                      key={minutes}
-                      type="button"
-                      onClick={() => setExtendEndTime(addMinutesLocalInput(getBookingEnd(dialog.booking), minutes))}
-                      className="rounded-xl border border-white/10 px-3 py-2 text-xs font-bold text-white/60 hover:text-white hover:bg-white/5 transition flex items-center justify-center gap-1"
-                    >
-                      <Clock size={13} />
-                      +{minutes >= 60 ? `${minutes / 60}h` : `${minutes}m`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             <div className="mt-6 flex gap-3">
               <button
@@ -727,7 +691,7 @@ export default function BookingPage() {
               <button
                 type="button"
                 disabled={Boolean(actionLoading)}
-                onClick={dialog.type === 'plate' ? submitPlateChange : submitExtension}
+                onClick={submitPlateChange}
                 className="flex-1 rounded-2xl bg-yellow-400 px-4 py-3 text-sm font-black text-black hover:bg-yellow-300 transition disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {actionLoading ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}

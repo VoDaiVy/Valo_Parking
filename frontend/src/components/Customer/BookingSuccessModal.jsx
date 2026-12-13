@@ -14,7 +14,7 @@ const dateTime = value => {
     : 'Unavailable';
 };
 
-export default function BookingSuccessModal({ bookingInfo, countdown = 10, telegramBookingId, onReceipt }) {
+export default function BookingSuccessModal({ bookingInfo, countdown, telegramBookingId, onReceipt }) {
   const { t } = useLanguage();
   const { bookings, total } = bookingConfirmationSummary(bookingInfo);
   const [selectedIndex, setSelectedIndex] = useState(0);
