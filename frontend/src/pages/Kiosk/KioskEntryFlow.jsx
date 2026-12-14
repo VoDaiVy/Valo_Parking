@@ -33,6 +33,8 @@ const createEmptyKioskFormData = () => ({
   suggestedFloorId: null,
   suggestedFloorName: null,
   upcomingBookingTooEarly: null,
+  earlyCheckInAccepted: false,
+  earlyCheckInMode: null,
   step3Mode: 'policy',
   durationHours: 1,
   entryImageBase64: null,
@@ -381,7 +383,24 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
         ? latestFormData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
         : '';
       const now = new Date();
-      const endTime = new Date(now.getTime() + 60 * 60 * 1000);
+      let endTime = new Date(now.getTime() + 60 * 60 * 1000);
+      if (
+        latestFormData.earlyCheckInMode === 'SWAP_BOOKING_SLOT' &&
+        latestFormData.upcomingBookingTooEarly?.scheduledEnd
+      ) {
+        const bookingEndDate = new Date(latestFormData.upcomingBookingTooEarly.scheduledEnd);
+        if (!Number.isNaN(bookingEndDate.getTime()) && bookingEndDate > now) {
+          endTime = bookingEndDate;
+        }
+      } else if (
+        latestFormData.earlyCheckInMode === 'TEMP_SLOT_MOVE' &&
+        latestFormData.upcomingBookingTooEarly?.scheduledStart
+      ) {
+        const bookingStartDate = new Date(latestFormData.upcomingBookingTooEarly.scheduledStart);
+        if (!Number.isNaN(bookingStartDate.getTime()) && bookingStartDate > now) {
+          endTime = bookingStartDate;
+        }
+      }
 
       const res = await createBookingHold({
         floorId: latestFormData.floorId,
@@ -454,6 +473,8 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
           bookingId: formData.bookingId,
           bookingHoldId: formData.bookingHoldId,
           isAutoReallocated: Boolean(formData.slotAutoReallocated),
+          earlyCheckInAccepted: Boolean(formData.earlyCheckInAccepted),
+          earlyCheckInMode: formData.earlyCheckInMode || null,
           entryGate: assignedGate || 'ENTRY_1',
         }),
       });
@@ -506,6 +527,8 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
         bookingId: formData.bookingId,
         bookingHoldId: formData.bookingHoldId,
         isAutoReallocated: Boolean(formData.slotAutoReallocated),
+        earlyCheckInAccepted: Boolean(formData.earlyCheckInAccepted),
+        earlyCheckInMode: formData.earlyCheckInMode || null,
         entryGate: assignedGate || 'ENTRY_1',
       }),
     });
