@@ -8,6 +8,7 @@ import { useQrScannerListener } from '../../hooks/useQrScannerListener';
 import { normalizeLicensePlate } from '../../utils/licensePlate';
 import {
   captureVideoLaneBase64,
+  computeDataUrlMotionSignature,
   computeLaneFrameSignature,
   hasLaneMotionChanged,
   rotateImageBase64,
@@ -264,6 +265,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
               phone: data.data?.session?.user?.phone || data.data?.session?.vehicle?.ownerPhone || null,
               amountToPay: data.data?.amountToPay || 0,
               parkingDuration: data.data?.parkingDuration || '1 hrs',
+              invoiceData: data.data || null,
               exitImageBase64: imageBase64,
               timestamp: Date.now(),
             },
@@ -439,12 +441,16 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
     setErrorMessage('');
   };
 
-  // Camera Scanning Loop (Tự động quét thông minh từ luồng camera C270 của PC hoặc Camera local)
+  // Camera Scanning Loop (Instant Motion Trigger: kích hoạt ngay khi có xe/chuyển động, 0% AI CPU khi cổng trống)
+  const motionSigRef = useRef(null);
+  const probeBusyRef = useRef(false);
+
   useEffect(() => {
     let interval;
     let consecutiveEmptyFrames = 0;
 
     interval = setInterval(async () => {
+      if (probeBusyRef.current) return;
       if (isScanningRef.current) {
         if (Date.now() - scanStartedAtRef.current > 11000) {
           console.warn('[KioskOut] Scan watchdog: releasing stuck scan lock after 11s');
@@ -465,40 +471,80 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
 
       const now = Date.now();
       if (now < resumeCooldownUntilRef.current) return;
-      const heartbeatDue = now - lastAiScanAtRef.current >= 1500; // Mỗi 1.5 giây quét AI
-      if (!heartbeatDue) return;
 
-      lastAiScanAtRef.current = now;
-      scanStartedAtRef.current = now;
-      isScanningRef.current = true;
-
+      probeBusyRef.current = true;
       try {
-        let result = null;
-        // 1. Ưu tiên quét trực tiếp trên frame live truyền từ webcam C270 của PC
-        // (Backend ai_service /scan đã tự động thử cả góc 0° và 180°, không cần gọi lại lần 2)
-        if (currentRemoteFrame) {
-          try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 10000);
-            const response = await fetch(`${API_BASE}/ai/scan-plate`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ image: currentRemoteFrame, lane: cameraLane, gate: targetGate || 'EXIT_1' }),
-              signal: controller.signal,
-            });
-            clearTimeout(timeoutId);
-            const data = await response.json();
-            const detectedPlate = data.plate || data.licensePlate || data.data?.licensePlate || data.data?.plate;
-            const normalized = normalizeLicensePlate(detectedPlate);
-            if (response.ok && data.success && isLikelyVietnamesePlate(normalized)) {
-              result = { plate: normalized, imageBase64: currentRemoteFrame };
-            }
-          } catch (e) {
-            if (e?.name !== 'AbortError') {
-              console.warn('[KioskOut] AI scan on remote frame error:', e?.message);
+        const sig = currentRemoteFrame
+          ? await computeDataUrlMotionSignature(currentRemoteFrame)
+          : computeLaneFrameSignature(video, cameraLane, cameraConfigRef.current);
+
+        const changed = sig && motionSigRef.current
+          ? hasLaneMotionChanged(motionSigRef.current, sig, 6.5)
+          : Boolean(!motionSigRef.current && sig);
+
+        const hasActivePlate = Boolean(lastScannedPlateRef.current?.plate);
+        const heartbeatInterval = hasActivePlate ? 4500 : 8000;
+        const heartbeatDue = now - lastAiScanAtRef.current >= heartbeatInterval;
+
+        if (!changed && !heartbeatDue) return;
+        if (changed && now - lastAiScanAtRef.current < 900) return;
+
+        if (changed) {
+          await new Promise((r) => setTimeout(r, 220));
+          if (isScanningRef.current || qrScanningRef.current || showQrModal) return;
+          const settledRemote = remoteFrameRef.current;
+          const settledSig = settledRemote
+            ? await computeDataUrlMotionSignature(settledRemote)
+            : (video && video.readyState === video.HAVE_ENOUGH_DATA
+              ? computeLaneFrameSignature(video, cameraLane, cameraConfigRef.current)
+              : null);
+          motionSigRef.current = settledSig || sig;
+        } else if (sig) {
+          motionSigRef.current = sig;
+        }
+
+        const scanNow = Date.now();
+        lastAiScanAtRef.current = scanNow;
+        scanStartedAtRef.current = scanNow;
+        isScanningRef.current = true;
+
+        try {
+          let result = null;
+          const activeRemote = remoteFrameRef.current || currentRemoteFrame;
+          if (activeRemote) {
+            try {
+              await new Promise((r) => setTimeout(r, 120));
+              const secondRemote = remoteFrameRef.current;
+              const burstFrames = secondRemote && secondRemote !== activeRemote ? [secondRemote] : undefined;
+
+              const controller = new AbortController();
+              const timeoutId = setTimeout(() => controller.abort(), 10000);
+              const response = await fetch(`${API_BASE}/ai/scan-plate`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  image: activeRemote,
+                  ...(burstFrames ? { frames: burstFrames } : {}),
+                  upright: true,
+                  autoScan: true,
+                  lane: cameraLane,
+                  gate: targetGate || 'EXIT_1',
+                }),
+                signal: controller.signal,
+              });
+              clearTimeout(timeoutId);
+              const data = await response.json();
+              const detectedPlate = data.plate || data.licensePlate || data.data?.licensePlate || data.data?.plate;
+              const normalized = normalizeLicensePlate(detectedPlate);
+              if (response.ok && data.success && isLikelyVietnamesePlate(normalized)) {
+                result = { plate: normalized, imageBase64: activeRemote };
+              }
+            } catch (e) {
+              if (e?.name !== 'AbortError') {
+                console.warn('[KioskOut] AI scan on remote frame error:', e?.message);
+              }
             }
           }
-        }
 
         // 2. Nếu không có remote frame thì fallback quét camera local
         if (!result && hasLocalVideo) {
@@ -556,7 +602,10 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
         isScanningRef.current = false;
         setIsScanning(false);
       }
-    }, 1000);
+      } finally {
+        probeBusyRef.current = false;
+      }
+    }, 160);
 
     return () => {
       if (interval) clearInterval(interval);

@@ -1232,6 +1232,7 @@ If isParkingLotScene is false:
           .map((s) => s.plate.replace(/[^A-Z0-9]/gi, '').toUpperCase())
       );
 
+      const pendingEarlyMoveWrites = [];
       const enrichedSlots = normalizedScannedSlots.map((slot) => {
         const slotCodeUpper = slot.slotCode?.toUpperCase();
         const expectedSession = sessionBySlot.get(slotCodeUpper) || null;
@@ -1259,7 +1260,53 @@ If isParkingLotScene is false:
           } else if (actualSession) {
             matchedSession = actualSession;
             const assignedSlotUpper = actualSession.parkingSlot?.toUpperCase();
-            if (assignedSlotUpper && assignedSlotUpper !== slotCodeUpper) {
+            const pendingTargetUpper = actualSession.earlyCheckIn?.pendingMoveToSlot?.toUpperCase();
+            const pendingMoveAtMs = actualSession.earlyCheckIn?.pendingMoveAt
+              ? new Date(actualSession.earlyCheckIn.pendingMoveAt).getTime()
+              : 0;
+            if (
+              pendingTargetUpper &&
+              pendingTargetUpper === slotCodeUpper &&
+              (!pendingMoveAtMs || Date.now() >= pendingMoveAtMs - 5 * 60 * 1000)
+            ) {
+              const oldTempSlot = actualSession.parkingSlot;
+              const oldTempFloorId = actualSession.floorId;
+              pendingEarlyMoveWrites.push(
+                Session.updateOne(
+                  { _id: actualSession._id },
+                  {
+                    $set: {
+                      parkingSlot: slotCodeUpper,
+                      floorId: actualSession.earlyCheckIn?.pendingMoveToFloorId || actualSession.floorId,
+                      'earlyCheckIn.pendingMoveToSlot': null,
+                      'earlyCheckIn.pendingMoveToFloorId': null,
+                    },
+                  }
+                )
+              );
+              if (oldTempSlot && oldTempFloorId) {
+                pendingEarlyMoveWrites.push(
+                  Slot.updateOne(
+                    { floorID: oldTempFloorId, slotNumber: oldTempSlot.toUpperCase() },
+                    {
+                      $set: {
+                        status: 'available',
+                        'aiObservation.occupied': false,
+                        'aiObservation.sessionId': null,
+                        'aiObservation.violationType': null,
+                        'aiObservation.expectedSlot': null,
+                        'aiObservation.expectedPlate': null,
+                      },
+                    }
+                  )
+                );
+              }
+              actualSession.parkingSlot = slotCodeUpper;
+              isViolation = false;
+              violationType = null;
+              expectedSlot = slotCodeUpper;
+              violationMessage = null;
+            } else if (assignedSlotUpper && assignedSlotUpper !== slotCodeUpper) {
               isViolation = true;
               violationType = 'WRONG_SLOT_VIOLATION';
               expectedSlot = actualSession.parkingSlot;
@@ -1374,6 +1421,10 @@ If isParkingLotScene is false:
           session: matchedSession || null,
         };
       });
+
+      if (pendingEarlyMoveWrites.length > 0) {
+        await Promise.all(pendingEarlyMoveWrites);
+      }
 
       // -------------------------------------------------------------
       // Smart Diffing & Persistence into MongoDB (Slot & SlotAuditLog)

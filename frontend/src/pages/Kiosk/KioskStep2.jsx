@@ -251,7 +251,27 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
       try {
         const effectiveHours = Number(formData.durationHours || (bookingMode === 'daily' ? 24 : 1));
         const startTimeStr = new Date().toISOString();
-        const endTimeStr = new Date(Date.now() + effectiveHours * 60 * 60 * 1000).toISOString();
+        let endTimeMs = Date.now() + effectiveHours * 60 * 60 * 1000;
+        if (
+          formData.earlyCheckInAccepted &&
+          formData.earlyCheckInMode === 'SWAP_BOOKING_SLOT' &&
+          formData.upcomingBookingTooEarly?.scheduledEnd
+        ) {
+          const parsedEnd = new Date(formData.upcomingBookingTooEarly.scheduledEnd).getTime();
+          if (!Number.isNaN(parsedEnd) && parsedEnd > Date.now()) {
+            endTimeMs = parsedEnd;
+          }
+        } else if (
+          formData.earlyCheckInAccepted &&
+          formData.earlyCheckInMode === 'TEMP_SLOT_MOVE' &&
+          formData.upcomingBookingTooEarly?.scheduledStart
+        ) {
+          const parsedStart = new Date(formData.upcomingBookingTooEarly.scheduledStart).getTime();
+          if (!Number.isNaN(parsedStart) && parsedStart > Date.now()) {
+            endTimeMs = parsedStart;
+          }
+        }
+        const endTimeStr = new Date(endTimeMs).toISOString();
 
         const availableRes = await getAvailableBookingSlots({
           startTime: startTimeStr,
@@ -273,7 +293,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
     };
 
     fetchAvailable();
-  }, [formData.durationHours, bookingMode]);
+  }, [formData.durationHours, bookingMode, formData.earlyCheckInAccepted, formData.earlyCheckInMode, formData.upcomingBookingTooEarly]);
 
   // Khóa ô đỗ (Hold) tuần tự khi khách chọn ô trên bản đồ 2D, chống race condition khi bấm nhanh hoặc mạng deploy trễ
   const handleSlotSelect = async (slot, floorId) => {
@@ -578,7 +598,12 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
                   <span>All of your VIP subscription slots are currently occupied by your vehicles. Select an available slot below — standard hourly rate applies.</span>
                 )}
                 {!formData.isVipReallocation && !formData.isBookingReallocation && !formData.quotaExhausted && formData.upcomingBookingTooEarly && (
-                  <span>Your booking at slot <strong>{formData.upcomingBookingTooEarly.parkingSlot}</strong> is scheduled for {new Date(formData.upcomingBookingTooEarly.scheduledStart).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} (more than 30 min away). Continuing now starts a standard hourly session.</span>
+                  <span>
+                    Booked slot <strong>{formData.upcomingBookingTooEarly.slotCode || formData.upcomingBookingTooEarly.parkingSlot}</strong> ({new Date(formData.upcomingBookingTooEarly.scheduledStart).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}) is currently busy.{' '}
+                    {formData.earlyCheckInMode === 'SWAP_BOOKING_SLOT'
+                      ? `Select an available slot below to transfer your booking cleanly (early surcharge: ${Number(formData.upcomingBookingTooEarly.earlyFeeAmount || 0).toLocaleString('vi-VN')} VND).`
+                      : `Select a temporary slot below before moving to ${formData.upcomingBookingTooEarly.slotCode || formData.upcomingBookingTooEarly.parkingSlot} at booking time (early surcharge: ${Number(formData.upcomingBookingTooEarly.earlyFeeAmount || 0).toLocaleString('vi-VN')} VND).`}
+                  </span>
                 )}
               </div>
             )}
