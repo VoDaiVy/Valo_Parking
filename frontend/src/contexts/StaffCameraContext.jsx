@@ -208,11 +208,12 @@ export function StaffCameraProvider({ children }) {
     if (foregroundCaptureRef.current) {
       return foregroundCaptureRef.current();
     }
+    const { leftRole, rightRole } = rolesRef.current;
     const entryFrame = (bgEntryVideoRef.current && bgEntryVideoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
-      ? captureVideoLaneBase64(bgEntryVideoRef.current, bgEntryCanvasRef.current, 'entry', configRef.current)
+      ? captureVideoLaneBase64(bgEntryVideoRef.current, bgEntryCanvasRef.current, 'entry', configRef.current, leftRole)
       : null;
     const exitFrame = (bgExitVideoRef.current && bgExitVideoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
-      ? captureVideoLaneBase64(bgExitVideoRef.current, bgExitCanvasRef.current, 'exit', configRef.current)
+      ? captureVideoLaneBase64(bgExitVideoRef.current, bgExitCanvasRef.current, 'exit', configRef.current, rightRole)
       : null;
     return { ENTRY_1: entryFrame, EXIT_1: exitFrame };
   }, []);
@@ -267,6 +268,14 @@ export function StaffCameraProvider({ children }) {
 
             const v = verifyRes.data?.data;
             if (!verifyRes.ok || !v || v.isActive) return;
+
+            if (v.upcomingBookingTooEarly?.requiresConfirmation) {
+              toast(
+                `Xe ${data.licensePlate} đến sớm ${v.upcomingBookingTooEarly.earlyMinutes}p (Booking ${v.upcomingBookingTooEarly.parkingSlot}) — Staff vui lòng xác nhận vào sớm trên Gate Control.`,
+                { id: `gm65-early-${data.licensePlate}`, icon: '⏳' }
+              );
+              return;
+            }
 
             if ((v.hasPreBooking || v.isMonthly) && v.assignedSlot && v.assignedFloorId && !v.requiresSlotReallocation) {
               const entryRes = await apiFetch('/sessions/kiosk-entry', {
@@ -329,7 +338,7 @@ export function StaffCameraProvider({ children }) {
       const entryVideo = bgEntryVideoRef.current;
       const entryCanvas = bgEntryCanvasRef.current;
       if (entryVideo && entryVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        const frame = captureVideoLaneBase64(entryVideo, entryCanvas, 'entry', configRef.current);
+        const frame = captureVideoLaneBase64(entryVideo, entryCanvas, 'entry', configRef.current, leftRole);
         if (frame) {
           socket.emit('gate:stream_frame', {
             lane: 'entry',
@@ -346,7 +355,7 @@ export function StaffCameraProvider({ children }) {
       const exitVideo = bgExitVideoRef.current;
       const exitCanvas = bgExitCanvasRef.current;
       if (exitVideo && exitVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        const frame = captureVideoLaneBase64(exitVideo, exitCanvas, 'exit', configRef.current);
+        const frame = captureVideoLaneBase64(exitVideo, exitCanvas, 'exit', configRef.current, rightRole);
         if (frame) {
           socket.emit('gate:stream_frame', {
             lane: 'exit',
@@ -497,7 +506,7 @@ export function StaffCameraProvider({ children }) {
       try {
         const aiRes = await apiFetch('/ai/scan-plate', {
           method: 'POST',
-          body: JSON.stringify({ image: frame, lane: laneType, gate: gateKey }),
+          body: JSON.stringify({ image: frame, lane: laneType, gate: gateKey, upright: true, autoScan: true }),
         });
         const aiData = await aiRes.json();
         const rawPlate = aiData?.plate || aiData?.licensePlate || aiData?.data?.licensePlate || aiData?.data?.plate;

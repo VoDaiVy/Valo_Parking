@@ -611,6 +611,7 @@ async function checkPendingSubscriptions() {
   }
 }
 
+<<<<<<< Updated upstream
 let directBookingPaymentCheckRunning = false;
 async function checkDirectBookingPayments(app) {
   if (directBookingPaymentCheckRunning) return;
@@ -629,6 +630,37 @@ function checkBookingWalletPayments(app) {
     console.error('[ParkingScheduler] Booking wallet payment check failed:', error.message));
 }
 
+=======
+async function checkPendingEarlyMoves(app) {
+  try {
+    const now = new Date();
+    const pendingSessions = await Session.find({
+      status: 'active',
+      'earlyCheckIn.pendingMoveToSlot': { $ne: null },
+      'earlyCheckIn.pendingMoveAt': { $lte: now },
+      'earlyCheckIn.moveNotifiedAt': null,
+    }).lean();
+
+    for (const sess of pendingSessions) {
+      await Session.updateOne(
+        { _id: sess._id, 'earlyCheckIn.moveNotifiedAt': null },
+        { $set: { 'earlyCheckIn.moveNotifiedAt': now } }
+      );
+      if (sess.userId) {
+        const moveMsg = `Đã đến giờ mở phiên Booking! Vui lòng di chuyển xe ${sess.licensePlate} từ ô tạm ${sess.parkingSlot} sang ô Booking ${sess.earlyCheckIn.pendingMoveToSlot} để tránh vi phạm.`;
+        notifTriggers.sendDirectUserNotification?.(app, sess.userId, {
+          title: 'Đến giờ dời xe sang ô Booking',
+          message: moveMsg,
+          type: 'BOOKING_MOVE_NOW',
+        }).catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.error('[ParkingScheduler] Lỗi checkPendingEarlyMoves:', err.message);
+  }
+}
+
+>>>>>>> Stashed changes
 async function checkExpiredHolds(app) {
   try {
     const BookingHold = require('../models/BookingHold');
@@ -726,6 +758,9 @@ function startScheduler(app) {
     checkExpiredHolds(app).catch((err) =>
       console.error('[ParkingScheduler] Interval checkExpiredHolds error:', err.message)
     );
+    checkPendingEarlyMoves(app).catch((err) =>
+      console.error('[ParkingScheduler] Interval checkPendingEarlyMoves error:', err.message)
+    );
     checkExpiredMembershipTransfers().catch((err) =>
       console.error('[ParkingScheduler] Transfer hold interval error:', err.message)
     );
@@ -770,6 +805,7 @@ module.exports = {
   checkActiveSessions,
   checkBookings,
   checkExpiredHolds,
+  checkPendingEarlyMoves,
   checkExpiredContracts,
   checkExpiredMembershipTransfers,
   checkVIPSubscriptions,
