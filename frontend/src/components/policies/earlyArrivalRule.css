@@ -1,0 +1,43 @@
+.early-rule-shell{width:100%;min-width:0;container:early-arrival / inline-size}
+.early-rule-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;color:#f3f4f6;font-size:13px;line-height:1.5}
+@container early-arrival (min-width:760px){.early-rule-layout{grid-template-columns:minmax(0,2.15fr) minmax(240px,1fr)}}
+.early-rule-editor,.early-rule-preview{min-width:0;border:1px solid #ffffff1a;border-radius:24px;padding:20px}
+.early-rule-editor{border-color:#facc1538;background:#facc1509}
+.early-rule-layout h3{margin:0;font-size:14px;font-weight:800;line-height:1.5}
+.early-rule-editor header h3{color:#fef08a}
+.early-rule-layout p{margin:4px 0 0;color:#9ca3af;font-size:12px;line-height:1.65}
+.early-rule-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:22px 0 8px}
+.early-rule-layout h4{margin:0;font-size:12px;font-weight:750}
+.early-rule-actions{display:flex;gap:8px;align-items:center}
+.early-rule-layout .early-rule-actions select,.early-rule-actions button{min-height:32px;border-radius:11px;border:1px solid #ffffff1a;background:transparent;color:#d1d5db;padding:6px 10px;font:inherit;font-size:11px;font-weight:650;width:auto}
+.early-rule-actions button{display:inline-flex;align-items:center;justify-content:center;gap:5px;color:#fde047;border-color:#facc154d;cursor:pointer}
+.early-rule-actions button:hover{background:#facc1517}
+.early-rule-layout .early-rule-hint{font-size:11px;color:#818898;margin-bottom:12px}
+.early-rule-tiers{display:grid;gap:10px}
+.early-rule-tier{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.8fr) 34px;gap:10px;align-items:end;border:1px solid #ffffff1a;border-radius:16px;padding:12px;background:#00000061}
+.early-rule-field{display:block;min-width:0}
+.early-rule-field>span{display:block;margin-bottom:6px;color:#818898;font-size:11px;font-weight:500}
+.early-rule-input{position:relative;min-width:0}
+.early-rule-layout .early-rule-input input,.early-rule-layout .early-rule-input select{box-sizing:border-box;width:100%;min-width:0;height:40px;margin:0;border:1px solid #ffffff1a;border-radius:13px;background:#030303;color:#f3f4f6;caret-color:#fde047;padding:9px 12px;font-family:inherit;font-size:12px;font-weight:650;outline:none;box-shadow:none;appearance:auto}
+.early-rule-layout .early-rule-input input{padding-right:36px;appearance:textfield}
+.early-rule-input input::-webkit-inner-spin-button,.early-rule-input input::-webkit-outer-spin-button{appearance:none;margin:0}
+.early-rule-layout .early-rule-input input:focus,.early-rule-layout .early-rule-input select:focus{border-color:#e8c34e;box-shadow:0 0 0 2px #facc151a}
+.early-rule-layout select option{background:#111;color:#f3f4f6}
+.early-rule-suffix{position:absolute;right:12px;top:50%;transform:translateY(-50%);color:#9ca3af;font-size:12px;font-weight:650;pointer-events:none}
+.early-rule-delete{display:grid;place-items:center;width:34px;height:34px;margin-bottom:3px;border:1px solid #f8717133;border-radius:10px;color:#fca5a5;background:transparent;cursor:pointer}
+.early-rule-delete:hover:enabled{background:#f871711a}
+.early-rule-layout button:disabled{opacity:.25;cursor:not-allowed}
+.early-rule-layout button:focus-visible,.early-rule-actions select:focus-visible{outline:2px solid #fde047;outline-offset:3px}
+.early-rule-settings{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:24px}
+.early-rule-preview{background:#0006}
+.early-rule-preview h3{display:flex;gap:8px;align-items:center;margin-bottom:16px}
+.early-rule-preview h3 svg{color:#fde047}
+.early-rule-preview>p{font-size:11px;color:#818898}
+.early-rule-examples{display:grid;gap:8px;margin-top:10px}
+.early-rule-examples>div{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 12px;border-radius:12px;background:#ffffff0a;padding:9px 10px;font-size:11px}
+.early-rule-examples span{color:#9ca3af}
+.early-rule-examples strong{color:#6ee7b7;font-weight:750}
+.early-rule-preview-note{border-top:1px solid #ffffff1a;margin-top:18px;padding-top:16px}
+.early-rule-preview-note p{font-size:11px;color:#818898}
+.early-rule-layout .early-rule-error{color:#fca5a5;font-size:12px;margin-top:12px}
+@container early-arrival (max-width:600px){.early-rule-editor,.early-rule-preview{padding:16px;border-radius:20px}.early-rule-tier{grid-template-columns:1fr 1fr;gap:12px}.early-rule-tier .early-rule-field:first-child{grid-column:1/-1}.early-rule-delete{width:44px;height:44px;grid-column:2;justify-self:end}.early-rule-settings{grid-template-columns:1fr}.early-rule-layout .early-rule-input input,.early-rule-layout .early-rule-input select{height:44px}.early-rule-actions button,.early-rule-layout .early-rule-actions select{min-height:40px}}

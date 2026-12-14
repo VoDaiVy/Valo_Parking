@@ -21,6 +21,8 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import EarlyArrivalRuleEditor from '../../components/policies/EarlyArrivalRuleEditor';
+import { createDefaultEarlyArrivalRule, validateEarlyArrivalRule } from '../../utils/earlyArrivalPolicy';
 import RefundRuleEditor from '../../components/policies/RefundRuleEditor';
 import RefundRulePreview from '../../components/policies/RefundRulePreview';
 import AdminSelect from '../../components/Admin/AdminSelect';
@@ -49,6 +51,7 @@ const categories = [
   ['refund', 'Refund'],
   ['booking', 'Booking'],
   ['booking_limits', 'Booking Limits'],
+  ['early_arrival', 'Early booking arrival'],
   ['parking_rules', 'Parking rules'],
   ['safety', 'Safety'],
   ['other', 'Other'],
@@ -85,6 +88,7 @@ const emptyCreateForm = {
   bookingCancellationLimit: DEFAULT_BOOKING_CANCELLATION_LIMIT,
   bookingBanDays: DEFAULT_BOOKING_BAN_DAYS,
   bookingCreationLimits: DEFAULT_BOOKING_LIMITS,
+  earlyArrivalRule: createDefaultEarlyArrivalRule(),
   summary: '',
   content: '',
   effectiveDate: '',
@@ -319,6 +323,7 @@ export default function PolicyManagement() {
       bookingCancellationLimit: nextDraft.bookingCancellationLimit ?? DEFAULT_BOOKING_CANCELLATION_LIMIT,
       bookingBanDays: nextDraft.bookingBanDays ?? DEFAULT_BOOKING_BAN_DAYS,
       bookingCreationLimits: nextDraft.bookingCreationLimits ?? DEFAULT_BOOKING_LIMITS,
+      earlyArrivalRule: nextDraft.earlyArrivalRule || createDefaultEarlyArrivalRule(),
       refundRule: policy.controlsBookingRefunds
         ? normalizeRefundRule(nextDraft.refundRule ?? nextDetail.refundRule)
         : null,
@@ -388,6 +393,7 @@ export default function PolicyManagement() {
       setError(t('policyUi.errors.createRule'));
       return;
     }
+    if (createForm.category === 'early_arrival' && !validateEarlyArrivalRule(createForm.earlyArrivalRule)) { setError(t('policyUi.earlyArrival.invalid')); return; }
     const restrictionError = createForm.controlsBookingRestrictions && bookingRestrictionError(createForm);
     if (createForm.category === 'booking_limits' && !validBookingLimits(createForm.bookingCreationLimits)) {
       setError(t('policyUi.bookingLimits.invalid'));
@@ -405,6 +411,7 @@ export default function PolicyManagement() {
       bookingCancellationLimit: createForm.controlsBookingRestrictions ? createForm.bookingCancellationLimit : undefined,
       bookingBanDays: createForm.controlsBookingRestrictions ? createForm.bookingBanDays : undefined,
       bookingCreationLimits: createForm.category === 'booking_limits' ? createForm.bookingCreationLimits : undefined,
+      earlyArrivalRule: createForm.category === 'early_arrival' ? createForm.earlyArrivalRule : undefined,
       refundRule: createForm.controlsBookingRefunds
         ? normalizeRefundRule(createForm.refundRule)
         : undefined,
@@ -466,6 +473,7 @@ export default function PolicyManagement() {
       setError(t('policyUi.errors.saveRule'));
       return;
     }
+    if (selectedPolicy.category === 'early_arrival' && !validateEarlyArrivalRule(draft?.earlyArrivalRule)) { setError(t('policyUi.earlyArrival.invalid')); return; }
     const restrictionError = selectedPolicy.controlsBookingRestrictions && bookingRestrictionError(draft ?? {});
     if (selectedPolicy.category === 'booking_limits' && !validBookingLimits(draft?.bookingCreationLimits)) {
       setError(t('policyUi.bookingLimits.invalid'));
@@ -483,6 +491,7 @@ export default function PolicyManagement() {
       bookingCancellationLimit: selectedPolicy.controlsBookingRestrictions ? draft.bookingCancellationLimit : undefined,
       bookingBanDays: selectedPolicy.controlsBookingRestrictions ? draft.bookingBanDays : undefined,
       bookingCreationLimits: selectedPolicy.category === 'booking_limits' ? draft.bookingCreationLimits : undefined,
+      earlyArrivalRule: selectedPolicy.category === 'early_arrival' ? draft.earlyArrivalRule : undefined,
       refundRule: selectedPolicy.controlsBookingRefunds
         ? normalizeRefundRule(draft.refundRule)
         : undefined,
@@ -512,6 +521,7 @@ export default function PolicyManagement() {
       summary: current.summary || '',
       content: current.content || '',
       effectiveDate: current.effectiveDate,
+      earlyArrivalRule: selectedPolicy.category === 'early_arrival' ? current.earlyArrivalRule || currentPublishedVersion?.earlyArrivalRule || createDefaultEarlyArrivalRule() : undefined,
       refundRule: selectedPolicy.controlsBookingRefunds
         ? normalizeRefundRule(current.refundRule || currentPublishedVersion?.refundRule)
         : undefined,
@@ -547,6 +557,7 @@ export default function PolicyManagement() {
       setError(t('policyUi.errors.publishRule'));
       return;
     }
+    if (selectedPolicy.category === 'early_arrival' && !validateEarlyArrivalRule(draft?.earlyArrivalRule)) { setError(t('policyUi.earlyArrival.invalid')); return; }
     const restrictionError = selectedPolicy.controlsBookingRestrictions && bookingRestrictionError(draft ?? {});
     if (restrictionError) {
       setError(t(restrictionError));
@@ -569,6 +580,10 @@ export default function PolicyManagement() {
       action: async () => {
         setSaving(true);
         setError('');
+        if (selectedPolicy.category === 'early_arrival') {
+          const saved = await updatePolicyVersion(selectedPolicy._id, activeDraft._id, { ...draft, earlyArrivalRule: draft.earlyArrivalRule });
+          if (!saved.ok || !saved.data?.success) { setError(saved.data?.message || t('policyUi.errors.saveDraft')); setSaving(false); return; }
+        }
         if (publishesBookingLimits && BOOKING_LIMIT_FIELDS.some(([key]) =>
           Number(draft.bookingCreationLimits[key]) !== activeDraft.bookingCreationLimits?.[key]
         )) {
@@ -1140,6 +1155,7 @@ function CreatePolicyWorkspace({
           </div>
         </div>
 
+        {createForm.category === 'early_arrival' && <EarlyArrivalRuleEditor value={createForm.earlyArrivalRule} onChange={(earlyArrivalRule) => setCreateForm((current) => ({ ...current, earlyArrivalRule }))} />}
         {createForm.category === 'booking_limits' && (
           <BookingCreationLimitFields values={createForm} setValues={setCreateForm} setError={setError} t={t} />
         )}
@@ -1406,6 +1422,12 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
           ))}
       </div>
 
+      {selectedPolicy.category === 'early_arrival' && selectedPolicy.currentVersion?.earlyArrivalRule && (
+        <div className="mt-6 min-w-0">
+          <EarlyArrivalRuleEditor value={selectedPolicy.currentVersion.earlyArrivalRule} readOnly />
+        </div>
+      )}
+
       {metadata && (
         <div className="policy-metadata mt-8 border-t border-white/[0.08] pt-7">
           <div className="policy-metadata-heading mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
@@ -1436,7 +1458,7 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
               <span className={labelClass}>{t('policyUi.overview.category')}</span>
               <AdminSelect
                 value={metadata.category}
-                disabled={Boolean(selectedPolicy.currentVersionId) && selectedPolicy.category === 'booking_limits'}
+                disabled={Boolean(selectedPolicy.currentVersionId) && ['booking_limits', 'early_arrival'].includes(selectedPolicy.category)}
                 onChange={(nextCategory) =>
                   setMetadata((current) => ({
                     ...current,
@@ -1454,7 +1476,7 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
                 options={categories.map(([value]) => ({
                   value,
                   label: t(`policyUi.categories.${value}`),
-                  disabled: value === 'booking_limits' && Boolean(selectedPolicy.currentVersionId),
+                  disabled: ['booking_limits', 'early_arrival'].includes(value) && Boolean(selectedPolicy.currentVersionId),
                 }))}
                 icon={FileText}
                 className="w-full"
@@ -1616,6 +1638,7 @@ function DraftPanel({
               placeholder={t('policyUi.draftPanel.changeNotePlaceholder')}
             />
           </label>
+          {selectedPolicy.category === 'early_arrival' && <EarlyArrivalRuleEditor value={draft.earlyArrivalRule} onChange={(earlyArrivalRule) => setDraft((current) => ({ ...current, earlyArrivalRule }))} />}
           {selectedPolicy.category === 'booking_limits' && (
             <BookingCreationLimitFields values={draft} setValues={setDraft} setError={setError} t={t} />
           )}
