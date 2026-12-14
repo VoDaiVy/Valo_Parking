@@ -482,7 +482,8 @@ async function checkVIPSubscriptions(app) {
             status: { $in: ['active', 'transfer_locked'] }, expireAt: { $gt: now },
           }).session(transaction);
           if (!remaining) {
-            await Subscription.updateOne({ _id: updated.sourceSubscriptionId,
+            await Subscription.updateOne({
+              _id: updated.sourceSubscriptionId,
               status: 'active', expireAt: { $lte: now },
             }, { $set: { status: 'expired' } }, { session: transaction });
           }
@@ -542,7 +543,8 @@ async function checkVIPSubscriptions(app) {
 
           for (const selected of expiringSubscription.slots) {
             const slotCode = String(selected.slotCode).trim().toUpperCase();
-            const slot = await Slot.findOne({ floorID: selected.floorId, slotNumber: slotCode,
+            const slot = await Slot.findOne({
+              floorID: selected.floorId, slotNumber: slotCode,
               reservedFor: expiringSubscription.user, reservedByEntitlementId: null,
               $or: [{ reservedBySubscriptionId: expiringSubscription._id }, { reservedBySubscriptionId: null }],
             }).session(transaction);
@@ -551,16 +553,19 @@ async function checkVIPSubscriptions(app) {
               // Historical shared slots may lack a subscription reference. Only
               // infer ownership from this source's slot list when no live right
               // claims it; never clear a newer same-owner reservation.
-              const entitlementClaim = await MembershipSlotEntitlement.exists({ floorId: selected.floorId, slotCode,
+              const entitlementClaim = await MembershipSlotEntitlement.exists({
+                floorId: selected.floorId, slotCode,
                 status: { $in: ['active', 'transfer_locked'] }, expireAt: { $gt: now },
               }).session(transaction);
-              const subscriptionClaim = await Subscription.exists({ _id: { $ne: sub._id },
+              const subscriptionClaim = await Subscription.exists({
+                _id: { $ne: sub._id },
                 status: 'active', paymentStatus: 'paid', expireAt: { $gt: now },
                 slots: { $elemMatch: { floorId: selected.floorId, slotCode } },
               }).session(transaction);
               if (entitlementClaim || subscriptionClaim) continue;
             }
-            await Slot.updateOne({ _id: slot._id, reservedFor: expiringSubscription.user,
+            await Slot.updateOne({
+              _id: slot._id, reservedFor: expiringSubscription.user,
               reservedByEntitlementId: null,
               reservedBySubscriptionId: slot.reservedBySubscriptionId || null,
               $or: [{ reservedUntil: { $lte: now } }, { reservedUntil: null }],
@@ -611,7 +616,6 @@ async function checkPendingSubscriptions() {
   }
 }
 
-<<<<<<< Updated upstream
 let directBookingPaymentCheckRunning = false;
 async function checkDirectBookingPayments(app) {
   if (directBookingPaymentCheckRunning) return;
@@ -630,7 +634,6 @@ function checkBookingWalletPayments(app) {
     console.error('[ParkingScheduler] Booking wallet payment check failed:', error.message));
 }
 
-=======
 async function checkPendingEarlyMoves(app) {
   try {
     const now = new Date();
@@ -652,7 +655,7 @@ async function checkPendingEarlyMoves(app) {
           title: 'Đến giờ dời xe sang ô Booking',
           message: moveMsg,
           type: 'BOOKING_MOVE_NOW',
-        }).catch(() => {});
+        }).catch(() => { });
       }
     }
   } catch (err) {
@@ -660,7 +663,6 @@ async function checkPendingEarlyMoves(app) {
   }
 }
 
->>>>>>> Stashed changes
 async function checkExpiredHolds(app) {
   try {
     const BookingHold = require('../models/BookingHold');
