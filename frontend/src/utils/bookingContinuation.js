@@ -11,8 +11,8 @@ export function findPreviousBookingForExtension(bookings, plate, requestedStart,
   for (const booking of bookings) {
     if (!booking._id || plateKey(booking.licensePlate) !== key) continue;
     const status = String(booking.status).toUpperCase();
-    const eligible = (status === 'PAID' && booking.isOwnedByRequester === true)
-      || (['ACTIVE', 'PAUSED'].includes(status) && booking.isCurrentlyParked === true);
+    const eligible = (['PAID', 'PAUSED'].includes(status) && booking.isOwnedByRequester === true)
+      || (status === 'ACTIVE' && booking.isCurrentlyParked === true);
     if (!eligible) continue;
     const previousEnd = Date.parse(booking.scheduledEnd);
     const gap = startMs - previousEnd;

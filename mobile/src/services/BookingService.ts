@@ -13,7 +13,9 @@ import type {
   CreateBookingResponse,
   GetAvailableSlotsResponse,
   GetMyBookingsResponse,
-  ModifyBookingTimeRequest,
+  BookingExtensionConfirmRequest,
+  BookingExtensionQuoteRequest,
+  BookingExtensionQuoteResponse,
 } from '@/types/api.types';
 import type {
   AvailableSlot,
@@ -24,6 +26,26 @@ import type {
 } from '@/types/booking.types';
 
 type UnknownRecord = Record<string, unknown>;
+
+export interface AdjacentBookingNotice {
+  existingBookingId: string;
+  existingSlot: string;
+  existingFloorId: string;
+  existingStart: string;
+  existingEnd: string;
+  relation: 'BEFORE_EXISTING' | 'AFTER_EXISTING';
+  gapMinutes: number;
+  isSameSlotAvailable: boolean;
+  graceEntryTime?: string | null;
+  requiresMoveConfirmation: boolean;
+  requiresGraceMoveNotice: boolean;
+}
+
+export interface BookingVehiclePreflightData {
+  available: boolean;
+  adjacentBookingNotice: AdjacentBookingNotice | null;
+  earlyArrivalPolicy: { minutesUntilStart: number } | null;
+}
 
 export interface BookingQrData {
   available: boolean;
@@ -110,7 +132,7 @@ const normalizeServices = (value: unknown): BookingServiceItem[] => {
 
 class BookingService {
   validateVehicleAvailability(data: { vehicleId?: string; licensePlate?: string; startTime: string; endTime: string }) {
-    return apiClient.post('/bookings/validate-vehicle', data);
+    return apiClient.post<APIResponse<BookingVehiclePreflightData>>('/bookings/validate-vehicle', data);
   }
 
   getAvailableSlots(startTime: Date, endTime: Date) {
@@ -195,8 +217,12 @@ class BookingService {
     return apiClient.post<BookingMutationResponse>(`/bookings/${bookingId}/cancel`);
   }
 
-  extendBooking(bookingId: string, data: ModifyBookingTimeRequest) {
-    return apiClient.put<BookingMutationResponse>(`/bookings/${bookingId}/time`, data);
+  quoteBookingExtension(bookingId: string, data: BookingExtensionQuoteRequest) {
+    return apiClient.post<BookingExtensionQuoteResponse>(`/bookings/${bookingId}/extension/quote`, data);
+  }
+
+  extendBooking(bookingId: string, data: BookingExtensionConfirmRequest) {
+    return apiClient.put<BookingMutationResponse>(`/bookings/${bookingId}/extension`, data);
   }
 
   updateBookingVehicle(bookingId: string, vehicleId: string) {

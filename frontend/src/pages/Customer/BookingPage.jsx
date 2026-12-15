@@ -115,7 +115,8 @@ const getBookingTiming = (booking) => {
 
   return {
     canEditBeforeCheckIn: status === 'PAID' && now < start,
-    canExtend: ['PAID', 'ACTIVE', 'PAUSED'].includes(status) && now < end,
+    canExtend: now < end && (['ACTIVE', 'PAUSED'].includes(status)
+      || (status === 'PAID' && now <= new Date(start.getTime() + 15 * 60000))),
     canComplete: false, // Customers cannot complete/check-out remotely. Must use Kiosk.
     isNearExpiry: status === 'ACTIVE' && minutesToEnd > 0 && minutesToEnd <= 30,
     minutesToStart,

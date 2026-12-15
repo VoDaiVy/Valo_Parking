@@ -27,10 +27,12 @@ const notifTriggers = require('../services/notificationTriggers');
 const contractService = require('../services/contractService');
 const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const bookingRefundService = require('../services/bookingRefundService');
+const earlyCheckInService = require('../services/earlyCheckInService');
 const { reserveBookingCreation, sendBookingCreationLimit } = require('../services/bookingCreationLimitService');
 const {
   quoteBookingTimeModification, supportsBookingTimeModification,
   assertBookingContinuation, BOOKING_LATE_CHECK_IN_MS,
+  quoteBookingExtension, assertExtensionState, EXTENSION_SLOT_BUFFER_MINUTES,
 } = require('../services/bookingTimeModificationService');
 const { notifyBookingPaidSafely, notifyBookingCancelledSafely, notifySessionCreatedSafely } = require('../services/aiCopilot/notificationEvents');
 const {
@@ -53,6 +55,7 @@ const {
 } = require('../utils/bookingVehicleOverlap');
 const MAX_PENDING_BOOKINGS_PER_USER = 3;
 const MAX_ACTIVE_BOOKINGS_PER_USER = 5;
+const ADJACENT_BOOKING_MAX_GAP_MINUTES = 60;
 const { emitToUser } = require('../sockets/notificationSocket');
 const {
   buildBookingQrPayload,
@@ -316,7 +319,7 @@ const getDedicatedSlotKeys = async (userId = null) => {
 const getAiDedicatedSlotKeys = async (userId = null, start = new Date(), end = start) => {
   const activeMembershipSlotsPromise = MembershipSlotEntitlement.find({
     status: { $in: ['active', 'transfer_locked'] },
-    validFrom: { $lte: start },
+    validFrom: { $lt: end },
     expireAt: { $gt: start },
   })
     .select('ownerId floorId slotCode sourceSubscriptionId expireAt')
@@ -330,7 +333,7 @@ const getAiDedicatedSlotKeys = async (userId = null, start = new Date(), end = s
         _id: { $nin: coveredSubscriptionIds },
         status: 'active',
         paymentStatus: 'paid',
-        validFrom: { $lte: start },
+        validFrom: { $lt: end },
         expireAt: { $gt: start },
       })
         .select('user slots expireAt')
@@ -397,11 +400,13 @@ const getOwnedDedicatedSlotKeys = async (userId, start, end) => {
   ]);
 };
 
-const getGeneralBookableSlots = async () => {
+const getGeneralBookableSlots = async ({ start, end, includeBreakdown = false } = {}) => {
   const [slots, dedicatedKeys] = await Promise.all([
-    getAllBookableSlots(), getDedicatedSlotKeys(),
+    getAllBookableSlots(),
+    start && end ? getAiDedicatedSlotKeys(null, start, end) : getDedicatedSlotKeys(),
   ]);
-  return slots.filter((slot) => !dedicatedKeys.has(buildSlotKey(slot.floorId, slot.slotCode)));
+  const generalSlots = slots.filter((slot) => !dedicatedKeys.has(buildSlotKey(slot.floorId, slot.slotCode)));
+  return includeBreakdown ? { allSlots: slots, generalSlots, dedicatedKeys } : generalSlots;
 };
 
 const getUnavailableSlotKeys = async (
@@ -654,6 +659,111 @@ const findVehicleUsageConflict = async ({ licensePlate, start, end }) => {
   return null;
 };
 
+const buildEarlyArrivalPolicyNotice = (start, now = new Date()) => {
+  const minutesUntilStart = Math.ceil((start.getTime() - now.getTime()) / 60000);
+  if (minutesUntilStart < 0 || minutesUntilStart > ADJACENT_BOOKING_MAX_GAP_MINUTES) return null;
+  return {
+    minutesUntilStart,
+    settlementTiming: 'CHECKOUT',
+    tiers: [
+      { tier: 'GRACE_15M', minMinutes: 0, maxMinutes: 15, surchargePercent: 0 },
+      { tier: 'TIER_16_30', minMinutes: 16, maxMinutes: 30, surchargePercent: 10 },
+      { tier: 'TIER_31_60', minMinutes: 31, maxMinutes: 60, surchargePercent: 30 },
+      { tier: 'OVER_60M', minMinutes: 61, maxMinutes: null, surchargePercent: 100 },
+    ],
+  };
+};
+
+const findAdjacentBookingNotice = async ({ userId, licensePlate, start, end, now = new Date() }) => {
+  const boundary = ADJACENT_BOOKING_MAX_GAP_MINUTES * 60 * 1000;
+  const candidates = await Booking.find({
+    userId,
+    licensePlate,
+    status: { $in: BOOKING_STATUSES_THAT_BLOCK_SLOT },
+    scheduledStart: { $lte: new Date(end.getTime() + boundary) },
+    scheduledEnd: { $gte: new Date(start.getTime() - boundary) },
+    $or: [
+      { scheduledEnd: { $lte: start } },
+      { scheduledStart: { $gte: end } },
+    ],
+  })
+    .select('_id floorId parkingSlot scheduledStart scheduledEnd status')
+    .lean();
+
+  const adjacent = candidates
+    .map((booking) => {
+      const existingStart = new Date(booking.scheduledStart);
+      const existingEnd = new Date(booking.scheduledEnd);
+      const relation = existingEnd <= start ? 'AFTER_EXISTING' : 'BEFORE_EXISTING';
+      const gapMs = relation === 'AFTER_EXISTING'
+        ? start.getTime() - existingEnd.getTime()
+        : existingStart.getTime() - end.getTime();
+      return { booking, relation, gapMinutes: Math.max(0, Math.ceil(gapMs / 60000)) };
+    })
+    .filter((item) => item.gapMinutes <= ADJACENT_BOOKING_MAX_GAP_MINUTES)
+    .sort((a, b) => a.gapMinutes - b.gapMinutes)[0];
+
+  if (!adjacent) return null;
+  const { booking, relation, gapMinutes } = adjacent;
+  const slotAvailability = await earlyCheckInService.checkSlotAvailabilityForWindow(
+    booking.floorId,
+    booking.parkingSlot,
+    start,
+    end,
+    booking._id
+  );
+  const existingStart = new Date(booking.scheduledStart);
+
+  return {
+    existingBookingId: String(booking._id),
+    existingSlot: normalizeSlotCode(booking.parkingSlot),
+    existingFloorId: String(booking.floorId),
+    existingStart: booking.scheduledStart,
+    existingEnd: booking.scheduledEnd,
+    relation,
+    gapMinutes,
+    isSameSlotAvailable: slotAvailability.available,
+    sameSlotUnavailableReason: slotAvailability.reason,
+    graceEntryTime: relation === 'BEFORE_EXISTING'
+      ? new Date(existingStart.getTime() - earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000)
+      : null,
+    requiresMoveConfirmation: !slotAvailability.available,
+    requiresGraceMoveNotice: relation === 'BEFORE_EXISTING' && gapMinutes <= earlyCheckInService.EARLY_GRACE_MINUTES,
+  };
+};
+
+const assertAdjacentBookingAcknowledgement = async ({
+  userId, licensePlate, floorId, parkingSlot, start, end, acknowledgement,
+}) => {
+  const notice = await findAdjacentBookingNotice({ userId, licensePlate, start, end });
+  if (!notice) return null;
+  const selectedSameSlot = String(floorId) === String(notice.existingFloorId)
+    && normalizeSlotCode(parkingSlot) === notice.existingSlot;
+  if (selectedSameSlot && notice.isSameSlotAvailable) return notice;
+  if (selectedSameSlot) {
+    throw Object.assign(new Error(`Ô ${notice.existingSlot} không còn trống trong khung giờ mới. Vui lòng chọn ô khác.`), {
+      statusCode: 409,
+      code: 'ADJACENT_BOOKING_CHANGED',
+      data: { adjacentBookingNotice: notice },
+    });
+  }
+
+  const acknowledgementMatches = acknowledgement
+    && String(acknowledgement.existingBookingId) === String(notice.existingBookingId)
+    && acknowledgement.relation === notice.relation
+    && acknowledgement.acknowledgedMoveRequired === true;
+  if (!acknowledgementMatches) {
+    throw Object.assign(new Error(
+      `Booking liền kề đang dùng ô ${notice.existingSlot}. Vui lòng xác nhận việc di chuyển xe trước khi chọn ô khác.`
+    ), {
+      statusCode: 409,
+      code: acknowledgement ? 'ADJACENT_BOOKING_CHANGED' : 'ADJACENT_BOOKING_MOVE_CONFIRMATION_REQUIRED',
+      data: { adjacentBookingNotice: notice },
+    });
+  }
+  return notice;
+};
+
 // Read-only preflight for the time/vehicle step. Never return another booking's details.
 exports.validateBookingVehicle = async (req, res, next) => {
   try {
@@ -664,7 +774,18 @@ exports.validateBookingVehicle = async (req, res, next) => {
     if (conflict) {
       return res.status(409).json({ success: false, code: conflict.type === 'booking' ? 'VEHICLE_BOOKING_OVERLAP' : 'VEHICLE_SESSION_OVERLAP', message: conflict.message });
     }
-    return res.json({ success: true, data: { available: true } });
+    const [adjacentBookingNotice, earlyArrivalPolicy] = await Promise.all([
+      findAdjacentBookingNotice({ userId: req.user._id, licensePlate: plate, start, end }),
+      Promise.resolve(buildEarlyArrivalPolicyNotice(start)),
+    ]);
+    return res.json({
+      success: true,
+      data: {
+        available: true,
+        adjacentBookingNotice,
+        earlyArrivalPolicy,
+      },
+    });
   } catch (error) {
     next(error);
   }
@@ -819,6 +940,16 @@ exports.createBooking = async (req, res, next) => {
     // 2. Validate thời gian
     const { start, end, durationMinutes } = validateBookingTimeRange(scheduledStart, scheduledEnd);
     const durationHours = durationMinutes / 60;
+
+    await assertAdjacentBookingAcknowledgement({
+      userId,
+      licensePlate: normalizeLicensePlate(vehicle.licensePlate),
+      floorId,
+      parkingSlot,
+      start,
+      end,
+      acknowledgement: req.body.adjacentBookingAcknowledgement,
+    });
 
     // 3. Kiểm tra chồng lấn Booking của chính chiếc xe này
     const overlappingBooking = await Booking.findOne({
@@ -1399,6 +1530,168 @@ async function assertBookingTimeChangeAvailable(booking, start, end, session, is
   }
 }
 
+const extensionResponseError = (res, error) => res.status(error.statusCode || 400).json({
+  success: false,
+  message: error.message,
+  ...(error.code ? { code: error.code } : {}),
+});
+
+async function assertExtensionAvailable(booking, previousEnd, newEnd, session) {
+  const bufferedEnd = new Date(+newEnd + EXTENSION_SLOT_BUFFER_MINUTES * 60000);
+  await assertBookingTimeChangeAvailable(booking, previousEnd, bufferedEnd, session, true);
+}
+
+exports.quoteBookingExtension = async (req, res, next) => {
+  try {
+    const booking = await Booking.findOne({ _id: req.params.id, userId: req.user._id });
+    const quote = await quoteBookingExtension({
+      booking,
+      userId: req.user._id,
+      newEnd: req.body?.newEnd,
+      expectedPreviousEnd: req.body?.expectedPreviousEnd,
+    });
+    await assertExtensionAvailable(booking, quote.previousEnd, quote.newEnd, null);
+    return res.json({ success: true, data: quote });
+  } catch (error) {
+    if (error.statusCode) return extensionResponseError(res, error);
+    return next(error);
+  }
+};
+
+exports.extendBooking = async (req, res, next) => {
+  const idempotencyKey = typeof req.body?.idempotencyKey === 'string'
+    ? req.body.idempotencyKey.trim()
+    : '';
+  if (!idempotencyKey || idempotencyKey.length > 128) {
+    return res.status(400).json({
+      success: false, code: 'BOOKING_EXTENSION_IDEMPOTENCY_REQUIRED',
+      message: 'A valid extension idempotency key is required.',
+    });
+  }
+
+  let dbSession;
+  try {
+    let booking = await Booking.findOne({ _id: req.params.id, userId: req.user._id });
+    if (!booking) return res.status(404).json({ success: false, code: 'BOOKING_NOT_FOUND', message: 'Booking not found' });
+
+    const replay = booking.extensionHistory?.find((item) => item.idempotencyKey === idempotencyKey);
+    if (replay) {
+      if (+new Date(replay.previousEnd) !== +new Date(req.body?.expectedPreviousEnd)
+        || +new Date(replay.newEnd) !== +new Date(req.body?.newEnd)) {
+        return res.status(409).json({
+          success: false, code: 'BOOKING_EXTENSION_IDEMPOTENCY_CONFLICT',
+          message: 'This idempotency key was already used for a different extension.',
+        });
+      }
+      return res.json({ success: true, replayed: true, data: booking });
+    }
+
+    const quote = await quoteBookingExtension({
+      booking,
+      userId: req.user._id,
+      newEnd: req.body?.newEnd,
+      expectedPreviousEnd: req.body?.expectedPreviousEnd,
+    });
+    if (Number(req.body?.expectedExtraAmount) !== quote.extraAmount) {
+      return res.status(409).json({
+        success: false, code: 'BOOKING_EXTENSION_PRICE_CHANGED',
+        message: 'The extension fee changed. Please review a new quote.', data: quote,
+      });
+    }
+    if (!quote.hasEnoughBalance) {
+      return res.status(400).json({
+        success: false, code: 'INSUFFICIENT_WALLET_BALANCE',
+        message: 'Your wallet balance is too low for this extension.', data: quote,
+      });
+    }
+
+    const expectedRevision = Number(booking.extensionRevision || 0);
+    dbSession = await mongoose.startSession();
+    dbSession.startTransaction();
+    await assertExtensionAvailable(booking, quote.previousEnd, quote.newEnd, dbSession);
+    await assertExtensionState(booking, quote.previousEnd, quote.newEnd, new Date(), dbSession);
+
+    if (quote.extraAmount > 0) {
+      await walletService.debitWallet(
+        req.user._id,
+        quote.extraAmount,
+        `Extension fee for booking slot ${booking.parkingSlot} - Vehicle ${booking.licensePlate}`,
+        {
+          refSource: 'booking', refSourceId: booking._id,
+          idempotencyKey: `booking-extension:${booking._id}:${idempotencyKey}`,
+          session: dbSession,
+        }
+      );
+    }
+
+    const paymentSnapshot = booking.paymentBreakdownSnapshot?.source
+      ? (booking.paymentBreakdownSnapshot.toObject?.() || booking.paymentBreakdownSnapshot)
+      : null;
+    if (paymentSnapshot) {
+      paymentSnapshot.parkingAmount = Math.max(0, Number(paymentSnapshot.parkingAmount || 0) + quote.extraAmount);
+      paymentSnapshot.totalAmount = quote.newPrice;
+      paymentSnapshot.adjustedTotal = paymentSnapshot.parkingAmount;
+      if (paymentSnapshot.voucherId) paymentSnapshot.discountedTotal = quote.newPrice;
+    }
+
+    const updated = await Booking.findOneAndUpdate(
+      {
+        _id: booking._id, userId: req.user._id, status: booking.status,
+        scheduledEnd: quote.previousEnd,
+        ...(expectedRevision === 0
+          ? { $or: [{ extensionRevision: 0 }, { extensionRevision: { $exists: false } }] }
+          : { extensionRevision: expectedRevision }),
+        'extensionHistory.idempotencyKey': { $ne: idempotencyKey },
+      },
+      {
+        $set: {
+          scheduledEnd: quote.newEnd,
+          durationHours: quote.durationHours,
+          prepaidAmount: quote.newPrice,
+          ...(paymentSnapshot ? { paymentBreakdownSnapshot: paymentSnapshot } : {}),
+        },
+        $inc: { extensionRevision: 1 },
+        $push: {
+          extensionHistory: {
+            idempotencyKey, previousEnd: quote.previousEnd, newEnd: quote.newEnd,
+            extraAmount: quote.extraAmount, extendedAt: new Date(),
+          },
+        },
+      },
+      { new: true, runValidators: true, session: dbSession }
+    );
+    if (!updated) {
+      throw Object.assign(new Error('The booking changed while extending. Please retry.'), {
+        statusCode: 409, code: 'BOOKING_CONTINUATION_CHANGED',
+      });
+    }
+
+    if (booking.status === 'ACTIVE') {
+      const activeSession = await Session.findOne({
+        bookingId: booking._id, status: 'active', checkOutTime: null,
+      }).session(dbSession);
+      if (!activeSession) {
+        throw Object.assign(new Error('The active parking session has ended.'), {
+          statusCode: 409, code: 'BOOKING_CONTINUATION_CHANGED',
+        });
+      }
+      activeSession.expectedDurationHours = (+quote.newEnd - +activeSession.checkInTime) / 3600000;
+      await activeSession.save({ session: dbSession });
+    }
+
+    await dbSession.commitTransaction();
+    booking = updated;
+    emitBookingChanged(req.app, booking);
+    return res.json({ success: true, message: 'Booking extended successfully', data: booking });
+  } catch (error) {
+    if (dbSession?.inTransaction()) await dbSession.abortTransaction();
+    if (error.statusCode) return extensionResponseError(res, error);
+    return next(error);
+  } finally {
+    if (dbSession) await dbSession.endSession();
+  }
+};
+
 exports.modifyAiBookingTime = async (req, res, next) => {
   try {
     const { newStart, newEnd, expectedNewPrice, expectedPreviousEnd, bookingSource } = req.body;
@@ -1596,8 +1889,8 @@ exports.modifyBookingTime = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Booking not found' });
     }
 
-    if (!['PAID', 'ACTIVE', 'PAUSED'].includes(booking.status)) {
-      return res.status(400).json({ success: false, message: 'Booking can only be modified in PAID, ACTIVE, or PAUSED status' });
+    if (booking.status !== 'PAID') {
+      return res.status(400).json({ success: false, message: 'Booking time can only be edited before check-in' });
     }
 
     if (booking.modificationCount >= 3) {
@@ -2212,6 +2505,30 @@ exports.checkOutBooking = async (req, res, next) => {
       session.exitGate = 'EXIT_1';
     }
 
+    const adjacentHandoffStart = new Date(now.getTime() - earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000);
+    const adjacentHandoffEnd = new Date(now.getTime() + earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000);
+    const nextBooking = await Booking.findOne({
+      _id: { $ne: booking._id },
+      userId: booking.userId,
+      licensePlate: normalizeLicensePlate(booking.licensePlate),
+      status: 'PAID',
+      scheduledStart: { $gte: adjacentHandoffStart, $lte: adjacentHandoffEnd },
+      scheduledEnd: { $gt: now },
+    }).sort({ scheduledStart: 1 });
+    const sameSlotHandoff = Boolean(nextBooking
+      && String(nextBooking.floorId) === String(booking.floorId)
+      && normalizeSlotCode(nextBooking.parkingSlot) === normalizeSlotCode(session.parkingSlot || booking.parkingSlot));
+    const nextBookingHandoff = nextBooking ? {
+      bookingId: String(nextBooking._id),
+      scheduledStart: nextBooking.scheduledStart,
+      graceEntryTime: new Date(new Date(nextBooking.scheduledStart).getTime()
+        - earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000),
+      floorId: String(nextBooking.floorId),
+      parkingSlot: normalizeSlotCode(nextBooking.parkingSlot),
+      sameSlot: sameSlotHandoff,
+      moveRequired: !sameSlotHandoff,
+    } : null;
+
     try {
       const slotNum = normalizeSlotCode(session.parkingSlot || booking.parkingSlot);
       if (typeof Slot.updateOne === 'function' && booking.floorId && slotNum) {
@@ -2219,7 +2536,7 @@ exports.checkOutBooking = async (req, res, next) => {
           { floorID: booking.floorId, slotNumber: slotNum, status: { $ne: 'maintenance' } },
           {
             $set: {
-              status: 'available',
+              status: sameSlotHandoff ? 'booked' : 'available',
               'aiObservation.occupied': false,
               'aiObservation.detectedPlate': null,
               'aiObservation.sessionId': null,
@@ -2276,6 +2593,7 @@ exports.checkOutBooking = async (req, res, next) => {
         refundAmount,
         extraAmount,
         pricingBreakdown: pricing,
+        nextBookingHandoff,
         refundBreakdown: {
           ...refundBreakdown,
           payoutStatus: settled.settlement.payoutStatus,
@@ -3141,6 +3459,15 @@ async function executeBulkBooking({ body, user, app }, { preparePayment, payment
       if (!vehicle) throw new Error(`Không tìm thấy xe hợp lệ cho ô đỗ ${parkingSlot}`);
 
       const normalizedItemPlate = normalizeLicensePlate(vehicle.licensePlate || licensePlate || '');
+      await assertAdjacentBookingAcknowledgement({
+        userId,
+        licensePlate: normalizedItemPlate,
+        floorId,
+        parkingSlot,
+        start,
+        end,
+        acknowledgement: item.adjacentBookingAcknowledgement,
+      });
       // Check VIP Restriction
       if (vehicle.licensePlate) {
         const restriction = await findVipRegisteredVehicleBookingRestriction({

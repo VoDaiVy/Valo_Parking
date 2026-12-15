@@ -45,6 +45,13 @@ export const getActiveHolds = () => {
   });
 };
 
+export const validateBookingVehicleAvailability = (payload) =>
+  apiFetch('/bookings/validate-vehicle', {
+    method: 'POST',
+    headers: authHeader(),
+    body: JSON.stringify(payload),
+  });
+
 export const createBooking = (payload) => {
   const idempotencyKey = payload.idempotencyKey || globalThis.crypto?.randomUUID?.();
   return apiFetch('/bookings', {
@@ -157,8 +164,15 @@ export const updateBookingVehicle = (bookingId, payload) =>
   });
 
 export const extendBooking = (bookingId, payload) =>
-  apiFetch(`/bookings/${bookingId}/time`, {
+  apiFetch(`/bookings/${bookingId}/extension`, {
     method: 'PUT',
+    headers: authHeader(),
+    body: JSON.stringify(payload),
+  });
+
+export const quoteBookingExtension = (bookingId, payload) =>
+  apiFetch(`/bookings/${bookingId}/extension/quote`, {
+    method: 'POST',
     headers: authHeader(),
     body: JSON.stringify(payload),
   });
@@ -173,12 +187,13 @@ export const quoteBookingTimeModification = (bookingId, payload) =>
 // Older servers expose the same continuation quote under the original source.
 // Retry only the read-only quote and carry its accepted source into confirmation.
 export async function quoteManualBookingContinuation(bookingId, times) {
-  let payload = { ...times, bookingSource: 'MANUAL_CONTINUATION' };
-  let response = await quoteBookingTimeModification(bookingId, payload);
-  if (response.status === 404 && response.data?.message === 'Not found') {
-    payload = { ...payload, bookingSource: 'AI_QUICK' };
-    response = await quoteBookingTimeModification(bookingId, payload);
-  }
+  const payload = {
+    newEnd: times.newEnd,
+    expectedPreviousEnd: times.expectedPreviousEnd,
+    idempotencyKey: globalThis.crypto?.randomUUID?.()
+      || `extension-${bookingId}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+  };
+  const response = await quoteBookingExtension(bookingId, payload);
   return { payload, response };
 }
 

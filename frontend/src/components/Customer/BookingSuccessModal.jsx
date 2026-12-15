@@ -1,5 +1,5 @@
 import { useLanguage } from '../../i18n/hooks/useLanguage';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, MapPin, QrCode } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import TelegramReceiptButton from '../TelegramReceiptButton';
@@ -20,6 +20,25 @@ export default function BookingSuccessModal({ bookingInfo, countdown, telegramBo
   const [selectedIndex, setSelectedIndex] = useState(0);
   const activeIndex = Math.min(selectedIndex, Math.max(0, bookings.length - 1));
   const selected = bookings[activeIndex];
+
+  useEffect(() => {
+    const body = document.body;
+    const root = document.documentElement;
+    const previousBodyOverflow = body.style.overflow;
+    const previousBodyPaddingRight = body.style.paddingRight;
+    const previousRootOverflow = root.style.overflow;
+    const scrollbarWidth = window.innerWidth - root.clientWidth;
+
+    body.style.overflow = 'hidden';
+    root.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) body.style.paddingRight = `${scrollbarWidth}px`;
+
+    return () => {
+      body.style.overflow = previousBodyOverflow;
+      body.style.paddingRight = previousBodyPaddingRight;
+      root.style.overflow = previousRootOverflow;
+    };
+  }, []);
 
   return (
     <div className="booking-confirmation-overlay">

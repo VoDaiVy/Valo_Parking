@@ -3,12 +3,13 @@ import { ChevronDown, Clock, Loader2, QrCode } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
-import { modifyAiBookingTime, quoteManualBookingContinuation } from '../../services/bookingService';
+import { extendBooking, quoteManualBookingContinuation } from '../../services/bookingService';
 import { createTopUpUrl, getTopUpStatus } from '../../services/walletService';
 import { BOOKING_CLOCK_OPTIONS } from '../../utils/bookingTimePolicy';
 
 const MIN_WALLET_TOP_UP = 10000;
 const MIN_EXTENSION_MINUTES = 30;
+const MAX_TOTAL_HOURS = 24;
 
 function localEndInput(value, minutes) {
   const date = new Date(new Date(value).getTime() + minutes * 60000);
@@ -21,7 +22,15 @@ function extensionError(response, t) {
   if (code === 'BOOKING_CONTINUATION_ENDED') return t('booking.continuation.ended');
   if (code === 'BOOKING_CONTINUATION_CHECK_IN_EXPIRED') return t('booking.continuation.checkInExpired');
   if (code === 'BOOKING_MODIFICATION_PRICE_CHANGED') return t('myBookings.extension.priceChanged');
+  if (code === 'BOOKING_EXTENSION_PRICE_CHANGED') return t('myBookings.extension.priceChanged');
   if (code === 'INSUFFICIENT_WALLET_BALANCE') return t('booking.continuation.insufficientBalance');
+  if (['BOOKING_EXTENSION_TOO_SHORT', 'BOOKING_EXTENSION_STEP_INVALID', 'BOOKING_EXTENSION_TOO_LONG'].includes(code)) {
+    return t('myBookings.extension.invalidEnd');
+  }
+  if (code === 'BOOKING_MODIFICATION_LIMIT') return t('myBookings.extension.limitReached');
+  if (code === 'BOOKING_SLOT_CONFLICT' || code === 'BOOKING_SLOT_HELD') return t('myBookings.extension.slotConflict');
+  if (code === 'BOOKING_CONTINUATION_SLOT_UNAVAILABLE') return t('myBookings.extension.slotUnavailable');
+  if (code === 'BOOKING_CONTINUATION_CHANGED') return t('myBookings.extension.changed');
   return response?.data?.message || t('myBookings.extension.quoteUnavailable');
 }
 
@@ -36,7 +45,8 @@ export default function ExtendParkingDialog({ bookingId, slotLabel, start, end, 
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
   const endMs = Date.parse(endInput);
-  const validEnd = endMs >= Date.parse(end) + MIN_EXTENSION_MINUTES * 60000;
+  const maxEndMs = Date.parse(start) + MAX_TOTAL_HOURS * 3600000;
+  const validEnd = endMs >= Date.parse(end) + MIN_EXTENSION_MINUTES * 60000 && endMs <= maxEndMs;
   const quoteKey = `${endInput}|${refresh}`;
   const current = quoteResult?.key === quoteKey ? quoteResult : null;
   const quote = current?.response?.ok ? current.response.data?.data : null;
@@ -46,6 +56,7 @@ export default function ExtendParkingDialog({ bookingId, slotLabel, start, end, 
   const orderCode = payment?.orderCode;
   const [selectedDate, selectedTime] = endInput.split('T');
   const [earliestDate, earliestTime] = localEndInput(end, MIN_EXTENSION_MINUTES).split('T');
+  const [latestDate] = localEndInput(start, MAX_TOTAL_HOURS * 60).split('T');
   const controlsDisabled = busy || Boolean(payment);
   const timeOptions = BOOKING_CLOCK_OPTIONS.includes(selectedTime)
     ? BOOKING_CLOCK_OPTIONS : [...BOOKING_CLOCK_OPTIONS, selectedTime].sort();
@@ -128,7 +139,10 @@ export default function ExtendParkingDialog({ bookingId, slotLabel, start, end, 
     setBusy(true);
     setActionError('');
     try {
-      const result = await modifyAiBookingTime(bookingId, { ...current.payload, expectedNewPrice: quote.newPrice });
+      const result = await extendBooking(bookingId, {
+        ...current.payload,
+        expectedExtraAmount: quote.extraAmount,
+      });
       if (!result.ok) {
         setActionError(extensionError(result, t));
         setRefresh((value) => value + 1);
@@ -163,7 +177,7 @@ export default function ExtendParkingDialog({ bookingId, slotLabel, start, end, 
           <fieldset>
             <legend className="mb-2 text-xs font-bold uppercase tracking-wider text-white/60">{t('myBookings.newEndTime')}</legend>
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2">
-              <input type="date" aria-label={t('myBookings.extension.endDate')} value={selectedDate} min={earliestDate}
+              <input type="date" aria-label={t('myBookings.extension.endDate')} value={selectedDate} min={earliestDate} max={latestDate}
                 disabled={controlsDisabled} onChange={(event) => changeEndDate(event.target.value)}
                 className="min-w-0 rounded-2xl border border-white/15 bg-white/5 px-3 py-3 text-sm font-bold text-white outline-none [color-scheme:dark] focus:border-yellow-400 disabled:opacity-50 sm:px-4" />
               <Listbox value={selectedTime} onChange={(time) => changeEnd(`${selectedDate}T${time}`)} disabled={controlsDisabled}>

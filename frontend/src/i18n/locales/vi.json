@@ -423,7 +423,17 @@
     "estimatedOccupancy": "Tỷ lệ lấp đầy ước tính",
     "observedOccupancy": "Tỷ lệ lấp đầy ghi nhận",
     "knownOccupancyRate": "Tỷ lệ lấp đầy đã biết",
-    "uncertainAvailability": "{{count}} xe đang đỗ chưa có cơ sở xác định giờ ra. Số chỗ hiển thị là ước tính theo kịch bản, không bảo đảm còn trống."
+    "uncertainAvailability": "{{count}} xe đang đỗ chưa có cơ sở xác định giờ ra. Số chỗ hiển thị là ước tính theo kịch bản, không bảo đảm còn trống.",
+    "scope": "Phạm vi dự báo",
+    "allFloors": "Tất cả các tầng",
+    "vehicle_car": "Ô tô",
+    "vehicle_electric_car": "Ô tô điện",
+    "vehicle_motorcycle": "Xe máy",
+    "vehicle_all": "Tất cả loại xe",
+    "physicalSpaces": "Ô vật lý phù hợp",
+    "dedicatedSpaces": "VIP / chỗ cố định",
+    "maintenanceSpaces": "Bảo trì",
+    "eligibleSpaces": "Được tính vào dự báo"
   },
   "map": {
     "interactive": "Bản đồ tương tác",
@@ -1460,9 +1470,13 @@
     "extension": {
       "calculating": "Đang tính phí gia hạn…",
       "endDate": "Ngày kết thúc mới",
-      "invalidEnd": "Chọn giờ kết thúc muộn hơn giờ hiện tại của lượt đặt ít nhất 30 phút.",
+      "invalidEnd": "Chọn mốc 15 phút, muộn hơn ít nhất 30 phút; tổng thời gian booking không được quá 24 giờ.",
       "quoteUnavailable": "Chưa tính được phí gia hạn.",
       "priceChanged": "Phí gia hạn đã thay đổi. Vui lòng kiểm tra mức phí mới trước khi xác nhận.",
+      "limitReached": "Lượt đặt này không thể thay đổi thêm.",
+      "slotConflict": "Ô đỗ cần dành cho booking hoặc giao dịch khác, bao gồm 10 phút đệm để xe rời bãi.",
+      "slotUnavailable": "Ô đỗ đang đóng, bảo trì hoặc bị chiếm trong thời gian gia hạn.",
+      "changed": "Booking đã thay đổi trên thiết bị khác. Vui lòng kiểm tra và lấy báo giá mới.",
       "shortfall": "Số tiền còn thiếu trong ví",
       "topUpQr": "Nạp ví qua QR",
       "scanTopUp": "Quét mã để nạp {{amount}} vào ví",

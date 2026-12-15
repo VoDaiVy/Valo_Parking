@@ -22,9 +22,9 @@ import {
   updateAiBookingSession,
 } from '../../services/aiBookingService';
 import {
-  cancelBooking, createBookingHold, createBulkBooking, modifyAiBookingTime,
+  cancelBooking, createBookingHold, createBulkBooking, extendBooking, modifyAiBookingTime,
   getAvailableBookingSlots, getBookingCancellationQuote, getMyBookings, getPricingConfig,
-  quoteBookingTimeModification, quoteBulkBooking, releaseBookingHold,
+  quoteBookingExtension, quoteBookingTimeModification, quoteBulkBooking, releaseBookingHold, validateBookingVehicleAvailability,
 } from '../../services/bookingService';
 import { createTopUpUrl, getTopUpStatus, getWalletInfo } from '../../services/walletService';
 import { usePaymentTimeLeft } from '../../utils/usePaymentTimeLeft';
@@ -65,9 +65,10 @@ import {
 
 const gateway = {
   getMyVouchers,
-  cancelBooking, createBookingHold, createBulkBooking, extendBooking: modifyAiBookingTime,
+  cancelBooking, createBookingHold, createBulkBooking, extendBooking, modifyBookingTime: modifyAiBookingTime,
   getAvailableBookingSlots, getBookingCancellationQuote, getMyBookings,
-  getWalletInfo, quoteBookingTimeModification, quoteBulkBooking, releaseBookingHold,
+  getWalletInfo, quoteBookingExtension, quoteBookingTimeModification, quoteBulkBooking, releaseBookingHold,
+  validateBookingVehicleAvailability,
 };
 const money = (amount) => `${Number(amount || 0).toLocaleString('en-US')} VND`;
 const unclearRequestReply = (language, prompt, draft) => bookingClarification(prompt, draft, language);
@@ -2703,6 +2704,23 @@ export default function AiBookingPanel({
               </button>
             </div>
           )}
+          {preview.adjacentBookingNotices?.map((notice) => (
+            <div key={notice.existingBookingId} className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <div className="font-black">{languageRef.current === 'vi' ? 'Lưu ý booking liền kề' : 'Adjacent booking notice'}</div>
+              <p className="mt-1">
+                {languageRef.current === 'vi'
+                  ? `Xe đã có booking ô ${notice.existingSlot}; hai khung cách nhau ${notice.gapMinutes} phút. ${notice.isSameSlotAvailable ? `Hệ thống đã ưu tiên lại ô ${notice.existingSlot} để không phải dời xe.` : 'Ô cũ không trống trong khung mới; bạn cần dời xe đúng giờ nếu xác nhận booking này.'}`
+                  : `This vehicle already has space ${notice.existingSlot}; the periods are ${notice.gapMinutes} minutes apart. ${notice.isSameSlotAvailable ? `Space ${notice.existingSlot} was prioritized so the vehicle does not need to move.` : 'The previous space is unavailable for the new period; you must move the vehicle on time if you confirm.'}`}
+              </p>
+              {notice.requiresGraceMoveNotice && notice.graceEntryTime && (
+                <p className="mt-2 font-bold text-cyan-800">
+                  {languageRef.current === 'vi'
+                    ? `Booking sau mở cửa miễn phí từ ${new Date(notice.graceEntryTime).toLocaleString('vi-VN')}. Hãy chuyển xe sang ${notice.existingSlot} tại thời điểm này nếu đang đỗ ô khác.`
+                    : `Free entry for the following booking starts at ${new Date(notice.graceEntryTime).toLocaleString('en-GB')}. Move to ${notice.existingSlot} then if parked elsewhere.`}
+                </p>
+              )}
+            </div>
+          ))}
           {preview.items.map((item, index) => {
             const start = vnParts(item.startTime);
             const end = vnParts(item.endTime);

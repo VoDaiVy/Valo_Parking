@@ -423,7 +423,17 @@
     "estimatedOccupancy": "Estimated occupancy",
     "observedOccupancy": "Observed occupancy",
     "knownOccupancyRate": "Known occupancy",
-    "uncertainAvailability": "{{count}} active vehicle(s) have no supported departure time. Spaces shown are scenario estimates, not guaranteed availability."
+    "uncertainAvailability": "{{count}} active vehicle(s) have no supported departure time. Spaces shown are scenario estimates, not guaranteed availability.",
+    "scope": "Forecast scope",
+    "allFloors": "All floors",
+    "vehicle_car": "Cars",
+    "vehicle_electric_car": "Electric cars",
+    "vehicle_motorcycle": "Motorcycles",
+    "vehicle_all": "All vehicle types",
+    "physicalSpaces": "Compatible physical spaces",
+    "dedicatedSpaces": "VIP / dedicated",
+    "maintenanceSpaces": "Maintenance",
+    "eligibleSpaces": "Eligible for forecast"
   },
   "map": {
     "interactive": "Interactive Map",
@@ -1459,9 +1469,13 @@
     "extension": {
       "calculating": "Calculating the extension fee…",
       "endDate": "New end date",
-      "invalidEnd": "Choose an end time at least 30 minutes later than the current end.",
+      "invalidEnd": "Choose a 15-minute time at least 30 minutes later; the total booking cannot exceed 24 hours.",
       "quoteUnavailable": "Could not calculate the extension fee.",
       "priceChanged": "The price changed. Review the updated fee before confirming.",
+      "limitReached": "This booking can no longer be changed.",
+      "slotConflict": "The space is needed for another booking or payment hold, including the 10-minute exit buffer.",
+      "slotUnavailable": "The space is closed, under maintenance, or occupied for this extension.",
+      "changed": "The booking changed on another device. Review it and request a new quote.",
       "shortfall": "Wallet shortfall",
       "topUpQr": "Top up by QR",
       "scanTopUp": "Scan to add {{amount}} to your wallet",

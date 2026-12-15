@@ -348,7 +348,7 @@ export default function ParkingMap() {
               </button>
             </div>
             <div className="scrollbar-hidden min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6" tabIndex={0}>
-              <AIBusynessForecast vehicleType="car" floorId={currentFloorId} />
+              <AIBusynessForecast vehicleType="car" floorId={currentFloorId} floorName={currentFloor?.name} />
             </div>
           </div>
         </div>
