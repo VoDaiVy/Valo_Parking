@@ -550,7 +550,7 @@ export default function StaffProfile() {
         {/* ── Left: Personal Records ── */}
         <div className="col-span-12 md:col-span-7">
           <h3 className="text-2xl font-bold mt-1 mb-10" style={{ color: "#ffdea8" }}>
-            Personal Records
+            Personal Information
           </h3>
 
           {editMode ? (
