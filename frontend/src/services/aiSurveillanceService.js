@@ -107,3 +107,19 @@ export const sendViolationWarningEmailApi = async (payload) => {
   return res.json();
 };
 
+export const getViolationRecipient = async (logId, { signal } = {}) => {
+  const response = await fetch(`${API_BASE}/ai/violation-logs/${encodeURIComponent(logId)}/recipient`, {
+    headers: getAuthHeaders(), signal,
+  });
+  const data = await response.json().catch(() => ({}));
+  return response.ok ? data : { success: false, message: data.message || `HTTP ${response.status}` };
+};
+
+export const notifyViolationUser = async (logId, payload) => {
+  const response = await fetch(`${API_BASE}/ai/violation-logs/${encodeURIComponent(logId)}/notify`, {
+    method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(payload),
+  });
+  const data = await response.json().catch(() => ({}));
+  return response.ok ? data : { success: false, message: data.message || `HTTP ${response.status}` };
+};
+

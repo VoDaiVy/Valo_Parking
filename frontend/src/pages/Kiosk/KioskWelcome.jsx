@@ -39,7 +39,7 @@ const plateFingerprint = (plate) => {
   return `${clean.slice(0, 4)}-${clean.slice(-4)}`;
 };
 
-export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
+export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyArrivalHandled, onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
   const socket = useSocket();
   const [remoteFrame, setRemoteFrame] = useState(null);
   const remoteFrameRef = useRef(null);
@@ -57,6 +57,20 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const [earlyArrivalModal, setEarlyArrivalModal] = useState(null);
   const [isConfirmingEarly, setIsConfirmingEarly] = useState(false);
   const cancelledEarlyPlateRef = useRef({ plate: '', until: 0 });
+  useEffect(() => {
+    if (!syncedEarlyArrival?.verifyData?.upcomingBookingTooEarly?.requiresConfirmation) return;
+    onSyncedEarlyArrivalHandled?.();
+    const plate = normalizeLicensePlate(syncedEarlyArrival.licensePlate);
+    if (cancelledEarlyPlateRef.current.plate === plate && Date.now() < cancelledEarlyPlateRef.current.until) return;
+    setEarlyArrivalModal({
+      plate: syncedEarlyArrival.licensePlate,
+      phone: syncedEarlyArrival.verifyData.phone || '',
+      imageBase64: syncedEarlyArrival.entryImageBase64 || null,
+      qrPayload: syncedEarlyArrival.qrPayload || null,
+      verifyData: syncedEarlyArrival.verifyData,
+      earlyContext: syncedEarlyArrival.verifyData.upcomingBookingTooEarly,
+    });
+  }, [syncedEarlyArrival, onSyncedEarlyArrivalHandled]);
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -1148,22 +1162,12 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         });
         return;
       }
-      const fallbackMode = ctx.canSwapFullWindow ? 'SWAP_BOOKING_SLOT' : 'TEMP_SLOT_MOVE';
-      updateFormData({
-        step3Mode: 'policy',
-        qrPayload: earlyArrivalModal.qrPayload || null,
-        licensePlate: earlyArrivalModal.plate,
-        phone: earlyArrivalModal.phone || '',
-        entryImageBase64: earlyArrivalModal.imageBase64 || null,
-        bookingId: ctx.bookingId || null,
-        upcomingBookingTooEarly: { ...ctx, bookedSlotAvailableNow: false },
-        earlyCheckInAccepted: true,
-        earlyCheckInMode: fallbackMode,
-        selectedSlot: null,
-        floorId: null,
+      // A failed entry request does not prove that the booked slot is occupied.
+      // Keep the confirmation visible and show the actual backend failure.
+      setInlineNotice({
+        title: 'Check-in Error',
+        message: entryData.message || 'Unable to check in. Please try again or contact staff.',
       });
-      setEarlyArrivalModal(null);
-      onStart(2);
     } catch (err) {
       console.error('Early check-in confirm error:', err);
       setInlineNotice({
@@ -1298,7 +1302,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         const feeFormatted = Number(ctx.earlyFeeAmount || 0).toLocaleString('vi-VN');
         const canUseBookedSlot = Boolean(ctx.bookedSlotAvailableNow);
         const bookedSlotCode = ctx.parkingSlot || ctx.slotCode;
-        const minutesUntilGraceOpen = Math.max(0, Number(ctx.earlyMinutes || 0) - 15);
+        const minutesUntilGraceOpen = Math.max(0, Number(ctx.earlyMinutes || 0) - Number(ctx.graceMinutes ?? 15));
 
         return (
           <div className="fixed inset-0 z-[1060] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 select-none">
@@ -1315,7 +1319,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
                 Vehicle <span className="font-black text-amber-300">{earlyArrivalModal.plate}</span> has a booking at{' '}
                 <span className="font-bold text-white">{startTimeStr}</span> (slot{' '}
                 <span className="font-bold text-white">{bookedSlotCode}</span>).
-                {ctx.tier === 'OVER_60M' && (
+                {ctx.requiresConfirmation && (
                   <> Booking check-in opens at <span className="font-bold text-amber-300">{graceTimeStr}</span> (in {minutesUntilGraceOpen} min).</>
                 )}
               </p>
@@ -1324,7 +1328,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
                 <div className="flex items-center justify-between">
                   <span className="text-slate-400">Early arrival surcharge:</span>
                   <span className="font-black text-amber-300 text-base">
-                    {feeFormatted} VND ({ctx.surchargePercent}%)
+                    {feeFormatted} VND {ctx.feeType !== 'fixed' && `(${ctx.surchargePercent}%)`}
                   </span>
                 </div>
                 <p className="text-slate-300 text-xs leading-relaxed">

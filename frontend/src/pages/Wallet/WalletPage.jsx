@@ -1,3 +1,4 @@
+import { localizedTransactionTitle } from '../../utils/walletTransactionTitle';
 import AnimatedNumber from '../../components/AnimatedNumber';
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Menu, Transition } from "@headlessui/react";
@@ -82,23 +83,6 @@ const statusLabel = (status = "") => {
   if (normalized === "FAILED") return "Failed";
   if (["CANCELLED", "CANCELED"].includes(normalized)) return "Cancelled";
   return normalized || "Unknown";
-};
-
-const localizedTransactionTitle = (transaction, t) => {
-  const description = String(transaction?.description || "").toLowerCase();
-  if (description.includes("payment for") || description.includes("parking payment")) {
-    return t('walletPage.parkingPayment');
-  }
-  if (description.includes("settle kiosk") || description.includes("refund")) {
-    return t('walletPage.walletRefund');
-  }
-  if (transaction?.type === "TOP_UP") return t('walletPage.walletTopUp');
-  if (transaction?.type === "REFUND") return t('walletPage.walletRefund');
-  if (transaction?.type === "TRANSFER_IN") return t('walletPage.transferProceeds');
-  if (transaction?.type === "TRANSFER_OUT") return t('walletPage.transferPayment');
-  if (transaction?.type === "TRANSFER_FEE") return t('walletPage.transferFee');
-  if (transaction?.refSource === "parking") return t('walletPage.parkingPayment');
-  return t('walletPage.walletPayment');
 };
 
 const transactionIcon = (transaction, className = "") => {

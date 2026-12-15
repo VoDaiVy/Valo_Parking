@@ -19,6 +19,7 @@ __tests__/
 !src/components/AnimatedNumber.test.jsx
 !src/hooks/useNotificationDetails.test.jsx
 !src/pages/Staff/StaffCheckoutModal.test.jsx
+!src/pages/Staff/components/ViolationNotifyModal.test.jsx
 *.spec.*
 
 *.local

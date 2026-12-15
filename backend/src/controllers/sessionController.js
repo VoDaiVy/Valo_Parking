@@ -28,6 +28,7 @@ const walletService = require('../services/walletService');
 const pricingEngine = require('../services/pricingEngine');
 const bookingRefundService = require('../services/bookingRefundService');
 const earlyCheckInService = require('../services/earlyCheckInService');
+const { getEffectiveEarlyArrivalPolicy } = require('../services/earlyArrivalPolicyService');
 const { recordParkingRevenue } = require('../services/parkingRevenueService');
 const { parseAndVerifyAnyMembershipQr, verifyCurrentMembershipQr } = require('../services/membershipQrService');
 const { parseAndVerifyBookingQr } = require('../services/bookingQrService');
@@ -38,6 +39,7 @@ const { normalizePhone, getPhoneRegex, getPhoneVariants, getPhoneSearchCondition
 const { triggerBarrierOpen } = require('../routes/iotRoutes');
 const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const { toPublicActiveSession, toKioskSession } = require('../utils/publicParkingDto');
+const { enrichActiveSessionAccounts } = require('../services/activeSessionAccountService');
 const {
   createKioskPaymentIntent,
   attachProviderPayment,
@@ -522,7 +524,8 @@ exports.verifyPlate = async (req, res, next) => {
     const now = new Date();
 
     // Tìm Booking của hôm nay (được đến sớm tối đa 15 phút miễn phí, đến muộn tối đa 30 phút nếu chưa check-in)
-    const earlyCheckinLimit = new Date(now.getTime() + 15 * 60 * 1000);
+    const earlyArrivalPolicy = await getEffectiveEarlyArrivalPolicy(now);
+    const earlyCheckinLimit = new Date(now.getTime() + earlyArrivalPolicy.rule.graceMinutes * 60 * 1000);
     const lateCheckinLimit = new Date(now.getTime() - 30 * 60 * 1000);
     const cancelCheckinLimit = new Date(now.getTime() - 30 * 60 * 1000); // Tối đa 30 phút trễ để vớt vát
 
@@ -1008,7 +1011,7 @@ exports.kioskVerifyQr = async (req, res) => {
 
       const qrNow = new Date();
       let qrEarlyContext = null;
-      if (booking.scheduledStart && new Date(booking.scheduledStart).getTime() - qrNow.getTime() > 15 * 60 * 1000) {
+      if (booking.scheduledStart && new Date(booking.scheduledStart).getTime() - qrNow.getTime() > (await getEffectiveEarlyArrivalPolicy(qrNow)).rule.graceMinutes * 60 * 1000) {
         const populatedBooking = await Booking.findById(booking._id).populate('floorId', 'name floorNumber').lean();
         qrEarlyContext = await earlyCheckInService.findEarlyCheckInContext(populatedBooking || booking, qrNow);
       }
@@ -1118,7 +1121,7 @@ exports.kioskVerifyQr = async (req, res) => {
 
         const qrNow = new Date();
         let qrEarlyContext = null;
-        if (booking.scheduledStart && new Date(booking.scheduledStart).getTime() - qrNow.getTime() > 15 * 60 * 1000) {
+        if (booking.scheduledStart && new Date(booking.scheduledStart).getTime() - qrNow.getTime() > (await getEffectiveEarlyArrivalPolicy(qrNow)).rule.graceMinutes * 60 * 1000) {
           const populatedBooking = await Booking.findById(booking._id).populate('floorId', 'name floorNumber').lean();
           qrEarlyContext = await earlyCheckInService.findEarlyCheckInContext(populatedBooking || booking, qrNow);
         }
@@ -1322,7 +1325,8 @@ exports.createKioskSession = async (req, res, next) => {
     }
 
     const now = new Date();
-    const earlyCheckinLimit = new Date(now.getTime() + 15 * 60 * 1000);
+    const earlyArrivalPolicy = await getEffectiveEarlyArrivalPolicy(now);
+    const earlyCheckinLimit = new Date(now.getTime() + earlyArrivalPolicy.rule.graceMinutes * 60 * 1000);
 
     // 1. Kiểm tra Booking hợp lệ của biển số (đến sớm tối đa 30 phút, đến muộn tối đa 30 phút)
     const lateCheckinLimit = new Date(now.getTime() - 30 * 60 * 1000);
@@ -1708,6 +1712,11 @@ exports.createKioskSession = async (req, res, next) => {
           earlyMinutes: earlyQuote.earlyMinutes,
           surchargePercent: earlyQuote.surchargePercent,
           earlyFeeAmount: earlyQuote.earlyFeeAmount,
+          graceMinutes: earlyQuote.graceMinutes,
+          feeType: earlyQuote.feeType,
+          feeValue: earlyQuote.feeValue,
+          policyVersionId: earlyQuote.policyVersionId,
+          policyRuleSnapshot: earlyQuote.policyRuleSnapshot,
           scheduledStartAtEntry: activeBooking.scheduledStart,
         };
       }
@@ -3833,9 +3842,13 @@ exports.getActiveParkingStatus = async (req, res, next) => {
       .populate('userId', 'fullName username email phone')
       .lean();
 
+    const data = activeSessions.map(toPublicActiveSession);
+    const staffData = ['staff', 'admin'].includes(req.user?.role)
+      ? await enrichActiveSessionAccounts(data)
+      : data;
     res.status(200).json({
       success: true,
-      data: activeSessions.map(toPublicActiveSession),
+      data: staffData,
     });
   } catch (error) {
     console.error('Error getting active parking status:', error);
