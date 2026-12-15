@@ -1,7 +1,13 @@
+import "./MembershipTransferMarketplace.css";
+import { Listbox, ListboxButton, ListboxOption, ListboxOptions } from "@headlessui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowRight,
+  Check,
+  ChevronDown,
+  Store,
+  AlertCircle,
   Building2,
   CalendarClock,
   Clock3,
@@ -10,7 +16,6 @@ import {
   RefreshCw,
   Search,
   ShoppingBag,
-  SlidersHorizontal,
   Wallet,
   X,
 } from "lucide-react";
@@ -55,6 +60,7 @@ export default function MembershipTransferMarketplace({ embedded = false }) {
   const [selected, setSelected] = useState(null);
   const [walletBalance, setWalletBalance] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [activeAction, setActiveAction] = useState("");
   const [filters, setFilters] = useState({
@@ -66,6 +72,7 @@ export default function MembershipTransferMarketplace({ embedded = false }) {
 
   const loadListings = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const [listingResponse, walletResponse] = await Promise.all([
         getMembershipTransferMarketplace({
@@ -86,6 +93,7 @@ export default function MembershipTransferMarketplace({ embedded = false }) {
         setWalletBalance(Number(walletResponse.data.data?.balance || 0));
       }
     } catch (error) {
+      setLoadError(true);
       toast.error(error.message || "Unable to load marketplace.");
     } finally {
       setLoading(false);
@@ -254,64 +262,60 @@ export default function MembershipTransferMarketplace({ embedded = false }) {
 
 
 
-        <section className="mt-6 grid gap-3 rounded-2xl border border-white/10 bg-[#151515] p-4 md:grid-cols-[1fr_140px_140px_180px]">
-          <label className="relative">
+        <section className="marketplace-filters" aria-label={t('marketplacePage.searchLabel')}>
+          <label className="marketplace-search">
             <span className="sr-only">{t('marketplacePage.searchLabel')}</span>
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={17} />
-            <input
-              value={filters.search}
+            <Search aria-hidden="true" size={17} />
+            <input value={filters.search}
               onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value }))}
-              placeholder={t('marketplacePage.searchPlaceholder')}
-              className="min-h-11 w-full rounded-xl border border-white/10 bg-black/30 pl-10 pr-3 text-sm outline-none transition placeholder:text-white/25 focus:border-[#DCA11D]/60"
-            />
+              placeholder={t('marketplacePage.searchPlaceholder')} className="marketplace-input" />
           </label>
-          <input
-            type="number"
-            min="0"
-            value={filters.minPrice}
-            onChange={(event) => setFilters((current) => ({ ...current, minPrice: event.target.value }))}
-            placeholder={t('marketplacePage.minPrice')}
-            aria-label={t('marketplacePage.minPrice')}
-            className="min-h-11 rounded-xl border border-white/10 bg-black/30 px-3 text-sm outline-none focus:border-[#DCA11D]/60"
-          />
-          <input
-            type="number"
-            min="0"
-            value={filters.maxPrice}
-            onChange={(event) => setFilters((current) => ({ ...current, maxPrice: event.target.value }))}
-            placeholder={t('marketplacePage.maxPrice')}
-            aria-label={t('marketplacePage.maxPrice')}
-            className="min-h-11 rounded-xl border border-white/10 bg-black/30 px-3 text-sm outline-none focus:border-[#DCA11D]/60"
-          />
-          <label className="relative">
-            <SlidersHorizontal className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={16} />
-            <select
-              value={filters.sort}
-              onChange={(event) => setFilters((current) => ({ ...current, sort: event.target.value }))}
-              aria-label={t('marketplacePage.sortLabel')}
-              className="min-h-11 w-full appearance-none rounded-xl border border-white/10 bg-black/30 pl-10 pr-3 text-sm outline-none focus:border-[#DCA11D]/60"
-            >
-              <option value="newest">{t('marketplacePage.newest')}</option>
-              <option value="price_asc">{t('marketplacePage.lowestPrice')}</option>
-              <option value="expiry_asc">{t('marketplacePage.expiringSoon')}</option>
-            </select>
-          </label>
+          {['minPrice', 'maxPrice'].map((field) => (
+            <label key={field} className="marketplace-price">
+              <span className="sr-only">{t(`marketplacePage.${field}`)} (VND)</span>
+              <input type="number" min="0" inputMode="numeric" value={filters[field]}
+                onChange={(event) => setFilters((current) => ({ ...current, [field]: event.target.value }))}
+                placeholder={t(`marketplacePage.${field}`)} className="marketplace-input" />
+              <span aria-hidden="true">VND</span>
+            </label>
+          ))}
+          <Listbox value={filters.sort} onChange={(sort) => setFilters((current) => ({ ...current, sort }))}>
+            <ListboxButton aria-label={t('marketplacePage.sortLabel')} className="marketplace-sort marketplace-input">
+              <span>{t(`marketplacePage.${{ newest: 'newest', price_asc: 'lowestPrice', expiry_asc: 'expiringSoon' }[filters.sort]}`)}</span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </ListboxButton>
+            <ListboxOptions modal={false} anchor="bottom start" className="marketplace-sort-menu">
+              {[['newest', 'newest'], ['price_asc', 'lowestPrice'], ['expiry_asc', 'expiringSoon']].map(([value, key]) => (
+                <ListboxOption key={value} value={value} className="marketplace-sort-option">
+                  {({ selected }) => <><span>{t(`marketplacePage.${key}`)}</span>{selected && <Check size={16} aria-hidden="true" />}</>}
+                </ListboxOption>
+              ))}
+            </ListboxOptions>
+          </Listbox>
         </section>
 
-        <div className="mt-5 flex items-center justify-between text-xs text-white/35">
+        <div className="mt-5 flex items-center justify-between text-xs text-white/65">
           <span>{t('marketplacePage.availableListings', { count: visibleListings.length })}</span>
           {pagination?.totalPages > 1 && <span>{t('marketplacePage.pageOf', { page: pagination.page, total: pagination.totalPages })}</span>}
         </div>
 
         {loading ? (
-          <div className="flex min-h-64 items-center justify-center text-white/40">
-            <Loader2 className="animate-spin" size={26} />
+          <div role="status" className="flex min-h-64 items-center justify-center gap-3 text-white/70">
+            <Loader2 className="animate-spin motion-reduce:animate-none" size={26} aria-hidden="true" />
+            {t('marketplacePage.loading')}
+          </div>
+        ) : loadError ? (
+          <div role="alert" className="marketplace-state">
+            <AlertCircle className="mx-auto text-amber-300" size={30} aria-hidden="true" />
+            <h2>{t('marketplacePage.loadError')}</h2>
+            <p>{t('marketplacePage.loadErrorHint')}</p>
+            <button type="button" onClick={loadListings} className="mt-5 min-h-11 rounded-xl border border-white/20 px-5 text-sm text-white hover:bg-white/10">{t('common.refresh')}</button>
           </div>
         ) : visibleListings.length === 0 ? (
-          <div className="mt-5 rounded-3xl border border-dashed border-white/10 p-12 text-center">
-            <ShoppingBag className="mx-auto text-white/20" size={34} />
-            <h2 className="mt-4 font-black">{t('marketplacePage.noMatches')}</h2>
-            <p className="mt-2 text-sm text-white/40">{t('marketplacePage.noMatchesHint')}</p>
+          <div role="status" className="marketplace-state">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#242014] text-[#E8B63E]"><Store size={30} aria-hidden="true" /></div>
+            <h2>{t(filters.search.trim() || filters.minPrice !== '' || filters.maxPrice !== '' ? 'marketplacePage.noMatches' : 'marketplacePage.noListings')}</h2>
+            <p>{t(filters.search.trim() || filters.minPrice !== '' || filters.maxPrice !== '' ? 'marketplacePage.noMatchesHint' : 'marketplacePage.noListingsHint')}</p>
           </div>
         ) : (
           <section className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">

@@ -72,6 +72,13 @@ body[data-valo-typography="admin"] .admin-consistency.admin-policy-consistency .
 .admin-policy-consistency .policy-detail-header > div > div:last-child { min-width:0; gap:6px; }
 .admin-policy-consistency .policy-detail-header > div > div:last-child > button { min-height:36px; padding:5px 8px; gap:6px; border-radius:10px; font-size:12px !important; line-height:18px; }
 .admin-policy-consistency .policy-detail-header > div > div:last-child > button svg { width:13px; height:13px; }
+.admin-policy-consistency .policy-detail-header > div > div:last-child > button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+/* Keep actions above the draggable mascot without changing AI behavior. */
+.admin-policy-consistency .policy-detail-header { position:relative; z-index:86; }
+.admin-policy-consistency .policy-detail-header nav button { min-height:44px; }
+/* Allow the last fields/actions to scroll clear of the floating launcher. */
+body[data-valo-typography="admin"] .admin-consistency.admin-policy-consistency { padding-bottom:140px; }
+.dashboard-page-content:has(.admin-policy-consistency) { scroll-padding-bottom:140px; }
 .admin-policy-consistency .policy-detail { --policy-editor-gutter:16px; }
 .admin-policy-consistency .policy-tab-content { padding:16px var(--policy-editor-gutter) 24px; overflow-wrap:anywhere; }
 @media (min-width:640px) {

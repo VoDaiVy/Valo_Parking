@@ -102,7 +102,7 @@ export default function MembershipHub() {
         <nav
           role="tablist"
           aria-label={t('membershipHub.sections')}
-          className="mt-6 grid rounded-2xl border border-white/10 bg-[#151515] p-1.5 sm:inline-grid sm:grid-cols-2"
+          className="mt-6 flex gap-4 border-b border-white/10 sm:gap-6"
         >
           {TABS.map((tab) => {
             const Icon = tab.icon;
@@ -119,10 +119,10 @@ export default function MembershipHub() {
                 tabIndex={selected ? 0 : -1}
                 onClick={() => changeTab(tab.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
-                className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-black transition ${
+                className={`inline-flex min-h-12 items-center justify-center gap-2 border-b-2 px-1 text-sm font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#E8B63E] ${
                   selected
-                    ? "bg-[#DCA11D] text-[#16130B]"
-                    : "text-white/45 hover:bg-white/5 hover:text-white/80"
+                    ? "border-[#E8B63E] text-[#E8B63E]"
+                    : "border-transparent text-white/65 hover:text-white"
                 }`}
               >
                 <Icon size={16} />

@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import PolicyAcceptancePrompt from '../../components/policies/PolicyAcceptancePrompt';
 import PolicyContent from '../../components/policies/PolicyContent';
+import { useLanguage } from '../../i18n/hooks/useLanguage';
 import {
   getPolicyBySlug,
   getPolicyVersion,
 } from '../../services/policyService';
 
 export default function PolicyDetail() {
+  const { language } = useLanguage();
   const { slug } = useParams();
+  const [searchParams] = useSearchParams();
+  const requestedVersion = searchParams.get('version');
   const [data, setData] = useState(null);
   const [selectedVersion, setSelectedVersion] = useState(null);
   const [versionData, setVersionData] = useState(null);
@@ -34,14 +38,14 @@ export default function PolicyDetail() {
       .then((res) => {
         if (res.ok && res.data?.success) {
           setData(res.data.data);
-          setSelectedVersion(res.data.data.policy?.currentVersionNumber);
+          setSelectedVersion(requestedVersion || res.data.data.policy?.currentVersionNumber);
         } else {
           setError(res.data?.message || 'Policy not found.');
         }
       })
       .catch(() => setError('Unable to load policy.'))
       .finally(() => setLoading(false));
-  }, [slug]);
+  }, [slug, requestedVersion]);
 
   useEffect(() => {
     if (!data || !selectedVersion) return undefined;
@@ -77,6 +81,9 @@ export default function PolicyDetail() {
   }, [data, selectedVersion, slug]);
 
   const policy = data?.policy;
+  useEffect(() => {
+    document.title = loading ? 'Policy | VALO Parking' : `${error ? 'Policy unavailable' : (versionData?.title || policy?.currentVersion?.title || policy?.title || 'Policy')} | VALO Parking`;
+  }, [loading, error, policy, versionData, language]);
   const isCurrentVersion = Number(selectedVersion) === Number(policy?.currentVersionNumber);
   const canAccept = user?.role === 'customer' && policy?.requiresAcceptance && isCurrentVersion;
 
@@ -114,9 +121,9 @@ export default function PolicyDetail() {
         ) : versionError ? (
           <div role="alert" className="rounded-[20px] border border-red-200 bg-white p-6 text-red-700">{versionError}</div>
         ) : (
-          <PolicyContent policy={policy} version={versionData || policy.currentVersion} controls={
+          <PolicyContent guestView={!requestedVersion} policy={policy} version={versionData || policy.currentVersion} controls={(canAccept || requestedVersion) &&
           <div className="flex flex-wrap items-center gap-3">
-            {data.versions?.length > 1 && (
+            {requestedVersion && data.versions?.length > 1 && (
               <select
                 aria-label="Policy version"
                 value={selectedVersion || ''}

@@ -784,6 +784,11 @@
     ,"manualRenewalHint": "Manual renewal opens before your membership expires."
   },
   "marketplacePage": {
+    "noListings": "No listings available",
+    "noListingsHint": "Approved membership listings will appear here when available.",
+    "loading": "Loading listings...",
+    "loadError": "Unable to load listings",
+    "loadErrorHint": "Please try refreshing the marketplace.",
     "title": "Membership Marketplace",
     "description": "Browse admin-approved membership spaces, reserve one safely, and pay with your wallet.",
     "searchLabel": "Search marketplace",
@@ -2114,6 +2119,10 @@
     }
   },
   "bookingFeedback": {
+    "experienceTitle": "Your Parking Experience",
+    "yourFeedback": "Your feedback",
+    "noResponse": "No response yet",
+    "responseHint": "A response from VALO Parking will appear here.",
     "eyebrow": "Your experience",
     "title": "Booking feedback",
     "booking": "Booking",
@@ -2127,7 +2136,7 @@
     "successDetail": "Your feedback helps us make every visit better.",
     "stars": "{{count}} / 5 stars",
     "noComment": "No written comment.",
-    "response": "VALOParking response",
+    "response": "Response from VALO Parking",
     "updated": "Updated",
     "awaiting": "Thank you for your feedback. Awaiting a response.",
     "question": "How was your parking experience?",

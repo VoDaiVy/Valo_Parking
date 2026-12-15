@@ -8,11 +8,11 @@
 .booking-dropdown-button:hover { border-color: #6b6450; background: #161d1a; }
 .booking-dropdown-button[data-open] { border-color: #f7d76b; }
 .booking-dropdown-button[data-open] > svg { transform: rotate(180deg); color: #f7d76b; }
-.booking-dropdown-menu { --anchor-gap: 8px; --anchor-padding: 12px; z-index: 80; width: var(--button-width); max-width: calc(100vw - 24px); max-height: 320px; overflow-y: auto; border: 1px solid #3d4135; border-radius: 14px; background: #121a16; padding: 5px; color: #e5ede9; box-shadow: 0 16px 40px #0009; outline: none; }
+.booking-dropdown-menu { color-scheme: dark; scrollbar-width: thin; scrollbar-color: #625a42 #121a16; overflow-x: hidden; --anchor-gap: 8px; --anchor-padding: 12px; z-index: 80; width: var(--button-width); max-width: calc(100vw - 24px); max-height: min(320px, calc(100dvh - 24px)); overflow-y: auto; border: 1px solid #3d4135; border-radius: 14px; background: #121a16; padding: 5px; color: #e5ede9; box-shadow: 0 16px 40px #0009; outline: none; }
 .booking-dropdown-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 10px 12px; border-radius: 9px; font-size: 14px; line-height: 20px; cursor: pointer; overflow-wrap: anywhere; }
 .booking-dropdown-option > svg { flex-shrink: 0; }
 .booking-dropdown-option[data-selected] { background: #f7d76b14; color: #f7d76b; font-weight: 600; }
-.booking-dropdown-option[data-focus] { background: #ffffff0d; }
+.booking-dropdown-option[data-focus] { background: #f7d76b18; color: #f7d76b; }
 .booking-dropdown-option[data-selected][data-focus] { background: #f7d76b24; }
 .booking-search { display: flex; align-items: center; gap: 10px; flex: 2 1 280px; padding: 0 12px; color: #b5c5bf; }
 .booking-search input { width: 100%; min-width: 0; height: 42px; background: transparent; color: white; outline: none; }
@@ -91,3 +91,7 @@
 }
 .booking-list { scrollbar-width: none; -ms-overflow-style: none; }
 .booking-list::-webkit-scrollbar { display: none; }
+
+.booking-dropdown-menu::-webkit-scrollbar { width: 6px; }
+.booking-dropdown-menu::-webkit-scrollbar-track { background: #121a16; }
+.booking-dropdown-menu::-webkit-scrollbar-thumb { background: #625a42; border-radius: 6px; }

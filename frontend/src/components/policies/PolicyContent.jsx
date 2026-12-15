@@ -5,12 +5,18 @@ import { getPolicySections } from './policySections';
 import PolicyMarkdown, { PolicySectionLabel } from './PolicyMarkdown';
 import './policies.css';
 
-export default function PolicyContent({ policy, version, controls }) {
+export default function PolicyContent({ policy, version, controls, guestView = false }) {
   const { language } = useLanguage();
   const vi = language === 'vi';
   if (!policy || !version) return null;
-  const sections = getPolicySections(version.content);
-  const showToc = sections.length >= 2 && String(version.content || '').trim().length >= 600;
+  // Resolve display placeholders only from this published version's Admin configuration.
+  const content = String(version.content || '').replace(/\[([XY])\]/g, (placeholder, key) => {
+    if (!policy.controlsBookingRestrictions) return placeholder;
+    const value = key === 'X' ? version.bookingCancellationLimit : version.bookingBanDays;
+    return Number.isInteger(value) && value > 0 ? String(value) : placeholder;
+  });
+  const sections = getPolicySections(content);
+  const showToc = sections.length >= 2;
   const date = version.effectiveDate ? new Date(version.effectiveDate) : null;
   const effective = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString(vi ? 'vi-VN' : 'en-US', { year: 'numeric', month: 'short', day: '2-digit' }) : (vi ? 'Chưa xác định' : 'Not set');
   const tocTitle = vi ? 'Trong chính sách này' : 'On this page';
@@ -26,21 +32,21 @@ export default function PolicyContent({ policy, version, controls }) {
 
   return (
     <>
-      <header className="border-b border-gold/20 bg-charcoal px-4 py-5 text-white sm:px-6 sm:py-7">
-        <div className="mx-auto max-w-6xl [overflow-wrap:anywhere]">
+      <header className="border-b border-gold/20 bg-charcoal py-4 text-white sm:py-5">
+        <div className="mx-auto max-w-[1200px] px-4 sm:px-6 [overflow-wrap:anywhere]">
           <Link to="/policies" className="mb-3 inline-flex min-h-11 items-center gap-2 rounded text-xs font-bold text-gold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold">
-            <ArrowLeft size={15} aria-hidden="true" />{vi ? 'Tất cả chính sách' : 'All policies'}
+            <ArrowLeft size={15} aria-hidden="true" />{vi ? 'Tất cả chính sách' : 'Back to all policies'}
           </Link>
           <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-gold">{policy.category?.replace(/_/g, ' ') || 'Policy'}</p>
           <h1 className="max-w-4xl text-2xl font-black leading-tight tracking-tight sm:text-3xl">{version.title || policy.title}</h1>
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-gray-300">
-            <span>{vi ? 'Phiên bản' : 'Version'} <strong className="text-gold">{version.versionNumber}</strong></span>
+            {!guestView && <span>{vi ? 'Phiên bản' : 'Version'} <strong className="text-gold">{version.versionNumber}</strong></span>}
             <span>{vi ? 'Hiệu lực' : 'Effective'} {effective}</span>
           </div>
           {controls && <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-white/10 pt-4">{controls}</div>}
         </div>
       </header>
-      <div className={`mx-auto grid max-w-6xl items-start gap-5 px-4 py-6 sm:px-6 ${showToc ? 'lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8' : ''}`}>
+      <div className={`mx-auto grid max-w-[1200px] items-start gap-5 px-4 py-6 sm:px-6 ${showToc ? 'lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8' : ''}`}>
         {showToc && (
           <aside className="policy-toc min-w-0 rounded-2xl border border-gray-200 bg-white p-4 text-sm">
             <div className="hidden lg:block">{tocNav}</div>
@@ -50,10 +56,10 @@ export default function PolicyContent({ policy, version, controls }) {
             </details>
           </aside>
         )}
-        <article className="mx-auto w-full min-w-0 max-w-3xl rounded-[20px] border border-gray-200 bg-white p-5 text-[15px] leading-7 text-gray-700 shadow-sm [overflow-wrap:anywhere] sm:p-7">
+        <article className="mx-auto w-full min-w-0 rounded-2xl border border-gray-200 bg-white p-5 text-[15px] leading-7 text-gray-700 shadow-sm [overflow-wrap:anywhere] sm:p-7">
           {version.summary && <p className="mb-5 border-b border-gray-100 pb-4 font-medium text-gray-600">{version.summary}</p>}
-          <PolicyMarkdown content={version.content} />
-          {version.changeNote && <aside className="mt-6 rounded-xl border border-gold/30 bg-gold/5 p-4 text-sm text-charcoal"><strong>{vi ? 'Ghi chú thay đổi:' : 'Change note:'}</strong> {version.changeNote}</aside>}
+          <PolicyMarkdown content={content} />
+          {!guestView && version.changeNote && <aside className="mt-6 rounded-xl border border-gold/30 bg-gold/5 p-4 text-sm text-charcoal"><strong>{vi ? 'Ghi chú thay đổi:' : 'Change note:'}</strong> {version.changeNote}</aside>}
         </article>
       </div>
     </>

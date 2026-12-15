@@ -784,6 +784,11 @@
     ,"manualRenewalHint": "Gia hạn thủ công sẽ mở trước khi gói thành viên hết hạn."
   },
   "marketplacePage": {
+    "noListings": "Chưa có tin đăng",
+    "noListingsHint": "Các tin chuyển nhượng đã được duyệt sẽ xuất hiện tại đây khi có.",
+    "loading": "Đang tải tin đăng…",
+    "loadError": "Không thể tải tin đăng",
+    "loadErrorHint": "Vui lòng thử tải lại chợ chuyển nhượng.",
     "title": "Chợ chuyển nhượng chỗ đỗ thành viên",
     "description": "Xem các chỗ thành viên đã được duyệt, giữ chỗ an toàn và thanh toán bằng ví.",
     "searchLabel": "Tìm trên chợ chuyển nhượng",
@@ -2116,6 +2121,10 @@
     }
   },
   "bookingFeedback": {
+    "experienceTitle": "Trải nghiệm đỗ xe của bạn",
+    "yourFeedback": "Đánh giá của bạn",
+    "noResponse": "Chưa có phản hồi",
+    "responseHint": "Phản hồi từ VALO Parking sẽ xuất hiện tại đây.",
     "eyebrow": "Trải nghiệm của bạn",
     "title": "Đánh giá lượt đỗ xe",
     "booking": "Lượt đặt chỗ",
@@ -2129,7 +2138,7 @@
     "successDetail": "Ý kiến của bạn giúp chúng tôi cải thiện mỗi lần ghé thăm.",
     "stars": "{{count}} / 5 sao",
     "noComment": "Không có nhận xét.",
-    "response": "Phản hồi từ VALOParking",
+    "response": "Phản hồi từ VALO Parking",
     "updated": "Cập nhật",
     "awaiting": "Cảm ơn bạn đã đánh giá. Đang chờ phản hồi.",
     "question": "Trải nghiệm đỗ xe của bạn thế nào?",
