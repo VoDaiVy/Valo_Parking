@@ -52,6 +52,35 @@ const {
 const normalizeSlotCode = (slotCode = '') => String(slotCode || '').trim().toUpperCase();
 const sameObjectId = (a, b) => String(a || '') === String(b || '');
 
+const findNextBookingHandoff = async (booking, parkingSession, at = new Date()) => {
+  if (!booking?._id || !booking.userId || !booking.licensePlate) return null;
+  const boundaryMs = earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000;
+  const nextBooking = await Booking.findOne({
+    _id: { $ne: booking._id },
+    userId: booking.userId?._id || booking.userId,
+    licensePlate: normalizeLicensePlate(booking.licensePlate),
+    status: 'PAID',
+    scheduledStart: {
+      $gte: new Date(at.getTime() - boundaryMs),
+      $lte: new Date(at.getTime() + boundaryMs),
+    },
+    scheduledEnd: { $gt: at },
+  }).sort({ scheduledStart: 1 });
+  if (!nextBooking) return null;
+  const sameSlot = String(nextBooking.floorId) === String(parkingSession.floorId || booking.floorId)
+    && normalizeSlotCode(nextBooking.parkingSlot)
+      === normalizeSlotCode(parkingSession.parkingSlot || booking.parkingSlot);
+  return {
+    bookingId: String(nextBooking._id),
+    scheduledStart: nextBooking.scheduledStart,
+    graceEntryTime: new Date(new Date(nextBooking.scheduledStart).getTime() - boundaryMs),
+    floorId: String(nextBooking.floorId),
+    parkingSlot: normalizeSlotCode(nextBooking.parkingSlot),
+    sameSlot,
+    moveRequired: !sameSlot,
+  };
+};
+
 const { getParkingCapacitySnapshot } = require('../services/parkingCapacityService');
 
 const getCanonicalUserPhone = async (userId) => {
@@ -1696,7 +1725,7 @@ exports.createKioskSession = async (req, res, next) => {
         : null;
 
       if (earlyQuote?.requiresConfirmation && !earlyCheckInAccepted) {
-        return res.status(400).json({
+        return res.status(409).json({
           success: false,
           code: 'EARLY_CHECKIN_CONFIRMATION_REQUIRED',
           message: 'Please confirm early check-in surcharge before entering.',
@@ -2531,6 +2560,7 @@ exports.kioskExitScan = async (req, res, next) => {
     let refundAmount = 0;
     let refundBreakdown = null;
     let subscriptionExpiredAt = null;
+    let nextBookingHandoff = null;
 
     const walletOwnerId = await resolveWalletOwnerForSession(session);
     if (walletOwnerId) {
@@ -2562,6 +2592,7 @@ exports.kioskExitScan = async (req, res, next) => {
           bookingEnd = booking.scheduledEnd;
           remainingHours = Math.ceil((booking.scheduledEnd - now) / (1000 * 60 * 60));
         }
+        nextBookingHandoff = await findNextBookingHandoff(booking, session, now);
       }
     } else if (session.type === 'SUBSCRIPTION') {
       let isSubActive = false;
@@ -2703,6 +2734,7 @@ exports.kioskExitScan = async (req, res, next) => {
         isEarlyExit,
         remainingHours,
         bookingEnd,
+        nextBookingHandoff,
         refundBreakdown,
         isSubscriptionExpired: session.type === 'SUBSCRIPTION' && amountToPay > 0,
         subscriptionExpiredAt: pricing.appliedEntitlement?.expireAt || subscriptionExpiredAt,
@@ -2962,6 +2994,7 @@ exports.kioskCheckout = async (req, res, next) => {
     let isPausedSession = false;
     let changeDeposited = false;
     let changeDepositedAmount = 0;
+    let nextBookingHandoff = null;
 
     if (session.type === 'BOOKING' && session.bookingId) {
       booking = await Booking.findById(session.bookingId);
@@ -2980,6 +3013,7 @@ exports.kioskCheckout = async (req, res, next) => {
           0
         );
         pricing = refundBreakdown.pricingBreakdown;
+        nextBookingHandoff = await findNextBookingHandoff(booking, session, new Date());
       }
     } else if (session.type === 'SUBSCRIPTION') {
       amountToPay = pricing.amountToPay;
@@ -2992,6 +3026,14 @@ exports.kioskCheckout = async (req, res, next) => {
       return res.status(409).json({
         success: false,
         message: 'The paid quote does not match this checkout choice. Use the original payment flow.',
+      });
+    }
+    if (nextBookingHandoff && (keepPaused === true || keepPaused === 'true')) {
+      return res.status(409).json({
+        success: false,
+        code: 'ADJACENT_BOOKING_REQUIRES_END',
+        message: 'End the current booking before continuing with the adjacent booking.',
+        data: { nextBookingHandoff },
       });
     }
     if (paymentMethod === 'qr' && verifiedAttempt && verifiedAttempt.amountDue !== amountToPay) {
@@ -3626,6 +3668,8 @@ exports.kioskCheckout = async (req, res, next) => {
       const maintSet = new Set(activeMaintLogs.map((m) => String(m.slotID)));
 
       const keepPausedBooking = Boolean(booking && (keepPaused === true || keepPaused === 'true'));
+      const keepForAdjacentBooking = Boolean(nextBookingHandoff?.sameSlot);
+      const keepPrimarySlotBooked = keepPausedBooking || keepForAdjacentBooking;
       for (const sDoc of matchingSlots) {
         const isPrimaryAssignedSlot = Boolean(
           session.parkingSlot &&
@@ -3635,7 +3679,7 @@ exports.kioskCheckout = async (req, res, next) => {
         );
         const isUnderMaint = sDoc.status === 'maintenance' || maintSet.has(String(sDoc._id));
         if (!isUnderMaint) {
-          sDoc.status = keepPausedBooking && isPrimaryAssignedSlot ? 'booked' : 'available';
+          sDoc.status = keepPrimarySlotBooked && isPrimaryAssignedSlot ? 'booked' : 'available';
           if (sDoc.aiObservation) {
             sDoc.aiObservation.occupied = false;
             sDoc.aiObservation.detectedPlate = null;
@@ -3665,7 +3709,9 @@ exports.kioskCheckout = async (req, res, next) => {
           resolutionAction: 'CHECKOUT_RELEASED',
           resolutionNote: keepPausedBooking
             ? `Vehicle ${session.licensePlate} temporarily departed (Booking PAUSED), holding booked status for primary slot`
-            : `Vehicle ${session.licensePlate} successfully checked out at exit gate, releasing alerts and slot`,
+            : keepForAdjacentBooking
+              ? `Vehicle ${session.licensePlate} completed the current booking; primary slot stays booked for adjacent booking ${nextBookingHandoff.bookingId}`
+              : `Vehicle ${session.licensePlate} successfully checked out at exit gate, releasing alerts and slot`,
           resolvedAt: new Date(),
         }
       );
@@ -3688,7 +3734,9 @@ exports.kioskCheckout = async (req, res, next) => {
           resolutionAction: 'CHECKOUT_RELEASED',
           resolutionNote: keepPausedBooking
             ? `Vehicle ${session.licensePlate} temporarily departed (Booking PAUSED), slot ${primarySlotDoc.slotNumber} reserved`
-            : `Vehicle ${session.licensePlate} checked out at exit gate, slot released to available`,
+            : keepForAdjacentBooking
+              ? `Vehicle ${session.licensePlate} checked out; slot ${primarySlotDoc.slotNumber} reserved for adjacent booking ${nextBookingHandoff.bookingId}`
+              : `Vehicle ${session.licensePlate} checked out at exit gate, slot released to available`,
           resolvedAt: new Date(),
           sessionId: session._id,
         });
@@ -3732,6 +3780,7 @@ exports.kioskCheckout = async (req, res, next) => {
         ...session.toObject(),
         bookingStatus: isPausedSession ? 'PAUSED' : (booking ? booking.status : null),
         isPaused: isPausedSession,
+        nextBookingHandoff,
         amountToPay,
         refundAmount,
         refundBreakdown: refundBreakdown

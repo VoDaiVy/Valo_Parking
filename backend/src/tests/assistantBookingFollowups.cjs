@@ -16,32 +16,62 @@ const Vehicle = require('../models/Vehicle');
 const Service = require('../models/Service');
 const UserVoucher = require('../models/UserVoucher');
 const controller = require('../controllers/aiBookingController');
-const { quoteBookingTimeModification } = require('../services/bookingTimeModificationService');
+const {
+  assertExtensionState,
+  validateExtensionWindow,
+  EXTENSION_MINUTES,
+  EXTENSION_MAX_TOTAL_HOURS,
+} = require('../services/bookingTimeModificationService');
 
-test('a continuation quote rejects checkout, changed end time and another booking for the same plate', async (t) => {
+test('an extension rejects checkout and a stale previous end', async (t) => {
   const booking = {
     _id: 'current', userId: 'owner', status: 'ACTIVE', licensePlate: '99A-280.96',
     scheduledStart: new Date('2099-12-07T10:00:00Z'), scheduledEnd: new Date('2099-12-07T11:00:00Z'),
   };
-  const request = {
-    booking, userId: 'owner', newEnd: '2099-12-07T12:00:00Z',
-    expectedPreviousEnd: '2099-12-07T11:00:00Z', bookingSource: 'AI_QUICK',
-  };
+  const newEnd = new Date('2099-12-07T12:00:00Z');
+  const previousEnd = '2099-12-07T11:00:00Z';
   let parked = false;
-  t.mock.method(Session, 'exists', async (filter) => {
+  t.mock.method(Session, 'exists', (filter) => {
     assert.deepEqual(filter, { bookingId: booking._id, status: 'active', checkOutTime: null });
-    return parked ? { _id: 'parking-session' } : null;
+    return { session: async () => parked ? { _id: 'parking-session' } : null };
   });
-  await assert.rejects(quoteBookingTimeModification(request), { code: 'BOOKING_CONTINUATION_CHANGED' });
+  await assert.rejects(assertExtensionState(booking, previousEnd, newEnd), { code: 'BOOKING_CONTINUATION_CHANGED' });
   parked = true;
-  await assert.rejects(quoteBookingTimeModification({ ...request, expectedPreviousEnd: '2099-12-07T11:30:00Z' }), { code: 'BOOKING_CONTINUATION_CHANGED' });
-  t.mock.method(Booking, 'exists', async (filter) => {
-    assert.ok(filter.licensePlate.test('99A28096'));
-    assert.ok(!filter.licensePlate.test('99A280960'));
-    assert.equal(+filter.scheduledEnd.$gt, +booking.scheduledEnd);
-    return { _id: 'another-booking' };
+  await assert.rejects(assertExtensionState(booking, '2099-12-07T11:30:00Z', newEnd), { code: 'BOOKING_CONTINUATION_CHANGED' });
+});
+
+test('extension window enforces status, step, minimum, maximum, freshness and check-in grace', () => {
+  const start = new Date('2026-12-14T10:00:00.000Z');
+  const previousEnd = new Date('2026-12-14T12:00:00.000Z');
+  const current = new Date('2026-12-14T11:00:00.000Z');
+  const makeBooking = (overrides = {}) => ({
+    _id: 'extension-rules', status: 'ACTIVE', scheduledStart: start,
+    scheduledEnd: previousEnd, ...overrides,
   });
-  await assert.rejects(quoteBookingTimeModification(request), { code: 'VEHICLE_BOOKING_OVERLAP' });
+  const validate = (overrides = {}) => validateExtensionWindow({
+    booking: makeBooking(overrides.booking),
+    expectedPreviousEnd: overrides.expectedPreviousEnd || previousEnd.toISOString(),
+    newEnd: overrides.newEnd || new Date(+previousEnd + EXTENSION_MINUTES * 60000),
+    now: overrides.now || current,
+  });
+
+  assert.equal(+validate().previousEnd, +previousEnd);
+  assert.doesNotThrow(() => validate({ booking: { status: 'PAUSED' } }));
+  assert.throws(() => validate({ newEnd: new Date(+previousEnd + 15 * 60000) }), { code: 'BOOKING_EXTENSION_TOO_SHORT' });
+  assert.throws(() => validate({ newEnd: new Date(+previousEnd + 31 * 60000) }), { code: 'BOOKING_EXTENSION_STEP_INVALID' });
+  assert.throws(() => validate({
+    newEnd: new Date(+start + (EXTENSION_MAX_TOTAL_HOURS * 60 + 15) * 60000),
+  }), { code: 'BOOKING_EXTENSION_TOO_LONG' });
+  assert.throws(() => validate({
+    expectedPreviousEnd: new Date(+previousEnd - 30 * 60000).toISOString(),
+  }), { code: 'BOOKING_CONTINUATION_CHANGED' });
+  assert.throws(() => validate({ now: previousEnd }), { code: 'BOOKING_CONTINUATION_ENDED' });
+  assert.throws(() => validate({
+    booking: { status: 'PAID' }, now: new Date(+start + 16 * 60000),
+  }), { code: 'BOOKING_CONTINUATION_CHECK_IN_EXPIRED' });
+  for (const status of ['COMPLETED', 'CANCELLED', 'EXPIRED', 'PENDING']) {
+    assert.throws(() => validate({ booking: { status } }), { code: 'BOOKING_EXTENSION_STATUS_INVALID' });
+  }
 });
 
 test('a lookup asks for one plate without dumping inventory and remembers what the plate is for', async (t) => {

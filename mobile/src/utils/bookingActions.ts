@@ -27,11 +27,11 @@ export const getBookingActionAvailability = (booking: BookingActionInput, now = 
       now <= end,
     canCheckOut: booking.status === 'active',
     canExtend:
-      modificationAllowed &&
       validRange &&
+      end > now &&
       (booking.status === 'active' ||
         booking.status === 'paused' ||
-        (booking.status === 'confirmed' && start - now >= 30 * MINUTE)),
+        (booking.status === 'confirmed' && now <= start + 15 * MINUTE)),
   };
 };
 
@@ -43,8 +43,8 @@ export const canExtendBookingBy = (booking: BookingActionInput, minutes: number,
   return (
     Number.isFinite(start) &&
     Number.isFinite(end) &&
-    minutes > 0 &&
+    minutes >= 30 &&
     extendedEnd > now &&
-    extendedEnd - start >= 60 * MINUTE
+    extendedEnd - start <= 24 * 60 * MINUTE
   );
 };

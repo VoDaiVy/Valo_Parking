@@ -268,21 +268,23 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
     isEarlyExit,
     remainingHours,
     bookingEnd,
+    nextBookingHandoff,
     isSubscriptionExpired,
     subscriptionExpiredAt,
     violationDetails,
   } = sessionData;
 
   const chooseEarlyExitAction = (paused) => {
+    const effectivePaused = nextBookingHandoff ? false : paused;
     setEarlyExitDecisionMade(true);
-    setKeepPausedChoice(paused);
+    setKeepPausedChoice(effectivePaused);
     setIsEarlyExitModalOpen(false);
     if (amountToPay <= 0) {
-      handleCheckout('free', paused);
+      handleCheckout('free', effectivePaused);
     } else if (canAutoPay) {
-      handleCheckout('wallet', paused);
+      handleCheckout('wallet', effectivePaused);
     } else {
-      handleCheckout('vietqr', paused);
+      handleCheckout('vietqr', effectivePaused);
     }
   };
 
@@ -534,28 +536,41 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               <Clock size={32} />
             </div>
 
-            <h2 className="text-3xl font-black text-white mb-2 uppercase tracking-wide">EARLY DEPARTURE!</h2>
+            <h2 className="text-3xl font-black text-white mb-2 uppercase tracking-wide">
+              {nextBookingHandoff ? 'ADJACENT BOOKING READY' : 'EARLY DEPARTURE!'}
+            </h2>
             <p className="text-gray-400 mb-6 text-lg">
-              You still have <strong className="text-yellow-400">{remainingHours} hours</strong> left in your Booking.<br />
-              Valid until: <br />
-              <strong className="text-white">{new Date(bookingEnd).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} - {new Date(bookingEnd).toLocaleDateString('vi-VN')}</strong>
+              {nextBookingHandoff ? (
+                <>
+                  End the current booking to continue with booking <strong className="text-yellow-400">{nextBookingHandoff.parkingSlot}</strong>.
+                  {nextBookingHandoff.sameSlot ? ' The same space will remain reserved.' : ' Re-enter and follow the next booking assignment.'}
+                </>
+              ) : (
+                <>
+                  You still have <strong className="text-yellow-400">{remainingHours} hours</strong> left in your Booking.<br />
+                  Valid until: <br />
+                  <strong className="text-white">{new Date(bookingEnd).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} - {new Date(bookingEnd).toLocaleDateString('vi-VN')}</strong>
+                </>
+              )}
             </p>
 
             <div className="flex flex-col gap-4 w-full">
-              <button
-                onClick={() => chooseEarlyExitAction(true)}
-                disabled={isProcessing}
-                className="w-full py-4 px-6 rounded-xl font-bold text-lg text-black transition-colors bg-yellow-500 hover:bg-yellow-400"
-              >
-                PAUSE (I WILL RETURN LATER)
-              </button>
+              {!nextBookingHandoff && (
+                <button
+                  onClick={() => chooseEarlyExitAction(true)}
+                  disabled={isProcessing}
+                  className="w-full py-4 px-6 rounded-xl font-bold text-lg text-black transition-colors bg-yellow-500 hover:bg-yellow-400"
+                >
+                  PAUSE (I WILL RETURN LATER)
+                </button>
+              )}
 
               <button
                 onClick={() => chooseEarlyExitAction(false)}
                 disabled={isProcessing}
                 className="w-full py-4 px-6 rounded-xl font-bold text-lg text-white border-2 transition-colors border-white/20 hover:bg-white/10"
               >
-                END SESSION (RETURN SLOT)
+                {nextBookingHandoff ? 'END CURRENT BOOKING AND CONTINUE' : 'END SESSION (RETURN SLOT)'}
               </button>
             </div>
             <p className="mt-6 text-sm text-gray-400">

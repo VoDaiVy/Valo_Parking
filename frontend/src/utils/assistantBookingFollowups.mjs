@@ -373,7 +373,7 @@ test('a parked vehicle with a booking ending at 18:00 offers extension before qu
   bookings = [existing];
 
   const calls = [];
-  gateway.quoteBookingTimeModification = async (id, payload) => { calls.push({ id, payload }); return ok({ newPrice: 40000, extraAmount: 20000 }); };
+  gateway.quoteBookingExtension = async (id, payload) => { calls.push({ id, payload }); return ok({ newPrice: 40000, extraAmount: 20000 }); };
   gateway.extendBooking = async (id, payload) => { calls.push({ id, payload }); return ok({ id }); };
   const edit = {
     startDate: request.startDate, startTime: '17:00',
@@ -382,10 +382,11 @@ test('a parked vehicle with a booking ending at 18:00 offers extension before qu
   const quote = await prepareAiExistingAction('MODIFY_BOOKING', existing, gateway, edit);
   assert.equal(calls.length, 1);
   await confirmAiExistingAction('MODIFY_BOOKING', existing, edit, gateway, quote);
-  assert.deepEqual(calls.map(({ id, payload }) => [id, payload.newStart, payload.newEnd, payload.expectedPreviousEnd, payload.expectedNewPrice]), [
-    [existing._id, existing.scheduledStart, offered.end, offered.start, undefined],
-    [existing._id, existing.scheduledStart, offered.end, offered.start, 40000],
+  assert.deepEqual(calls.map(({ id, payload }) => [id, payload.newEnd, payload.expectedPreviousEnd, payload.expectedExtraAmount]), [
+    [existing._id, offered.end, offered.start, undefined],
+    [existing._id, offered.end, offered.start, 20000],
   ]);
+  assert.equal(typeof calls[1].payload.idempotencyKey, 'string');
   assert.ok((await prepare({ ...request, assistantContext: { newBookingContinuationKey: offered.key } })).items);
   assert.ok((await prepare({ ...request, endTime: '20:00', assistantContext: { newBookingContinuationKey: offered.key } })).parkingContinuation);
   bookings = [{ ...existing, isCurrentlyParked: false }];
@@ -396,6 +397,8 @@ test('a parked vehicle with a booking ending at 18:00 offers extension before qu
   assert.equal(paidOffer.booking.status, 'PAID');
   assert.equal(paidOffer.booking.isCurrentlyParked, false);
   assert.ok((await prepare({ ...request, assistantContext: { newBookingContinuationKey: paidOffer.key } })).items);
+  bookings = [{ ...paid, status: 'PAUSED', isCurrentlyParked: false }];
+  assert.equal((await prepare()).parkingContinuation.booking.status, 'PAUSED');
   bookings = [{ ...paid, scheduledStart: '2099-11-20T12:00:00.000Z', scheduledEnd: '2099-11-20T13:00:00.000Z' }];
   const eveningOffer = (await prepare({ ...request, startTime: '20:00', endTime: '21:00' })).parkingContinuation;
   assert.equal(eveningOffer.start, '2099-11-20T13:00:00.000Z');
@@ -431,6 +434,17 @@ test('the same plate and adjacent time trigger the question across different slo
   const stalePreview = await prepare();
   assert.equal(stalePreview.items[0].slotCode, 'A2');
   gateway.getMyBookings = async () => ok([previous]);
+  gateway.validateBookingVehicleAvailability = async () => ok({
+    available: true,
+    adjacentBookingNotice: {
+      existingBookingId: previous._id,
+      existingSlot: 'B5',
+      existingFloorId: 'other-floor',
+      relation: 'AFTER_EXISTING',
+      gapMinutes: 0,
+      isSameSlotAvailable: false,
+    },
+  });
 
   const offer = (await prepare()).parkingContinuation;
   assert.equal(offer.booking.parkingSlot, 'B5');
@@ -445,9 +459,14 @@ test('the same plate and adjacent time trigger the question across different slo
   const chosen = { ...requested, assistantContext: { newBookingContinuationKey: offer.key } };
   const newPreview = await prepare(chosen);
   assert.equal(newPreview.items[0].slotCode, 'A2');
+  assert.equal(newPreview.items[0].adjacentBookingAcknowledgement.acknowledgedMoveRequired, false);
   let orders = 0;
   gateway.createBookingHold = async () => ok({ _id: 'new-hold' });
-  gateway.createBulkBooking = async ({ items }) => { orders++; return ok({ bookings: items }); };
+  gateway.createBulkBooking = async ({ items }) => {
+    orders++;
+    assert.equal(items[0].adjacentBookingAcknowledgement.acknowledgedMoveRequired, true);
+    return ok({ bookings: items });
+  };
   assert.ok((await confirmAiBooking(newPreview, chosen, gateway, [], 'new-booking')).success);
   assert.equal(orders, 1);
 });
@@ -467,6 +486,30 @@ test('booking confirmation checks for the continuation choice before reporting a
 test('multi-car booking assigns distinct slots, retains plate order and does not create bookings', async () => {
   const { gateway } = bookingGateway(); const result = await prepareAiBooking(draft, gateway, [], now);
   assert.deepEqual(result.items.map((item) => item.licensePlate), draft.licensePlates); assert.equal(new Set(result.items.map((item) => item.slotCode)).size, 2); assert.equal(result.total, 40000);
+});
+
+test('multi-car AI booking stops before quoting when one vehicle needs an adjacent-booking decision', async () => {
+  const { gateway, quoteCount } = bookingGateway();
+  const previous = {
+    _id: 'adjacent-multi-car', licensePlate: '33C-3333', status: 'PAID', isOwnedByRequester: true,
+    parkingSlot: 'A1', scheduledStart: '2099-11-19T23:00:00.000Z', scheduledEnd: '2099-11-20T00:00:00.000Z',
+  };
+  gateway.getMyBookings = async (options) => {
+    assert.equal(options.includeParkingStatus, true);
+    return ok([previous]);
+  };
+  gateway.validateBookingVehicleAvailability = async ({ licensePlate }) => ok(licensePlate === '33C3333' ? {
+    available: true,
+    adjacentBookingNotice: {
+      existingBookingId: previous._id, existingSlot: 'A1', existingFloorId: 'unit-floor',
+      relation: 'AFTER_EXISTING', gapMinutes: 0, isSameSlotAvailable: true,
+    },
+  } : { available: true });
+
+  const result = await prepareAiBooking(draft, gateway, [], now, { offerContinuation: true });
+  assert.match(result.conflicts[0], /33C3333/);
+  assert.match(result.conflicts[0], /xử lý riêng/);
+  assert.equal(quoteCount(), 0);
 });
 
 test('confirming two vehicles keeps their different schedules and creates exactly one bulk request', async () => {

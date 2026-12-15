@@ -43,6 +43,7 @@ __tests__/
 !/src/tests/
 /src/tests/*
 !/src/tests/bookingVehiclePreflight.unit.test.js
+!/src/tests/bookingManualContinuation.unit.test.js
 !/src/tests/bookingLatePayment.integration.test.js
 !/src/tests/bookingSlotCommit.integration.test.js
 !/src/tests/bookingCheckoutPayment.unit.test.js
