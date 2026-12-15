@@ -379,8 +379,20 @@ router.get('/barrier-audit-logs', softProtect, async (req, res) => {
       filter.action = String(req.query.action).trim().toLowerCase();
     }
 
-    // Lọc theo Ngày cụ thể (YYYY-MM-DD)
-    if (req.query.date) {
+    // Lọc theo ISO timestamp chính xác từ client (tránh lệch múi giờ UTC vs local khi deploy)
+    if (req.query.startIso || req.query.endIso) {
+      filter.createdAt = {};
+      if (req.query.startIso) {
+        const s = new Date(req.query.startIso);
+        if (!isNaN(s.getTime())) filter.createdAt.$gte = s;
+      }
+      if (req.query.endIso) {
+        const e = new Date(req.query.endIso);
+        if (!isNaN(e.getTime())) filter.createdAt.$lte = e;
+      }
+      if (Object.keys(filter.createdAt).length === 0) delete filter.createdAt;
+    } else if (req.query.date) {
+      // Lọc theo Ngày cụ thể (YYYY-MM-DD)
       const targetDate = new Date(req.query.date);
       if (!isNaN(targetDate.getTime())) {
         const startOfDay = new Date(targetDate);

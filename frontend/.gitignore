@@ -16,6 +16,8 @@ tests/
 __tests__/
 *.test.*
 !src/components/AIBusynessForecast.test.jsx
+!src/components/Customer/ExtendParkingDialog.test.jsx
+!src/utils/bookingScheduling.test.jsx
 !src/components/AnimatedNumber.test.jsx
 !src/hooks/useNotificationDetails.test.jsx
 !src/pages/Staff/StaffCheckoutModal.test.jsx

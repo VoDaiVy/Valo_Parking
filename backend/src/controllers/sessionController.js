@@ -27,6 +27,7 @@ const aiNotificationEvents = require('../services/aiCopilot/notificationEvents')
 const walletService = require('../services/walletService');
 const pricingEngine = require('../services/pricingEngine');
 const bookingRefundService = require('../services/bookingRefundService');
+const earlyCheckInService = require('../services/earlyCheckInService');
 const { recordParkingRevenue } = require('../services/parkingRevenueService');
 const { parseAndVerifyAnyMembershipQr, verifyCurrentMembershipQr } = require('../services/membershipQrService');
 const { parseAndVerifyBookingQr } = require('../services/bookingQrService');
@@ -48,6 +49,35 @@ const {
 
 const normalizeSlotCode = (slotCode = '') => String(slotCode || '').trim().toUpperCase();
 const sameObjectId = (a, b) => String(a || '') === String(b || '');
+
+const findNextBookingHandoff = async (booking, parkingSession, at = new Date()) => {
+  if (!booking?._id || !booking.userId || !booking.licensePlate) return null;
+  const boundaryMs = earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000;
+  const nextBooking = await Booking.findOne({
+    _id: { $ne: booking._id },
+    userId: booking.userId?._id || booking.userId,
+    licensePlate: normalizeLicensePlate(booking.licensePlate),
+    status: 'PAID',
+    scheduledStart: {
+      $gte: new Date(at.getTime() - boundaryMs),
+      $lte: new Date(at.getTime() + boundaryMs),
+    },
+    scheduledEnd: { $gt: at },
+  }).sort({ scheduledStart: 1 });
+  if (!nextBooking) return null;
+  const sameSlot = String(nextBooking.floorId) === String(parkingSession.floorId || booking.floorId)
+    && normalizeSlotCode(nextBooking.parkingSlot)
+      === normalizeSlotCode(parkingSession.parkingSlot || booking.parkingSlot);
+  return {
+    bookingId: String(nextBooking._id),
+    scheduledStart: nextBooking.scheduledStart,
+    graceEntryTime: new Date(new Date(nextBooking.scheduledStart).getTime() - boundaryMs),
+    floorId: String(nextBooking.floorId),
+    parkingSlot: normalizeSlotCode(nextBooking.parkingSlot),
+    sameSlot,
+    moveRequired: !sameSlot,
+  };
+};
 
 const { getParkingCapacitySnapshot } = require('../services/parkingCapacityService');
 
@@ -520,8 +550,8 @@ exports.verifyPlate = async (req, res, next) => {
     // 3. Kiểm tra xe có Booking đang hợp lệ (PAID / PAUSED)
     const now = new Date();
 
-    // Tìm Booking của hôm nay (được đến sớm tối đa 15 phút, đến muộn tối đa 15 phút nếu chưa check-in)
-    const earlyCheckinLimit = new Date(now.getTime() + 30 * 60 * 1000);
+    // Tìm Booking của hôm nay (được đến sớm tối đa 15 phút miễn phí, đến muộn tối đa 30 phút nếu chưa check-in)
+    const earlyCheckinLimit = new Date(now.getTime() + 15 * 60 * 1000);
     const lateCheckinLimit = new Date(now.getTime() - 30 * 60 * 1000);
     const cancelCheckinLimit = new Date(now.getTime() - 30 * 60 * 1000); // Tối đa 30 phút trễ để vớt vát
 
@@ -678,14 +708,10 @@ exports.verifyPlate = async (req, res, next) => {
         status: { $in: ['PAID', 'PAUSED'] },
         scheduledStart: { $gt: earlyCheckinLimit },
         scheduledEnd: { $gte: now },
-      }).sort({ scheduledStart: 1 }).select('scheduledStart parkingSlot').lean();
+      }).sort({ scheduledStart: 1 }).populate('floorId', 'name floorNumber').lean();
 
       if (futureBooking) {
-        upcomingBookingTooEarly = {
-          bookingId: futureBooking._id,
-          scheduledStart: futureBooking.scheduledStart,
-          parkingSlot: futureBooking.parkingSlot,
-        };
+        upcomingBookingTooEarly = await earlyCheckInService.findEarlyCheckInContext(futureBooking, now);
       }
 
       // Kiểm tra xem cùng chủ xe (userId hoặc số điện thoại) có đặt trước cho xe khác trong cùng khung giờ không
@@ -1010,12 +1036,10 @@ exports.kioskVerifyQr = async (req, res) => {
       }
 
       const qrNow = new Date();
-      if (booking.scheduledStart && new Date(booking.scheduledStart).getTime() - qrNow.getTime() > 30 * 60 * 1000) {
-        return res.status(400).json({
-          success: false,
-          code: 'BOOKING_TOO_EARLY',
-          message: 'Too early for check-in (allowed up to 30 minutes before scheduled start).'
-        });
+      let qrEarlyContext = null;
+      if (booking.scheduledStart && new Date(booking.scheduledStart).getTime() - qrNow.getTime() > 15 * 60 * 1000) {
+        const populatedBooking = await Booking.findById(booking._id).populate('floorId', 'name floorNumber').lean();
+        qrEarlyContext = await earlyCheckInService.findEarlyCheckInContext(populatedBooking || booking, qrNow);
       }
 
       let passTicket = null;
@@ -1035,6 +1059,7 @@ exports.kioskVerifyQr = async (req, res) => {
         allowedActions: passTicket?.allowedActions || ['CHECK_IN'],
         assignedSlot: booking.parkingSlot,
         assignedFloorId: booking.floorId,
+        upcomingBookingTooEarly: qrEarlyContext,
       };
     } else if (trimmedPayload.startsWith('VALO_PASS')) {
       let ticket = null;
@@ -1121,12 +1146,10 @@ exports.kioskVerifyQr = async (req, res) => {
         }
 
         const qrNow = new Date();
-        if (booking.scheduledStart && new Date(booking.scheduledStart).getTime() - qrNow.getTime() > 30 * 60 * 1000) {
-          return res.status(400).json({
-            success: false,
-            code: 'BOOKING_TOO_EARLY',
-            message: 'Too early for check-in (allowed up to 30 minutes before scheduled start).'
-          });
+        let qrEarlyContext = null;
+        if (booking.scheduledStart && new Date(booking.scheduledStart).getTime() - qrNow.getTime() > 15 * 60 * 1000) {
+          const populatedBooking = await Booking.findById(booking._id).populate('floorId', 'name floorNumber').lean();
+          qrEarlyContext = await earlyCheckInService.findEarlyCheckInContext(populatedBooking || booking, qrNow);
         }
 
         let passTicket = null;
@@ -1144,6 +1167,7 @@ exports.kioskVerifyQr = async (req, res) => {
           allowedActions: ['CHECK_IN'],
           assignedSlot: booking.parkingSlot,
           assignedFloorId: booking.floorId,
+          upcomingBookingTooEarly: qrEarlyContext,
         };
       } else {
         const pass = await ParkingPass.findById(trimmedPayload);
@@ -1223,6 +1247,7 @@ exports.kioskVerifyQr = async (req, res) => {
       allowedActions: resolved.allowedActions || [],
       assignedSlot: resolved.assignedSlot || null,
       assignedFloorId: resolved.assignedFloorId || null,
+      upcomingBookingTooEarly: resolved.upcomingBookingTooEarly || null,
       isPausedResume: resolved.booking ? resolved.booking.status === 'PAUSED' : false,
       membershipActive: resolved.type === 'MEMBERSHIP' ? Boolean(resolved.membershipActive) : undefined,
     });
@@ -1253,6 +1278,8 @@ exports.createKioskSession = async (req, res, next) => {
       entryGate,
       bookingHoldId,
       bookingId: requestedBookingId,
+      earlyCheckInAccepted,
+      earlyCheckInMode,
     } = req.body;
 
     if (!licensePlate) {
@@ -1324,7 +1351,7 @@ exports.createKioskSession = async (req, res, next) => {
     }
 
     const now = new Date();
-    const earlyCheckinLimit = new Date(now.getTime() + 30 * 60 * 1000);
+    const earlyCheckinLimit = new Date(now.getTime() + 15 * 60 * 1000);
 
     // 1. Kiểm tra Booking hợp lệ của biển số (đến sớm tối đa 30 phút, đến muộn tối đa 30 phút)
     const lateCheckinLimit = new Date(now.getTime() - 30 * 60 * 1000);
@@ -1364,7 +1391,8 @@ exports.createKioskSession = async (req, res, next) => {
           if (directBooking) {
             const plateMatches = arePlatesMatching(directBooking.licensePlate, cleanPlate);
             const isPausedOrPaid = ['PAID', 'PAUSED'].includes(directBooking.status);
-            const isWithinTime = directBooking.scheduledStart <= earlyCheckinLimit && directBooking.scheduledEnd >= now;
+            const isWithinTime = (Boolean(earlyCheckInAccepted) || directBooking.scheduledStart <= earlyCheckinLimit)
+              && directBooking.scheduledEnd >= now;
 
             // Kiểm tra trường hợp cùng chủ xe đổi sang xe khác của mình để vào đỗ
             let isSameOwnerTransfer = false;
@@ -1391,7 +1419,14 @@ exports.createKioskSession = async (req, res, next) => {
               }
             }
 
-            if ((plateMatches || isSameOwnerTransfer) && isPausedOrPaid && isWithinTime) {
+            if ((plateMatches || isSameOwnerTransfer) && isPausedOrPaid && directBooking.scheduledEnd >= now) {
+              if (directBooking.scheduledStart > earlyCheckinLimit && !earlyCheckInAccepted) {
+                return res.status(409).json({
+                  success: false,
+                  code: 'EARLY_CHECKIN_CONFIRMATION_REQUIRED',
+                  message: 'Early check-in requires customer confirmation before entering.',
+                });
+              }
               activeBooking = directBooking;
               if (isSameOwnerTransfer) {
                 activeBooking.licensePlate = cleanPlate;
@@ -1659,20 +1694,67 @@ exports.createKioskSession = async (req, res, next) => {
     let requiresExpiredBookingHold = false;
     let bookingOriginalStatus = null;
     let bookingSlotChange = null;
+    let sessionEarlyCheckIn = {
+      isEarlyCheckIn: false,
+      tier: 'NONE',
+      earlyMinutes: 0,
+      surchargePercent: 0,
+      earlyFeeAmount: 0,
+      scheduledStartAtEntry: null,
+      pendingMoveToSlot: null,
+      pendingMoveToFloorId: null,
+      pendingMoveAt: null,
+      movedFromTempSlot: null,
+      moveNotifiedAt: null,
+    };
 
     if (qrTicket && !activeBooking) return res.status(409).json({ success: false, message: 'Booking is no longer available for check-in' });
 
     if (activeBooking) {
       const wasExpiredBooking = activeBooking.status === 'EXPIRED';
       bookingOriginalStatus = activeBooking.status;
-      const originalSlotBlocked = await isSlotCurrentlyBlocked(
-        activeBooking.floorId,
-        activeBooking.parkingSlot,
-        { allowBookedStatus: true }
-      );
       const requestedNewSlot = Boolean(
         parkingSlot && normalizeSlotCode(parkingSlot) !== normalizeSlotCode(activeBooking.parkingSlot)
       );
+      const earlyQuote = activeBooking.scheduledStart > now
+        ? await earlyCheckInService.quoteEarlyArrivalFee(activeBooking.scheduledStart, now)
+        : null;
+
+      if (earlyQuote?.requiresConfirmation && !earlyCheckInAccepted) {
+        return res.status(409).json({
+          success: false,
+          code: 'EARLY_CHECKIN_CONFIRMATION_REQUIRED',
+          message: 'Please confirm early check-in surcharge before entering.',
+          earlyCheckIn: earlyQuote,
+        });
+      }
+
+      if (earlyQuote?.isEarly) {
+        sessionEarlyCheckIn = {
+          ...sessionEarlyCheckIn,
+          isEarlyCheckIn: true,
+          tier: earlyQuote.tier,
+          earlyMinutes: earlyQuote.earlyMinutes,
+          surchargePercent: earlyQuote.surchargePercent,
+          earlyFeeAmount: earlyQuote.earlyFeeAmount,
+          scheduledStartAtEntry: activeBooking.scheduledStart,
+        };
+      }
+
+      const originalSlotWindowEnd = activeBooking.scheduledStart > now ? activeBooking.scheduledStart : now;
+      const originalSlotBlocked = activeBooking.scheduledStart > now && !requestedNewSlot
+        ? !(await earlyCheckInService.checkSlotAvailabilityForWindow(
+            activeBooking.floorId,
+            activeBooking.parkingSlot,
+            now,
+            originalSlotWindowEnd,
+            activeBooking._id
+          )).available
+        : await isSlotCurrentlyBlocked(
+            activeBooking.floorId,
+            activeBooking.parkingSlot,
+            { allowBookedStatus: true }
+          );
 
       // TC8: Khách đến sớm mà không đổi ô trong khi ô cũ đang kẹt
       if (activeBooking.scheduledStart > now && originalSlotBlocked && !requestedNewSlot) {
@@ -1686,29 +1768,69 @@ exports.createKioskSession = async (req, res, next) => {
       bookingId = activeBooking._id;
       sessionType = 'BOOKING';
 
-      // Xử lý đổi ô đỗ khi Booking EXPIRED hoặc ô đặt trước đang bị xe khác / bảo trì chiếm
-      if ((wasExpiredBooking || originalSlotBlocked) && requestedNewSlot) {
-        if (!req.body.isAutoReallocated) {
-          requiresExpiredBookingHold = true;
-        }
-        bookingSlotChange = {
-          oldSlot: activeBooking.parkingSlot,
-          newSlot: normalizeSlotCode(parkingSlot),
-          reason: wasExpiredBooking
-            ? 'Khách đến trễ, ô đỗ cũ đã bị xe khác sử dụng. Chọn lại ô mới tại Kiosk.'
-            : (activeBooking.status === 'PAUSED'
-              ? 'Original slot occupied by unauthorized vehicle during PAUSE. Auto-assigned conflict-free replacement at Kiosk.'
-              : 'Ô đặt trước đang bị xe khác chiếm hoặc bảo trì. Hệ thống cấp đổi ô mới tại Kiosk.'),
-          changedBy: userId || null
-        };
-        activeBooking.parkingSlot = normalizeSlotCode(parkingSlot);
-        if (floorId) {
-          activeBooking.floorId = floorId;
-        }
-      }
+      if (earlyQuote?.requiresConfirmation && requestedNewSlot) {
+        const targetFloorId = floorId || activeBooking.floorId;
+        const targetSlotCode = normalizeSlotCode(parkingSlot);
+        const fullWindowAvailable = (await earlyCheckInService.checkSlotAvailabilityForWindow(
+          targetFloorId,
+          targetSlotCode,
+          now,
+          activeBooking.scheduledEnd,
+          activeBooking._id
+        )).available;
 
-      finalSlot = activeBooking.parkingSlot;
-      finalFloorId = activeBooking.floorId;
+        if (earlyCheckInMode === 'SWAP_BOOKING_SLOT' || (earlyCheckInMode !== 'TEMP_SLOT_MOVE' && fullWindowAvailable)) {
+          if (!fullWindowAvailable) {
+            return res.status(409).json({
+              success: false,
+              code: 'SWAP_SLOT_UNAVAILABLE',
+              message: 'Selected slot is not free for the full booking period.',
+            });
+          }
+          bookingSlotChange = {
+            oldSlot: activeBooking.parkingSlot,
+            newSlot: targetSlotCode,
+            reason: `Khách đến sớm (${earlyQuote.earlyMinutes} phút) và đổi ô Booking sang ${targetSlotCode} cho cả khung giờ.`,
+            changedBy: userId || null,
+          };
+          activeBooking.parkingSlot = targetSlotCode;
+          if (floorId) activeBooking.floorId = floorId;
+          finalSlot = activeBooking.parkingSlot;
+          finalFloorId = activeBooking.floorId;
+        } else {
+          // TEMP_SLOT_MOVE: đỗ tạm ở ô trống hiện tại và giữ nguyên booking gốc để dời sang trước 15 phút
+          finalSlot = targetSlotCode;
+          finalFloorId = targetFloorId;
+          sessionEarlyCheckIn.pendingMoveToSlot = normalizeSlotCode(activeBooking.parkingSlot);
+          sessionEarlyCheckIn.pendingMoveToFloorId = activeBooking.floorId?._id || activeBooking.floorId;
+          sessionEarlyCheckIn.pendingMoveAt = earlyQuote.graceEntryTime;
+          sessionEarlyCheckIn.movedFromTempSlot = targetSlotCode;
+        }
+      } else {
+        // Xử lý đổi ô đỗ khi Booking EXPIRED hoặc ô đặt trước đang bị xe khác / bảo trì chiếm
+        if ((wasExpiredBooking || originalSlotBlocked) && requestedNewSlot) {
+          if (!req.body.isAutoReallocated) {
+            requiresExpiredBookingHold = true;
+          }
+          bookingSlotChange = {
+            oldSlot: activeBooking.parkingSlot,
+            newSlot: normalizeSlotCode(parkingSlot),
+            reason: wasExpiredBooking
+              ? 'Khách đến trễ, ô đỗ cũ đã bị xe khác sử dụng. Chọn lại ô mới tại Kiosk.'
+              : (activeBooking.status === 'PAUSED'
+                ? 'Original slot occupied by unauthorized vehicle during PAUSE. Auto-assigned conflict-free replacement at Kiosk.'
+                : 'Ô đặt trước đang bị xe khác chiếm hoặc bảo trì. Hệ thống cấp đổi ô mới tại Kiosk.'),
+            changedBy: userId || null
+          };
+          activeBooking.parkingSlot = normalizeSlotCode(parkingSlot);
+          if (floorId) {
+            activeBooking.floorId = floorId;
+          }
+        }
+
+        finalSlot = activeBooking.parkingSlot;
+        finalFloorId = activeBooking.floorId;
+      }
       finalExpectedDuration = activeBooking.durationHours;
 
     } else if (activeSubscription) {
@@ -2013,6 +2135,7 @@ exports.createKioskSession = async (req, res, next) => {
           entryGate: entryGate || null,
           paymentStatus: 'unpaid',
           entryIdempotencyKey: entryIdempotencyKey || undefined,
+          earlyCheckIn: sessionEarlyCheckIn,
         }], { session: entryDbSession });
         newSession = createdSessions[0];
 
@@ -2107,6 +2230,25 @@ exports.createKioskSession = async (req, res, next) => {
       notifTriggers.notifyVehicleEntry(
         req.app, userId, cleanPlate, normalizedFinalSlot || 'N/A'
       ).catch(err => console.error('Failed to send entry notification:', err));
+    }
+
+    // Nếu xe đến sớm đỗ tạm ô khác (B4) và cần dời sang ô Booking gốc (A2) vào lúc mở phiên: gửi thông báo đa kênh
+    if (sessionEarlyCheckIn.pendingMoveToSlot && sessionEarlyCheckIn.pendingMoveAt && userId) {
+      const moveTimeStr = new Date(sessionEarlyCheckIn.pendingMoveAt).toLocaleTimeString('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const moveNoticeText = `Xe ${cleanPlate} đang đỗ tạm tại ô ${normalizedFinalSlot}. Vui lòng di chuyển sang ô Booking ${sessionEarlyCheckIn.pendingMoveToSlot} vào lúc ${moveTimeStr} để tránh chiếm chỗ xe khác và phát sinh phí phạt.`;
+      notifTriggers.sendDirectUserNotification?.(req.app, userId, {
+        title: 'Nhắc di chuyển ô đỗ Booking',
+        message: moveNoticeText,
+        type: 'BOOKING_MOVE_REMINDER',
+      }).catch(() => {});
+      if (userEmail) {
+        const { sendEmail } = require('../utils/emailUtils');
+        sendEmail?.(userEmail, '[ValoParking] Nhắc di chuyển sang ô Booking', moveNoticeText).catch(() => {});
+      }
     }
 
     // Trigger IoT ESP32 Barrier Open (both authorized kiosk devices and direct kiosk entry flow)
@@ -2409,6 +2551,7 @@ exports.kioskExitScan = async (req, res, next) => {
     let refundAmount = 0;
     let refundBreakdown = null;
     let subscriptionExpiredAt = null;
+    let nextBookingHandoff = null;
 
     const walletOwnerId = await resolveWalletOwnerForSession(session);
     if (walletOwnerId) {
@@ -2420,7 +2563,7 @@ exports.kioskExitScan = async (req, res, next) => {
     if (session.type === 'BOOKING' && session.bookingId) {
       const booking = await Booking.findById(session.bookingId);
       if (booking) {
-        refundBreakdown = await bookingRefundService.quoteEarlyCheckout(
+        refundBreakdown = await earlyCheckInService.quoteBookingSessionSettlement(
           booking,
           session,
           now
@@ -2440,6 +2583,7 @@ exports.kioskExitScan = async (req, res, next) => {
           bookingEnd = booking.scheduledEnd;
           remainingHours = Math.ceil((booking.scheduledEnd - now) / (1000 * 60 * 60));
         }
+        nextBookingHandoff = await findNextBookingHandoff(booking, session, now);
       }
     } else if (session.type === 'SUBSCRIPTION') {
       let isSubActive = false;
@@ -2581,6 +2725,7 @@ exports.kioskExitScan = async (req, res, next) => {
         isEarlyExit,
         remainingHours,
         bookingEnd,
+        nextBookingHandoff,
         refundBreakdown,
         isSubscriptionExpired: session.type === 'SUBSCRIPTION' && amountToPay > 0,
         subscriptionExpiredAt: pricing.appliedEntitlement?.expireAt || subscriptionExpiredAt,
@@ -2600,7 +2745,10 @@ exports.kioskExitScan = async (req, res, next) => {
           registeredOwnerName: registeredOwner?.fullName || registeredOwner?.username || session.customerName || null,
           phone: registeredOwner?.phone || session.phone || null,
           sessionType: session.type,
+          parkingSlot: session.parkingSlot || null,
+          bookingId: session.bookingId || null,
           parkingDuration: `${pricing?.durationHours || 1} hrs`,
+          totalPrice: pricing?.totalPrice ?? amountToPay,
           amountToPay,
           canAutoPay,
           exitImageBase64: req.body?.imageBase64 || null,
@@ -2837,11 +2985,12 @@ exports.kioskCheckout = async (req, res, next) => {
     let isPausedSession = false;
     let changeDeposited = false;
     let changeDepositedAmount = 0;
+    let nextBookingHandoff = null;
 
     if (session.type === 'BOOKING' && session.bookingId) {
       booking = await Booking.findById(session.bookingId);
       if (booking) {
-        refundBreakdown = verifiedAttempt?.settlementQuote?.refundBreakdown || await bookingRefundService.quoteEarlyCheckout(
+        refundBreakdown = verifiedAttempt?.settlementQuote?.refundBreakdown || await earlyCheckInService.quoteBookingSessionSettlement(
           booking,
           session,
           now
@@ -2855,6 +3004,7 @@ exports.kioskCheckout = async (req, res, next) => {
           0
         );
         pricing = refundBreakdown.pricingBreakdown;
+        nextBookingHandoff = await findNextBookingHandoff(booking, session, new Date());
       }
     } else if (session.type === 'SUBSCRIPTION') {
       amountToPay = pricing.amountToPay;
@@ -2867,6 +3017,14 @@ exports.kioskCheckout = async (req, res, next) => {
       return res.status(409).json({
         success: false,
         message: 'The paid quote does not match this checkout choice. Use the original payment flow.',
+      });
+    }
+    if (nextBookingHandoff && (keepPaused === true || keepPaused === 'true')) {
+      return res.status(409).json({
+        success: false,
+        code: 'ADJACENT_BOOKING_REQUIRES_END',
+        message: 'End the current booking before continuing with the adjacent booking.',
+        data: { nextBookingHandoff },
       });
     }
     if (paymentMethod === 'qr' && verifiedAttempt && verifiedAttempt.amountDue !== amountToPay) {
@@ -3501,6 +3659,8 @@ exports.kioskCheckout = async (req, res, next) => {
       const maintSet = new Set(activeMaintLogs.map((m) => String(m.slotID)));
 
       const keepPausedBooking = Boolean(booking && (keepPaused === true || keepPaused === 'true'));
+      const keepForAdjacentBooking = Boolean(nextBookingHandoff?.sameSlot);
+      const keepPrimarySlotBooked = keepPausedBooking || keepForAdjacentBooking;
       for (const sDoc of matchingSlots) {
         const isPrimaryAssignedSlot = Boolean(
           session.parkingSlot &&
@@ -3510,7 +3670,7 @@ exports.kioskCheckout = async (req, res, next) => {
         );
         const isUnderMaint = sDoc.status === 'maintenance' || maintSet.has(String(sDoc._id));
         if (!isUnderMaint) {
-          sDoc.status = keepPausedBooking && isPrimaryAssignedSlot ? 'booked' : 'available';
+          sDoc.status = keepPrimarySlotBooked && isPrimaryAssignedSlot ? 'booked' : 'available';
           if (sDoc.aiObservation) {
             sDoc.aiObservation.occupied = false;
             sDoc.aiObservation.detectedPlate = null;
@@ -3540,7 +3700,9 @@ exports.kioskCheckout = async (req, res, next) => {
           resolutionAction: 'CHECKOUT_RELEASED',
           resolutionNote: keepPausedBooking
             ? `Vehicle ${session.licensePlate} temporarily departed (Booking PAUSED), holding booked status for primary slot`
-            : `Vehicle ${session.licensePlate} successfully checked out at exit gate, releasing alerts and slot`,
+            : keepForAdjacentBooking
+              ? `Vehicle ${session.licensePlate} completed the current booking; primary slot stays booked for adjacent booking ${nextBookingHandoff.bookingId}`
+              : `Vehicle ${session.licensePlate} successfully checked out at exit gate, releasing alerts and slot`,
           resolvedAt: new Date(),
         }
       );
@@ -3563,7 +3725,9 @@ exports.kioskCheckout = async (req, res, next) => {
           resolutionAction: 'CHECKOUT_RELEASED',
           resolutionNote: keepPausedBooking
             ? `Vehicle ${session.licensePlate} temporarily departed (Booking PAUSED), slot ${primarySlotDoc.slotNumber} reserved`
-            : `Vehicle ${session.licensePlate} checked out at exit gate, slot released to available`,
+            : keepForAdjacentBooking
+              ? `Vehicle ${session.licensePlate} checked out; slot ${primarySlotDoc.slotNumber} reserved for adjacent booking ${nextBookingHandoff.bookingId}`
+              : `Vehicle ${session.licensePlate} checked out at exit gate, slot released to available`,
           resolvedAt: new Date(),
           sessionId: session._id,
         });
@@ -3607,6 +3771,7 @@ exports.kioskCheckout = async (req, res, next) => {
         ...session.toObject(),
         bookingStatus: isPausedSession ? 'PAUSED' : (booking ? booking.status : null),
         isPaused: isPausedSession,
+        nextBookingHandoff,
         amountToPay,
         refundAmount,
         refundBreakdown: refundBreakdown
