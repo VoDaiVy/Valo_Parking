@@ -168,7 +168,10 @@ export default function WalletPage() {
           );
         }
 
-        const walletData = walletRes.data?.data || {};
+        const walletData = walletRes.data?.data;
+        if (!walletRes.data?.success || !walletData || !Number.isFinite(walletData.balance)) {
+          throw new Error('Unable to load wallet');
+        }
         setWallet(walletData);
         const txData = Array.isArray(transactionsRes.data?.data) ? transactionsRes.data.data : [];
         setTransactions(txData);
@@ -181,10 +184,12 @@ export default function WalletPage() {
         }
         window.dispatchEvent(
           new CustomEvent("valo_balance_change", {
-            detail: walletData.balance || 0,
+            detail: walletData.balance,
           }),
         );
       } catch (err) {
+        setWallet(null);
+        setTransactions([]);
         setError(err.message || "Unable to load wallet data");
       } finally {
         setLoading(false);
@@ -371,8 +376,8 @@ export default function WalletPage() {
       <main className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 p-4 sm:p-6 xl:p-8">
         <section className="w-full">
           <BalancePanel
-            wallet={wallet}
-            loading={loading}
+            wallet={error ? null : wallet}
+            loading={loading || refreshing}
             onTopUp={() => setModal("topup")}
             onRefresh={() =>
               fetchWalletData(
@@ -405,11 +410,12 @@ export default function WalletPage() {
         <section className="grid grid-cols-1 gap-6 xl:grid-cols-[1.35fr_1fr]">
           <TransactionsPanel
             transactions={transactions}
-            loading={loading}
+            loading={loading || refreshing}
+            error={error}
             showAll={showAllTransactions}
             onToggle={handleToggleTransactions}
           />
-          <AnalyticsPanel wallet={wallet} weeklyBars={weeklyBars} />
+          <AnalyticsPanel wallet={wallet} weeklyBars={wallet ? weeklyBars : []} loading={loading || refreshing} />
         </section>
       </main>
 
@@ -595,8 +601,9 @@ function InsightMetric({ label, value, note, tone = "default" }) {
 
 function BalancePanel({ wallet, loading, onTopUp, onRefresh, refreshing }) {
   const { t } = useLanguage();
-  const balance = wallet?.balance || 0;
-  const overdraftLimit = wallet?.overdraftLimit ?? -100000;
+  const balance = wallet?.balance;
+  const displayMoney = value => loading ? "..." : wallet && Number.isFinite(value) ? formatMoney(value) : "\u2014";
+  const overdraftLimit = wallet?.overdraftLimit;
   const overdraftUsed = Math.max(0, Math.abs(Math.min(balance, 0)));
 
   return (
@@ -611,11 +618,11 @@ function BalancePanel({ wallet, loading, onTopUp, onRefresh, refreshing }) {
               {t('walletPage.totalBalance')}
             </p>
             <div className="mt-3 text-5xl font-black tracking-tight text-[#DCA11D] sm:text-6xl">
-              {loading ? "..." : <AnimatedNumber value={formatMoney(balance)} />}
+              {balance == null || loading ? displayMoney(balance) : <AnimatedNumber value={formatMoney(balance)} />}
             </div>
             <p className="mt-3 flex items-center gap-2 text-sm font-semibold text-white/70">
               <TrendingUp className="h-4 w-4 text-[#DCA11D]" />
-              <AnimatedNumber value={formatMoney(wallet?.monthlyTopUp)} /> {t('walletPage.topUpThisMonth')}
+              {wallet && !loading ? <AnimatedNumber value={displayMoney(wallet.monthlyTopUp)} /> : displayMoney(null)} {t('walletPage.topUpThisMonth')}
             </p>
           </div>
 
@@ -661,7 +668,7 @@ function BalancePanel({ wallet, loading, onTopUp, onRefresh, refreshing }) {
               <Sparkles className="h-3 w-3" /> {t('walletPage.refunds')}
             </p>
             <p className="mt-1 text-sm font-bold text-emerald-300">
-              {formatMoney(wallet?.monthlyRefunded)} <span className="text-[10px] font-medium text-emerald-400/40 normal-case tracking-normal">{t('walletPage.thisMonth')}</span>
+              {displayMoney(wallet?.monthlyRefunded)} <span className="text-[10px] font-medium text-emerald-400/40 normal-case tracking-normal">{t('walletPage.thisMonth')}</span>
             </p>
           </div>
 
@@ -670,7 +677,7 @@ function BalancePanel({ wallet, loading, onTopUp, onRefresh, refreshing }) {
               {t('walletPage.overdraft')}
             </p>
             <p className="mt-1 text-sm font-bold text-white">
-              {formatMoney(overdraftUsed)} / {formatMoney(Math.abs(overdraftLimit))}
+              {displayMoney(overdraftUsed)} / {displayMoney(overdraftLimit == null ? null : Math.abs(overdraftLimit))}
             </p>
           </div>
         </div>
@@ -679,7 +686,7 @@ function BalancePanel({ wallet, loading, onTopUp, onRefresh, refreshing }) {
   );
 }
 
-function TransactionsPanel({ transactions, loading, showAll, onToggle }) {
+function TransactionsPanel({ transactions, loading, error, showAll, onToggle }) {
   const { t } = useLanguage();
   return (
     <div className="rounded-[24px] border border-white/5 bg-[#1A1A1A] p-5 shadow-sm sm:p-6">
@@ -717,6 +724,8 @@ function TransactionsPanel({ transactions, loading, showAll, onToggle }) {
             <Loader2 className="h-5 w-5 animate-spin" />
             {t('walletPage.loadingTransactions')}
           </div>
+        ) : error ? (
+          <div className="py-14 text-center text-sm font-medium text-gray-500">{t('adminDashboard.unavailable')}</div>
         ) : transactions.length ? (
           <div className="divide-y divide-white/5">
             {transactions.map((transaction) => (
@@ -788,8 +797,9 @@ function TransactionRow({ transaction }) {
   );
 }
 
-function AnalyticsPanel({ wallet, weeklyBars }) {
+function AnalyticsPanel({ wallet, weeklyBars, loading }) {
   const { t } = useLanguage();
+  const displayMoney = value => loading ? "..." : wallet && Number.isFinite(value) ? formatMoney(value) : "\u2014";
   return (
     <div className="rounded-[24px] border border-white/5 bg-[#1A1A1A] p-5 shadow-sm sm:p-6">
       <div className="flex items-center justify-between">
@@ -806,7 +816,7 @@ function AnalyticsPanel({ wallet, weeklyBars }) {
 
       <div className="mt-7 flex items-baseline gap-3">
         <p className="text-3xl font-black tracking-tight">
-          <AnimatedNumber value={formatMoney(wallet?.monthlyTopUp)} />
+          {wallet && !loading ? <AnimatedNumber value={displayMoney(wallet.monthlyTopUp)} /> : displayMoney(null)}
         </p>
         <p className="text-sm font-semibold text-[#AFC2D8]">{t('walletPage.topUpThisMonth')}</p>
       </div>
@@ -829,8 +839,8 @@ function AnalyticsPanel({ wallet, weeklyBars }) {
       </div>
 
       <div className="mt-6 grid grid-cols-2 gap-3 border-t border-white/5 pt-5">
-        <AnalyticsMetric label="Lifetime spent" value={formatMoney(wallet?.totalSpent)} />
-        <AnalyticsMetric label="Lifetime top-up" value={formatMoney(wallet?.totalTopUp)} />
+        <AnalyticsMetric label="Lifetime spent" value={displayMoney(wallet?.totalSpent)} />
+        <AnalyticsMetric label="Lifetime top-up" value={displayMoney(wallet?.totalTopUp)} />
       </div>
     </div>
   );
