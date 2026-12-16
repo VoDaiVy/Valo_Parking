@@ -51,6 +51,8 @@ import {
   ArrowLeftRight,
   // Common
   Bell,
+  Video,
+  VideoOff,
   LogOut,
   Menu,
   ChevronDown,
@@ -560,7 +562,7 @@ function DashboardLayoutInner() {
 
           {/* Right zone */}
           <div className="staff-shell-toolbar flex items-center gap-3">
-            <LanguageSwitch variant="dark" size="sm" className="staff-shell-control" />
+            {role !== 'staff' && <LanguageSwitch variant="dark" size="sm" className="staff-shell-control" />}
 
             {/* Role badge */}
             <div
@@ -572,21 +574,29 @@ function DashboardLayoutInner() {
               </span>
             </div>
 
+            {role === 'staff' && <LanguageSwitch variant="dark" size="sm" className="staff-shell-control staff-topbar-language" showChevron />}
+
             {/* Gate Camera Toggle Button (Staff only) */}
             {role === 'staff' && (
               <button
                 type="button"
                 onClick={() => staffCamera?.toggleGateCameras?.()}
-                className={`staff-shell-control flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
+                className={`staff-shell-control staff-topbar-camera flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
                   staffCamera?.hasLiveCameras
                     ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/25'
                     : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
                 }`}
                 title={staffCamera?.hasLiveCameras ? "Gate Camera is Live (Click to turn off & lock Kiosk)" : "Gate Camera is Off (Click to turn on & unlock Kiosk)"}
                 aria-label="Toggle Gate Camera"
+                role="switch"
+                aria-checked={Boolean(staffCamera?.hasLiveCameras)}
               >
-                <span className={`w-2 h-2 rounded-full ${staffCamera?.hasLiveCameras ? 'bg-emerald-400 animate-pulse' : 'bg-gray-500'}`} />
-                <span className="hidden md:inline">{staffCamera?.hasLiveCameras ? 'Camera Live' : 'Camera Off'}</span>
+                {staffCamera?.hasLiveCameras ? <Video size={16} aria-hidden="true" /> : <VideoOff size={16} aria-hidden="true" />}
+                <span>Camera</span>
+                <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${staffCamera?.hasLiveCameras ? 'bg-emerald-500' : 'bg-zinc-600'}`}>
+                  <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform duration-200 ${staffCamera?.hasLiveCameras ? 'translate-x-4' : 'translate-x-0'}`} />
+                </span>
+                <span className="w-6 text-left">{staffCamera?.hasLiveCameras ? 'ON' : 'OFF'}</span>
               </button>
             )}
 
@@ -602,6 +612,8 @@ function DashboardLayoutInner() {
                 <span className="hidden sm:inline">Report Issue</span>
               </button>
             )}
+
+            {role === 'staff' && <span className="staff-topbar-divider" aria-hidden="true" />}
 
             {/* Logout */}
             <button

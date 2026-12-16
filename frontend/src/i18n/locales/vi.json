@@ -1187,6 +1187,7 @@
     "offline": "Ngoại tuyến",
     "offlineSim": "Ngoại tuyến (mô phỏng)",
     "scanBothLanes": "Quét cả hai làn",
+    "scanning": "Đang quét…",
     "autoScan": "Tự động quét: {{state}}",
     "autoScanEnabled": "Đã bật tự động quét (tự quét khi phát hiện xe di chuyển).",
     "autoScanDisabled": "Đã tắt tự động quét.",

@@ -89,6 +89,25 @@ body[data-valo-typography="staff"] .staff-live-toolbar {
 body[data-valo-typography="staff"] .staff-live-monitor > .flex-1 { min-height: 0; }
 body[data-valo-typography="staff"] .staff-live-monitor > .absolute.right-0 { max-width: 100%; padding: 20px; }
 /* Existing status colors remain semantic; legacy gold is replaced only here. */
+/* Staff topbar presentation; shared Admin and Customer controls are untouched. */
+body[data-valo-typography="staff"] .staff-dashboard-topbar { height: auto; min-height: 70px; gap: 8px; padding-block: 8px; }
+body[data-valo-typography="staff"] .staff-shell-toolbar { flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 0; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-control { width: auto; padding-inline: 8px; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > :is(.staff-shell-role-badge, .staff-topbar-language, .staff-topbar-camera) { background: transparent; border: 0; box-shadow: none; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-role-badge { display: flex; color: #34DDA5; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-topbar-camera { color: #9CA3AF; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-topbar-camera[aria-checked="true"] { color: #34DDA5; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-report-button { border-radius: 8px; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > button[title="Logout"],
+body[data-valo-typography="staff"] .staff-shell-toolbar > .relative > button { background: transparent; border: 0; box-shadow: none; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > :is(.staff-topbar-language, .staff-topbar-camera):hover,
+body[data-valo-typography="staff"] .staff-shell-toolbar > button[title="Logout"]:hover,
+body[data-valo-typography="staff"] .staff-shell-toolbar > .relative > button:hover { background: rgb(255 255 255 / 5%); }
+body[data-valo-typography="staff"] .staff-topbar-divider { width: 1px; height: 24px; background: var(--staff-border); flex-shrink: 0; }
+@media (max-width: 639px) {
+  body[data-valo-typography="staff"] .staff-shell-toolbar { flex: 1; gap: 4px; }
+  body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-control { padding-inline: 4px; font-size: 11px; gap: 5px; }
+}
 body[data-valo-typography="staff"] .staff-live-monitor :is(.text-\[\#ffd555\], .text-\[\#d7b94a\]) { color: var(--staff-accent); }
 body[data-valo-typography="staff"] .staff-live-monitor .staff-live-toolbar > button {
   min-height: 40px;

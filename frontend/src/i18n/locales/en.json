@@ -1185,6 +1185,7 @@
     "offline": "Offline",
     "offlineSim": "Offline (Sim)",
     "scanBothLanes": "Scan Both Lanes",
+    "scanning": "Scanning...",
     "autoScan": "Auto-Scan: {{state}}",
     "autoScanEnabled": "Auto-Scan enabled (scans automatically on vehicle motion).",
     "autoScanDisabled": "Auto-Scan disabled.",
