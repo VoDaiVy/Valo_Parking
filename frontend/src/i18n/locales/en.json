@@ -905,7 +905,7 @@
     "addNewVehicle": "Add new vehicle",
     "scanVehicleRegistrationCardWithAi": "Scan vehicle registration card with AI",
     "required": "* Required",
-    "uploadTheRegistrationImageToAutomatically": "Upload the registration image to automatically fill vehicle information and color",
+    "uploadTheRegistrationImageToAutomatically": "Upload the registration image to automatically fill vehicle information and color.",
     "scanned": "Scanned",
     "scanning": "Scanning...",
     "scanAgain": "Scan again",
