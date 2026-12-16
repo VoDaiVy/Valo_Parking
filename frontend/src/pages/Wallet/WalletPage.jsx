@@ -1,4 +1,3 @@
-import CustomerPageHeader from '../../components/Customer/CustomerPageHeader';
 import "./WalletPage.css";
 import AnimatedNumber from '../../components/AnimatedNumber';
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
@@ -580,11 +579,6 @@ function BalancePanel({ wallet, loading, onTopUp, onRefresh, refreshing }) {
 
   return (
     <div>
-      <CustomerPageHeader icon={Wallet} title={t('customer.myWallet')} className="mb-6" action={
-        <button type="button" onClick={onRefresh} className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 text-white/70 transition hover:bg-white/5 hover:text-white" title={t('walletPage.refresh')} aria-label={t('walletPage.refresh')}>
-          <RefreshCw className={'h-4 w-4 ' + (refreshing ? 'animate-spin' : '')} />
-        </button>
-      } />
     <div className="wallet-balance">
       <div className="pointer-events-none absolute right-0 top-0 h-80 w-80 rounded-full bg-yellow-500/10 blur-[100px]" />
       <div className="pointer-events-none absolute bottom-0 left-0 h-72 w-72 rounded-full bg-amber-500/10 blur-[90px]" />
@@ -603,7 +597,11 @@ function BalancePanel({ wallet, loading, onTopUp, onRefresh, refreshing }) {
               {wallet && !loading ? <AnimatedNumber value={displayMoney(wallet.monthlyTopUp)} /> : displayMoney(null)} {t('walletPage.topUpThisMonth')}
             </p>
           </div>
-          <div aria-hidden="true" />
+          <div>
+            <button type="button" onClick={onRefresh} className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 text-white/70 transition hover:bg-white/5 hover:text-white" title={t('walletPage.refresh')} aria-label={t('walletPage.refresh')}>
+              <RefreshCw className={'h-4 w-4 ' + (refreshing ? 'animate-spin' : '')} />
+            </button>
+          </div>
         </div>
 
         <div className="wallet-balance-actions">
