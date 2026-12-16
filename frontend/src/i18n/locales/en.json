@@ -1,4 +1,7 @@
 {
+  "staffMembershipDetails": {"title": "Membership Details", "valoUser": "VALO User", "accountUnavailable": "Account unavailable", "vehicleUnavailable": "Vehicle information unavailable", "noVehicles": "No registered vehicles", "vehicleCount_one": "{{count}} registered vehicle", "vehicleCount_other": "{{count}} registered vehicles", "allStatuses": "All Statuses", "customerInformation": "Customer information", "registeredVehicles": "Registered vehicles", "packageType": "Package type", "reservedSpace": "Reserved space", "remaining": "Remaining", "paymentStatus": "Payment status", "amount": "Membership amount", "openDetails": "View membership details for {{name}}"},
+  "staffPackageDetails": {"viewDetails": "View details", "title": "Package Details", "subtitle": "View detailed information of the parking package.", "type": "Package type", "duration": "Duration", "updated": "Last updated", "unavailable": "Not available", "minutes": "{{count}} minutes", "days": "{{count}} days"},
+  "staffTicketPackages": {"pagination": "Ticket package pagination", "perPage": "{{count}} / page", "pageSize": "Items per page", "previous": "Previous"},
   "accountBookingRestriction": {
     "clearCooldown": "Lift booking restriction",
     "clearReason": "Reason for lifting the restriction",

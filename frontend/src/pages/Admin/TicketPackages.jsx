@@ -1,3 +1,4 @@
+import StaffPackageDetails from '../Staff/components/StaffPackageDetails';
 import { packageDescription } from '../../utils/ticketPackageDisplay';
 import { MEMBERSHIP_SERVICES_ENABLED } from '../../config/features.js';
 import AnimatedNumber from '../../components/AnimatedNumber';
@@ -12,6 +13,7 @@ import {
   Crown,
   Diamond,
   Edit2,
+  Eye,
   FileText,
   Gift,
   Users,
@@ -243,6 +245,17 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
 
   return (
     <article
+      role="button"
+      tabIndex={0}
+      aria-label={t('adminPages.ticketUi.viewDetailsFor', { name: packageLabel })}
+      aria-haspopup="dialog"
+      onClick={() => onDetails(pkg)}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onDetails(pkg);
+        }
+      }}
       data-package-type={pkg.type} className="stp-row group relative overflow-hidden rounded-2xl border border-white/10 bg-[#111111]/90 transition duration-200 hover:-translate-y-0.5 hover:border-white/20 hover:bg-[#151515] motion-reduce:transform-none motion-reduce:transition-none"
       style={{ animationDelay: `${index * 45}ms` }}
     >
@@ -290,6 +303,11 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
           <p className="text-right text-xs font-semibold text-slate-300 md:text-left">{formatPackageDate(pkg.updatedAt || pkg.createdAt, t('adminPages.ticketUi.noTimestamp'), language)}</p>
         </div>
 
+        <div className="stp-row-actions">
+          <button type="button" className="stp-details-eye" title={t('staffPackageDetails.viewDetails')} aria-label={t('adminPages.ticketUi.viewDetailsFor', { name: packageLabel })} aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); onDetails(pkg); }}>
+            <Eye size={19} aria-hidden="true" />
+          </button>
+        </div>
         {isAdmin && (
           <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-3 md:border-t-0 md:pt-0">
             <button
@@ -329,6 +347,8 @@ export default function TicketPackages() {
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [staffPage, setStaffPage] = useState(1);
+  const [staffPageSize, setStaffPageSize] = useState(3);
 
   const [showModal, setShowModal] = useState(false);
   const [deleteModal, setDeleteModal] = useState({ isOpen: false, packageId: null });
@@ -603,6 +623,13 @@ export default function TicketPackages() {
       return matchesSearch && matchesType && matchesStatus;
     });
   }, [packages, searchQuery, typeFilter, statusFilter]);
+  const staffTotalPages = Math.max(1, Math.ceil(filteredPackages.length / staffPageSize));
+  const currentStaffPage = Math.min(staffPage, staffTotalPages);
+  const staffPackages = filteredPackages.slice((currentStaffPage - 1) * staffPageSize, currentStaffPage * staffPageSize);
+  const changeFilter = (setter, value) => {
+    setter(value);
+    if (!isAdmin) setStaffPage(1);
+  };
   const visiblePackages = useMemo(() => includeLinkedPackage(filteredPackages, packages, verifiedPackageId), [filteredPackages, packages, verifiedPackageId]);
   useEffect(() => {
     if (!verifiedPackageId) return;
@@ -700,14 +727,14 @@ export default function TicketPackages() {
             <input
               type="search"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => changeFilter(setSearchQuery, e.target.value)}
               placeholder={t('adminPages.ticketUi.search')}
               className="h-12 w-full rounded-xl border border-white/10 bg-white/[0.04] pl-11 pr-11 text-sm font-semibold text-white outline-none transition placeholder:text-slate-600 focus:border-yellow-300/50 focus:ring-2 focus:ring-yellow-300/10"
             />
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => changeFilter(setSearchQuery, '')}
                 aria-label={t('adminPages.ticketUi.clearSearch')}
                 className="absolute right-3 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-yellow-300/50"
               >
@@ -718,7 +745,7 @@ export default function TicketPackages() {
 
           <AdminSelect
             value={typeFilter}
-            onChange={setTypeFilter}
+            onChange={(value) => changeFilter(setTypeFilter, value)}
             options={[
               { value: 'all', label: t('adminPages.ticketUi.allTypes') },
       ...typeOptions.map((type) => ({ value: type, label: t(`adminPages.ticketUi.types.${type}`, { defaultValue: getTypeMeta(type).label }) })),
@@ -730,7 +757,7 @@ export default function TicketPackages() {
 
           <AdminSelect
             value={statusFilter}
-            onChange={setStatusFilter}
+            onChange={(value) => changeFilter(setStatusFilter, value)}
             options={[
               { value: 'all', label: t('adminPages.ticketUi.allStatus') },
               { value: 'active', label: t('adminPages.ticketUi.active') },
@@ -743,13 +770,13 @@ export default function TicketPackages() {
         </section>
 
         <section className="stp-catalog mb-6">
-          {!isAdmin && <div className={`stp-columns hidden px-5 pb-3 pt-2 text-[10px] font-black uppercase tracking-[0.14em] text-slate-500 md:grid ${isAdmin ? 'md:grid-cols-[minmax(240px,1.5fr)_120px_minmax(135px,0.8fr)_120px_150px_auto]' : 'md:grid-cols-[minmax(240px,1.5fr)_120px_minmax(135px,0.8fr)_120px_150px]'}`}>
+          {!isAdmin && <div className={`stp-columns hidden px-5 pb-3 pt-2 text-[10px] font-black uppercase tracking-[0.14em] text-slate-500 md:grid ${isAdmin ? 'md:grid-cols-[minmax(240px,1.5fr)_120px_minmax(135px,0.8fr)_120px_150px_auto]' : 'md:grid-cols-[minmax(240px,1.5fr)_120px_minmax(135px,0.8fr)_120px_150px_auto]'}`}>
             <span>{t('adminPages.ticketUi.package')}</span>
             <span>{t('adminPages.ticketUi.type')}</span>
             <span>{t('adminPages.ticketUi.price')}</span>
             <span>{t('adminPages.ticketUi.status')}</span>
             <span>{t('adminPages.ticketUi.updated')}</span>
-            {isAdmin && <span className="text-right">{t('adminPages.ticketUi.actions')}</span>}
+            <span className="stp-actions-heading">{t('adminPages.ticketUi.actions')}</span>
           </div>}
 
           {loadError ? (
@@ -765,7 +792,7 @@ export default function TicketPackages() {
                 <tbody>{visiblePackages.map((pkg, index) => <PackageRow key={pkg._id} pkg={pkg} t={t} language={language} isAdmin={isAdmin} onEdit={openModal} onDelete={handleDelete} onDetails={setDetailPackage} index={index} rowRef={String(pkg._id).toLowerCase() === verifiedPackageId?.toLowerCase() ? linkedRowRef : undefined} />)}</tbody>
               </table>
             </div> : <div className="stp-rows space-y-3">
-              {filteredPackages.map((pkg, index) => (
+              {staffPackages.map((pkg, index) => (
                 <PackageRow
                   key={pkg._id}
                   pkg={pkg}
@@ -774,6 +801,7 @@ export default function TicketPackages() {
                   isAdmin={isAdmin}
                   onEdit={openModal}
                   onDelete={handleDelete}
+                  onDetails={setDetailPackage}
                   index={index}
                 />
               ))}
@@ -800,6 +828,25 @@ export default function TicketPackages() {
           )}
         </section>
 
+        {!isAdmin && !loadError && <nav className="stp-pagination" aria-label={t('staffTicketPackages.pagination')}>
+          <p role="status">{t('staffCustomer.pageOf', { page: currentStaffPage, totalPages: staffTotalPages, results: filteredPackages.length })}</p>
+          <div className="stp-pagination-controls">
+            <AdminSelect
+              value={staffPageSize}
+              onChange={(value) => { setStaffPageSize(value); setStaffPage(1); }}
+              options={[3, 5, 10, 20].map((value) => ({ value, label: t('staffTicketPackages.perPage', { count: value }) }))}
+              icon={null}
+              ariaLabel={t('staffTicketPackages.pageSize')}
+              className="stp-pagination-size"
+              menuAnchor="top end"
+              menuClassName="stp-pagination-menu"
+            />
+            <button type="button" disabled={loading || currentStaffPage === 1} onClick={() => setStaffPage(currentStaffPage - 1)}>{t('staffTicketPackages.previous')}</button>
+            <span aria-current="page">{currentStaffPage} / {staffTotalPages}</span>
+            <button type="button" disabled={loading || currentStaffPage === staffTotalPages} onClick={() => setStaffPage(currentStaffPage + 1)}>{t('staffCustomer.next')}</button>
+          </div>
+        </nav>}
+
         {isAdmin && <aside className="stp-note mb-4 flex items-start gap-3 rounded-2xl border border-yellow-300/15 bg-gradient-to-r from-yellow-300/[0.08] via-white/[0.025] to-transparent px-4 py-4 text-sm">
           <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-yellow-300/20 bg-yellow-300/10 text-yellow-300">
             <Info size={17} />
@@ -810,7 +857,8 @@ export default function TicketPackages() {
           </div>
         </aside>}
 
-        {detailPackage && <Dialog open onClose={() => setDetailPackage(null)} className="package-detail-layer">
+        {!isAdmin && detailPackage && <StaffPackageDetails pkg={detailPackage} onClose={() => setDetailPackage(null)} typeMeta={getTypeMeta(detailPackage.type)} formatCurrency={formatCurrency} formatDate={formatPackageDate} />}
+        {isAdmin && detailPackage && <Dialog open onClose={() => setDetailPackage(null)} className="package-detail-layer">
           <div className="package-detail-backdrop" aria-hidden="true" />
           <div className="package-detail-position">
             <DialogPanel className="package-detail">

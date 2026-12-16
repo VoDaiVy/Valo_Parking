@@ -123,11 +123,15 @@ export default function SessionManagement() {
     return new Date(dateString).toLocaleString(language === 'vi' ? 'vi-VN' : 'en-US', { timeZone: 'Asia/Ho_Chi_Minh' });
   };
 
-  const formatPrice = (price) => new Intl.NumberFormat(language === 'vi' ? 'vi-VN' : 'en-US', {
-    style: 'currency',
-    currency: 'VND',
-    maximumFractionDigits: 0,
-  }).format(Number(price) || 0);
+  const formatPrice = (price) => {
+    const formatter = new Intl.NumberFormat(language === 'vi' ? 'vi-VN' : 'en-US', {
+      style: isAdminPage ? 'currency' : 'decimal',
+      currency: 'VND',
+      maximumFractionDigits: 0,
+    });
+    const amount = formatter.format(Number(price) || 0);
+    return isAdminPage ? amount : `${amount} VND`;
+  };
 
   const filteredSessions = useMemo(
     () => filterAndSortSessions(isAdminPage ? sessions.filter(session => matchesSessionTime(session.checkInTime, timeFilter)) : sessions, {
@@ -521,13 +525,13 @@ export default function SessionManagement() {
 
       {/* Detail Modal */}
       {selectedSession && (
-        <div className="g4-session-details fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+        <div className={`g4-session-details ${!isAdminPage && (selectedSession.packageContext || selectedSession.pricingBreakdown?.appliedEntitlement) ? 'g4-session-details--coverage' : ''} fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm`}>
           <div className="g4-session-dialog flex max-h-[calc(100dvh-2rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#ffd555]/15 bg-[#111111] text-white shadow-2xl">
             <div className="g4-session-header flex shrink-0 items-center justify-between border-b border-[#ffd555]/15 bg-[#14120c] p-6">
               <div>
-                <h3 className="g4-session-title text-xl font-bold text-[#ffd555]">{t('sessionManagementUi.sessionDetails', { defaultValue: 'Session Details' })}</h3>
+                <h3 className="g4-session-title text-xl font-bold text-[#ffd555]">{!isAdminPage && <Car size={21} aria-hidden="true" />}{t('sessionManagementUi.sessionDetails', { defaultValue: 'Session Details' })}</h3>
                 <p className="g4-session-subtitle text-sm text-white/40">{t('sessionManagementUi.vehicleLabel', { defaultValue: 'Vehicle {{plate}}', plate: selectedSession.licensePlate })}</p>
-                {selectedSession.packageContext && (
+                {isAdminPage && selectedSession.packageContext && (
                   <div className="mt-2 text-xs text-blue-100">
                     <p>{selectedSession.packageContext.terms?.name || 'Purchased package'} / Space {selectedSession.packageContext.slotCode}</p>
                     <p>{selectedSession.packageContext.terms?.service === 'RESERVED_PAID' ? 'Standard parking fees apply' : 'Base parking covered until expiration'}</p>
@@ -540,6 +544,7 @@ export default function SessionManagement() {
               </div>
               <button 
                 onClick={() => selectManualSession(null)}
+                aria-label={t('sessionManagementUi.close', { defaultValue: 'Close' })}
                 className="g4-session-dismiss flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/50 transition-colors hover:border-[#ffd555]/30 hover:bg-[#ffd555]/10 hover:text-[#ffd555]"
               >
                 <X size={18} />
@@ -547,11 +552,32 @@ export default function SessionManagement() {
             </div>
             
             <div className="g4-session-body grid min-h-0 grid-cols-2 gap-8 overflow-y-auto overscroll-contain p-6">
+              {!isAdminPage && (
+                <div className="g4-session-vehicle col-span-full">
+                  <div>
+                    <p className="g4-session-vehicle-label">{t('sessionManagementUi.licensePlate', { defaultValue: 'License Plate' })}</p>
+                    <p className="g4-session-plate">{selectedSession.licensePlate}</p>
+                  </div>
+                  <span className="g4-session-status" data-status={selectedSession.status}>
+                    {t(`sessionManagementUi.${selectedSession.status}`, { defaultValue: selectedSession.status })}
+                  </span>
+                </div>
+              )}
               <div className="g4-session-pricing col-span-full">
+                {!isAdminPage && selectedSession.packageContext && (
+                  <div className="g4-session-package-context text-xs">
+                    <p>{selectedSession.packageContext.terms?.name || 'Purchased package'} / Space {selectedSession.packageContext.slotCode}</p>
+                    <p>{selectedSession.packageContext.terms?.service === 'RESERVED_PAID' ? 'Standard parking fees apply' : 'Base parking covered until expiration'}</p>
+                    <p>Expires {formatDate(selectedSession.packageContext.expireAt)}</p>
+                    {new Date(selectedSession.packageContext.expireAt) <= new Date() && (
+                      <p className="mt-1 text-amber-200">Package coverage has ended. Review additional fees before checkout.</p>
+                    )}
+                  </div>
+                )}
                 <PackageParkingBreakdown pricing={selectedSession.pricingBreakdown} paymentStatus={selectedSession.paymentStatus} />
               </div>
               {/* Entry Info */}
-              <div className="space-y-4">
+              <div className="g4-session-record space-y-4">
                 <div className="flex items-center gap-2">
                   <div className="g4-session-icon flex h-8 w-8 items-center justify-center rounded-full bg-[#ffd555]/15 text-[#ffd555]">
                     <Camera size={16} />
@@ -585,7 +611,7 @@ export default function SessionManagement() {
               </div>
 
               {/* Exit Info */}
-              <div className="space-y-4">
+              <div className="g4-session-record space-y-4">
                 <div className="flex items-center gap-2">
                   <div className="g4-session-icon flex h-8 w-8 items-center justify-center rounded-full bg-[#ffd555]/15 text-[#ffd555]">
                     <Camera size={16} />
@@ -619,7 +645,20 @@ export default function SessionManagement() {
               </div>
             </div>
 
+            {!isAdminPage && !(selectedSession.packageContext || selectedSession.pricingBreakdown?.appliedEntitlement) && (
+              <div className="g4-session-fee">
+                <span>{t('sessionManagementUi.price', { defaultValue: 'Price' })}</span>
+                <strong>{formatPrice(selectedSession.totalPrice)}</strong>
+              </div>
+            )}
+
             <div className="g4-session-footer flex shrink-0 justify-end border-t border-white/[0.07] bg-[#0d0d0d] p-6">
+              {!isAdminPage && (selectedSession.packageContext || selectedSession.pricingBreakdown?.appliedEntitlement) && (
+                <div className="g4-session-fee">
+                  <span>{t('sessionManagementUi.price', { defaultValue: 'Price' })}</span>
+                  <strong>{formatPrice(selectedSession.totalPrice)}</strong>
+                </div>
+              )}
               <button 
                 onClick={() => selectManualSession(null)}
                 className="g4-session-close rounded-xl bg-[#ffd555] px-6 py-2.5 font-bold text-[#080808] transition-colors hover:bg-[#ffe58a]"
