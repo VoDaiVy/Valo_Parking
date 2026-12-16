@@ -1,3 +1,4 @@
+import CustomerPageHeader from '../../components/Customer/CustomerPageHeader';
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLanguage } from "../../i18n/hooks/useLanguage";
@@ -774,22 +775,8 @@ export default function CustomerProfile() {
       />
 
       {/* ════════════════════ HERO SECTION ════════════════════ */}
+      <CustomerPageHeader icon={User} title={t('nav.profile')} className="relative z-10 shrink-0 px-4 pt-6 pb-6 sm:px-6 sm:pt-8" />
       <section className="relative flex items-center px-8 py-5 overflow-hidden flex-shrink-0">
-        {/* Ambient glow */}
-        <div
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            background:
-              "radial-gradient(ellipse at 15% 60%, rgba(255,184,0,0.18) 0%, transparent 55%)",
-          }}
-        />
-        <div
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            background: "linear-gradient(to top, #050505 0%, transparent 60%)",
-          }}
-        />
-
         <div className="relative z-10 flex flex-col md:flex-row items-center md:items-end gap-10 w-full">
           {/* ── 3D Avatar Orb ── */}
           <div

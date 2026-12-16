@@ -755,7 +755,7 @@ export default function MyVehicles() {
         icon={Car}
         title={t('vehiclesPage.title')}
         description={vehicles.length > 0 ? t('vehiclesPage.count', { count: vehicles.length, max: MAX_VEHICLES_PER_USER }) : t('vehiclesPage.emptyTitle')}
-        className="relative z-10 px-6 pb-4 pt-5"
+        className="relative z-10 px-4 py-6 sm:px-6 sm:py-8"
         action={
           <button
             onClick={openAdd}
