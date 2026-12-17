@@ -529,7 +529,7 @@ export default function LiveGridMonitor() {
       {/* Real-Time Violation Alert Banner */}
       {violations.length > 0 && (
         <div className="absolute top-20 left-8 right-8 z-40 bg-gradient-to-r from-red-950/95 via-red-900/90 to-red-950/95 border border-red-500/60 backdrop-blur-md px-5 py-3 rounded-2xl shadow-[0_10px_35px_rgba(239,68,68,0.3)] flex items-center justify-between text-white animate-in slide-in-from-top-4 duration-300 flex-wrap gap-3">
-          <div className="flex items-center gap-3.5 flex-1 min-w-[320px]">
+          <div className="flex items-center gap-3.5 flex-1 min-w-0">
             <div className="p-2.5 rounded-xl bg-red-500/30 text-red-400 border border-red-500/50 shadow-inner shrink-0">
               <ShieldAlert size={22} className="animate-pulse" />
             </div>
@@ -635,7 +635,7 @@ export default function LiveGridMonitor() {
 
       {/* Slide-over panel for slots */}
       <div className={`absolute inset-0 bg-black/60 backdrop-blur-sm z-40 transition-opacity duration-300 ${selectedSlot ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`} onClick={() => setSelectedSlot(null)}></div>
-      <div className={`absolute bottom-0 right-0 top-0 z-50 flex w-[440px] transform flex-col border-l border-[#ffd555]/20 bg-[#111111]/[0.98] p-8 text-slate-200 shadow-[-20px_0_50px_rgba(0,0,0,0.38)] backdrop-blur-3xl transition-transform duration-300 ease-in-out ${selectedSlot ? 'translate-x-0' : 'translate-x-full'}`}>
+      <div className={`absolute bottom-0 right-0 top-0 z-50 flex w-[440px] max-w-full transform flex-col border-l border-[#ffd555]/20 bg-[#111111]/[0.98] p-4 sm:p-8 text-slate-200 shadow-[-20px_0_50px_rgba(0,0,0,0.38)] backdrop-blur-3xl transition-transform duration-300 ease-in-out ${selectedSlot ? 'translate-x-0' : 'translate-x-full'}`}>
         {selectedSlot && (
           <>
             <div className="flex justify-between items-start mb-4 flex-shrink-0">

@@ -1181,7 +1181,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
   };
 
   return (
-    <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
+    <div className="kiosk-welcome relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
       {/* Background Image */}
       <div
         className="absolute inset-0 z-0 bg-cover bg-center blur-sm scale-105 opacity-90"
@@ -1189,21 +1189,21 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
       ></div>
 
       {/* Main Card */}
-      <div className="relative z-10 bg-white/95 backdrop-blur-md w-[85%] max-w-[1000px] rounded-[32px] shadow-[0_30px_60px_rgba(0,0,0,0.3)] p-16 flex flex-col items-center">
+      <div className="relative z-10 bg-white/95 backdrop-blur-md w-[calc(100%-2rem)] sm:w-[85%] max-w-[1000px] rounded-[32px] shadow-[0_30px_60px_rgba(0,0,0,0.3)] p-5 sm:p-8 lg:p-16 flex flex-col items-center">
 
-        <div className="absolute top-5 right-0 w-44">
+        <div className="relative self-end w-28 mb-2 sm:mb-0 sm:absolute sm:top-5 sm:right-0 sm:w-44">
           <img src={logoImage} alt="Valo Parking" className="w-full h-auto object-contain" />
         </div>
 
-        <div className="w-full text-left mt-8 mb-10">
-          <h2 className="text-4xl font-extrabold text-[#0f172a] tracking-tight mb-2">WELCOME TO</h2>
+        <div className="w-full text-left mt-2 sm:mt-8 mb-6 sm:mb-10">
+          <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0f172a] tracking-tight mb-2">WELCOME TO</h2>
           <h1
-            className="text-[100px] font-black tracking-tight leading-none text-[#FFEB00]"
+            className="text-[clamp(2.5rem,8vw,100px)] font-black tracking-tight leading-none text-[#FFEB00]"
             style={{ textShadow: '2px 4px 10px rgba(0,0,0,0.3), 1px 1px 0px #0f172a' }}
           >
             VALO PARKING
           </h1>
-          <p className="text-2xl font-bold text-gray-600 mt-6 tracking-wide">
+          <p className="text-base sm:text-2xl font-bold text-gray-600 mt-6 tracking-wide">
             Fast, Secure, and Fully Automated Experience
           </p>
         </div>
@@ -1211,7 +1211,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
         <button
           onClick={() => handleStart(false)}
           disabled={isScanning}
-          className="mt-12 bg-[#FFEB00] hover:bg-[#FFE000] text-[#0f172a] font-black text-3xl px-16 py-6 rounded-full flex items-center gap-4 transition-all shadow-[0_15px_30px_rgba(255,235,0,0.4)] border border-[#F2D600] group min-w-[400px] justify-center hover:shadow-[0_20px_40px_rgba(255,235,0,0.6)] active:scale-95 active:shadow-md cursor-pointer"
+          className="mt-6 sm:mt-12 bg-[#FFEB00] hover:bg-[#FFE000] text-[#0f172a] font-black text-xl sm:text-3xl px-5 sm:px-16 py-4 sm:py-6 rounded-full flex items-center gap-4 transition-all shadow-[0_15px_30px_rgba(255,235,0,0.4)] border border-[#F2D600] group w-full min-w-0 sm:w-auto sm:min-w-[400px] max-w-full justify-center hover:shadow-[0_20px_40px_rgba(255,235,0,0.6)] active:scale-95 active:shadow-md cursor-pointer"
         >
           {isScanning ? 'Scanning...' : 'Click to start'}
           {isScanning ? (

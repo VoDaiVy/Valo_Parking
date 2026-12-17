@@ -747,7 +747,7 @@ export default function CustomerProfile() {
   // ───────────────────────────────────────────────────────────────────────────
   return (
     <div
-      className="relative h-full flex flex-col overflow-hidden"
+      className="customer-profile relative h-full flex flex-col overflow-hidden"
       style={{
         backgroundColor: "#050505",
         fontFamily: "'Plus Jakarta Sans', 'Montserrat', sans-serif",
@@ -1060,7 +1060,7 @@ export default function CustomerProfile() {
 
           {editMode ? (
             <div className="space-y-5">
-              <div className="grid grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 <div>
                   <label
                     className="flex items-center gap-1 mb-1 tracking-[0.2em] text-[10px] font-semibold"
@@ -1148,7 +1148,7 @@ export default function CustomerProfile() {
             </div>
           ) : (
             <div className="space-y-5">
-              <div className="grid grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 <GoldUnderlineField
                   field="name"
                   label={t('profilePage.name')}

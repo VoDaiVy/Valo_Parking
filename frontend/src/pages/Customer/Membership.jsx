@@ -680,8 +680,8 @@ export default function Membership() {
               </button>
             </div>
             
-            <div className="flex-1 overflow-y-auto p-6 bg-gray-50 flex flex-col md:flex-row gap-6">
-              <div className="flex-1 rounded-2xl overflow-hidden border border-gray-200 shadow-sm relative min-h-[400px]">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-gray-50 flex flex-col lg:flex-row gap-6">
+              <div className="flex-1 shrink-0 rounded-2xl overflow-hidden border border-gray-200 shadow-sm relative min-h-[320px] sm:min-h-[400px]">
                 <ParkingMapViewer
                   floors={floors}
                   currentFloorId={currentFloorId}
@@ -697,7 +697,7 @@ export default function Membership() {
                 />
               </div>
               
-              <div className="w-full md:w-80 bg-white rounded-2xl border border-gray-200 p-6 shadow-sm flex flex-col">
+              <div className="w-full lg:w-80 shrink-0 bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 shadow-sm flex flex-col">
                 <div className="mb-6">
                   <label className="block text-xs font-black text-gray-400 uppercase tracking-widest mb-3">{t('membershipPage.parkingFloor')}</label>
                   <CustomFloorPicker

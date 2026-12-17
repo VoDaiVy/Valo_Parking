@@ -191,7 +191,7 @@ export default function KioskOutSuccess({ targetGate = 'EXIT_1', basePath = '/ki
   }, [socket, currentPlate, targetGate, basePath, navigate, onFinish]);
 
   return (
-    <div className="w-full h-full flex flex-col items-center justify-center bg-black relative overflow-hidden">
+    <div className="kiosk-success w-full h-full flex flex-col items-center justify-center bg-black relative overflow-hidden">
       {/* Celebration background elements */}
       <div className="absolute inset-0 bg-yellow-500/10" />
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-yellow-500/20 blur-[100px] rounded-full" />

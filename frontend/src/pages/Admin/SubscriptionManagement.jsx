@@ -30,6 +30,7 @@ import AdminSelect from '../../components/Admin/AdminSelect';
 import '../Staff/components/staffManagement.css';
 import '../Staff/components/staffSubscriptionsPagination.css';
 import '../Staff/components/staffMembershipDetails.css';
+import '../Staff/components/managementActions.css';
 import { getPaginationPages } from '../Staff/sessionPagination.js';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import SubscriptionDeepLink from './SubscriptionDeepLink.jsx';
@@ -192,6 +193,7 @@ function MembershipRow({ sub, index, cardRef, isAdmin, onOpen }) {
     <td><p>{formatDate(sub.validFrom, t('subscriptionUi.unavailable'), language)} - {formatDate(sub.expireAt, t('subscriptionUi.unavailable'), language)}</p>{remaining !== null && remaining >= 0 && <p className="vip-secondary">{remaining === 0 ? t('subscriptionUi.expiresToday') : t('subscriptionUi.daysLeft', { count: remaining })}</p>}</td>
     <td><StatusBadge status={sub.status} /></td>
     <td className="vip-vehicles"><div className="vip-vehicle-list">{vehicles.length ? vehicles.map((plate, index) => <span key={`${plate}-${index}`}>{plate}</span>) : <span>{vehicleText}</span>}</div></td>
+    <td className="management-actions-cell vip-actions-cell"><button type="button" className="vip-details-action" aria-label={t('staffMembershipDetails.openDetails', { name: sub.ticketPackage?.name || t('subscriptionUi.unknownPackage') })} aria-haspopup="dialog" title={t('staffPackageDetails.viewDetails')} onClick={(event) => { event.stopPropagation(); onOpen(sub); }}><Eye size={19} aria-hidden="true" /></button></td>
   </tr>;
 
   return (
@@ -706,7 +708,7 @@ export default function SubscriptionManagement() {
             <span>{t('subscriptionUi.amount')}</span>
             <span>{t('subscriptionUi.period')}</span>
             <span>{t('subscriptionUi.status')}</span>
-            <span aria-hidden="true" />
+            <span className="staff-vip-actions-heading">{t('staffCustomer.actions')}</span>
           </div>}
 
           <div className={isAdmin ? 'admin-vip-scroll' : 'staff-membership-scroll'} ref={isAdmin ? adminRowsRef : staffRowsRef} tabIndex={isAdmin ? 0 : undefined} role={isAdmin ? 'region' : undefined} aria-label={isAdmin ? t('subscriptionUi.membershipList') : undefined}>
@@ -744,7 +746,7 @@ export default function SubscriptionManagement() {
             </div>
           ) : (
             isAdmin ? <table className="admin-vip-table">
-              <thead><tr>{[t('subscriptionUi.customer'), t('subscriptionUi.package'), t('subscriptionUi.vipSlot'), t('subscriptionUi.amount'), t('subscriptionUi.period'), t('subscriptionUi.status'), t('subscriptionUi.customerVehicles')].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+              <thead><tr>{[t('subscriptionUi.customer'), t('subscriptionUi.package'), t('subscriptionUi.vipSlot'), t('subscriptionUi.amount'), t('subscriptionUi.period'), t('subscriptionUi.status'), t('subscriptionUi.customerVehicles')].map((label) => <th scope="col" key={label}>{label}</th>)}<th scope="col" className="management-actions-heading vip-actions-heading">{t('staffCustomer.actions')}</th></tr></thead>
               <tbody>{adminVisibleSubscriptions.map((sub, index) => <MembershipRow key={sub._id} sub={sub} index={index} isAdmin onOpen={setDetailMembership} cardRef={sub._id === verifiedLinkedId ? cardRef : undefined} />)}</tbody>
             </table> : <div className="g3-membership-rows space-y-2">
               {(isAdmin ? visibleSubscriptions : staffVisibleSubscriptions).map((sub, index) => (

@@ -44,6 +44,7 @@ import {
   validateBookingCancellationLimit,
 } from '../../services/policyService';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
+import { POLICY_SLUG_PATTERN, isValidPolicySlug, policyResponseMessage as responseMessage } from '../../utils/policyValidation';
 
 const categories = [
   ['terms', 'Terms'],
@@ -121,11 +122,6 @@ const toDateInputValue = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
 };
-
-const responseMessage = (res, fallback) =>
-  typeof res?.data?.message === 'string' && res.data.message.trim()
-    ? res.data.message
-    : fallback;
 
 const statusClass = (status) => {
   if (status === 'published') return 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300';
@@ -385,6 +381,10 @@ export default function PolicyManagement() {
 
   const handleCreate = async (event) => {
     event.preventDefault();
+    if (!isValidPolicySlug(createForm.slug)) {
+      setError(t('policyUi.createWorkspace.slugError'));
+      return;
+    }
     const ruleErrors = createForm.controlsBookingRefunds
       ? validateRefundRule(createForm.refundRule)
       : {};
@@ -408,6 +408,7 @@ export default function PolicyManagement() {
     setError('');
     const payload = {
       ...createForm,
+      slug: createForm.slug.trim(),
       bookingCancellationLimit: createForm.controlsBookingRestrictions ? createForm.bookingCancellationLimit : undefined,
       bookingBanDays: createForm.controlsBookingRestrictions ? createForm.bookingBanDays : undefined,
       bookingCreationLimits: createForm.category === 'booking_limits' ? createForm.bookingCreationLimits : undefined,
@@ -458,7 +459,7 @@ export default function PolicyManagement() {
       await fetchPolicies();
       await loadDetail(selectedPolicy._id);
     } else {
-      setError(res.data?.message || t('policyUi.errors.saveMetadata'));
+      setError(responseMessage(res, t('policyUi.errors.saveMetadata')));
     }
     setSaving(false);
   };
@@ -501,7 +502,7 @@ export default function PolicyManagement() {
       showToast(t('policyUi.toasts.draftSaved'));
       await loadDetail(selectedPolicy._id);
     } else {
-      setError(res.data?.message || t('policyUi.errors.saveDraft'));
+      setError(responseMessage(res, t('policyUi.errors.saveDraft')));
     }
     setSaving(false);
   };
@@ -1109,10 +1110,19 @@ function CreatePolicyWorkspace({
             <span className={labelClass}>{t('policyUi.createWorkspace.slugLabel')}</span>
             <input
               value={createForm.slug}
-              onChange={(event) => setCreateForm((current) => ({ ...current, slug: event.target.value }))}
+              onChange={(event) => {
+                setCreateForm((current) => ({ ...current, slug: event.target.value }));
+                setError('');
+              }}
+              onBlur={() => setCreateForm((current) => ({ ...current, slug: current.slug.trim() }))}
+              pattern={POLICY_SLUG_PATTERN}
+              title={t('policyUi.createWorkspace.slugError')}
+              aria-describedby="policy-create-slug-hint"
+              aria-invalid={!isValidPolicySlug(createForm.slug)}
               className={`${inputClass} rounded-[14px]`}
               placeholder={t('policyUi.createWorkspace.slugPlaceholder')}
             />
+            <span id="policy-create-slug-hint" className="mt-2 block text-xs font-normal leading-relaxed text-slate-400">{t('policyUi.createWorkspace.slugHint')}</span>
           </label>
           <label className="block">
             <span className={labelClass}>{t('policyUi.createWorkspace.categoryLabel')}</span>

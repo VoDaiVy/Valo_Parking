@@ -613,12 +613,12 @@ export default function ParkingLots() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-70px)] bg-[#080808] text-gray-200 font-sans relative overflow-hidden"
+    <div className="admin-parking-map flex flex-col h-[calc(100dvh-70px)] bg-[#080808] text-gray-200 font-sans relative overflow-hidden"
          style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)`, backgroundSize: '30px 30px' }}>
       {deepLinkError && <p role="alert" className="m-4 rounded-lg bg-red-950 p-3 text-red-200">{deepLinkError}</p>}
       
       {/* Top Floating Control Bar: Responsive, Two-Cluster Layout */}
-      <div className="absolute top-4 left-6 right-6 z-40 flex items-center justify-between gap-3 pointer-events-none flex-wrap">
+      <div className="admin-parking-toolbar absolute top-4 left-6 right-6 z-40 flex items-center justify-between gap-3 pointer-events-none flex-wrap">
         
         {/* Left Cluster: Floor Selection & Layout Management */}
         <div className="pointer-events-auto flex items-center gap-2 bg-[#111111]/95 backdrop-blur-md border border-white/10 p-2 rounded-xl shadow-[0_18px_45px_rgba(0,0,0,0.4)] shrink-0">
@@ -730,7 +730,7 @@ export default function ParkingLots() {
       {/* Real-Time Violation Alert Banner */}
       {violations.length > 0 && (
         <div className="absolute top-20 left-8 right-8 z-40 bg-gradient-to-r from-red-950/95 via-red-900/90 to-red-950/95 border border-red-500/60 backdrop-blur-md px-5 py-3 rounded-2xl shadow-[0_10px_35px_rgba(239,68,68,0.3)] flex items-center justify-between text-white animate-in slide-in-from-top-4 duration-300 flex-wrap gap-3">
-          <div className="flex items-center gap-3.5 flex-1 min-w-[320px]">
+          <div className="flex items-center gap-3.5 flex-1 min-w-0">
             <div className="p-2.5 rounded-xl bg-red-500/30 text-red-400 border border-red-500/50 shadow-inner shrink-0">
               <ShieldAlert size={22} className="animate-pulse" />
             </div>
@@ -792,7 +792,7 @@ export default function ParkingLots() {
         onClick={() => setSelectedItem(null)}
       />
       
-      <div className={`absolute top-0 right-0 bottom-0 w-[420px] bg-[#111111]/95 backdrop-blur-2xl border-l border-white/10 p-6 flex flex-col shadow-[-20px_0_50px_rgba(0,0,0,0.5)] text-slate-200 z-50 transform transition-transform duration-300 ease-in-out ${selectedItem ? 'translate-x-0' : 'translate-x-full'}`}>
+      <div className={`absolute top-0 right-0 bottom-0 w-[420px] max-w-full bg-[#111111]/95 backdrop-blur-2xl border-l border-white/10 p-4 sm:p-6 flex flex-col shadow-[-20px_0_50px_rgba(0,0,0,0.5)] text-slate-200 z-50 transform transition-transform duration-300 ease-in-out ${selectedItem ? 'translate-x-0' : 'translate-x-full'}`}>
         {selectedItem && (() => {
            const isZone = selectedItem.type === 'zone';
            const slotLoad = slotLoads[selectedItem.floorId];

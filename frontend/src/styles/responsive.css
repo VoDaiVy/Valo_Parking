@@ -1,0 +1,142 @@
+/* Shared viewport rules; page-specific grids and map coordinates stay local. */
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; }
+#root { min-width: 0; min-height: 100dvh; }
+:where(main, section, article, form, fieldset) { min-width: 0; }
+:where(img, video) { max-width: 100%; }
+:where(input, textarea, select) { min-width: 0; }
+:where(h1, h2, h3, p, label, dd) { overflow-wrap: anywhere; }
+.staff-dashboard-shell { height: 100dvh; }
+.staff-dashboard-main { min-width: 0; min-height: 0; }
+.dashboard-page-content { min-width: 0; }
+
+@media (max-width: 1023px) {
+  /* Reserve space for the assistant so it cannot cover table actions. */
+  body[data-valo-typography="admin"] .staff-dashboard-shell { padding-bottom: 76px; }
+  body[data-valo-typography="admin"] .valo-ai-anchor {
+    left: auto !important;
+    top: auto !important;
+    right: 12px;
+    bottom: 2px;
+    transform: scale(.7);
+    transform-origin: right bottom;
+  }
+  /* Admin uses the same keyboard-accessible drawer as Staff. */
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(288px, calc(100vw - 48px));
+    height: 100dvh;
+    flex-basis: auto;
+    z-index: 110;
+    transform: translateX(-100%);
+    visibility: hidden;
+    overflow-y: auto;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar[data-drawer-open="true"] {
+    transform: none;
+    visibility: visible;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar nav a {
+    justify-content: flex-start;
+    padding-inline: 16px;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar nav a > span:last-child { display: inline; }
+  body[data-valo-typography="admin"] .staff-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 105;
+    background: #0009;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar {
+    height: auto;
+    min-height: 60px;
+    padding-block: 8px;
+    gap: 8px;
+  }
+  body[data-valo-typography="admin"] .staff-shell-toolbar { flex-wrap: wrap; justify-content: flex-end; }
+  .admin-parking-map { height: 100%; min-height: 480px; }
+  .admin-parking-map .admin-parking-toolbar { position: relative; inset: auto; margin: 12px; flex-shrink: 0; }
+  .admin-parking-toolbar > div { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  .staff-live-responsive .staff-live-responsive-toolbar { flex-wrap: wrap; }
+  .customer-profile { height: auto; min-height: 100%; overflow: visible; }
+  .customer-profile > section { flex-shrink: 0; }
+  .customer-profile > section.overflow-y-auto { overflow: visible; }
+
+  /* Preserve a usable map viewport while forms can scroll on smaller kiosks. */
+  .kiosk-app { overflow-y: auto; overscroll-behavior-y: contain; }
+  .kiosk-welcome { min-height: 100%; height: auto; padding-block: 24px; }
+  .kiosk-steps { height: auto; min-height: 100%; }
+  .kiosk-steps > .kiosk-steps-brand { display: none; }
+  .kiosk-steps > .kiosk-steps-panel { height: auto; min-height: 100dvh; padding: 24px 16px; overflow: visible; }
+  .kiosk-step-content { min-height: 600px; }
+  .kiosk-exit-welcome { height: auto; min-height: 100%; padding-top: 110px; align-items: flex-start; }
+  .kiosk-invoice { height: auto; min-height: 100%; }
+  .kiosk-invoice > div { flex: none; min-width: 0; }
+  .kiosk-invoice-payment { order: -1; }
+  .kiosk-invoice-payment > .overflow-y-auto { overflow: visible; }
+  .kiosk-app .kiosk-success { height: auto; min-height: 100%; padding: 32px 16px; text-align: center; }
+}
+
+/* Include short landscape screens and portals outside the page's main node. */
+@media (max-width: 1023px), (max-height: 650px) {
+  :is(dialog, [role="dialog"], .fixed.inset-0 > [class*="max-w-"]) {
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  [role="dialog"] :is(input, select, textarea) { max-width: 100%; }
+}
+
+@media (max-width: 639px) {
+  body[data-valo-typography="admin"] .valo-ai-panel {
+    left: 12px !important;
+    top: 12px !important;
+    width: calc(100vw - 24px) !important;
+    height: calc(100dvh - 24px) !important;
+  }
+  .dashboard-page-content :is(input, select, textarea) { max-width: 100%; }
+  .dashboard-page-content :is(.overflow-x-auto, .table-scroll, .g3-table-scroll) { overscroll-behavior-x: contain; }
+  body[data-valo-typography="admin"] .staff-shell-toolbar > * { flex-shrink: 0; }
+  body[data-valo-typography="admin"] .staff-shell-toolbar > .relative { position: static; }
+  body[data-valo-typography="admin"] .staff-shell-toolbar .staff-shell-notifications {
+    position: fixed;
+    inset: 76px 12px auto;
+    width: auto;
+    max-height: calc(100dvh - 100px);
+  }
+  .kiosk-steps-panel > .kiosk-step-content { min-height: 620px; }
+  .kiosk-invoice > div { border-right: 0; }
+  .kiosk-invoice-payment > div { padding: 16px; }
+  .kiosk-invoice-payment .flex.gap-4 { flex-wrap: wrap; }
+  .kiosk-success h1 { font-size: clamp(1.75rem, 8vw, 3rem); }
+  .policy-markdown :is(table, pre) { display: block; max-width: 100%; overflow-x: auto; }
+}
+
+@media (max-width: 767px) {
+  .customer-dashboard-shell > .customer-nav-backdrop {
+    display: block;
+    position: absolute;
+    grid-area: 2 / 1;
+    inset: 0;
+    z-index: 30;
+    background: #0008;
+  }
+  .customer-profile > section { padding-inline: 16px; }
+}
+
+/* A short landscape viewport needs vertical scrolling even on wide devices. */
+@media (min-width: 1024px) and (max-height: 650px) {
+  .kiosk-app { overflow-y: auto; }
+  .kiosk-welcome, .kiosk-exit-welcome { height: auto; min-height: 100%; padding-block: 90px 24px; }
+  .kiosk-steps { min-height: 720px; }
+  .kiosk-invoice { min-height: 760px; }
+  .kiosk-app .kiosk-success { height: auto; min-height: 100%; padding: 32px 16px; text-align: center; }
+}
+
+@media (pointer: coarse) and (max-width: 1023px) {
+  /* Avoid iOS zooming the viewport when a small form input receives focus. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea { font-size: 16px; }
+}

@@ -570,7 +570,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   };
 
   return (
-    <div className="w-screen h-screen overflow-hidden bg-white selection:bg-gold/30 relative">
+    <div className="kiosk-app w-full h-dvh overflow-hidden bg-white selection:bg-gold/30 relative">
       {isSubmitting && (
         <div className="fixed inset-0 bg-white/80 z-[100] flex items-center justify-center">
           <div className="text-2xl font-bold text-[#0f172a] animate-pulse">CREATING SESSION...</div>

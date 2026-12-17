@@ -110,7 +110,7 @@ export default function CustomerNotifications({ contextRole = 'customer' }) {
               </button>
             ))}
           </div>
-          <form onSubmit={handleSearch} className="flex-1 min-w-[200px]">
+          <form onSubmit={handleSearch} className="w-full min-w-0 flex-1 basis-48">
             <div className="relative">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
               <input

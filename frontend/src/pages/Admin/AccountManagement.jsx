@@ -15,6 +15,7 @@ import { useSocket } from '../../hooks/useSocket';
 import { useViolationBadge } from '../../hooks/useViolationBadge';
 import AccountBookingReview from '../../components/Admin/AccountBookingReview';
 import './accountManagement.css';
+import '../Staff/components/managementActions.css';
 
 // --- Constants ---------------------------------------------------------------
 const ROLES = {
@@ -710,7 +711,7 @@ export default function AccountManagement() {
                     <span className="text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">{t(`accountManagement.columns.${key}`)}</span>
                   </th>
                 ))}
-                <th className="px-4 py-2.5 text-center text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">{t('accountManagement.columns.actions')}</th>
+                <th className="management-actions-heading px-4 py-2.5 text-center text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">{t('accountManagement.columns.actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -834,7 +835,7 @@ export default function AccountManagement() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-[12px] text-white/40 whitespace-nowrap">{formatDate(u.createdAt)}</td>
-                    <td className="px-4 py-4" onClick={e => e.stopPropagation()}>
+                    <td className="management-actions-cell px-4 py-4" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-center">
                         <button onClick={(e) => { e.stopPropagation(); startEdit(u); }}
                           title={t('accountManagement.actions.editAccount')} className="w-8 h-8 hover:text-[#ffd555] text-[#ffd555]/70 flex items-center justify-center transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ffd555]/60">

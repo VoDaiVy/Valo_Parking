@@ -255,7 +255,7 @@ function DashboardLayoutInner() {
   const copilotContentRef = useRef(null);
   const navigate = useNavigate();
   const [user, setUser] = useState(() => getStoredUser() || {});
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 768);
   const [staffDrawerOpen, setStaffDrawerOpen] = useState(false);
   const staffDrawerRef = useRef(null);
   const staffMenuRef = useRef(null);
@@ -442,10 +442,12 @@ function DashboardLayoutInner() {
     <div data-customer-collapsed={role === 'customer' ? collapsed : undefined} className={`${role === 'customer' ? 'customer-dashboard-shell' : ''} ${densityClass} staff-dashboard-shell h-screen overflow-hidden bg-gray-100 dark:bg-[#0D0D0D] flex font-sans transition-colors duration-300`}>
       {role === "customer" && <NotificationDetailModal notification={selectedNotification} onClose={() => { closeNotification(); notifRef.current?.querySelector("button")?.focus(); }} contextRole="customer" />}
       {/* ══════════ SIDEBAR ══════════ */}
-      {role === 'staff' && staffDrawerOpen && <button type="button" className="staff-drawer-backdrop" aria-label="Close navigation" onClick={() => setStaffDrawerOpen(false)} />}
+      {(role === 'staff' || role === 'admin') && staffDrawerOpen && <button type="button" className="staff-drawer-backdrop" aria-label="Close navigation" onClick={() => setStaffDrawerOpen(false)} />}
+      {role === 'customer' && !collapsed && <button type="button" className="customer-nav-backdrop hidden" aria-label="Close navigation" onClick={() => setCollapsed(true)} />}
       <aside
         ref={staffDrawerRef}
-        data-drawer-open={role === 'staff' ? staffDrawerOpen : undefined}
+        id="dashboard-navigation"
+        data-drawer-open={role === 'staff' || role === 'admin' ? staffDrawerOpen : undefined}
         className={`
           ${collapsed ? "w-[4.5rem]" : "w-60"}
           staff-dashboard-sidebar ${role === 'staff' && !collapsed ? 'staff-sidebar-expanded' : ''}
@@ -462,7 +464,7 @@ function DashboardLayoutInner() {
             alt="Valo Parking"
             className="w-9 h-9 object-contain shrink-0"
           />
-          {(!collapsed || (role === 'staff' && staffDrawerOpen)) && (
+          {(!collapsed || staffDrawerOpen) && (
             <div className="overflow-hidden leading-none">
               <p
                 className="
@@ -491,7 +493,8 @@ function DashboardLayoutInner() {
               to={item.to}
               id={item.to === '/staff/gate' ? 'sidebar-nav-gate' : undefined}
               onClick={() => {
-                if (role === 'staff') setStaffDrawerOpen(false);
+                setStaffDrawerOpen(false);
+                if (role === 'customer' && window.innerWidth < 768) setCollapsed(true);
                 if (isAccountNav) dismissViolationSidebar();
               }}
               aria-label={role === 'staff' ? label : undefined}
@@ -512,7 +515,7 @@ function DashboardLayoutInner() {
                   <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)] animate-pulse" />
                 )}
               </span>
-              {(!collapsed || (role === 'staff' && staffDrawerOpen)) && (
+              {(!collapsed || staffDrawerOpen) && (
                 <span className="staff-shell-nav-label truncate flex-1">{label}</span>
               )}
               {!collapsed && isAccountNav && violationSidebarCount > 0 && (
@@ -553,9 +556,10 @@ function DashboardLayoutInner() {
           <button
             ref={staffMenuRef}
             className="lg:hidden text-gray-500 hover:text-gray-900 dark:hover:text-white"
-            onClick={() => role === 'staff' ? setStaffDrawerOpen((open) => !open) : setCollapsed((c) => !c)}
-            aria-label={role === 'staff' ? 'Open navigation' : undefined}
-            aria-expanded={role === 'staff' ? staffDrawerOpen : undefined}
+            onClick={() => role === 'staff' || role === 'admin' ? setStaffDrawerOpen((open) => !open) : setCollapsed((c) => !c)}
+            aria-label="Toggle navigation"
+            aria-controls="dashboard-navigation"
+            aria-expanded={role === 'customer' ? !collapsed : staffDrawerOpen}
           >
             <Menu size={20} />
           </button>

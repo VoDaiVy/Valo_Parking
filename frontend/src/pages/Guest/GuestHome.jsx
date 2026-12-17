@@ -507,7 +507,7 @@ export default function GuestHome() {
             <p className="text-gray-400 max-w-2xl mx-auto">Just 2 seconds to pass the gate. VALO's technology completely eliminates traditional paper tickets and cash.</p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
             {[
               { step: "01", icon: <Smartphone size={28}/>, title: "Book Slot", desc: "Open the VALO app, select your preferred parking slot and time." },
               { step: "02", icon: <Camera size={28}/>, title: "AI Plate Scan", desc: "Drive to the gate, the camera automatically recognizes your plate in 1s." },
