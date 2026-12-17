@@ -23,6 +23,8 @@ const confirmationPhrases = new Set([
   'yes confirm', 'confirm it', 'thats right', 'everything looks good',
   'yes thats what i want', 'please confirm', 'you can book it', 'thats fine', 'im ready',
 ]);
+const shortBookingApprovals = new Set(['co', 'da', 'vang', 'sure', 'dong y dat', 'dong y dat di', 'duoc dat di']);
+const currentBookingRequest = /^(?:(?:ok|oke|dong y|duoc(?: roi)?) )?(?:(?:toi|minh) muon |hay )?dat(?: (?:xe|cho|o(?: do)?)(?: (?:nay|do|vua chon))?)?(?: (?:cho (?:toi|minh)|giup (?:toi|minh)))?(?: (?:di|luon|ngay))?$/;
 const cancellationPhrases = new Set([
   'khong', 'huy', 'khong dat nua', 'thoi', 'huy dat', 'huy dat cho',
   'khong dong y', 'toi khong dong y', 'khong xac nhan', 'khong muon dat nua',
@@ -136,8 +138,15 @@ export const isOutOfScopeInquiry = (value) => {
     || /\b(chan\s+doan\s+benh|ke\s+don\s+thuoc|tu\s+van\s+phap\s+luat|medical\s+diagnosis|legal\s+advice)\b/i.test(text);
 };
 
-export function routeBookingReply(phase, message, { hasSlotSuggestion = false, hasBookingContext = false, hasPendingServiceSelection = false } = {}) {
+export function routeBookingReply(phase, message, {
+  hasSlotSuggestion = false, hasBookingContext = false, hasPendingServiceSelection = false, readyCreation = false,
+} = {}) {
   const value = normalize(message).replace(/^(?:da|vang)\s+/, '').replace(/\s+(?:nhe|nha)$/, '');
+  const bookingApproval = !/\?\s*$/.test(String(message))
+    && (confirmationPhrases.has(value) || shortBookingApprovals.has(value)
+      || /^đúng[.!\s]*$/iu.test(String(message).trim()) || currentBookingRequest.test(value));
+  if (bookingApproval && hasPendingServiceSelection) return 'interpret';
+  if (phase === 'WAITING_CONFIRMATION' && readyCreation && bookingApproval) return 'confirm_booking';
   const containsBookingDetails = /\b(dat|giu\s+cho|book|reserve)\b/i.test(value)
     && (/\b(ngay|hom\s+nay|ngay\s+mai|gio|xe|bien|plate|vehicle|car|today|tomorrow|date|time|\d{1,2}h|\d{1,2}:\d{2})\b/i.test(value));
   // A mixed sentence such as "đặt xe ... và thêm dịch vụ" must reach the
@@ -148,7 +157,6 @@ export function routeBookingReply(phase, message, { hasSlotSuggestion = false, h
     && /\b(?:gio|ngay|bien|xe|o|tang|dich vu|ma|time|date|plate|car|vehicle|slot|floor|service|voucher)\b/.test(value)) return 'interpret';
   if (hasBookingContext && isBookingContextRecall(message)) return 'recall_context';
   if (hasSlotSuggestion && isSlotSuggestionAcceptance(message)) return 'accept_suggestion';
-  if (hasPendingServiceSelection && confirmationPhrases.has(value)) return 'interpret';
   if (isUnclearInquiry(value) || /(?:^|\s)cặc(?:$|\s|[.!?])/iu.test(String(message)) || /\b(?:dit|du ma|dm|dmm|fuck|shit)\b/.test(value)) return 'unrecognized';
   if (isVipInquiry(value) && !isVipDecline(value)) {
     if (/\b(?:huy|cancel|terminate|cua toi|dang dung|con han|het han|han su dung|my|expiry|expire|expires|expiration|active)\b/.test(value)) return 'interpret';
@@ -166,7 +174,7 @@ export function routeBookingReply(phase, message, { hasSlotSuggestion = false, h
   if (isOutOfScopeInquiry(value)) return 'out_of_scope';
 
   if (phase !== 'WAITING_CONFIRMATION') {
-    if (hasSlotSuggestion && (confirmationPhrases.has(value)
+    if (hasSlotSuggestion && (bookingApproval
       || /^(?:lay|chon|dung)\s+(?:o\s+)?(?:goi y|de xuat)$/i.test(value)
       || /^(?:use|take|choose|select)\s+(?:the\s+)?suggest(?:ed|ion)(?:\s+slot)?$/i.test(value))) {
       return 'accept_suggestion';
@@ -195,7 +203,7 @@ export function routeBookingReply(phase, message, { hasSlotSuggestion = false, h
   if (/\b(khong|huy|thoi|dung|no|cancel|stop|nevermind|dont)\b|\b(?:never mind|do not)\b/.test(value)) {
     return 'clarify';
   }
-  if (confirmationPhrases.has(value)) return 'confirm';
+  if (confirmationPhrases.has(value) && bookingApproval) return 'confirm';
   // A preview should not turn the assistant into a yes/no-only state. Forward
   // every other request (wallet, vehicle, booking status, policies, etc.) to
   // the normal interpreter while keeping the current preview available.
@@ -212,6 +220,15 @@ export function routeAssistantActionReply(message) {
     || /^(?:dong y|xac nhan|ok|oke|duoc)(?:\s+(?:them|xoa|sua|cap nhat|lam))?(?:\s+(?:xe|di))?$/.test(value)
     || /^(?:them|xoa|sua|cap nhat|lam)\s+di$/.test(value)) return 'confirm';
   return 'interpret';
+}
+
+export function routeParkingContinuationReply(message) {
+  if (/\?\s*$/.test(String(message))) return 'other';
+  const value = normalize(message).replace(/^(?:da|vang|ok|dong y)\s+/, '').replace(/\s+(?:nhe|nha|please)$/, '');
+  if (/^(?:(?:toi|minh) muon )?(?:gia han(?: them gio| booking| luot nay)?(?: di| luon)?|extend(?: it| booking| this booking)?|stay longer)$/.test(value)) return 'extend';
+  if (/^(?:(?:toi|minh) muon )?(?:dat (?:moi|booking moi|luot moi|booking khac|luot khac)(?: di| luon)?|tao (?:booking|luot dat) moi|(?:book|create) (?:a )?new (?:booking|one)|new booking)$/.test(value)) return 'new';
+  if (routeBookingReply('WAITING_CONFIRMATION', message, { readyCreation: true }) === 'confirm_booking') return 'clarify';
+  return 'other';
 }
 
 export function bookingPreviewSummary(preview, draft = {}, language = 'vi', { askConfirmation = true } = {}) {

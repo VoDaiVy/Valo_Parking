@@ -46,7 +46,8 @@
 .valo-ai-markdown p:last-child, .valo-ai-markdown ul:last-child, .valo-ai-markdown ol:last-child { margin-bottom: 0; }
 .valo-ai-markdown ul, .valo-ai-markdown ol { margin: 0 0 7px; padding-left: 19px; }
 .valo-ai-markdown li { margin: 2px 0; }
-.valo-ai-markdown code { padding: 1px 3px; border-radius: 3px; background: #e2e5eb; font-size: .95em; }
+.valo-ai-markdown strong { color: inherit; font-weight: 700; }
+.valo-ai-markdown code { padding: 1px 4px; border: 1px solid #cbd3df; border-radius: 4px; background: #e2e5eb; color: #24334b; font-size: .95em; font-weight: 600; white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .is-user .valo-ai-message-bubble { border-radius: 18px 18px 4px 18px; background: linear-gradient(120deg, #ffe494, #ffca49); color: #272722; }
 .is-ai .valo-ai-message-bubble { border-radius: 18px 18px 18px 4px; }
 .valo-ai-message-stack time { margin: 3px 6px 0; color: #9a9fac; font-size: 10px; }

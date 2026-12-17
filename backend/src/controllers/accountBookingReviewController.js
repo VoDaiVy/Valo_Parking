@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const AIAuditLog = require('../models/AIAuditLog');
 const review = require('../services/accountBookingReview');
 const notificationService = require('../services/notificationService');
 const { emitNotification, emitToUser } = require('../sockets/notificationSocket');
@@ -32,6 +33,42 @@ exports.detail = async (req, res, next) => {
         nearCutoffThreshold: review.NEAR_CUTOFF_ORDERS, repeatedThreshold: review.REPEATED_CANCELLATIONS,
       },
     });
+  } catch (error) { next(error); }
+};
+
+exports.clearBookingCreationCooldown = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!mongoose.isValidObjectId(id)) return res.status(404).json({ success: false, message: 'Customer not found.' });
+    if (!reason || reason.length > 500) {
+      return res.status(400).json({ success: false, message: 'Enter a reason of 1 to 500 characters.' });
+    }
+
+    const cleared = await mongoose.connection.transaction(async session => {
+      const previous = await User.findOneAndUpdate(
+        { _id: id, role: 'customer', 'bookingCreationState.blockedUntil': { $gt: Date.now() } },
+        { $unset: { bookingCreationState: 1 } },
+        { session, returnDocument: 'before', timestamps: false },
+      ).select('+bookingCreationState').lean();
+      if (!previous) return false;
+
+      await AIAuditLog.create([{
+        actorId: req.user._id,
+        subjectId: previous._id,
+        action: 'BOOKING_CREATION_COOLDOWN_CLEARED',
+        metadata: {
+          reason,
+          previousBlockedAt: previous.bookingCreationState.blockedAt,
+          previousBlockedUntil: previous.bookingCreationState.blockedUntil,
+        },
+      }], { session });
+      return true;
+    });
+    if (!cleared) {
+      return res.status(409).json({ success: false, code: 'BOOKING_COOLDOWN_NOT_ACTIVE', message: 'This customer has no active booking cooldown.' });
+    }
+    res.json({ success: true });
   } catch (error) { next(error); }
 };
 

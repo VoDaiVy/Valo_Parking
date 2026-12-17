@@ -515,7 +515,8 @@ export function StaffBookingQrScreen({ navigation }: Props) {
       {phase === 'capture' ? (
         <>
           <ScrollView contentContainerStyle={[styles.content, { paddingBottom: shutterContentPadding }]}>
-            <StatusStrip icon="camera-outline" label={translateUi("Step 3")} value="Vehicle evidence" tone="warning" />
+            <StatusStrip icon="camera-outline" label={translateUi("Step 3")} value="Capture vehicle license plate" tone="warning" />
+            <Text style={styles.helper}>{translateUi('Chụp rõ biển số xe để đối chiếu trước khi xác nhận. Cổng chỉ mở sau khi check-in/check-out thành công.')}</Text>
             <View style={styles.evidenceCamera}>
               {permission?.granted ? (
                 <CameraView ref={cameraRef} facing="back" style={StyleSheet.absoluteFill} />

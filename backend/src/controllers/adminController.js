@@ -295,8 +295,28 @@ exports.syncAllVehicleModels = async (req, res, next) => {
  */
 exports.listUsers = async (req, res, next) => {
   try {
+    const { getPublishedBookingCreationLimits } = require('../services/bookingCreationLimitService');
+    const limits = await getPublishedBookingCreationLimits();
     const users = await User.aggregate([
-      { $project: { password: 0, expoPushTokens: 0 } },
+      {
+        $set: {
+          bookingCreationCooldown: {
+            $cond: [
+              { $and: [
+                { $literal: Boolean(limits) },
+                { $eq: ["$role", "customer"] },
+                { $gt: ["$bookingCreationState.blockedUntil", Date.now()] },
+              ] },
+              {
+                startedAt: { $toDate: "$bookingCreationState.blockedAt" },
+                endsAt: { $toDate: "$bookingCreationState.blockedUntil" },
+              },
+              "$$REMOVE",
+            ],
+          },
+        },
+      },
+      { $project: { password: 0, expoPushTokens: 0, bookingCreationState: 0 } },
       {
         $lookup: {
           from: "userdetails",
@@ -679,8 +699,13 @@ exports.deleteUser = async (req, res, next) => {
     await Vehicle.deleteMany({ owner: userId });
     await BookingHold.deleteMany({ userId: userId });
 
-    // 3. Remove access entitlements; retain subscriptions and renewal payments.
+    // 3. Remove access entitlements and deactivate active subscriptions; retain subscriptions and renewal payments for audit.
+    const Subscription = require('../models/Subscription');
     await MembershipSlotEntitlement.deleteMany({ ownerId: userId });
+    await Subscription.updateMany(
+      { user: userId, status: { $in: ['active', 'pending'] } },
+      { $set: { status: 'cancelled' } }
+    );
     
     // 4. Free up VIP Slots
     await Slot.updateMany(

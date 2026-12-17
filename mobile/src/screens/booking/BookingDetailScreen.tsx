@@ -24,6 +24,7 @@ import {
 } from '@/components/booking/BookingActionModal';
 import { QRCodeDisplay } from '@/components/booking/QRCodeDisplay';
 import { BookingFeedbackSection } from '@/components/booking/BookingFeedbackSection';
+import { BookingLocationSection } from '@/components/booking/BookingLocationSection';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { useBooking } from '@/hooks/useBooking';
 import { bookingService } from '@/services/BookingService';
@@ -370,6 +371,13 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
             </View>
           </View>
           {floorName ? <Text style={styles.floorName}>{translateUi("Floor:")}{" "}{floorName}</Text> : null}
+          {(booking.status === 'active' || (booking.paymentStatus === 'paid' && ['pending', 'confirmed', 'paused'].includes(booking.status))) ? (
+            <BookingLocationSection
+              key={booking._id}
+              floorId={typeof booking.floorId === 'object' ? booking.floorId._id : booking.floorId}
+              slotCode={booking.slotCode}
+            />
+          ) : null}
         </View>
 
         {['confirmed', 'active', 'paused'].includes(booking.status) ? (

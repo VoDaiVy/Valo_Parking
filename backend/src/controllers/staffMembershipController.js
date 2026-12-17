@@ -345,7 +345,7 @@ exports.transitionMembershipByQr = async (req, res, next) => {
             expectedDurationHours: 24,
             entryImage_url: evidenceImageUrl,
             entryCamera: 'staff_mobile',
-            entryGate: 'manual_override',
+            entryGate: 'ENTRY_1',
             paymentStatus: 'unpaid',
             status: 'active',
           }], { session: mongoSession });
@@ -354,6 +354,7 @@ exports.transitionMembershipByQr = async (req, res, next) => {
         });
       } finally { await mongoSession.endSession(); }
       aiNotificationEvents.notifySessionCreatedSafely(session, req.app);
+      require('../routes/iotRoutes').triggerBarrierOpen(session.licensePlate, session.parkingSlot || 'N/A', 'ENTRY_1', req.app);
     } else {
       session = await Session.findOne({
         _id: req.body.sessionId,
@@ -377,7 +378,7 @@ exports.transitionMembershipByQr = async (req, res, next) => {
         vehicleId: session.vehicleId || (await Vehicle.findOne({ owner: userId, licensePlate: normalizeLicensePlate(session.licensePlate) }))?._id,
       };
       req.body = { ...req.body, sessionId: session._id, exitImageBase64: input.evidenceImageBase64,
-        exitCamera: 'staff_mobile', exitGate: 'manual_override' };
+        exitCamera: 'staff_mobile', exitGate: 'EXIT_1' };
       return require('./sessionController').kioskCheckout(req, res, next);
     }
 

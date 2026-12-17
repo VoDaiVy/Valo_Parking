@@ -171,7 +171,8 @@ export default function RevenueAnalytics() {
   const [selectedMonth, setSelectedMonth] = useState(vnMonth);
   const [selectedQuarter, setSelectedQuarter] = useState(Math.ceil(vnMonth / 3));
   const [customRange, setCustomRange] = useState({ from: '', to: '' });
-  const validRange = customRange.from && customRange.to && customRange.from <= customRange.to && new Date(`${customRange.to}+07:00`) - new Date(`${customRange.from}+07:00`) < 3660 * 86400000;
+  const nowVietnam = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).replace(' ', 'T').slice(0, 16);
+  const validRange = customRange.from && customRange.to && customRange.from <= nowVietnam && customRange.from <= customRange.to && new Date(`${customRange.to}+07:00`) - new Date(`${customRange.from}+07:00`) < 3660 * 86400000;
   const [refreshKey, setRefreshKey] = useState(0);
   const [transactionPage, setTransactionPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -265,9 +266,16 @@ export default function RevenueAnalytics() {
               />
             )}
             {mode === 'custom' && <>
-              <AdminDateTimePicker label={t('adminPages.revenueAnalyticsExtra.customFrom')} value={customRange.from} onChange={from => { setCustomRange(previous => ({ ...previous, from })); setTransactionPage(1); }} />
+              <AdminDateTimePicker label={t('adminPages.revenueAnalyticsExtra.customFrom')} value={customRange.from} max={nowVietnam} nowValue={() => nowVietnam} onChange={from => {
+                if (from > nowVietnam) return;
+                setCustomRange(previous => ({ from, to: previous.to && previous.to < from ? '' : previous.to }));
+                setTransactionPage(1);
+              }} />
               <span className="text-xs text-white/40">{t('common.to', { defaultValue: 'to' })}</span>
-              <AdminDateTimePicker label={t('adminPages.revenueAnalyticsExtra.customTo')} value={customRange.to} onChange={to => { setCustomRange(previous => ({ ...previous, to })); setTransactionPage(1); }} />
+              <AdminDateTimePicker label={t('adminPages.revenueAnalyticsExtra.customTo')} value={customRange.to} min={customRange.from || undefined} disabled={!customRange.from} nowValue={() => nowVietnam} onChange={to => {
+                if (!customRange.from || to < customRange.from) return;
+                setCustomRange(previous => ({ ...previous, to })); setTransactionPage(1);
+              }} />
             </>}
             <ModeMenu mode={mode} onChange={(m) => m !== mode && (setMode(m), setTransactionPage(1))} />
             <button
@@ -339,8 +347,8 @@ function ModeMenu({ mode, onChange }) {
     custom: t('adminPages.revenueAnalyticsExtra.custom'),
   };
   return (
-    <Menu as="div" className="relative z-40 inline-block text-left">
-      <Menu.Button className="inline-flex h-10 w-full min-w-[120px] items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-3 text-sm font-semibold text-white/80 transition hover:border-yellow-400/40 hover:text-white">
+    <Menu as="div" className="ra-mode-menu relative z-40 inline-block text-left">
+      <Menu.Button className="inline-flex h-10 w-full min-w-[120px] items-center justify-between gap-2 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.02] px-3 text-sm font-semibold text-white/80 transition hover:border-yellow-400/40 hover:text-white">
         <CalendarDays size={14} className="text-white/40" />
         <span>{labels[mode]}</span>
         <ChevronDown size={14} className="text-white/40" />

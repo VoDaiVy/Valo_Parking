@@ -413,10 +413,17 @@ export default function ParkingMapGrid({
         const isReserved = !!dbSlot?.subscriptionType;
         const aiStatus = aiSlotMap[`${floorId}-${normalizedSlotName}`] || aiSlotMap[normalizedSlotName];
 
+        const isPhysicallyOccupied = Boolean(
+          aiStatus?.occupied ||
+          dbSlot?.aiObservation?.occupied ||
+          dbSlot?.status === 'occupied' ||
+          Boolean(dbSlot?.aiObservation?.sessionId) ||
+          ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(dbSlot?.aiObservation?.violationType)
+        );
         // If a slot is booked but a car hasn't physically checked in (no session), it's unavailable.
         // We render it as 'Held' (Orange) to distinguish from 'Occupied' (Red).
         let booking = null;
-        if (hasName && availableSlotMap && !isAvailable && !session && !isMaintenance && !isReserved) {
+        if (hasName && availableSlotMap && !isAvailable && !session && !isMaintenance && !isReserved && !isPhysicallyOccupied) {
           isHeld = true;
           if (activeBookings) {
             booking = activeBookings.find(b => String(b.floorId) === String(floorId) && String(b.parkingSlot).toUpperCase() === String(el.name).toUpperCase());

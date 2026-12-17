@@ -1,4 +1,6 @@
 const Booking = require('../models/Booking');
+const Session = require('../models/Session');
+const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
 const pricingEngine = require('./pricingEngine');
 const walletService = require('./walletService');
 const { findActiveSlotOwnership } = require('./membershipSlotOwnershipService');
@@ -33,6 +35,7 @@ const quoteBookingTimeModification = async ({
   userId,
   newStart,
   newEnd,
+  expectedPreviousEnd,
   now = new Date(),
   bookingSource,
 }) => {
@@ -50,7 +53,8 @@ const quoteBookingTimeModification = async ({
     fail('Booking can only be modified at least 30 minutes before the original start time');
   }
 
-  const start = booking.status === 'PAID' ? new Date(newStart) : booking.scheduledStart;
+  const isContinuation = expectedPreviousEnd !== undefined;
+  const start = booking.status === 'PAID' && !isContinuation ? new Date(newStart) : booking.scheduledStart;
   const end = new Date(newEnd);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) fail('Invalid booking time');
   if (booking.status === 'PAID' && start <= now) fail('New time must be in the future');
@@ -58,6 +62,22 @@ const quoteBookingTimeModification = async ({
   const durationMs = end.getTime() - start.getTime();
   if (durationMs <= 0 || end <= now) fail('Invalid new end time');
   if (durationMs < 30 * 60 * 1000) fail('Thời gian đặt chỗ phải tối thiểu 30 phút.');
+
+  if (isContinuation) {
+    const previousEnd = new Date(expectedPreviousEnd);
+    if (Number(previousEnd) !== Number(booking.scheduledEnd) || end <= previousEnd
+      || (booking.status !== 'PAID' && !await Session.exists({ bookingId: booking._id, status: 'active', checkOutTime: null }))) {
+      fail('Lượt đặt đã thay đổi hoặc xe đã rời bãi. Hãy kiểm tra lại.', 409, 'BOOKING_CONTINUATION_CHANGED');
+    }
+    const otherBooking = await Booking.exists({
+      _id: { $ne: booking._id },
+      status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
+      licensePlate: new RegExp(`^${[...normalizeLicensePlate(booking.licensePlate)].join('[^A-Z0-9]*')}$`, 'i'),
+      scheduledStart: { $lt: end },
+      scheduledEnd: { $gt: previousEnd },
+    });
+    if (otherBooking) fail('Xe đã có lượt đặt trong khoảng thời gian gia hạn.', 409, 'VEHICLE_BOOKING_OVERLAP');
+  }
 
   const subscriptionInfo = await findActiveSlotOwnership({
     floorId: booking.floorId,

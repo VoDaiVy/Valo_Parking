@@ -9,6 +9,7 @@ import KioskLayout from './KioskLayout';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
 import { createBookingHold, releaseBookingHold } from '../../services/bookingService';
+import { formatLicensePlateDisplay } from '../../utils/licensePlate';
 
 
 const createRequestKey = () => {
@@ -56,7 +57,7 @@ const createEmptyKioskFormData = () => ({
   entryIdempotencyKey: createRequestKey(),
 });
 
-const KIOSK_IDLE_TIMEOUT_MS = 120000;
+const KIOSK_IDLE_TIMEOUT_MS = 300000;
 
 export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed }) {
   const navigate = useNavigate();
@@ -66,6 +67,14 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   const [successSession, setSuccessSession] = useState(null); // stores the successful session data
   const [kioskAlert, setKioskAlert] = useState(null);
   const lastEntrySyncRef = useRef({ key: '', at: 0 });
+  const activeStepRef = useRef('welcome');
+
+  useEffect(() => {
+    if (location.pathname.includes('/step3')) activeStepRef.current = 'step3';
+    else if (location.pathname.includes('/step2')) activeStepRef.current = 'step2';
+    else if (location.pathname.includes('/step1')) activeStepRef.current = 'step1';
+    else activeStepRef.current = 'welcome';
+  }, [location.pathname]);
 
   // Shared State across steps
   const [formData, setFormData] = useState(createEmptyKioskFormData);
@@ -83,6 +92,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   };
 
   const handleNext = (step) => {
+    activeStepRef.current = `step${step}`;
     navigate(`${basePath}/step${step}`);
   };
 
@@ -113,7 +123,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
       setFormData({
         ...createEmptyKioskFormData(),
         step3Mode: 'fastpass',
-        licensePlate: session.licensePlate || licensePlate,
+        licensePlate: formatLicensePlateDisplay(session.licensePlate || licensePlate) || session.licensePlate || licensePlate,
         selectedSlot: session.parkingSlot || '',
         floorId: session.floorId || '',
         isMonthly: session.type === 'SUBSCRIPTION',
@@ -128,9 +138,10 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     if (!verifyData) return;
 
     const onIdleEntryScreen =
-      location.pathname === basePath ||
+      (activeStepRef.current === 'welcome' || activeStepRef.current === 'step1') &&
+      (location.pathname === basePath ||
       location.pathname === `${basePath}/` ||
-      location.pathname === `${basePath}/step1`;
+      location.pathname === `${basePath}/step1`);
 
     if (verifyData.isActive) {
       if (onIdleEntryScreen) {
@@ -142,6 +153,8 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
       }
       return;
     }
+
+    if (!onIdleEntryScreen) return;
 
     const hasReservedSlot = Boolean(
       verifyData.hasPreBooking ||
@@ -184,7 +197,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     setFormData({
       ...createEmptyKioskFormData(),
       step3Mode: canFastPassNow ? 'fastpass' : 'policy',
-      licensePlate,
+      licensePlate: formatLicensePlateDisplay(licensePlate) || licensePlate,
       phone: verifyData.phone || '',
       entryImageBase64: entryImageBase64 || null,
       isMonthly: Boolean(verifyData.isMonthly),
@@ -218,11 +231,14 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     });
 
     if (canFastPassNow) {
+      activeStepRef.current = 'step3';
       navigate(`${basePath}/step3`);
     } else if (isWalkIn && !verifyData.phone) {
       // Xe vãng lai chưa có SĐT: đưa vào Step 1 (đã điền sẵn biển số) để nhập SĐT trước khi chọn ô
+      activeStepRef.current = 'step1';
       navigate(`${basePath}/step1`);
     } else {
+      activeStepRef.current = 'step2';
       navigate(`${basePath}/step2`);
     }
   }, [location.pathname, navigate, successSession, basePath, assignedGate]);
@@ -240,8 +256,14 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
       socket.on('kiosk:entry_plate_synced', applySyncedEntryScan);
     }
 
+    const handleTailgatingEntry = (e) => {
+      if (e?.detail) applySyncedEntryScan(e.detail);
+    };
+    window.addEventListener('valo:kiosk_tailgating_entry', handleTailgatingEntry);
+
     return () => {
       if (channel) channel.close();
+      window.removeEventListener('valo:kiosk_tailgating_entry', handleTailgatingEntry);
       if (socket) {
         socket.off('kiosk:entry_plate_synced', applySyncedEntryScan);
       }
@@ -498,6 +520,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   };
 
   const handleDirectFastPass = (sessionData, newFormData) => {
+    activeStepRef.current = 'step3';
     if (newFormData) {
       setFormData(prev => ({ ...prev, ...newFormData }));
     }

@@ -1,4 +1,10 @@
 /* Revenue Analytics only: shared Admin shell and other roles are excluded. */
+body[data-valo-typography="admin"] .admin-consistency.admin-revenue-analytics .c4-controls { flex-wrap: wrap; min-width: 0; gap: 10px; }
+body[data-valo-typography="admin"] .admin-consistency.admin-revenue-analytics .c4-controls > * { flex-shrink: 0; }
+body[data-valo-typography="admin"] .admin-consistency.admin-revenue-analytics .c4-controls .admin-datetime { flex: 1 0 180px; min-width: 0; max-width: 100%; margin-top: 0; }
+body[data-valo-typography="admin"] .admin-consistency.admin-revenue-analytics .ra-mode-menu { width: max-content; max-width: 100%; }
+body[data-valo-typography="admin"] .admin-consistency.admin-revenue-analytics .ra-mode-menu > button { min-width: max-content; white-space: nowrap; }
+body[data-valo-typography="admin"] .admin-consistency.admin-revenue-analytics .c4-controls > button { white-space: nowrap; }
 body[data-valo-typography="admin"] .admin-revenue-analytics { background: #080B0F; color: #F5F7FA; font-family: var(--admin-font-family, Montserrat, sans-serif); }
 body[data-valo-typography="admin"] .admin-revenue-analytics > .pointer-events-none { display: none; }
 body[data-valo-typography="admin"] .admin-revenue-analytics .ra-workspace { max-width: 1440px; min-width: 0; }

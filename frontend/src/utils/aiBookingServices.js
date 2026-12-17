@@ -27,6 +27,7 @@ export function createAiBookingServiceOffer(preview, draft = {}, catalog, previe
   return {
     status: previous?.status === 'selecting' ? 'selecting' : 'offered',
     previewKey,
+    checkoutOffered: true,
     serviceIds: available.map(service => String(service._id)),
   };
 }
@@ -58,9 +59,9 @@ export function resolveAiBookingServiceNameReply(message, offer, catalog) {
 
 export function aiBookingServiceOfferMessage(language = 'vi', { selecting = false } = {}) {
   if (selecting) return language === 'en'
-    ? 'Which service would you like? Choose below or say its name. For multiple vehicles, I will ask which vehicle should receive it. Nothing is added until you choose.'
-    : 'Bạn muốn dùng dịch vụ nào? Hãy chọn bên dưới hoặc nói tên dịch vụ. Nếu có nhiều xe, mình sẽ hỏi dịch vụ dành cho xe nào. Chưa có dịch vụ nào được tự động thêm.';
+    ? 'Choose a service below or say its name. For multiple vehicles, I will ask which vehicle should receive it. Say “book it” to confirm with your current selections.'
+    : 'Bạn có thể chọn bên dưới hoặc nói tên dịch vụ. Nếu có nhiều xe, mình sẽ hỏi dịch vụ dành cho xe nào. Nói “đặt đi” để xác nhận với các lựa chọn hiện tại.';
   return language === 'en'
-    ? 'Would you like to add any VALO vehicle-care services? Say “yes” to choose a service, or “no services” to continue without one. Services are optional; nothing is added automatically.'
-    : 'Bạn có muốn dùng thêm dịch vụ chăm sóc xe của VALO không? Nói “có” để chọn dịch vụ hoặc “không thêm dịch vụ” để bỏ qua. Dịch vụ là tùy chọn; mình chưa tự động thêm dịch vụ nào.';
+    ? 'Would you like to confirm at the quoted price? Say “yes” or “book it” to confirm, or “show services” to browse optional extras.'
+    : 'Bạn có muốn xác nhận đặt chỗ theo giá trên không? Nói “đồng ý” hoặc “đặt đi” để đặt chỗ, hoặc nói “thêm dịch vụ” để xem các dịch vụ tùy chọn.';
 }

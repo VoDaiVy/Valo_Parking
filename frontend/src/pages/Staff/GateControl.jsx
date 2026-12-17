@@ -906,8 +906,10 @@ export default function GateControl() {
       const tasks = [];
 
       const entryVideo = entryVideoRef.current;
+      const isLeftBarrierOpen = Boolean(gatesState.ENTRY_1?.open || gatesState.ENTRY_1?.holdOpen);
       const entryCooldown = leftCtrl.plate ? 3000 : 1200;
       if (
+        !isLeftBarrierOpen &&
         entryVideo &&
         entryVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
         !leftCtrl.scanLockRef.current &&
@@ -923,8 +925,10 @@ export default function GateControl() {
       }
 
       const exitVideo = exitVideoRef.current;
+      const isRightBarrierOpen = Boolean(gatesState.EXIT_1?.open || gatesState.EXIT_1?.holdOpen);
       const exitCooldown = rightCtrl.plate ? 3000 : 1200;
       if (
+        !isRightBarrierOpen &&
         exitVideo &&
         exitVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
         !rightCtrl.scanLockRef.current &&
@@ -945,7 +949,7 @@ export default function GateControl() {
     }, 800);
 
     return () => clearInterval(timer);
-  }, [autoScanDual, leftCtrl, rightCtrl]);
+  }, [autoScanDual, leftCtrl, rightCtrl, staffCamera, gatesState]);
 
   // Read query parameters from URL (e.g. from Realtime Gate Spotlight Modal)
   const [searchParams] = useSearchParams();

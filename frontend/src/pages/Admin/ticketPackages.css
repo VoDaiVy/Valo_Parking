@@ -99,6 +99,13 @@ body[data-valo-typography="admin"] .admin-ticket-packages .package-kpi-support {
 }
 
 /* Create/Edit package dialog: fixed chrome with one scrolling form body. */
+html:has(.package-modal-overlay),
+body:has(.package-modal-overlay),
+.dashboard-page-content:has(.package-modal-overlay),
+body[data-valo-typography] :is(.admin-ticket-packages, .staff-ticket-packages):has(.package-modal-overlay) :is(.stp-content, .stp-catalog, .admin-package-table-scroll) {
+  overflow: hidden;
+}
+
 .package-modal-overlay { animation: package-overlay-in 180ms ease-out both; }
 .admin-ticket-packages .package-modal {
   display: flex; flex-direction: column; width: min(920px, 100%);

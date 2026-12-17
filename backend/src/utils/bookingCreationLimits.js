@@ -26,12 +26,13 @@ function evaluateBookingCreation(limits, state, now) {
   const acceptedAt = state.acceptedAt || [];
   if (acceptedAt.filter((timestamp) => timestamp > cutoff).length >= limits.maxRequests) {
     const blockedUntil = now + limits.cooldownMinutes * MINUTE_MS;
-    return { blockedUntil, update: { blockedUntil } };
+    return { blockedUntil, update: { blockedAt: now, blockedUntil } };
   }
 
   const retentionCutoff = now - BOOKING_LIMIT_FIELDS.windowMinutes.max * MINUTE_MS;
   return {
     update: {
+      blockedAt: null,
       blockedUntil: null,
       acceptedAt: [...acceptedAt.filter((timestamp) => timestamp > retentionCutoff), now]
         .slice(-BOOKING_LIMIT_FIELDS.maxRequests.max),

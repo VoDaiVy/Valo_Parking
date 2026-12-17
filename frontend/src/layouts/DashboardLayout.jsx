@@ -38,7 +38,6 @@ import {
   Home,
   User,
   Wallet,
-  Settings,
   History,
   // Manager icons
   MonitorCheck,
@@ -83,11 +82,6 @@ const NAV_CONFIG = {
       to: "/admin/sessions",
     },
     {
-      label: "Pricing",
-      icon: <DollarSign size={18} />,
-      to: "/admin/pricing",
-    },
-    {
       label: "Ticket Packages",
       icon: <Ticket size={18} />,
       to: "/admin/tickets",
@@ -97,21 +91,26 @@ const NAV_CONFIG = {
       icon: <Crown size={18} />,
       to: "/admin/subscriptions",
     },
-    { label: "Services", icon: <Wrench size={18} />, to: "/admin/services" },
-    { label: "Policies", icon: <ScrollText size={18} />, to: "/admin/policies" },
     {
       label: "Vehicles & 3D",
       icon: <Car size={18} />,
       to: "/admin/vehicle-models",
     },
+    { label: "Services", icon: <Wrench size={18} />, to: "/admin/services" },
+    {
+      label: "Pricing",
+      icon: <DollarSign size={18} />,
+      to: "/admin/pricing",
+    },
+    { label: "Vouchers", icon: <Gift size={18} />, to: "/admin/vouchers" },
+    { label: "Customer Feedback", icon: <BookOpen size={18} />, to: "/admin/feedbacks" },
+    { label: "Notifications", icon: <Bell size={18} />, to: "/admin/notifications" },
     {
       label: "Revenue Analytics",
       icon: <BarChart2 size={18} />,
       to: "/admin/revenue",
     },
-    { label: "Vouchers", icon: <Gift size={18} />, to: "/admin/vouchers" },
-    { label: "Customer Feedback", icon: <BookOpen size={18} />, to: "/admin/feedbacks" },
-    { label: "Notifications", icon: <Bell size={18} />, to: "/admin/notifications" },
+    { label: "Policies", icon: <ScrollText size={18} />, to: "/admin/policies" },
   ],
   staff: [
     {
@@ -175,11 +174,6 @@ const NAV_CONFIG = {
     { label: "History", icon: <History size={18} />, to: "/customer/history" },
     { label: "Wallet", icon: <Wallet size={18} />, to: "/customer/wallet" },
     { label: "Rewards", icon: <Gift size={18} />, to: "/customer/rewards" },
-    {
-      label: "Settings",
-      icon: <Settings size={18} />,
-      to: "/customer/settings",
-    },
   ],
 };
 
@@ -247,7 +241,6 @@ const NAV_LABEL_KEYS = {
   History: 'nav.history',
   Wallet: 'nav.wallet',
   Rewards: 'nav.rewards',
-  Settings: 'nav.settings',
   'Notification Management': 'nav.notificationManagement',
 };
 
@@ -540,11 +533,11 @@ export default function DashboardLayout() {
 
           {/* Right zone */}
           <div className="staff-shell-toolbar flex items-center gap-3">
-            <LanguageSwitch variant="dark" size="sm" />
+            <LanguageSwitch variant="dark" size="sm" className="staff-shell-control" />
 
             {/* Role badge */}
             <div
-              className={`staff-shell-role-badge flex items-center gap-2 px-3 py-1.5 rounded-lg border ${theme.headerBadgeCls}`}
+              className={`staff-shell-control staff-shell-role-badge flex items-center gap-2 px-3 py-1.5 rounded-lg border ${theme.headerBadgeCls}`}
             >
               <ShieldCheck size={13} />
               <span className="text-xs font-bold uppercase">
@@ -552,11 +545,29 @@ export default function DashboardLayout() {
               </span>
             </div>
 
+            {/* Gate Camera Toggle Button (Staff only) */}
+            {role === 'staff' && (
+              <button
+                type="button"
+                onClick={() => staffCamera?.toggleGateCameras?.()}
+                className={`staff-shell-control flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
+                  staffCamera?.hasLiveCameras
+                    ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/25'
+                    : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
+                }`}
+                title={staffCamera?.hasLiveCameras ? "Gate Camera is Live (Click to turn off & lock Kiosk)" : "Gate Camera is Off (Click to turn on & unlock Kiosk)"}
+                aria-label="Toggle Gate Camera"
+              >
+                <span className={`w-2 h-2 rounded-full ${staffCamera?.hasLiveCameras ? 'bg-emerald-400 animate-pulse' : 'bg-gray-500'}`} />
+                <span className="hidden md:inline">{staffCamera?.hasLiveCameras ? 'Camera Live' : 'Camera Off'}</span>
+              </button>
+            )}
+
             {/* Report Issue (Staff only) */}
             {role === 'staff' && (
               <button
                 onClick={() => setReportModalOpen(true)}
-                className="flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 hover:text-orange-300 border border-orange-500/20 transition-all font-semibold text-xs"
+                className="staff-shell-control staff-shell-report-button flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 hover:text-orange-300 border border-orange-500/20 transition-all font-semibold text-xs"
                 title="Report an Issue"
                 aria-label="Report an issue"
               >

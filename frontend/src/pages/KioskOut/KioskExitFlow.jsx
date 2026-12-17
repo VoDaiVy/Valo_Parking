@@ -49,8 +49,14 @@ export default function KioskExitFlow({ assignedGate = 'EXIT_1', basePath = '/ki
       socket.on('kiosk:exit_plate_synced', handleSyncedExit);
     }
 
+    const handleTailgatingExit = (e) => {
+      if (e?.detail) handleSyncedExit(e.detail);
+    };
+    window.addEventListener('valo:kiosk_tailgating_exit', handleTailgatingExit);
+
     return () => {
       if (channel) channel.close();
+      window.removeEventListener('valo:kiosk_tailgating_exit', handleTailgatingExit);
       if (socket) {
         socket.off('kiosk:exit_plate_synced', handleSyncedExit);
       }
@@ -104,7 +110,14 @@ export default function KioskExitFlow({ assignedGate = 'EXIT_1', basePath = '/ki
         />
         <Route
           path="success"
-          element={<KioskOutSuccess targetGate={assignedGate} basePath={basePath} onFinish={handleRestart} />}
+          element={
+            <KioskOutSuccess
+              targetGate={assignedGate}
+              basePath={basePath}
+              currentPlate={sessionData?.session?.licensePlate || sessionData?.licensePlate || ''}
+              onFinish={handleRestart}
+            />
+          }
         />
         <Route path="*" element={<Navigate to={basePath} replace />} />
       </Routes>

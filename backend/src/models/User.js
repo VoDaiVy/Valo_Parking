@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
 const bookingCreationStateSchema = new mongoose.Schema(
-  { acceptedAt: [Number], blockedUntil: Number },
+  { acceptedAt: [Number], blockedAt: Number, blockedUntil: Number },
   { _id: false }
 );
 

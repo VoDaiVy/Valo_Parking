@@ -221,7 +221,26 @@ const startServer = async () => {
       // Start parking session scheduler
       startScheduler(app);
       const stopTelegramWorker = require('./services/telegramWorker').startTelegramWorker();
-      const stopOnShutdown = () => stopTelegramWorker();
+      let isShuttingDown = false;
+      const stopOnShutdown = () => {
+        if (isShuttingDown) return;
+        isShuttingDown = true;
+        try {
+          stopTelegramWorker();
+        } catch {
+          // Ignore worker stop errors on exit.
+        }
+        try {
+          io.close();
+        } catch {
+          // Ignore socket server close errors on exit.
+        }
+        httpServer.close(() => {
+          process.exit(0);
+        });
+        // Force exit if keep-alive connections prevent httpServer.close from finishing promptly.
+        setTimeout(() => process.exit(0), 1500).unref();
+      };
       process.once('SIGTERM', stopOnShutdown);
       process.once('SIGINT', stopOnShutdown);
       require('./services/aiCopilot/monitor').startMonitor(app);

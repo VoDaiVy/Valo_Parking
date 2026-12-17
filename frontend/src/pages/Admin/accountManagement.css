@@ -56,3 +56,10 @@ body[data-valo-typography="admin"] .admin-account-management .account-pagination
   body[data-valo-typography="admin"] .admin-account-management .account-table-scroll { flex: 1 0 180px; }
   body[data-valo-typography="admin"] .admin-account-management .account-pagination { position: sticky; bottom: 0; z-index: 20; }
 }
+
+html:has(.account-detail-backdrop),
+body:has(.account-detail-backdrop),
+.dashboard-page-content:has(.account-detail-backdrop),
+body[data-valo-typography="admin"] .admin-account-management:has(.account-detail-backdrop) :is(.account-main, .account-table-scroll) {
+  overflow: hidden;
+}

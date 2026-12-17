@@ -27,12 +27,17 @@ export default function KioskFlow({ assignedGate = 'ENTRY_1', basePath = '/kiosk
       }, 0);
     };
 
-    fetch(`${API_BASE}/iot/lane-mode`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.mode) handleModeUpdate(data.mode);
-      })
-      .catch(() => { });
+    const fetchLaneMode = () => {
+      fetch(`${API_BASE}/iot/lane-mode`, { cache: 'no-store' })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data?.mode) handleModeUpdate(data.mode);
+        })
+        .catch(() => { });
+    };
+
+    fetchLaneMode();
+    const pollInterval = setInterval(fetchLaneMode, 5000);
 
     if (socket) {
       socket.on('gate:lane_mode_changed', (data) => handleModeUpdate(data?.mode));
@@ -51,6 +56,7 @@ export default function KioskFlow({ assignedGate = 'ENTRY_1', basePath = '/kiosk
     }
 
     return () => {
+      clearInterval(pollInterval);
       if (socket) socket.off('gate:lane_mode_changed');
       if (channel) channel.close();
     };

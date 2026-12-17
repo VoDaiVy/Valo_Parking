@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Search, ShieldCheck, Zap, Camera, Car, CreditCard, ArrowRight, Smartphone, QrCode, Wrench, Sparkles, Clock, ChevronDown, ChevronLeft, ChevronRight, Star } from 'lucide-react';
+import { Map, ShieldCheck, Zap, Camera, Car, CreditCard, ArrowRight, Smartphone, QrCode, Wrench, Sparkles, Clock, ChevronDown, ChevronLeft, ChevronRight, Star } from 'lucide-react';
 
 // Import images
 import CarImage from '../../assets/images/car.png';
@@ -319,13 +319,10 @@ export default function GuestHome() {
           <p className="text-lg text-gray-600 mb-8 max-w-lg leading-relaxed">
             {t('homePage.heroDescription')}
           </p>
-          <div className="w-full max-w-md bg-white p-2 rounded-xl shadow-xl border border-gray-100 flex gap-2 hover:shadow-2xl transition-shadow duration-300">
-            <div className="flex items-center pl-3 text-gray-400">
-              <Search size={20} />
-            </div>
-            <input type="text" placeholder={t('homePage.platePlaceholder')} className="min-w-0 flex-1 bg-transparent px-2 py-3 outline-none text-gray-700 font-semibold placeholder-gray-400" />
-            <button className="bg-charcoal text-white px-6 py-3 rounded-lg font-bold hover:bg-black hover:scale-105 transition-all whitespace-nowrap">{t('homePage.check')}</button>
-          </div>
+          <Link to="/parking-map" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-charcoal px-6 py-3 font-bold text-white shadow-xl transition-colors hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-charcoal">
+            <Map size={20} aria-hidden="true" />
+            {t('homePage.viewParkingMap')}
+          </Link>
           <a href="#public-feedback" onClick={scrollToReviews} className="valo-hero-rating">
             {hasRating ? <>
               <span className="valo-hero-stars" aria-hidden="true">

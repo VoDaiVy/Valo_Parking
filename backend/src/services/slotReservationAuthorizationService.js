@@ -2,6 +2,7 @@ const Slot = require('../models/Slot');
 const Entitlement = require('../models/MembershipSlotEntitlement');
 const Subscription = require('../models/Subscription');
 const Vehicle = require('../models/Vehicle');
+const User = require('../models/User');
 const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
 
 const id = (value) => String(value?._id || value || '');
@@ -31,10 +32,16 @@ async function checkReservation({ floorId, slotCode, userId, vehicleId, licenseP
     expireAt: { $gt: from }, $or: [{ validFrom: validity.validFrom }, { validFrom: null }],
     slots: { $elemMatch: { floorId, slotCode } },
   }).session(session).lean();
-  const reservations = [...rights.map(e => ({ ownerId: e.ownerId, vehicleId: e.vehicleId,
+  const rawReservations = [...rights.map(e => ({ ownerId: e.ownerId, vehicleId: e.vehicleId,
     entitlementId: e._id, slotId: e.slotId, subscriptionId: e.sourceSubscriptionId })),
     ...legacy.map(s => ({ ownerId: s.user, subscriptionId: s._id,
       vehicleId: s.slots.find(v => id(v.floorId) === id(floorId) && v.slotCode === slotCode)?.vehicleId }))];
+  const candidateOwnerIds = [...new Set(rawReservations.map(r => r.ownerId).filter(Boolean))];
+  const activeOwners = candidateOwnerIds.length
+    ? await User.find({ _id: { $in: candidateOwnerIds }, status: { $ne: false } }).select('_id').session(session).lean()
+    : [];
+  const activeOwnerSet = new Set(activeOwners.map(u => id(u._id)));
+  const reservations = rawReservations.filter(r => r.ownerId && activeOwnerSet.has(id(r.ownerId)));
   for (const reservation of reservations) {
     if (reservation.slotId && id(reservation.slotId) !== id(slot._id)) {
       throw deny('The reservation does not match this parking slot. Contact parking support.', 'SLOT_RESERVATION_INCONSISTENT');

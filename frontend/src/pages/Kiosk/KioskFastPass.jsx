@@ -4,7 +4,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import ParkingMapViewer from '../../components/ParkingMapViewer';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
-import { formatLicensePlateDisplay } from '../../utils/licensePlate';
+import { formatLicensePlateDisplay, normalizeLicensePlate } from '../../utils/licensePlate';
+import { isDistinctTailgatingPlate } from '../../utils/tailgatingUtils';
 
 const resolveZoneLabel = (slotRecord, slotCode) => {
   const rawZoneName = slotRecord?.zoneID?.zoneName;
@@ -42,6 +43,9 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
   const hasSeenOpenRef = useRef(false);
   const isRedirectingRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
+  const liveFrameRef = useRef(null);
+  const tailgatingCandidateRef = useRef({ plate: '', count: 0 });
+  const tailgatingTriggeredRef = useRef(false);
 
   useEffect(() => {
     onCompleteRef.current = onComplete;

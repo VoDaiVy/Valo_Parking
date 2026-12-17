@@ -1,7 +1,7 @@
 import AnimatedNumber from '../../components/AnimatedNumber';
 import PackageParkingBreakdown from '../../components/PackageParkingBreakdown';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Camera, ChevronLeft, ChevronRight, Loader2, Search, ShieldCheck, Sparkles, X, MonitorCheck, Car, CheckCircle2, Clock, RefreshCw, ZoomIn } from 'lucide-react';
+import { AlertTriangle, Camera, ChevronLeft, ChevronRight, Loader2, Search, ShieldCheck, X, MonitorCheck, Car, CheckCircle2, Clock, RefreshCw, ZoomIn } from 'lucide-react';
 import { getAllSessions } from '../../services/sessionService';
 import { filterAndSortSessions, getPaginationPages, paginateSessions } from './sessionPagination.js';
 import { matchesSessionTime } from './sessionTimeFilter.js';
@@ -12,7 +12,6 @@ import './components/staffSessionManagement.css';
 import '../Admin/sessionManagement.css';
 import { sessionMetrics } from './sessionMetrics.js';
 import './components/sessionDetails.css';
-import AIPlateResolutionModal from './components/AIPlateResolutionModal.jsx';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { createSessionVerification, verifiedSessionForQuery, sessionRowTarget, highlightSessionRow } from './sessionDeepLink.js';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
@@ -30,9 +29,6 @@ export default function SessionManagement() {
   const updateTimeFilter = (patch) => { setTimeFilter(previous => ({ ...previous, ...patch })); setCurrentPage(1); };
   const invalidTimeRange = timeFilter.mode === 'range' && timeFilter.from && timeFilter.to && timeFilter.from > timeFilter.to;
   const [sortBy, setSortBy] = useState('newest');
-  const [showAiModal, setShowAiModal] = useState(false);
-  const [aiInitialPlate, setAiInitialPlate] = useState('');
-  const [aiInitialImage, setAiInitialImage] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const sessionIdQuery = searchParams.get('sessionId');
@@ -222,19 +218,6 @@ export default function SessionManagement() {
         {!isAdminPage && <button type="button" onClick={fetchSessions} disabled={loading} title={t('sessionManagementUi.refresh', { defaultValue: 'Refresh sessions' })} aria-label={t('sessionManagementUi.refresh', { defaultValue: 'Refresh sessions' })} className="staff-session-refresh">
           <RefreshCw size={17} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
         </button>}
-        {/* AI Blurred Plate Assistant Button */}
-        <button
-          type="button"
-          onClick={() => {
-            setAiInitialPlate(searchQuery || '');
-            setAiInitialImage(null);
-            setShowAiModal(true);
-          }}
-          className="g4-ai-plate-trigger g3-header-action flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-fuchsia-500/20 to-violet-500/20 border border-violet-400/40 text-violet-300 font-bold text-xs hover:bg-violet-400 hover:text-white transition shadow-lg shadow-violet-500/10 shrink-0"
-        >
-          <Sparkles size={16} className="text-violet-400 animate-pulse" />
-          <span>{t('sessionManagementUi.aiAssistant', { defaultValue: 'AI Plate Assistant' })}</span>
-        </button>
         </div>
       </div>
 
@@ -539,8 +522,8 @@ export default function SessionManagement() {
       {/* Detail Modal */}
       {selectedSession && (
         <div className="g4-session-details fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="g4-session-dialog flex w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#ffd555]/15 bg-[#111111] text-white shadow-2xl">
-            <div className="g4-session-header flex items-center justify-between border-b border-[#ffd555]/15 bg-[#14120c] p-6">
+          <div className="g4-session-dialog flex max-h-[calc(100dvh-2rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#ffd555]/15 bg-[#111111] text-white shadow-2xl">
+            <div className="g4-session-header flex shrink-0 items-center justify-between border-b border-[#ffd555]/15 bg-[#14120c] p-6">
               <div>
                 <h3 className="g4-session-title text-xl font-bold text-[#ffd555]">{t('sessionManagementUi.sessionDetails', { defaultValue: 'Session Details' })}</h3>
                 <p className="g4-session-subtitle text-sm text-white/40">{t('sessionManagementUi.vehicleLabel', { defaultValue: 'Vehicle {{plate}}', plate: selectedSession.licensePlate })}</p>
@@ -563,8 +546,8 @@ export default function SessionManagement() {
               </button>
             </div>
             
-            <div className="g4-session-body p-6 grid grid-cols-2 gap-8">
-              <div className="col-span-2">
+            <div className="g4-session-body grid min-h-0 grid-cols-2 gap-8 overflow-y-auto overscroll-contain p-6">
+              <div className="g4-session-pricing col-span-full">
                 <PackageParkingBreakdown pricing={selectedSession.pricingBreakdown} paymentStatus={selectedSession.paymentStatus} />
               </div>
               {/* Entry Info */}
@@ -636,7 +619,7 @@ export default function SessionManagement() {
               </div>
             </div>
 
-            <div className="g4-session-footer flex justify-end border-t border-white/[0.07] bg-[#0d0d0d] p-6">
+            <div className="g4-session-footer flex shrink-0 justify-end border-t border-white/[0.07] bg-[#0d0d0d] p-6">
               <button 
                 onClick={() => selectManualSession(null)}
                 className="g4-session-close rounded-xl bg-[#ffd555] px-6 py-2.5 font-bold text-[#080808] transition-colors hover:bg-[#ffe58a]"
@@ -647,18 +630,6 @@ export default function SessionManagement() {
           </div>
         </div>
       )}
-
-      {/* AI Blurred Plate Resolution Modal */}
-      <AIPlateResolutionModal
-        isOpen={showAiModal}
-        onClose={() => setShowAiModal(false)}
-        initialPlate={aiInitialPlate}
-        initialImage={aiInitialImage}
-        onSelectPlate={(selectedPlate) => {
-          setSearchQuery(selectedPlate);
-          setCurrentPage(1);
-        }}
-      />
 
       {/* Full-Size Image Lightbox */}
       {previewImage && (

@@ -52,6 +52,14 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
   const fastPassKeyRef = useRef({ plate: '', key: '' });
+  const isUnmountedRef = useRef(false);
+
+  useEffect(() => {
+    isUnmountedRef.current = false;
+    return () => {
+      isUnmountedRef.current = true;
+    };
+  }, []);
 
   const getFastPassKey = (plate) => {
     if (fastPassKeyRef.current.plate !== plate) {
@@ -351,7 +359,9 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ licensePlate: formatted }),
     });
+    if (isUnmountedRef.current) return true;
     const data = await response.json();
+    if (isUnmountedRef.current) return true;
     const verifyData = data.data || {};
 
     if (!data.success) {
@@ -455,7 +465,9 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
             },
             body: JSON.stringify(entryPayload),
           });
+          if (isUnmountedRef.current) return true;
           const entryData = await entryRes.json();
+          if (isUnmountedRef.current) return true;
 
           if (entryData.success) {
             onDirectFastPass?.({ ...entryData.data, pass: entryData.pass }, {
@@ -476,11 +488,31 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
             });
             return true;
           }
+
+          const slotConflictCodes = ['EARLY_OCCUPIED', 'SLOT_OCCUPIED', 'SLOT_LOCK_FAILED', 'SLOT_BOOKED', 'SLOT_NO_LONGER_AVAILABLE'];
+          if (!slotConflictCodes.includes(entryData?.code)) {
+            if (String(entryData?.message || '').includes('lịch sử') || String(entryData?.message || '').toLowerCase().includes('active')) {
+              triggerAlreadyInsideNotice(formatted);
+            } else {
+              setInlineNotice({
+                title: 'Check-in Notice',
+                message: entryData?.message || 'Unable to auto check-in. Please contact staff or retry.',
+              });
+            }
+            return true;
+          }
         } catch (entryErr) {
+          if (isUnmountedRef.current) return true;
           console.error('Direct fast pass check-in error:', entryErr);
+          setInlineNotice({
+            title: 'Check-in Connection Error',
+            message: 'Unable to check in automatically. Please try again or contact staff.',
+          });
+          return true;
         }
       }
 
+      if (isUnmountedRef.current) return true;
       onStart(2);
       return true;
     }
@@ -605,10 +637,12 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
             const usedFrame = frameToScan;
 
             if (rawPlate) {
+              if (isUnmountedRef.current) return;
               const normalized = normalizeLicensePlate(rawPlate);
               const handled = await verifyScannedPlate({ plate: normalized, imageBase64: usedFrame });
-              if (handled) return;
+              if (handled || isUnmountedRef.current) return;
               await checkFullPromise;
+              if (isUnmountedRef.current) return;
               if (isParkingFullRef.current) {
                 setShowFullModal(true);
                 return;
@@ -804,7 +838,9 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
           },
           body: JSON.stringify(entryPayload),
         });
+        if (isUnmountedRef.current) return;
         const entryData = await entryRes.json();
+        if (isUnmountedRef.current) return;
 
         if (entryData.success) {
           stopCamera();
@@ -825,6 +861,17 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
             remainingMinutes: verifyData.remainingMinutes,
             bookingEnd: verifyData.bookingEnd || null,
             entryImageBase64: entryImage,
+          });
+          return;
+        }
+
+        const qrSlotConflictCodes = ['EARLY_OCCUPIED', 'SLOT_OCCUPIED', 'SLOT_LOCK_FAILED', 'SLOT_BOOKED', 'SLOT_NO_LONGER_AVAILABLE'];
+        if (!qrSlotConflictCodes.includes(entryData?.code)) {
+          stopCamera();
+          setIsScanning(false);
+          setInlineNotice({
+            title: 'Check-in Notice',
+            message: entryData?.message || 'Unable to check in automatically. Please contact staff.',
           });
           return;
         }

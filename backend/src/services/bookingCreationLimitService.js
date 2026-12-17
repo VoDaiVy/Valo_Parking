@@ -3,11 +3,7 @@ const PolicyVersion = require('../models/PolicyVersion');
 const User = require('../models/User');
 const { BOOKING_LIMIT_CATEGORY, evaluateBookingCreation } = require('../utils/bookingCreationLimits');
 
-// Use the same transaction as the hold or booking so a failed creation doesn't spend quota.
-// The user document serializes competing creations across all slots and server instances.
-async function reserveBookingCreation(user, session) {
-  if (user?.role !== 'customer') return null;
-
+async function getPublishedBookingCreationLimits(session = null) {
   const policy = await Policy.findOne({
     category: BOOKING_LIMIT_CATEGORY,
     status: 'published',
@@ -16,13 +12,21 @@ async function reserveBookingCreation(user, session) {
   if (!policy?.currentVersionId) return null;
   const version = await PolicyVersion.findById(policy.currentVersionId)
     .select('bookingCreationLimits').session(session).lean();
-  if (!version?.bookingCreationLimits) return null;
+  return version?.bookingCreationLimits || null;
+}
+
+// Use the same transaction as the hold or booking so a failed creation doesn't spend quota.
+// The user document serializes competing creations across all slots and server instances.
+async function reserveBookingCreation(user, session) {
+  if (user?.role !== 'customer') return null;
+  const limits = await getPublishedBookingCreationLimits(session);
+  if (!limits) return null;
 
   const account = await User.findById(user._id).select('+bookingCreationState').session(session).lean();
   if (!account) throw Object.assign(new Error('Account not found'), { statusCode: 404 });
 
   const state = account.bookingCreationState || {};
-  const { blockedUntil, update } = evaluateBookingCreation(version.bookingCreationLimits, state, Date.now());
+  const { blockedUntil, update } = evaluateBookingCreation(limits, state, Date.now());
   if (update) {
     await User.updateOne(
       { _id: user._id },
@@ -47,4 +51,4 @@ function sendBookingCreationLimit(res, blockedUntil) {
   });
 }
 
-module.exports = { reserveBookingCreation, sendBookingCreationLimit };
+module.exports = { getPublishedBookingCreationLimits, reserveBookingCreation, sendBookingCreationLimit };

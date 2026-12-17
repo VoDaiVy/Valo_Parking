@@ -194,6 +194,31 @@ exports.getPricingConfig = async (req, res, next) => {
   }
 };
 
+/**
+ * Return a price quote for a booking time range without creating a booking.
+ * This endpoint is used by the customer booking flow before payment.
+ */
+exports.quoteBooking = async (req, res, next) => {
+  try {
+    const { startTime, endTime } = req.body || {};
+    const { start, end } = validateBookingTimeRange(startTime, endTime);
+    const price = await pricingEngine.calculatePrice(start, end);
+
+    res.json({
+      success: true,
+      data: {
+        totalAmount: price.finalTotal,
+        capHours: price.capApplied === 'CAP_12H'
+          ? 12
+          : price.capApplied === 'CAP_24H' ? 24 : null,
+        appliedPolicies: price.appliedPolicies,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const isCarSlotElement = (element) => {
   if (!element?.type || !String(element.type).startsWith('slot')) return false;
 
@@ -617,6 +642,29 @@ const findVehicleUsageConflict = async ({ licensePlate, start, end }) => {
   }
 
   return null;
+};
+
+// Read-only preflight for the booking time/vehicle step. Keep this endpoint
+// side-effect free so clients can validate a vehicle before creating a hold.
+exports.validateBookingVehicle = async (req, res, next) => {
+  try {
+    const { vehicleId, licensePlate, startTime, endTime } = req.body || {};
+    const { start, end } = validateBookingTimeRange(startTime, endTime);
+    const plate = await resolveLicensePlate(req.user._id, { vehicleId, licensePlate });
+    const conflict = await findVehicleUsageConflict({ licensePlate: plate, start, end });
+
+    if (conflict) {
+      return res.status(409).json({
+        success: false,
+        code: conflict.type === 'booking' ? 'VEHICLE_BOOKING_OVERLAP' : 'VEHICLE_SESSION_OVERLAP',
+        message: conflict.message,
+      });
+    }
+
+    return res.json({ success: true, data: { available: true } });
+  } catch (error) {
+    return next(error);
+  }
 };
 
 const getBookingServices = async (bookingIds) => {
@@ -1254,6 +1302,7 @@ exports.quoteBookingTimeModification = async (req, res, next) => {
       userId: req.user._id,
       newStart: req.body?.newStart,
       newEnd: req.body?.newEnd,
+      expectedPreviousEnd: req.body?.expectedPreviousEnd,
       bookingSource: 'AI_QUICK',
     });
     res.status(200).json({ success: true, data: quote });
@@ -1274,7 +1323,7 @@ exports.quoteBookingTimeModification = async (req, res, next) => {
  */
 exports.modifyAiBookingTime = async (req, res, next) => {
   try {
-    const { newStart, newEnd, expectedNewPrice, bookingSource } = req.body;
+    const { newStart, newEnd, expectedNewPrice, expectedPreviousEnd, bookingSource } = req.body;
     const isAiQuickRequest = bookingSource === 'AI_QUICK';
     if (!isAiQuickRequest) {
       return res.status(404).json({ success: false, message: 'Not found' });
@@ -1288,7 +1337,7 @@ exports.modifyAiBookingTime = async (req, res, next) => {
     let modificationQuote;
     try {
       modificationQuote = await quoteBookingTimeModification({
-        booking, userId: req.user._id, newStart, newEnd, bookingSource,
+        booking, userId: req.user._id, newStart, newEnd, expectedPreviousEnd, bookingSource,
       });
     } catch (quoteError) {
       return res.status(quoteError.statusCode || 400).json({
@@ -1384,7 +1433,9 @@ exports.modifyAiBookingTime = async (req, res, next) => {
         {
           _id: booking._id,
           userId: req.user._id,
-          status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
+          ...(expectedPreviousEnd === undefined
+            ? { status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] } }
+            : { status: booking.status, scheduledEnd: new Date(expectedPreviousEnd) }),
           modificationCount: expectedModificationCount,
         },
         {
@@ -1645,10 +1696,23 @@ exports.getMyBookings = async (req, res, next) => {
     }).sort({ createdAt: -1 }).populate('floorId', 'name floorNumber');
     const bookingIds = bookings.map((booking) => booking._id);
     const servicesByBooking = await getBookingServices(bookingIds);
-    const data = await require('../services/feedbackService').attachFeedbackSummaries(
+    let data = await require('../services/feedbackService').attachFeedbackSummaries(
       bookings.map((booking) => ({ ...booking.toObject(), services: servicesByBooking[String(booking._id)] || [] })),
       req.user._id
     );
+    if (req.query?.includeParkingStatus === 'true') {
+      const ownedActiveIds = data.filter((booking) => String(booking.userId) === String(req.user._id)
+        && ['ACTIVE', 'PAUSED'].includes(booking.status)).map((booking) => booking._id);
+      const parkedIds = ownedActiveIds.length ? await Session.distinct('bookingId', {
+        bookingId: { $in: ownedActiveIds }, status: 'active', checkOutTime: null,
+      }) : [];
+      const parked = new Set(parkedIds.map(String));
+      data = data.map((booking) => ({
+        ...booking,
+        isOwnedByRequester: String(booking.userId) === String(req.user._id),
+        isCurrentlyParked: parked.has(String(booking._id)),
+      }));
+    }
     res.status(200).json({ success: true, data });
   } catch (error) {
     console.error('Error getMyBookings:', error);
@@ -2258,7 +2322,7 @@ exports.checkInBooking = async (req, res, next) => {
             ? {
               entryImage_url: evidenceImageUrl,
               entryCamera: 'staff_mobile',
-              entryGate: 'manual_override',
+              entryGate: 'ENTRY_1',
             }
             : {}),
         }], { session: mongoSession });
@@ -2294,6 +2358,9 @@ exports.checkInBooking = async (req, res, next) => {
       evidenceImageUrl,
     });
 
+    if (req.staffBookingAction) {
+      require('../routes/iotRoutes').triggerBarrierOpen(session.licensePlate || booking.licensePlate, session.parkingSlot || 'N/A', 'ENTRY_1', req.app);
+    }
     emitBookingChanged(req.app, booking, { action: 'checked-in' });
     notifTriggers.notifyVehicleEntry(
       req.app,
@@ -2380,7 +2447,7 @@ exports.checkOutBooking = async (req, res, next) => {
               ? {
                 exitImage_url: evidenceImageUrl,
                 exitCamera: 'staff_mobile',
-                exitGate: 'manual_override',
+                exitGate: 'EXIT_1',
               }
               : {}),
           },
@@ -2405,7 +2472,7 @@ exports.checkOutBooking = async (req, res, next) => {
     if (evidenceImageUrl) {
       session.exitImage_url = evidenceImageUrl;
       session.exitCamera = 'staff_mobile';
-      session.exitGate = 'manual_override';
+      session.exitGate = 'EXIT_1';
     }
 
     try {
@@ -2443,6 +2510,9 @@ exports.checkOutBooking = async (req, res, next) => {
     });
 
 
+    if (req.staffBookingAction) {
+      require('../routes/iotRoutes').triggerBarrierOpen(session.licensePlate || booking.licensePlate, session.parkingSlot || 'N/A', 'EXIT_1', req.app);
+    }
     emitBookingChanged(req.app, booking, { action: 'checked-out' });
     notifTriggers.notifyVehicleExit(
       req.app,
@@ -2804,6 +2874,8 @@ exports.createBookingHold = async (req, res, next) => {
         holdId: newHold._id,
         floorId: newHold.floorId,
         slotCode: newHold.slotCode,
+        startTime: newHold.startTime,
+        endTime: newHold.endTime,
         expiresAt: newHold.expiresAt,
       });
       io.emit('parking:slots_updated');

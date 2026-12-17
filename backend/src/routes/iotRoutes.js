@@ -982,6 +982,56 @@ router.post('/gm65-smart-route', protect, authorize('staff', 'admin'), async (re
   }
 });
 
+// Kiosk Anti-Tailgating Handoff: Đóng barrier an toàn (Cách A - giữ chống kẹp IR) và báo Staff khi phát hiện xe B nối đuôi
+router.post('/tailgating-handoff', async (req, res) => {
+  try {
+    const { gate = 'ENTRY_1', previousPlate = '', newPlate = '' } = req.body || {};
+    const normGate = String(gate).toUpperCase();
+    const current = getGateState(normGate);
+
+    const newState = {
+      open: false,
+      holdOpen: false,
+      forceClose: false, // Cách A: không ép đóng bất chấp cảm biến IR
+      triggerId: current.triggerId,
+      licensePlate: String(newPlate || current.licensePlate || '').toUpperCase(),
+      slotCode: current.slotCode || '',
+      gate: normGate,
+      isVehiclePassed: false,
+      tailgatingDetected: true,
+      timestamp: Date.now(),
+    };
+
+    gateStates[normGate] = newState;
+    latestBarrierState = newState;
+
+    try {
+      await BarrierAuditLog.create({
+        gate: normGate,
+        action: 'close',
+        reason: 'TAILGATING_DETECTED',
+        notes: `Vehicle ${newPlate || 'UNKNOWN'} detected following ${previousPlate || 'UNKNOWN'}`,
+        staffName: 'Kiosk Anti-Tailgating',
+      });
+    } catch (_) {}
+
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('gate:barrier_control', newState);
+      io.emit('gate:tailgating_alert', {
+        gate: normGate,
+        previousPlate: String(previousPlate || '').toUpperCase(),
+        newPlate: String(newPlate || '').toUpperCase(),
+        timestamp: Date.now(),
+      });
+    }
+
+    return res.json({ success: true, data: newState });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
 module.exports = {
   router,
   triggerBarrierOpen

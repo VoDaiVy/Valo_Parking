@@ -17,7 +17,7 @@ const QUERY_INTENTS = new Set([
   'CHECK_VEHICLE_PARKING_STATUS', 'CHECK_VEHICLE_ENTRY_TIME',
   'CHECK_VEHICLE_EXIT_TIME', 'CHECK_VEHICLE_LOCATION',
   'CHECK_VEHICLE_DURATION', 'CHECK_PARKING_FEE', 'CHECK_BOOKING_STATUS',
-  'CHECK_UPCOMING_BOOKING', 'CHECK_PARKING_AVAILABILITY', 'CHECK_SLOT_STATUS', 'CHECK_WALLET_BALANCE',
+  'CHECK_PARKING_AVAILABILITY', 'CHECK_SLOT_STATUS', 'CHECK_WALLET_BALANCE',
   'CHECK_PAYMENT_STATUS', 'CHECK_TRANSACTION_HISTORY', 'LIST_MY_VEHICLES',
   'CHECK_SERVICES', 'BOOK_SERVICE', 'CHECK_VOUCHERS', 'USE_VOUCHER',
   'CHECK_PARKING_POLICY', 'CHECK_TICKET_PACKAGES', 'HELP',
@@ -117,14 +117,6 @@ function detectIntents(text) {
     /\b(co|ban)\s+(ve\s+thang|goi\s+thang|goi\s+vip)\s*(khong|chua)?\b/,
     /\b(show|view|list|see)\s+(the\s+|all\s+|available\s+)?(vip\s+|parking\s+|monthly\s+)?packages?\b/,
     /\b(vip packages?|membership|monthly (pass|package)|annual (pass|package)|yearly (pass|package)|subscription plans?|parking packages?)\b/,
-  ]);
-  add('CHECK_UPCOMING_BOOKING', [
-    /\b(booking|dat cho).*(sap toi|hom nay|ke tiep)\b/,
-    /\b(sap toi|hom nay).*(booking|dat cho)\b/,
-    /\b(lich dat|lich do).*(sap toi|hom nay|gan nhat|ke tiep)\b/,
-    /\b(hom nay|ngay mai).*(co lich|co booking|da dat cho)\b/,
-    /\b(upcoming|next|today'?s?)\s+(booking|reservation)\b/,
-    /\b(show|check|view)\s+(my\s+)?(upcoming|next)\s+(booking|reservation)\b/,
   ]);
   add('CHECK_BOOKING_STATUS', [
     /\b(trang thai|kiem tra|xem).*(booking|dat cho)\b/,
@@ -318,7 +310,7 @@ function parseAssistantRequest({ prompt, draft = {}, today, currentTime = '' }) 
   if (hasActiveBookingDraft && bookingInterpretation?.addingBookingVehicles) return null;
   if (isBookingScheduleAnswer(raw, draft)) {
     intents = intents.filter((intent) => !['CHECK_VEHICLE_ENTRY_TIME', 'CHECK_VEHICLE_EXIT_TIME',
-      'CHECK_VEHICLE_DURATION', 'CHECK_BOOKING_STATUS', 'CHECK_UPCOMING_BOOKING'].includes(intent));
+      'CHECK_VEHICLE_DURATION', 'CHECK_BOOKING_STATUS'].includes(intent));
   }
   if (!intents.length && hasActiveBookingDraft
     && /^(?:them|chon|bo|xoa|huy|add|select|remove|delete|cancel)\s+(?!(?:xe|bien|ngay|gio|tang|o\b|slot\b|booking\b|dat cho\b)).+/i.test(text)) {
@@ -571,11 +563,6 @@ async function handleBookingIntent(intent, parsed, userId, now) {
   // Read actual account-owned bookings; draft conflict metadata is only a hint.
   const query = { userId };
   if (requestedPlate) query.licensePlate = requestedPlate;
-  if (intent === 'CHECK_UPCOMING_BOOKING') {
-    query.status = { $in: ['PENDING', 'PAID'] };
-    query.scheduledEnd = { $gt: now };
-  }
-  if (parsed.entities.bookingId && intent === 'CHECK_UPCOMING_BOOKING') query._id = parsed.entities.bookingId;
   let historyFallback = false;
   let booking;
   const conflictId = lastConflict?.conflictBooking?.bookingId;
@@ -583,27 +570,21 @@ async function handleBookingIntent(intent, parsed, userId, now) {
     booking = await Booking.findOne({ ...query, _id: conflictId, status: { $in: ['PENDING', 'PAID', 'ACTIVE', 'PAUSED'] }, scheduledEnd: { $gt: now } })
       .sort({ scheduledStart: 1 }).populate('floorId', 'name floorNumber').lean();
   }
-  if (intent === 'CHECK_BOOKING_STATUS' || intent === 'CHECK_PAYMENT_STATUS') {
-    booking = booking || await Booking.findOne({
-      ...query,
-      status: { $in: ['PENDING', 'PAID', 'ACTIVE', 'PAUSED'] },
-      scheduledEnd: { $gt: now },
-    }).sort({ scheduledStart: 1 }).populate('floorId', 'name floorNumber').lean();
-    if (!booking) {
-      historyFallback = true;
-      booking = await Booking.findOne(query).sort({ createdAt: -1 })
-        .populate('floorId', 'name floorNumber').lean();
-    }
-  } else {
-    booking = await Booking.findOne(query).sort(intent === 'CHECK_UPCOMING_BOOKING'
-      ? { scheduledStart: 1 } : { createdAt: -1 }).populate('floorId', 'name floorNumber').lean();
+  booking = booking || await Booking.findOne({
+    ...query,
+    status: { $in: ['PENDING', 'PAID', 'ACTIVE', 'PAUSED'] },
+    scheduledEnd: { $gt: now },
+  }).sort({ scheduledStart: 1 }).populate('floorId', 'name floorNumber').lean();
+  if (!booking) {
+    historyFallback = true;
+    booking = await Booking.findOne(query).sort({ createdAt: -1 })
+      .populate('floorId', 'name floorNumber').lean();
   }
   if (!booking && intent === 'CHECK_BOOKING_STATUS' && requestedPlate === conflictPlate && lastConflict?.code === 'LICENSE_PLATE_BOOKING_CONFLICT') return {
     message: `Biển số ${requestedPlate} đang trùng với booking khác trên hệ thống. Mình chỉ có thể hiển thị chi tiết booking thuộc tài khoản của bạn. Hãy kiểm tra lại biển số hoặc chọn xe khác.`,
     context: { licensePlate: requestedPlate, bookingId: '', pendingLookupIntent: null },
   };
-  if (!booking) return { message: intent === 'CHECK_UPCOMING_BOOKING'
-    ? 'Bạn không có booking sắp tới.' : 'Mình không tìm thấy booking phù hợp trong tài khoản của bạn.', context: {} };
+  if (!booking) return { message: 'Mình không tìm thấy booking phù hợp trong tài khoản của bạn.', context: {} };
   const context = {
     bookingId: idOf(booking._id), licensePlate: booking.licensePlate,
     floorName: booking.floorId?.name || '', slotCode: booking.parkingSlot || '',
@@ -615,11 +596,9 @@ async function handleBookingIntent(intent, parsed, userId, now) {
       : `Booking xe ${booking.licensePlate} ${bookingStatusText(booking.status)}.`, context };
   }
   return {
-    message: `${intent === 'CHECK_UPCOMING_BOOKING'
-      ? 'Booking sắp tới'
-      : historyFallback
-        ? 'Xe không có booking đang hiệu lực. Lịch sử gần nhất'
-        : 'Booking đang hiệu lực'}: xe ${booking.licensePlate}, ${vnDateTime(booking.scheduledStart)}–${vnDateTime(booking.scheduledEnd)}, ${booking.floorId?.name || 'chưa có tầng'}, ô ${booking.parkingSlot}. Trạng thái: ${bookingStatusText(booking.status)}.`,
+    message: `${historyFallback
+      ? 'Xe không có booking đang hiệu lực. Lịch sử gần nhất'
+      : 'Booking đang hiệu lực'}: xe ${booking.licensePlate}, ${vnDateTime(booking.scheduledStart)}–${vnDateTime(booking.scheduledEnd)}, ${booking.floorId?.name || 'chưa có tầng'}, ô ${booking.parkingSlot}. Trạng thái: ${bookingStatusText(booking.status)}.`,
     context,
   };
 }
@@ -1047,7 +1026,7 @@ async function executeOne(intent, parsed, userId, now) {
   if (['CHECK_VEHICLE_PARKING_STATUS', 'CHECK_VEHICLE_ENTRY_TIME', 'CHECK_VEHICLE_EXIT_TIME', 'CHECK_VEHICLE_LOCATION', 'CHECK_VEHICLE_DURATION', 'CHECK_PARKING_FEE'].includes(intent)) {
     return handleVehicleSessionIntent(intent, parsed, userId, now);
   }
-  if (['CHECK_BOOKING_STATUS', 'CHECK_UPCOMING_BOOKING', 'CHECK_PAYMENT_STATUS'].includes(intent)) return handleBookingIntent(intent, parsed, userId, now);
+  if (['CHECK_BOOKING_STATUS', 'CHECK_PAYMENT_STATUS'].includes(intent)) return handleBookingIntent(intent, parsed, userId, now);
   if (intent === 'CHECK_PARKING_AVAILABILITY') return handleLiveAvailability(parsed, now);
   if (intent === 'CHECK_SLOT_STATUS') return handleSlotStatus(parsed, now);
   if (['CHECK_WALLET_BALANCE', 'CHECK_TRANSACTION_HISTORY'].includes(intent)) return handleWallet(intent, userId);

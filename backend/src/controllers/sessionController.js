@@ -427,18 +427,36 @@ exports.verifyPlate = async (req, res, next) => {
       }
     }
 
+    let pastSession = null;
     // Tìm SĐT trong các session cũ để tự điền (TC2/TC3)
-    const pastSession = await Session.findOne({
-      $or: [
-        { licensePlate: cleanPlate },
-        { licensePlate: fuzzyPlateRegex },
-        { licensePlate: { $in: plateVariants } },
-      ],
-      phone: { $exists: true, $nin: [null, ''] }
-    }).sort({ checkInTime: -1 });
+    /* previous-session lookup is handled below for walk-in vehicles */
+    // Chỉ fallback SĐT từ session cũ nếu xe chưa đăng ký thuộc chủ sở hữu nào (walk-in)
+    if (!isRegisteredVehicle) {
+      pastSession = await Session.findOne({
+        $or: [
+          { licensePlate: cleanPlate },
+          { licensePlate: fuzzyPlateRegex },
+          { licensePlate: { $in: plateVariants } },
+        ],
+      }).sort({ checkInTime: -1 }).select('phone userId').lean();
 
-    if (!phone && pastSession?.phone) {
-      phone = pastSession.phone;
+      if (!phone && pastSession?.userId) {
+        const [pastUserDetail, pastUser] = await Promise.all([
+          UserDetail.findOne({ userId: pastSession.userId }).select('phone fullName').lean(),
+          User.findById(pastSession.userId).select('phone fullName username').lean(),
+        ]);
+        phone = pastUserDetail?.phone || pastUser?.phone || null;
+        if (!registeredOwnerName && (pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username)) {
+          registeredOwnerName = pastUserDetail?.fullName || pastUser?.fullName || pastUser?.username;
+        }
+        if (!userId) {
+          userId = pastSession.userId;
+        }
+      }
+
+      if (!phone && pastSession?.phone) {
+        phone = pastSession.phone;
+      }
     }
 
     // Nếu session cũ có userId nhưng phone trong session trống, tra cứu UserDetail
@@ -545,9 +563,7 @@ exports.verifyPlate = async (req, res, next) => {
           if (!registeredOwnerName) {
             registeredOwnerName = bUserDetail?.fullName || bUser?.fullName || bUser?.username || 'Khách hàng';
           }
-          if (!phone) {
-            phone = bUserDetail?.phone || booking.phone || null;
-          }
+          phone = bUserDetail?.phone || booking.phone || null;
           const hasDbForBookingWallet = mongoose.connection?.readyState === 1 || walletService.getOrCreateWallet?.name !== 'getOrCreateWallet';
           if (hasDbForBookingWallet) {
             const bWallet = await walletService.getOrCreateWallet(booking.userId);
@@ -1252,9 +1268,32 @@ exports.createKioskSession = async (req, res, next) => {
       if (!qrTicket.allowedActions.includes('CHECK_IN') || normalizeLicensePlate(qrTicket.licensePlate) !== cleanPlate) return res.status(409).json({ success: false, message: 'Ticket is not valid for check-in of this vehicle' });
     }
 
-    // Đề phòng xe check-in trùng
+    // Đề phòng xe check-in trùng (nếu vừa mới check-in trong 8 giây ở cùng cổng do race condition giữa Welcome/FastPass -> replay 200)
     const existingSession = await Session.findOne({ licensePlate: cleanPlate, status: 'active' });
     if (existingSession) {
+      const targetGateNormalized = String(req.kioskDevice?.gate || entryGate || 'ENTRY_1').toUpperCase();
+      const existingGateNormalized = String(existingSession.entryGate || '').toUpperCase();
+      const ageMs = Date.now() - new Date(existingSession.checkInTime).getTime();
+      if (ageMs >= 0 && ageMs < 8000 && (!existingGateNormalized || existingGateNormalized === targetGateNormalized)) {
+        return res.status(200).json({
+          success: true,
+          replayed: true,
+          message: 'Check-in đã được xử lý trước đó',
+          data: {
+            ...toKioskSession(existingSession),
+            exitQrPayload: buildSessionExitQrPayload(existingSession),
+          },
+        });
+      }
+      const abuseDetectionService = require('../services/abuseDetectionService');
+      abuseDetectionService.recordCheckInViolation({
+        type: 'DUPLICATE_CHECKIN_IN_LOT',
+        userId: existingSession.userId || null,
+        licensePlate: cleanPlate,
+        slotCode: existingSession.parkingSlot || null,
+        reason: `Phương tiện ${cleanPlate} cố tình quét mã check-in barrier khi đang có phiên đỗ hoạt động trong bãi!`,
+        app: req.app,
+      }).catch(() => {});
       return res.status(400).json({
         success: false,
         message: 'Phương tiện này đang có lịch sử đỗ xe hoạt động trong bãi.'
@@ -1350,8 +1389,33 @@ exports.createKioskSession = async (req, res, next) => {
 
     // 2. Kiểm tra bãi đầy (TC7)
     const capacitySnapshot = await getParkingCapacitySnapshot(now);
-    if (capacitySnapshot.totalSlots === 0 || (capacitySnapshot.occupiedSlots >= capacitySnapshot.totalSlots && !activeBooking)) {
-      return res.status(400).json({ success: false, message: 'Bãi xe hiện đã đầy. Vui lòng quay lại sau.' });
+    const hasOwnHold = Boolean(
+      (req.body.holdId && await BookingHold.exists({ _id: req.body.holdId, status: 'active', expiresAt: { $gt: now } }))
+      || (req.body.floorId && req.body.parkingSlot && await BookingHold.exists({
+        floorId: req.body.floorId,
+        slotCode: String(req.body.parkingSlot).trim().toUpperCase(),
+        status: 'active',
+        expiresAt: { $gt: now },
+      }))
+    );
+    const hasActiveVipEntitlement = Boolean(
+      await MembershipSlotEntitlement.exists({
+        $or: [
+          ...(req.body.userId ? [{ ownerId: req.body.userId }] : []),
+          ...(req.body.floorId && req.body.parkingSlot ? [{
+            floorId: req.body.floorId,
+            slotCode: String(req.body.parkingSlot).trim().toUpperCase(),
+          }] : []),
+        ],
+        status: { $in: ['active', 'transfer_locked'] },
+        expireAt: { $gt: now },
+      })
+    );
+    if (
+      capacitySnapshot.totalSlots === 0
+      || (capacitySnapshot.occupiedSlots >= capacitySnapshot.totalSlots && !activeBooking && !hasOwnHold && !hasActiveVipEntitlement)
+    ) {
+      return res.status(400).json({ success: false, message: 'Parking lot is currently full. Please come back later.' });
     }
 
     // Tải ảnh biển số lên Cloudinary nếu có
@@ -1786,6 +1850,25 @@ exports.createKioskSession = async (req, res, next) => {
           });
         }
       }
+      let reservationUserId = userId;
+      const isOperatorCheckIn = Boolean(req.user && ['staff', 'admin'].includes(req.user.role));
+      if ((!reservationUserId || isOperatorCheckIn) && cleanPlate) {
+        const matchedVehicle = await Vehicle.findOne({
+          licensePlate: cleanPlate,
+          status: 'approved',
+        }).select('owner').lean();
+        if (matchedVehicle?.owner) {
+          reservationUserId = matchedVehicle.owner;
+        }
+      }
+
+      await authorizeSlotReservation({
+        floorId: finalFloorId,
+        slotCode: normalizedFinalSlot,
+        userId: reservationUserId,
+        licensePlate: cleanPlate,
+        at: new Date(),
+      });
     }
 
     let newSession;
@@ -1820,8 +1903,7 @@ exports.createKioskSession = async (req, res, next) => {
           }
 
           const isBlocked = ['maintenance', 'occupied'].includes(slotDoc.status)
-            || Boolean(slotDoc.aiObservation?.occupied)
-            || (slotDoc.status === 'booked' && !activeBooking);
+            || Boolean(slotDoc.aiObservation?.occupied);
           if (isBlocked) {
             throw Object.assign(new Error('Ô đỗ vừa được hệ thống đánh dấu không khả dụng'), {
               statusCode: 409,

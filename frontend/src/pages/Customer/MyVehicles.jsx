@@ -371,7 +371,7 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
           </button>
         </div>
 
-        <div className="px-6 py-5 overflow-y-auto max-h-[calc(100vh-160px)]">
+        <div className="scrollbar-hidden px-6 py-5 overflow-y-auto max-h-[calc(100vh-160px)]">
           {/* AI Scan Section */}
           {!isEdit && (
             <div className={`mb-5 rounded-xl border border-dashed p-4

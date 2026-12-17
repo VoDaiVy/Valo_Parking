@@ -1,5 +1,6 @@
 import { createContext, useEffect, useState, useRef } from 'react';
 import { io } from 'socket.io-client';
+import { resolveSocketServerUrl } from '../services/api';
 
 const SocketContext = createContext(null);
 
@@ -27,8 +28,7 @@ export function SocketProvider({ children }) {
         socketRef.current.disconnect();
       }
 
-      const serverUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001/api')
-        .replace('/api', '');
+      const serverUrl = resolveSocketServerUrl();
 
       const newSocket = io(serverUrl, {
         auth: token ? { token } : {},
