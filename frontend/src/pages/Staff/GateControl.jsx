@@ -84,10 +84,25 @@ export default function GateControl() {
   const pendingStreamMapRef = useRef({});
   const clearGateLaneRef = useRef(null);
   const prevGatesOpenRef = useRef({ ENTRY_1: false, EXIT_1: false });
+  const gatesStateRef = useRef({ ENTRY_1: { open: false, holdOpen: false }, EXIT_1: { open: false, holdOpen: false } });
   const pendingClearTimersRef = useRef({});
+  const kioskReturnedReadyRef = useRef({ ENTRY_1: false, EXIT_1: false });
+  const barrierClosedReadyRef = useRef({ ENTRY_1: false, EXIT_1: false });
+
+  useEffect(() => {
+    gatesStateRef.current = gatesState;
+  }, [gatesState]);
 
   const scheduleClearGateLane = useCallback((gateKey) => {
     const norm = String(gateKey || 'ENTRY_1').toUpperCase();
+    if (kioskReturnedReadyRef.current[norm] && barrierClosedReadyRef.current[norm]) {
+      if (pendingClearTimersRef.current[norm]) {
+        clearTimeout(pendingClearTimersRef.current[norm]);
+        delete pendingClearTimersRef.current[norm];
+      }
+      clearGateLaneRef.current?.(norm);
+      return;
+    }
     if (pendingClearTimersRef.current[norm]) return;
     pendingClearTimersRef.current[norm] = setTimeout(() => {
       delete pendingClearTimersRef.current[norm];
@@ -198,7 +213,15 @@ export default function GateControl() {
             ...data
           }
         }));
-        if ((data.open === false && !data.holdOpen) || data.isVehiclePassed) {
+        if (data.open || data.holdOpen) {
+          barrierClosedReadyRef.current[normGate] = false;
+          kioskReturnedReadyRef.current[normGate] = false;
+          if (pendingClearTimersRef.current[normGate]) {
+            clearTimeout(pendingClearTimersRef.current[normGate]);
+            delete pendingClearTimersRef.current[normGate];
+          }
+        } else if ((data.open === false && !data.holdOpen) || data.isVehiclePassed) {
+          barrierClosedReadyRef.current[normGate] = true;
           scheduleClearGateLane(normGate);
         }
       }
@@ -206,6 +229,12 @@ export default function GateControl() {
 
     const handleKioskReturnedHome = (data) => {
       const normGate = String(data?.gate || 'ENTRY_1').toUpperCase();
+      kioskReturnedReadyRef.current[normGate] = true;
+      const gateNow = gatesStateRef.current?.[normGate];
+      // Chỉ xóa thông tin ở Gate Control khi barrier KHÔNG còn mở (đã đóng sau khi xe qua cảm biến)
+      if (gateNow?.open || gateNow?.holdOpen) {
+        return;
+      }
       if (pendingClearTimersRef.current[normGate]) {
         clearTimeout(pendingClearTimersRef.current[normGate]);
         delete pendingClearTimersRef.current[normGate];
@@ -331,8 +360,8 @@ export default function GateControl() {
   }, [cameraConfig]);
 
   const dualLaneSplitMode = cameraConfig.splitMode;
-  const entryTransform = resolveLaneTransform('entry', cameraConfig);
-  const exitTransform = resolveLaneTransform('exit', cameraConfig);
+  const entryTransform = resolveLaneTransform('entry', cameraConfig, leftRole);
+  const exitTransform = resolveLaneTransform('exit', cameraConfig, rightRole);
 
   const entryMotionSigRef = useRef(null);
   const exitMotionSigRef = useRef(null);
@@ -694,10 +723,11 @@ export default function GateControl() {
   const captureFrame = useCallback((lane) => {
     const video = lane === 'entry' ? entryVideoRef.current : exitVideoRef.current;
     const canvas = lane === 'entry' ? entryCanvasRef.current : exitCanvasRef.current;
-    const dataUrl = captureVideoLaneBase64(video, canvas, lane, cameraConfigRef.current);
+    const activeRole = lane === 'entry' ? leftRole : rightRole;
+    const dataUrl = captureVideoLaneBase64(video, canvas, lane, cameraConfigRef.current, activeRole);
     if (!dataUrl) return null;
     return dataUrl;
-  }, []);
+  }, [leftRole, rightRole]);
 
   // Truyền luồng ảnh Live Frame từ camera PC sang Tablet Kiosk qua Socket.IO
   // Chuẩn hóa phát chính xác theo Gate (ENTRY_1 / EXIT_1) và Lane (entry / exit)
@@ -708,7 +738,7 @@ export default function GateControl() {
       const entryVideo = entryVideoRef.current;
       const entryCanvas = entryCanvasRef.current;
       if (entryVideo && entryVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        const frame = captureVideoLaneBase64(entryVideo, entryCanvas, 'entry', cameraConfigRef.current);
+        const frame = captureVideoLaneBase64(entryVideo, entryCanvas, 'entry', cameraConfigRef.current, leftRole);
         if (frame) {
           socket.emit('gate:stream_frame', {
             lane: 'entry',
@@ -723,7 +753,7 @@ export default function GateControl() {
       const exitVideo = exitVideoRef.current;
       const exitCanvas = exitCanvasRef.current;
       if (exitVideo && exitVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        const frame = captureVideoLaneBase64(exitVideo, exitCanvas, 'exit', cameraConfigRef.current);
+        const frame = captureVideoLaneBase64(exitVideo, exitCanvas, 'exit', cameraConfigRef.current, rightRole);
         if (frame) {
           socket.emit('gate:stream_frame', {
             lane: 'exit',
@@ -925,6 +955,8 @@ export default function GateControl() {
 
   const handleClearGateLane = useCallback((targetGate) => {
     const norm = String(targetGate || 'ENTRY_1').toUpperCase();
+    kioskReturnedReadyRef.current[norm] = false;
+    barrierClosedReadyRef.current[norm] = false;
     if (norm === 'ENTRY_1') {
       leftCtrl.reset();
       setEntrySnapshot(null);
@@ -1151,6 +1183,8 @@ export default function GateControl() {
         return;
       }
       lastRemoteDetectedPlateRef.current[targetGate] = detectedPlate;
+      kioskReturnedReadyRef.current[targetGate] = false;
+      barrierClosedReadyRef.current[targetGate] = false;
       const formattedPlate = formatLicensePlateDisplay(detectedPlate);
 
       if (targetRole === 'entry') {
@@ -1160,7 +1194,21 @@ export default function GateControl() {
         targetCtrl.verifyPlate(detectedPlate, payload.entryImageBase64 || null, false, payload.phone || null);
       } else {
         targetCtrl.setPlate(formattedPlate);
-        if (payload.hasSession !== false) {
+        if (payload.invoiceData) {
+          targetCtrl.applySyncedExit(payload.invoiceData, detectedPlate, payload.exitImageBase64 || null);
+        } else if (payload.sessionType) {
+          targetCtrl.applySyncedExit({
+            session: {
+              licensePlate: detectedPlate,
+              type: payload.sessionType,
+              parkingSlot: payload.parkingSlot || null,
+              bookingId: payload.bookingId || null,
+            },
+            amountToPay: payload.amountToPay ?? 0,
+            totalPrice: payload.totalPrice ?? payload.amountToPay ?? 0,
+            parkingDuration: payload.parkingDuration || '1 hrs',
+          }, detectedPlate, payload.exitImageBase64 || null);
+        } else if (payload.hasSession !== false) {
           targetCtrl.lookupSession(detectedPlate, payload.exitImageBase64 || null, true);
         } else {
           toast.error(`[${targetGate} • Check-out] ${formattedPlate} — ${payload.errorMessage || 'No active session found.'}`, { id: `gate-event-${targetGate}`, duration: 4500 });
@@ -1169,8 +1217,12 @@ export default function GateControl() {
     };
 
     const handleRemoteVehicleCleared = (payload) => {
-      const g = payload?.gate || payload;
-      if (g) handleClearGateLane(g);
+      const g = String(payload?.gate || payload || '').toUpperCase();
+      if (!g) return;
+      // Không xóa thông tin Gate nếu barrier đang mở chờ xe đi qua cảm biến
+      const gateNow = gatesStateRef.current?.[g];
+      if (gateNow?.open || gateNow?.holdOpen) return;
+      handleClearGateLane(g);
     };
 
     // 1. Listen via Socket.IO
@@ -1188,7 +1240,11 @@ export default function GateControl() {
           if (event.data?.type === 'VEHICLE_DETECTED' && event.data?.payload) {
             handleRemoteVehicleDetected(event.data.payload);
           } else if (event.data?.type === 'VEHICLE_CLEARED' && event.data?.gate) {
-            handleClearGateLane(event.data.gate);
+            const g = String(event.data.gate).toUpperCase();
+            const gateNow = gatesStateRef.current?.[g];
+            if (!gateNow?.open && !gateNow?.holdOpen) {
+              handleClearGateLane(g);
+            }
           }
         };
       } catch (err) {
@@ -1671,16 +1727,33 @@ export default function GateControl() {
                 <button
                   type="button"
                   onClick={async () => {
+                    const roleKey = leftRole === 'exit' ? 'exitRotation' : 'entryRotation';
                     const updated = await updateCameraConfig((c) => ({
-                      entryRotation: (Number(c.entryRotation || 0) + 90) % 360,
+                      [roleKey]: (Number(c[roleKey] || 0) + 90) % 360,
                     }));
-                    toast.success(`Entry camera rotated to ${updated.entryRotation}°.`);
+                    toast.success(`${leftRole === 'exit' ? 'OUT' : 'IN'} preset rotated to ${updated[roleKey]}°.`);
                   }}
                   className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-white/20 bg-transparent px-2.5 text-[11px] font-semibold tabular-nums text-white/65 transition-colors duration-200 hover:border-white/35 hover:bg-white/5 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-                  title="Rotate Entry camera in 90° steps"
+                  title={`Rotate ${leftRole === 'exit' ? 'OUT' : 'IN'} mode preset in 90° steps`}
                 >
                   <RotateCw size={13} aria-hidden="true" className="transition-transform duration-200" style={{ transform: `rotate(${entryTransform.rotation}deg)` }} />
                   <span>{entryTransform.rotation}°</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const updated = await updateCameraConfig((c) => ({
+                      entryGateFlip180: !c.entryGateFlip180,
+                    }));
+                    toast.success(`Left Gate camera flip ${updated.entryGateFlip180 ? 'ON (+180°)' : 'OFF'}.`);
+                  }}
+                  className={`px-2 py-1.5 rounded-lg text-[10px] font-black uppercase border transition cursor-pointer ${cameraConfig.entryGateFlip180
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
+                    : 'bg-white/5 text-white/60 border-white/15 hover:text-white'
+                    }`}
+                  title="Per-camera 180° flip override for Left Gate"
+                >
+                  Flip
                 </button>
 
                 <span aria-hidden="true" className="h-4 w-px bg-white/15" />
@@ -1726,6 +1799,7 @@ export default function GateControl() {
                 <LaneCameraPreview
                   videoRef={entryVideoRef}
                   lane="entry"
+                  role={leftRole}
                   cameraConfig={cameraConfig}
                   active={(dualLaneSplitMode || entryTransform.rotation !== 0) && !entrySnapshot}
                   className="relative z-10 h-full w-full object-contain bg-black"
@@ -2014,16 +2088,33 @@ export default function GateControl() {
                 <button
                   type="button"
                   onClick={async () => {
+                    const roleKey = rightRole === 'entry' ? 'entryRotation' : 'exitRotation';
                     const updated = await updateCameraConfig((c) => ({
-                      exitRotation: (Number(c.exitRotation || 0) + 90) % 360,
+                      [roleKey]: (Number(c[roleKey] || 0) + 90) % 360,
                     }));
-                    toast.success(`Exit camera rotated to ${updated.exitRotation}°.`);
+                    toast.success(`${rightRole === 'entry' ? 'IN' : 'OUT'} preset rotated to ${updated[roleKey]}°.`);
                   }}
                   className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-white/20 bg-transparent px-2.5 text-[11px] font-semibold tabular-nums text-white/65 transition-colors duration-200 hover:border-white/35 hover:bg-white/5 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-                  title="Rotate Exit camera in 90° steps"
+                  title={`Rotate ${rightRole === 'entry' ? 'IN' : 'OUT'} mode preset in 90° steps`}
                 >
                   <RotateCw size={13} aria-hidden="true" className="transition-transform duration-200" style={{ transform: `rotate(${exitTransform.rotation}deg)` }} />
                   <span>{exitTransform.rotation}°</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const updated = await updateCameraConfig((c) => ({
+                      exitGateFlip180: !c.exitGateFlip180,
+                    }));
+                    toast.success(`Right Gate camera flip ${updated.exitGateFlip180 ? 'ON (+180°)' : 'OFF'}.`);
+                  }}
+                  className={`px-2 py-1.5 rounded-lg text-[10px] font-black uppercase border transition cursor-pointer ${cameraConfig.exitGateFlip180
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
+                    : 'bg-white/5 text-white/60 border-white/15 hover:text-white'
+                    }`}
+                  title="Per-camera 180° flip override for Right Gate"
+                >
+                  Flip
                 </button>
 
                 <span aria-hidden="true" className="h-4 w-px bg-white/15" />
@@ -2069,6 +2160,7 @@ export default function GateControl() {
                 <LaneCameraPreview
                   videoRef={exitVideoRef}
                   lane="exit"
+                  role={rightRole}
                   cameraConfig={cameraConfig}
                   active={(dualLaneSplitMode || exitTransform.rotation !== 0) && !exitSnapshot}
                   className="relative z-10 h-full w-full object-contain bg-black"

@@ -482,7 +482,8 @@ async function checkVIPSubscriptions(app) {
             status: { $in: ['active', 'transfer_locked'] }, expireAt: { $gt: now },
           }).session(transaction);
           if (!remaining) {
-            await Subscription.updateOne({ _id: updated.sourceSubscriptionId,
+            await Subscription.updateOne({
+              _id: updated.sourceSubscriptionId,
               status: 'active', expireAt: { $lte: now },
             }, { $set: { status: 'expired' } }, { session: transaction });
           }
@@ -542,7 +543,8 @@ async function checkVIPSubscriptions(app) {
 
           for (const selected of expiringSubscription.slots) {
             const slotCode = String(selected.slotCode).trim().toUpperCase();
-            const slot = await Slot.findOne({ floorID: selected.floorId, slotNumber: slotCode,
+            const slot = await Slot.findOne({
+              floorID: selected.floorId, slotNumber: slotCode,
               reservedFor: expiringSubscription.user, reservedByEntitlementId: null,
               $or: [{ reservedBySubscriptionId: expiringSubscription._id }, { reservedBySubscriptionId: null }],
             }).session(transaction);
@@ -551,16 +553,19 @@ async function checkVIPSubscriptions(app) {
               // Historical shared slots may lack a subscription reference. Only
               // infer ownership from this source's slot list when no live right
               // claims it; never clear a newer same-owner reservation.
-              const entitlementClaim = await MembershipSlotEntitlement.exists({ floorId: selected.floorId, slotCode,
+              const entitlementClaim = await MembershipSlotEntitlement.exists({
+                floorId: selected.floorId, slotCode,
                 status: { $in: ['active', 'transfer_locked'] }, expireAt: { $gt: now },
               }).session(transaction);
-              const subscriptionClaim = await Subscription.exists({ _id: { $ne: sub._id },
+              const subscriptionClaim = await Subscription.exists({
+                _id: { $ne: sub._id },
                 status: 'active', paymentStatus: 'paid', expireAt: { $gt: now },
                 slots: { $elemMatch: { floorId: selected.floorId, slotCode } },
               }).session(transaction);
               if (entitlementClaim || subscriptionClaim) continue;
             }
-            await Slot.updateOne({ _id: slot._id, reservedFor: expiringSubscription.user,
+            await Slot.updateOne({
+              _id: slot._id, reservedFor: expiringSubscription.user,
               reservedByEntitlementId: null,
               reservedBySubscriptionId: slot.reservedBySubscriptionId || null,
               $or: [{ reservedUntil: { $lte: now } }, { reservedUntil: null }],
@@ -627,6 +632,35 @@ async function checkDirectBookingPayments(app) {
 function checkBookingWalletPayments(app) {
   require('./bookingCheckoutPaymentService').reconcile(app).catch(error =>
     console.error('[ParkingScheduler] Booking wallet payment check failed:', error.message));
+}
+
+async function checkPendingEarlyMoves(app) {
+  try {
+    const now = new Date();
+    const pendingSessions = await Session.find({
+      status: 'active',
+      'earlyCheckIn.pendingMoveToSlot': { $ne: null },
+      'earlyCheckIn.pendingMoveAt': { $lte: now },
+      'earlyCheckIn.moveNotifiedAt': null,
+    }).lean();
+
+    for (const sess of pendingSessions) {
+      await Session.updateOne(
+        { _id: sess._id, 'earlyCheckIn.moveNotifiedAt': null },
+        { $set: { 'earlyCheckIn.moveNotifiedAt': now } }
+      );
+      if (sess.userId) {
+        const moveMsg = `Đã đến giờ mở phiên Booking! Vui lòng di chuyển xe ${sess.licensePlate} từ ô tạm ${sess.parkingSlot} sang ô Booking ${sess.earlyCheckIn.pendingMoveToSlot} để tránh vi phạm.`;
+        notifTriggers.sendDirectUserNotification?.(app, sess.userId, {
+          title: 'Đến giờ dời xe sang ô Booking',
+          message: moveMsg,
+          type: 'BOOKING_MOVE_NOW',
+        }).catch(() => { });
+      }
+    }
+  } catch (err) {
+    console.error('[ParkingScheduler] Lỗi checkPendingEarlyMoves:', err.message);
+  }
 }
 
 async function checkExpiredHolds(app) {
@@ -726,6 +760,9 @@ function startScheduler(app) {
     checkExpiredHolds(app).catch((err) =>
       console.error('[ParkingScheduler] Interval checkExpiredHolds error:', err.message)
     );
+    checkPendingEarlyMoves(app).catch((err) =>
+      console.error('[ParkingScheduler] Interval checkPendingEarlyMoves error:', err.message)
+    );
     checkExpiredMembershipTransfers().catch((err) =>
       console.error('[ParkingScheduler] Transfer hold interval error:', err.message)
     );
@@ -770,6 +807,7 @@ module.exports = {
   checkActiveSessions,
   checkBookings,
   checkExpiredHolds,
+  checkPendingEarlyMoves,
   checkExpiredContracts,
   checkExpiredMembershipTransfers,
   checkVIPSubscriptions,

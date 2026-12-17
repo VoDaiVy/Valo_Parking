@@ -1,3 +1,4 @@
+import EarlyArrivalRuleEditor from './EarlyArrivalRuleEditor';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
@@ -6,7 +7,7 @@ import PolicyMarkdown, { PolicySectionLabel } from './PolicyMarkdown';
 import './policies.css';
 
 export default function PolicyContent({ policy, version, controls, guestView = false }) {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const vi = language === 'vi';
   if (!policy || !version) return null;
   // Resolve display placeholders only from this published version's Admin configuration.
@@ -37,7 +38,7 @@ export default function PolicyContent({ policy, version, controls, guestView = f
           <Link to="/policies" className="mb-3 inline-flex min-h-11 items-center gap-2 rounded text-xs font-bold text-gold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold">
             <ArrowLeft size={15} aria-hidden="true" />{vi ? 'Tất cả chính sách' : 'Back to all policies'}
           </Link>
-          <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-gold">{policy.category?.replace(/_/g, ' ') || 'Policy'}</p>
+          <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-gold">{t(`policyUi.categories.${policy.category}`, { defaultValue: policy.category?.replace(/_/g, ' ') || 'Policy' })}</p>
           <h1 className="max-w-4xl text-2xl font-black leading-tight tracking-tight sm:text-3xl">{version.title || policy.title}</h1>
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-gray-300">
             {!guestView && <span>{vi ? 'Phiên bản' : 'Version'} <strong className="text-gold">{version.versionNumber}</strong></span>}
@@ -58,6 +59,7 @@ export default function PolicyContent({ policy, version, controls, guestView = f
         )}
         <article className="mx-auto w-full min-w-0 rounded-2xl border border-gray-200 bg-white p-5 text-[15px] leading-7 text-gray-700 shadow-sm [overflow-wrap:anywhere] sm:p-7">
           {version.summary && <p className="mb-5 border-b border-gray-100 pb-4 font-medium text-gray-600">{version.summary}</p>}
+          {policy.category === 'early_arrival' && version.earlyArrivalRule && <EarlyArrivalRuleEditor value={version.earlyArrivalRule} readOnly />}
           <PolicyMarkdown content={content} />
           {!guestView && version.changeNote && <aside className="mt-6 rounded-xl border border-gold/30 bg-gold/5 p-4 text-sm text-charcoal"><strong>{vi ? 'Ghi chú thay đổi:' : 'Change note:'}</strong> {version.changeNote}</aside>}
         </article>

@@ -1,8 +1,10 @@
 const mongoose = require('mongoose');
 const { BOOKING_LIMIT_FIELDS } = require('../utils/bookingCreationLimits');
 
+const { normalizeEarlyArrivalRule } = require('../utils/earlyArrivalPolicy');
+
 const POLICY_VERSION_STATUSES = ['draft', 'published'];
-const IMMUTABLE_FIELDS = ['title', 'summary', 'content', 'effectiveDate', 'changeNote', 'bookingCancellationLimit', 'bookingBanDays', 'bookingCreationLimits', 'versionNumber', 'policyId'];
+const IMMUTABLE_FIELDS = ['title', 'summary', 'content', 'effectiveDate', 'changeNote', 'bookingCancellationLimit', 'bookingBanDays', 'bookingCreationLimits', 'earlyArrivalRule', 'versionNumber', 'policyId'];
 const bookingCreationLimitsSchema = new mongoose.Schema(
   Object.fromEntries(Object.entries(BOOKING_LIMIT_FIELDS).map(([key, { max }]) => [
     key, { type: Number, required: true, min: 1, max, validate: Number.isInteger },
@@ -77,6 +79,11 @@ const policyVersionSchema = new mongoose.Schema(
       },
     },
     bookingCreationLimits: { type: bookingCreationLimitsSchema, default: null },
+    earlyArrivalRule: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+      validate: { validator: (value) => { if (value != null) normalizeEarlyArrivalRule(value); return true; } },
+    },
     publishedAt: {
       type: Date,
       default: null,

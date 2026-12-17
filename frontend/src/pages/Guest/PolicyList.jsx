@@ -13,7 +13,7 @@ const categoryLabel = (value = '') =>
 const categoryIcons = { terms: FileText, privacy: LockKeyhole, refund: RotateCcw, booking: CalendarDays, early_arrival: Clock3, booking_limits: SlidersHorizontal, parking_rules: ParkingCircle, safety: ShieldCheck };
 
 export default function PolicyList() {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const vi = language === 'vi';
   const [page, setPage] = useState(1);
   const [policies, setPolicies] = useState([]);
@@ -77,7 +77,7 @@ export default function PolicyList() {
                   <Icon size={19} aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">
-                <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">{categoryLabel(policy.category)}</p>
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">{t(`policyUi.categories.${policy.category}`, { defaultValue: categoryLabel(policy.category) })}</p>
                 <h2 className="text-base font-bold sm:text-lg text-gray-950">
                   {policy.currentVersion?.title || policy.title}
                 </h2>
