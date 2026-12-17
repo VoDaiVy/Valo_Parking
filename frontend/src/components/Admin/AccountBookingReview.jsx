@@ -1,6 +1,15 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import { Menu, Transition } from '@headlessui/react';
+import { Check, ChevronDown } from 'lucide-react';
 import { apiFetch } from '../../services/api';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
+
+const restrictionDurations = [
+  { value: 3, label: '3 days (Short-term restriction)' },
+  { value: 7, label: '7 days (1-week restriction)' },
+  { value: 30, label: '30 days (1-month restriction)' },
+  { value: 0, label: 'Permanent (Until unlocked by Admin)' },
+];
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('accessToken')}` });
 const dateTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
@@ -168,20 +177,29 @@ export default function AccountBookingReview({ userId, bookingCreationCooldown, 
             ) : (
               <form onSubmit={submit} className="space-y-3">
                 {!restoringAccess && (
-                  <label className="block text-xs font-semibold text-gray-300">
-                    Restriction duration
-                    <select
-                      className="mt-1 w-full rounded-lg border border-white/15 bg-black/50 p-2 text-sm text-white focus:border-amber-400 focus:outline-none"
-                      value={durationDays}
-                      onChange={e => setDurationDays(Number(e.target.value))}
-                      disabled={saving}
-                    >
-                      <option value={3}>3 days (Short-term restriction)</option>
-                      <option value={7}>7 days (1-week restriction)</option>
-                      <option value={30}>30 days (1-month restriction)</option>
-                      <option value={0}>Permanent (Until unlocked by Admin)</option>
-                    </select>
-                  </label>
+                  <div className="text-xs font-semibold text-gray-300">
+                    <span id="restriction-duration-label" className="block">Restriction duration</span>
+                    <Menu as="div" className="relative mt-1">
+                      <Menu.Button type="button" disabled={saving} aria-labelledby="restriction-duration-label restriction-duration-value" className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/10 bg-black px-3 py-2.5 text-left text-sm font-normal text-white outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[#c6a76e]/50 disabled:opacity-50">
+                        <span id="restriction-duration-value">{restrictionDurations.find(option => option.value === durationDays)?.label}</span>
+                        <ChevronDown size={14} className="shrink-0 text-white/40" />
+                      </Menu.Button>
+                      <Transition as={Fragment} enter="transition ease-out duration-100" enterFrom="transform opacity-0 scale-95" enterTo="transform opacity-100 scale-100" leave="transition ease-in duration-75" leaveFrom="transform opacity-100 scale-100" leaveTo="transform opacity-0 scale-95">
+                        <Menu.Items portal anchor={{ to: 'bottom start', gap: 8, padding: 8 }} className="z-[100] max-h-60 w-[var(--button-width)] overflow-y-auto rounded-xl border border-white/10 bg-black/90 p-1 shadow-2xl shadow-black/60 backdrop-blur-md focus:outline-none">
+                          {restrictionDurations.map(option => (
+                            <Menu.Item key={option.value} disabled={saving}>
+                              {({ active }) => (
+                                <button type="button" disabled={saving} onClick={() => setDurationDays(option.value)} className={`flex w-full items-center justify-between gap-2 rounded-lg px-4 py-2.5 text-left text-sm font-medium transition-all duration-200 ${durationDays === option.value || active ? 'bg-[#ffd555]/10 text-[#ffd555]' : 'text-white/70 hover:bg-white/5'} disabled:opacity-50`}>
+                                  <span>{option.label}</span>
+                                  {durationDays === option.value && <Check size={16} className="shrink-0 text-[#ffd555]" />}
+                                </button>
+                              )}
+                            </Menu.Item>
+                          ))}
+                        </Menu.Items>
+                      </Transition>
+                    </Menu>
+                  </div>
                 )}
                 <label className="block text-xs font-semibold text-gray-300">
                   {clearingCooldown ? t('accountBookingRestriction.clearReason') : restricted ? 'Unlock reason' : 'Restriction reason'}

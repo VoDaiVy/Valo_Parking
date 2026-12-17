@@ -1,4 +1,5 @@
 {
+  "adminPresentation": {"valoUser": "VALO User", "accountUnavailable": "T\u00e0i kho\u1ea3n kh\u00f4ng kh\u1ea3 d\u1ee5ng", "category": "Danh m\u1ee5c", "createdAt": "Ng\u00e0y gi\u1edd"},
   "staffMembershipDetails": {"title": "Chi tiết hội viên", "valoUser": "Người dùng VALO", "accountUnavailable": "Tài khoản không khả dụng", "vehicleUnavailable": "Thông tin xe không khả dụng", "noVehicles": "Chưa có xe đăng ký", "vehicleCount_other": "{{count}} xe đăng ký", "allStatuses": "Tất cả trạng thái", "customerInformation": "Thông tin khách hàng", "registeredVehicles": "Xe đã đăng ký", "packageType": "Loại gói", "reservedSpace": "Chỗ đỗ đã giữ", "remaining": "Còn lại", "paymentStatus": "Trạng thái thanh toán", "amount": "Giá trị gói hội viên", "openDetails": "Xem chi tiết hội viên của {{name}}"},
   "staffPackageDetails": {"viewDetails": "Xem chi tiết", "title": "Chi tiết gói vé", "subtitle": "Xem thông tin chi tiết của gói đỗ xe.", "type": "Loại gói", "duration": "Thời hạn", "updated": "Cập nhật lần cuối", "unavailable": "Chưa có thông tin", "minutes": "{{count}} phút", "days": "{{count}} ngày"},
   "staffTicketPackages": {"pagination": "Phân trang gói vé", "perPage": "{{count}} / trang", "pageSize": "Số mục mỗi trang", "previous": "Trước"},
@@ -2005,6 +2006,8 @@
     "coverageGap": "Lịch tính giá bị thiếu khung giờ tại {{hour}}."
   },
   "adminFeedback": {
+    "feedbackStatusLabel": "Tr\u1ea1ng th\u00e1i ph\u1ea3n h\u1ed3i",
+    "bookingStatusLabel": "Tr\u1ea1ng th\u00e1i \u0111\u1eb7t ch\u1ed7",
     "customerExperience": "Trải nghiệm khách hàng",
     "bookingFeedback": "Đánh giá đặt chỗ",
     "reviewCustomerExperiencesAndRespondAsValoParkingAllDatesUseVietnamTime": "Xem đánh giá của khách hàng và phản hồi với tư cách VALO Parking. Thời gian hiển thị theo giờ Việt Nam.",

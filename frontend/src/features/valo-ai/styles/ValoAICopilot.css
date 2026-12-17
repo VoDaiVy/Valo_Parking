@@ -1,4 +1,7 @@
 .valo-ai-anchor { position: fixed; z-index: 85; width: 92px; height: 100px; touch-action: none; user-select: none; }
+/* Lower only on these Admin workspaces; exclude Vehicles (including 3D Models/previews), Parking Lots/maps, and other roles. */
+body[data-valo-typography="admin"]:has(:is(.admin-account-management, .admin-services, .admin-session-management, .admin-vip-memberships, .admin-ticket-packages, .admin-policy-consistency, .admin-voucher-consistency, .admin-revenue-analytics, .admin-notification-page, .admin-profile)) .valo-ai-anchor { z-index: 30; }
+body[data-valo-typography="admin"]:has(:is(.admin-account-management, .admin-services, .admin-session-management, .admin-vip-memberships, .admin-ticket-packages, .admin-policy-consistency, .admin-voucher-consistency, .admin-revenue-analytics, .admin-notification-page, .admin-profile)) .admin-ai-panel { z-index: 31; }
 .valo-ai-trigger { position: relative; width: 92px; height: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0; border: 0; background: transparent; cursor: grab; perspective: 480px; transform-style: preserve-3d; }
 .valo-ai-trigger:active { cursor: grabbing; }
 .valo-ai-car { position: relative; z-index: 2; display: block; transform-style: preserve-3d; filter: drop-shadow(0 7px 5px rgba(31, 16, 0, .38)); transition: transform .28s cubic-bezier(.2,.8,.2,1), filter .28s; }

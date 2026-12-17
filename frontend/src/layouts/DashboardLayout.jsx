@@ -479,7 +479,7 @@ function DashboardLayoutInner() {
         </div>
 
         {/* Nav */}
-        <nav className="flex-1 py-4 px-2 space-y-0.5 overflow-y-auto overflow-x-hidden">
+        <nav className={`flex-1 py-4 px-2 space-y-0.5 overflow-y-auto overflow-x-hidden ${role === 'customer' ? 'scrollbar-hidden' : ''}`}>
           {navItems.map((item) => {
             const isAccountNav = item.to === '/admin/accounts';
             const label = t(NAV_LABEL_KEYS[item.label] || item.label, { defaultValue: item.label });

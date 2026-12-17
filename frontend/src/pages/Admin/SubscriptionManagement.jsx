@@ -183,8 +183,8 @@ function MembershipRow({ sub, index, cardRef, isAdmin, onOpen }) {
   const vehicleText = isAdmin ? (vehicles.length ? t('subscriptionUi.vehicleCount', { count: vehicles.length }) : t('subscriptionUi.noVehicleShort')) : staffVehicleText(displayUser, t);
 
   if (isAdmin) return <tr ref={cardRef} data-package-type={packageType} className="admin-vip-row" onClick={() => onOpen(sub)}>
-    <td><button type="button" className="vip-open flex w-full items-center gap-3 text-left" onClick={(event) => { event.stopPropagation(); onOpen(sub); }} aria-label={t('subscriptionUi.viewVehicles', { name: displayUser?.username || t('subscriptionUi.unknownUser') })}>
-      <span className="min-w-0"><span className="block truncate text-white" title={displayUser?.username}>{displayUser?.username || t('subscriptionUi.unknownUser')}</span><span className="vip-secondary block truncate" title={displayUser?.email}>{displayUser?.email || t('subscriptionUi.noEmailShort')}</span></span>
+    <td><button type="button" className="vip-open flex w-full items-center gap-3 text-left" onClick={(event) => { event.stopPropagation(); onOpen(sub); }} aria-label={t('subscriptionUi.viewVehicles', { name: displayUser?.username || t('adminPresentation.valoUser') })}>
+      <span className="min-w-0"><span className="block truncate text-white" title={displayUser?.username}>{displayUser?.username || t('adminPresentation.valoUser')}</span><span className="vip-secondary block truncate" title={displayUser?.email}>{displayUser?.email || t('adminPresentation.accountUnavailable')}</span></span>
     </button></td>
     <td><p className="truncate text-white" title={sub.ticketPackage?.name}>{sub.ticketPackage?.name || t('subscriptionUi.unknownPackage')}</p>{packageType && <span className={`vip-type inline-flex rounded-full border px-2 py-0.5 ${getPackageClass(packageType)}`}>{t(`adminPages.ticketUi.types.${packageType}`, { defaultValue: titleCase(packageType) })}</span>}</td>
     <td><div className="flex flex-wrap gap-1">{sub.slots?.length ? sub.slots.map((slot) => <SlotBadge key={`${slot.floorId?._id || slot.floorId}-${slot.slotCode}`} slot={slot} />) : <SlotBadge />}</div></td>
@@ -535,10 +535,10 @@ export default function SubscriptionManagement() {
 
   const [adminPage, setAdminPage] = useState(null);
   const [detailMembership, setDetailMembership] = useState(null);
-  const adminTotalPages = Math.max(1, Math.ceil(visibleSubscriptions.length / 10));
+  const adminTotalPages = Math.max(1, Math.ceil(visibleSubscriptions.length / 6));
   const linkedIndex = verifiedLinkedId ? visibleSubscriptions.findIndex((sub) => sub._id === verifiedLinkedId) : -1;
-  const adminCurrentPage = Math.min(adminPage ?? (linkedIndex >= 0 ? Math.floor(linkedIndex / 10) + 1 : 1), adminTotalPages);
-  const adminVisibleSubscriptions = visibleSubscriptions.slice((adminCurrentPage - 1) * 10, adminCurrentPage * 10);
+  const adminCurrentPage = Math.min(adminPage ?? (linkedIndex >= 0 ? Math.floor(linkedIndex / 6) + 1 : 1), adminTotalPages);
+  const adminVisibleSubscriptions = visibleSubscriptions.slice((adminCurrentPage - 1) * 6, adminCurrentPage * 6);
   const adminRowsRef = useRef(null);
   useEffect(() => {
     if (!isAdmin) return undefined;
@@ -778,7 +778,7 @@ export default function SubscriptionManagement() {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/5 text-gray-400"><UserRound size={20} aria-hidden="true" /></span>
-                      <div className="min-w-0"><p className="break-words text-sm font-semibold">{getDisplayUser(detailMembership, t)?.username || t('subscriptionUi.unknownUser')}</p><p className="mt-0.5 break-all text-xs text-gray-400">{getDisplayUser(detailMembership, t)?.email || t('subscriptionUi.noEmail')}</p></div>
+                      <div className="min-w-0"><p className="break-words text-sm font-semibold">{getDisplayUser(detailMembership, t)?.username || t('adminPresentation.valoUser')}</p><p className="mt-0.5 break-all text-xs text-gray-400">{getDisplayUser(detailMembership, t)?.email || t('adminPresentation.accountUnavailable')}</p></div>
                     </div>
                     <StatusBadge status={detailMembership.status} />
                   </div>

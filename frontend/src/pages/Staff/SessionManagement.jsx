@@ -1,4 +1,5 @@
 import AnimatedNumber from '../../components/AnimatedNumber';
+import { createPortal } from 'react-dom';
 import PackageParkingBreakdown from '../../components/PackageParkingBreakdown';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Camera, ChevronLeft, ChevronRight, Loader2, Search, ShieldCheck, X, MonitorCheck, Car, CheckCircle2, Clock, RefreshCw, ZoomIn } from 'lucide-react';
@@ -178,6 +179,8 @@ export default function SessionManagement() {
     return () => clearInterval(timer);
   }, [isAdminPage]);
   const metrics = useMemo(() => sessionMetrics(sessions, metricsNow), [sessions, metricsNow]);
+
+  const renderSessionLayer = content => isAdminPage ? createPortal(content, document.body) : content;
 
   return (
     <div className={`g3-management-page g3-session-page ${isAdminPage ? 'admin-session-management' : 'staff-session-management'} min-h-full bg-[#080808] px-4 py-6 text-white sm:px-6 lg:px-8`}>
@@ -524,23 +527,13 @@ export default function SessionManagement() {
       </section>
 
       {/* Detail Modal */}
-      {selectedSession && (
-        <div className={`g4-session-details ${!isAdminPage && (selectedSession.packageContext || selectedSession.pricingBreakdown?.appliedEntitlement) ? 'g4-session-details--coverage' : ''} fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm`}>
+      {selectedSession && renderSessionLayer(
+        <div className={`g4-session-details ${(selectedSession.packageContext || selectedSession.pricingBreakdown?.appliedEntitlement) ? (isAdminPage ? 'admin-session-details--coverage' : 'g4-session-details--coverage') : ''} fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm`}>
           <div className="g4-session-dialog flex max-h-[calc(100dvh-2rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#ffd555]/15 bg-[#111111] text-white shadow-2xl">
             <div className="g4-session-header flex shrink-0 items-center justify-between border-b border-[#ffd555]/15 bg-[#14120c] p-6">
               <div>
                 <h3 className="g4-session-title text-xl font-bold text-[#ffd555]">{!isAdminPage && <Car size={21} aria-hidden="true" />}{t('sessionManagementUi.sessionDetails', { defaultValue: 'Session Details' })}</h3>
                 <p className="g4-session-subtitle text-sm text-white/40">{t('sessionManagementUi.vehicleLabel', { defaultValue: 'Vehicle {{plate}}', plate: selectedSession.licensePlate })}</p>
-                {isAdminPage && selectedSession.packageContext && (
-                  <div className="mt-2 text-xs text-blue-100">
-                    <p>{selectedSession.packageContext.terms?.name || 'Purchased package'} / Space {selectedSession.packageContext.slotCode}</p>
-                    <p>{selectedSession.packageContext.terms?.service === 'RESERVED_PAID' ? 'Standard parking fees apply' : 'Base parking covered until expiration'}</p>
-                    <p>Expires {formatDate(selectedSession.packageContext.expireAt)}</p>
-                    {new Date(selectedSession.packageContext.expireAt) <= new Date() && (
-                      <p className="mt-1 text-amber-200">Package coverage has ended. Review additional fees before checkout.</p>
-                    )}
-                  </div>
-                )}
               </div>
               <button 
                 onClick={() => selectManualSession(null)}
@@ -552,6 +545,16 @@ export default function SessionManagement() {
             </div>
             
             <div className="g4-session-body grid min-h-0 grid-cols-2 gap-8 overflow-y-auto overscroll-contain p-6">
+              {isAdminPage && selectedSession.packageContext && (
+                <div className="admin-session-package-summary col-span-full">
+                  <p className="admin-session-package-name">{selectedSession.packageContext.terms?.name || 'Purchased package'} / Space {selectedSession.packageContext.slotCode}</p>
+                  <p>{selectedSession.packageContext.terms?.service === 'RESERVED_PAID' ? 'Standard parking fees apply' : 'Base parking covered until expiration'}</p>
+                  <p className="admin-session-package-expiry">Expires {formatDate(selectedSession.packageContext.expireAt)}</p>
+                  {new Date(selectedSession.packageContext.expireAt) <= new Date() && (
+                    <p className="admin-session-package-warning text-amber-200">Package coverage has ended. Review additional fees before checkout.</p>
+                  )}
+                </div>
+              )}
               {!isAdminPage && (
                 <div className="g4-session-vehicle col-span-full">
                   <div>
@@ -563,7 +566,7 @@ export default function SessionManagement() {
                   </span>
                 </div>
               )}
-              <div className="g4-session-pricing col-span-full">
+              <div className="g4-session-pricing col-span-full" data-payment-status={isAdminPage ? selectedSession.paymentStatus : undefined}>
                 {!isAdminPage && selectedSession.packageContext && (
                   <div className="g4-session-package-context text-xs">
                     <p>{selectedSession.packageContext.terms?.name || 'Purchased package'} / Space {selectedSession.packageContext.slotCode}</p>
@@ -671,9 +674,9 @@ export default function SessionManagement() {
       )}
 
       {/* Full-Size Image Lightbox */}
-      {previewImage && (
+      {previewImage && renderSessionLayer(
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          className={`${isAdminPage ? 'admin-session-image-preview' : ''} fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm`}
           onClick={() => setPreviewImage(null)}
         >
           <div

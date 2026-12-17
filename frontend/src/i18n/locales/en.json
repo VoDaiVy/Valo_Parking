@@ -1,4 +1,5 @@
 {
+  "adminPresentation": {"valoUser": "VALO User", "accountUnavailable": "Account unavailable", "category": "Category", "createdAt": "Date & time"},
   "staffMembershipDetails": {"title": "Membership Details", "valoUser": "VALO User", "accountUnavailable": "Account unavailable", "vehicleUnavailable": "Vehicle information unavailable", "noVehicles": "No registered vehicles", "vehicleCount_one": "{{count}} registered vehicle", "vehicleCount_other": "{{count}} registered vehicles", "allStatuses": "All Statuses", "customerInformation": "Customer information", "registeredVehicles": "Registered vehicles", "packageType": "Package type", "reservedSpace": "Reserved space", "remaining": "Remaining", "paymentStatus": "Payment status", "amount": "Membership amount", "openDetails": "View membership details for {{name}}"},
   "staffPackageDetails": {"viewDetails": "View details", "title": "Package Details", "subtitle": "View detailed information of the parking package.", "type": "Package type", "duration": "Duration", "updated": "Last updated", "unavailable": "Not available", "minutes": "{{count}} minutes", "days": "{{count}} days"},
   "staffTicketPackages": {"pagination": "Ticket package pagination", "perPage": "{{count}} / page", "pageSize": "Items per page", "previous": "Previous"},
@@ -2003,6 +2004,8 @@
     "selectPolicy": "Select a policy or use Add policy to create one."
   },
   "adminFeedback": {
+    "feedbackStatusLabel": "Feedback Status",
+    "bookingStatusLabel": "Booking Status",
     "customerExperience": "Customer experience",
     "bookingFeedback": "Booking feedback",
     "reviewCustomerExperiencesAndRespondAsValoParkingAllDatesUseVietnamTime": "Review customer experiences and respond as Valo Parking. All dates use Vietnam time.",

@@ -887,7 +887,7 @@ export default function AccountManagement() {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="fixed inset-y-0 right-0 z-50 w-[440px] flex flex-col bg-[#111111] border-l border-[#ffd555]/[0.18] shadow-2xl"
+              className="fixed inset-y-0 right-0 z-50 w-[440px] max-w-full flex flex-col bg-[#111111] border-l border-[#ffd555]/[0.18] shadow-2xl"
             >
               {/* Panel Header */}
               <div className="flex items-center justify-between px-6 py-5 border-b border-white/[0.05] flex-shrink-0">

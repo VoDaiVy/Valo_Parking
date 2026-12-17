@@ -1,4 +1,5 @@
 import StaffPackageDetails from '../Staff/components/StaffPackageDetails';
+import { getPaginationPages } from '../Staff/sessionPagination.js';
 import { packageDescription } from '../../utils/ticketPackageDisplay';
 import { MEMBERSHIP_SERVICES_ENABLED } from '../../config/features.js';
 import AnimatedNumber from '../../components/AnimatedNumber';
@@ -348,6 +349,7 @@ export default function TicketPackages() {
   const [typeFilter, setTypeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [staffPage, setStaffPage] = useState(1);
+  const [adminPagination, setAdminPagination] = useState(null);
   const [staffPageSize, setStaffPageSize] = useState(3);
 
   const [showModal, setShowModal] = useState(false);
@@ -631,10 +633,15 @@ export default function TicketPackages() {
     if (!isAdmin) setStaffPage(1);
   };
   const visiblePackages = useMemo(() => includeLinkedPackage(filteredPackages, packages, verifiedPackageId), [filteredPackages, packages, verifiedPackageId]);
+  const adminPaginationKey = JSON.stringify([searchQuery, typeFilter, statusFilter, verifiedPackageId, packageLinkKey]);
+  const adminTotalPages = Math.max(1, Math.ceil(visiblePackages.length / 3));
+  const linkedPackageIndex = verifiedPackageId ? visiblePackages.findIndex(pkg => String(pkg._id).toLowerCase() === verifiedPackageId.toLowerCase()) : -1;
+  const adminCurrentPage = Math.min(adminPagination?.key === adminPaginationKey ? adminPagination.page : linkedPackageIndex >= 0 ? Math.floor(linkedPackageIndex / 3) + 1 : 1, adminTotalPages);
+  const adminPackages = visiblePackages.slice((adminCurrentPage - 1) * 3, adminCurrentPage * 3);
   useEffect(() => {
     if (!verifiedPackageId) return;
     return highlightTicketPackageRow(linkedRowRef.current);
-  }, [verifiedPackageId, packageLinkKey, loading]);
+  }, [verifiedPackageId, packageLinkKey, loading, adminCurrentPage]);
 
   if (loading && packages.length === 0) {
     return <LoadingSkeleton isAdmin={isAdmin} />;
@@ -789,7 +796,7 @@ export default function TicketPackages() {
             isAdmin ? <div className="admin-package-table-scroll" tabIndex={0} role="region" aria-label={t('adminPages.ticketUi.package')}>
               <table>
                 <thead><tr>{[t('adminPages.ticketUi.package'), t('adminPages.ticketUi.type'), t('adminPages.ticketUi.price'), t('adminPages.ticketUi.status'), t('adminPages.ticketUi.updated'), t('adminPages.ticketUi.actions')].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
-                <tbody>{visiblePackages.map((pkg, index) => <PackageRow key={pkg._id} pkg={pkg} t={t} language={language} isAdmin={isAdmin} onEdit={openModal} onDelete={handleDelete} onDetails={setDetailPackage} index={index} rowRef={String(pkg._id).toLowerCase() === verifiedPackageId?.toLowerCase() ? linkedRowRef : undefined} />)}</tbody>
+                <tbody>{adminPackages.map((pkg, index) => <PackageRow key={pkg._id} pkg={pkg} t={t} language={language} isAdmin={isAdmin} onEdit={openModal} onDelete={handleDelete} onDetails={setDetailPackage} index={index} rowRef={String(pkg._id).toLowerCase() === verifiedPackageId?.toLowerCase() ? linkedRowRef : undefined} />)}</tbody>
               </table>
             </div> : <div className="stp-rows space-y-3">
               {staffPackages.map((pkg, index) => (
@@ -827,6 +834,15 @@ export default function TicketPackages() {
             </div>
           )}
         </section>
+
+        {isAdmin && !loadError && <nav className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs text-white/50" aria-label={t('staffTicketPackages.pagination')}>
+          <span>{t('subscriptionPagination.pageSummary', { current: adminCurrentPage, total: adminTotalPages, count: visiblePackages.length })}</span>
+          <div className="flex items-center gap-1.5">
+            <button type="button" className="rounded-lg px-3 py-1.5 hover:bg-white/5 disabled:opacity-25" disabled={loading || adminCurrentPage === 1} onClick={() => setAdminPagination({ key: adminPaginationKey, page: adminCurrentPage - 1 })}>{t('subscriptionPagination.previous')}</button>
+            {getPaginationPages(adminCurrentPage, adminTotalPages).map(number => typeof number === 'number' ? <button key={number} type="button" className={`h-8 min-w-8 rounded-lg px-2 ${number === adminCurrentPage ? 'bg-[#ffd555] font-semibold text-black' : 'hover:bg-white/5'}`} aria-current={number === adminCurrentPage ? 'page' : undefined} disabled={loading} onClick={() => setAdminPagination({ key: adminPaginationKey, page: number })}>{number}</button> : <span key={number} aria-hidden="true">...</span>)}
+            <button type="button" className="rounded-lg px-3 py-1.5 hover:bg-white/5 disabled:opacity-25" disabled={loading || adminCurrentPage === adminTotalPages} onClick={() => setAdminPagination({ key: adminPaginationKey, page: adminCurrentPage + 1 })}>{t('subscriptionPagination.next')}</button>
+          </div>
+        </nav>}
 
         {!isAdmin && !loadError && <nav className="stp-pagination" aria-label={t('staffTicketPackages.pagination')}>
           <p role="status">{t('staffCustomer.pageOf', { page: currentStaffPage, totalPages: staffTotalPages, results: filteredPackages.length })}</p>

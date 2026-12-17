@@ -115,6 +115,15 @@ body[data-valo-typography="admin"] .admin-consistency.admin-revenue-analytics .r
 }
 
 /* Vehicles tab typography overrides the shared Admin control weight. */
+/* Vehicle lists use workspace width, independently of the 3D tab. */
+body[data-valo-typography="admin"] .admin-vehicle-consistency .admin-vehicle-list-row > * { min-width: 0; }
+@container admin-workspace (max-width: 1099px) {
+  body[data-valo-typography="admin"] .admin-vehicle-consistency .admin-vehicle-list-row { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="admin"] .admin-vehicle-consistency .admin-vehicle-list-heading { display: none; }
+}
+@container admin-workspace (min-width: 1100px) {
+  body[data-valo-typography="admin"] .admin-vehicle-consistency .admin-vehicle-list-heading { display: grid; }
+}
 body[data-valo-typography="admin"] .admin-vehicle-consistency .vehicle-tabs > button {
   font-family: var(--admin-font-family, Montserrat, sans-serif);
   font-weight: 600 !important;
