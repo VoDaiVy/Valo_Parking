@@ -754,7 +754,8 @@ async function getUserNotifications(userId, filters = {}) {
     },
   });
 
-  const notifications = await UserNotification.aggregate(pipeline);
+  const { formatStoredBookingPaymentNotification } = require('./bookingPaymentNotificationCopy');
+  const notifications = (await UserNotification.aggregate(pipeline)).map(formatStoredBookingPaymentNotification);
 
   return {
     notifications,

@@ -170,6 +170,11 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    vietqrHoldId: { type: mongoose.Schema.Types.ObjectId, ref: 'BookingHold' },
+    vietqrExpiresAt: Date,
+    vietqrHoldUntil: Date,
+    vietqrClosedReason: String,
+    vietqrWalletCreditId: { type: mongoose.Schema.Types.ObjectId, ref: 'WalletTransaction' },
     slotChangesHistory: [
       {
         oldSlot: { type: String, required: true },
@@ -192,6 +197,7 @@ const bookingSchema = new mongoose.Schema(
 // Indexes
 bookingSchema.index({ vehicleId: 1, scheduledStart: 1, scheduledEnd: 1 });
 bookingSchema.index({ status: 1 });
+bookingSchema.index({ status: 1, paymentMethod: 1, vietqrExpiresAt: 1 });
 bookingSchema.index({ userId: 1, cancelledAt: -1 });
   bookingSchema.index({ completedAt: 1, userId: 1 });
 bookingSchema.index(

@@ -5,6 +5,8 @@ const RefundRuleVersion = require('../models/RefundRuleVersion');
 const { cloneLegacyRefundRule } = require('./refundLegacyDefaults');
 const { normalizeRule } = require('./refundEngine');
 const voucherService = require('./voucherService');
+const BookingHold = require('../models/BookingHold');
+const { assertBookingSlotAvailable } = require('./bookingSlotCommitService');
 
 const withSession = (query, session) => (session ? query.session(session) : query);
 
@@ -121,7 +123,8 @@ const attachPaidBookingSnapshots = async (booking, input = {}) => {
     }
     await authorizeSlotReservation({ floorId: booking.floorId, slotCode: booking.parkingSlot,
       userId: booking.userId, vehicleId: booking.vehicleId, licensePlate: booking.licensePlate,
-      at: booking.scheduledStart, end: booking.scheduledEnd, purpose: 'booking', session: input.session });
+      at: booking.scheduledStart, end: booking.scheduledEnd, purpose: 'booking', session: input.session,
+      paymentOrderCode: input.paymentOrderCode });
   }
 
   const snapshot =
@@ -151,9 +154,22 @@ const transitionPendingBookingToPaid = async (booking, input = {}) => {
     return { booking, transitioned: false };
   }
 
-  await authorizeSlotReservation({ floorId: booking.floorId, slotCode: booking.parkingSlot,
-    userId: booking.userId, vehicleId: booking.vehicleId, licensePlate: booking.licensePlate,
-    at: booking.scheduledStart, end: booking.scheduledEnd, purpose: 'booking', session: input.session });
+  await assertBookingSlotAvailable({
+    floorId: booking.floorId, slotCode: booking.parkingSlot, userId: booking.userId,
+    vehicleId: booking.vehicleId, licensePlate: booking.licensePlate,
+    start: booking.scheduledStart, end: booking.scheduledEnd, bookingId: booking._id,
+    paymentBookingId: booking._id, checkCartHolds: true, session: input.session,
+  });
+  if (booking.vietqrHoldId) {
+    const consumed = await BookingHold.updateOne({
+      _id: booking.vietqrHoldId, paymentBookingId: booking._id, userId: booking.userId,
+      floorId: booking.floorId, slotCode: booking.parkingSlot, startTime: booking.scheduledStart,
+      endTime: booking.scheduledEnd, status: 'active', expiresAt: { $gt: new Date() },
+    }, { $set: { status: 'consumed' } }, { session: input.session });
+    if (!consumed.modifiedCount) {
+      throw Object.assign(new Error('The VietQR booking hold has expired.'), { code: 'BOOKING_HOLD_EXPIRED', statusCode: 409 });
+    }
+  }
 
   const refundPolicySnapshot =
     input.refundPolicySnapshot ||

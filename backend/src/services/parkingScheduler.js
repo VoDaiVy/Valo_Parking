@@ -86,6 +86,7 @@ async function checkBookings(app) {
     const staleUsers = await Booking.find({
       status: 'PENDING',
       paymentMethod: 'vietqr',
+      vietqrHoldId: { $exists: false },
       createdAt: { $lt: fifteenMinsAgo },
       userId: { $ne: null }
     }).distinct('userId');
@@ -95,6 +96,7 @@ async function checkBookings(app) {
       pendingVoucherBookings = await Booking.find({
         status: 'PENDING',
         paymentMethod: 'vietqr',
+        vietqrHoldId: { $exists: false },
         createdAt: { $lt: fifteenMinsAgo },
         'paymentBreakdownSnapshot.voucherId': { $ne: null },
       }).select('_id').lean();
@@ -105,6 +107,7 @@ async function checkBookings(app) {
       {
         status: 'PENDING',
         paymentMethod: 'vietqr',
+        vietqrHoldId: { $exists: false },
         createdAt: { $lt: fifteenMinsAgo }
       },
       { status: 'CANCELLED' }
@@ -608,6 +611,24 @@ async function checkPendingSubscriptions() {
   }
 }
 
+let directBookingPaymentCheckRunning = false;
+async function checkDirectBookingPayments(app) {
+  if (directBookingPaymentCheckRunning) return;
+  directBookingPaymentCheckRunning = true;
+  try {
+    await require('../controllers/bookingController').reconcileDirectBookingPayments(app);
+  } catch (error) {
+    console.error('[ParkingScheduler] VietQR booking payment check failed:', error.message);
+  } finally {
+    directBookingPaymentCheckRunning = false;
+  }
+}
+
+function checkBookingWalletPayments(app) {
+  require('./bookingCheckoutPaymentService').reconcile(app).catch(error =>
+    console.error('[ParkingScheduler] Booking wallet payment check failed:', error.message));
+}
+
 async function checkExpiredHolds(app) {
   try {
     const BookingHold = require('../models/BookingHold');
@@ -623,7 +644,7 @@ async function checkExpiredHolds(app) {
 
     const expiredIds = expiredHolds.map((hold) => hold._id);
     const updateResult = await BookingHold.updateMany(
-      { _id: { $in: expiredIds }, status: 'active' },
+      { _id: { $in: expiredIds }, status: 'active', expiresAt: { $lte: now } },
       { $set: { status: 'expired' } }
     );
 
@@ -668,6 +689,8 @@ function startScheduler(app) {
   checkBookings(app).catch((err) =>
     console.error('[ParkingScheduler] Initial checkBookings error:', err.message)
   );
+  checkDirectBookingPayments(app);
+  checkBookingWalletPayments(app);
   checkExpiredHolds(app).catch((err) =>
     console.error('[ParkingScheduler] Initial checkExpiredHolds error:', err.message)
   );
@@ -698,6 +721,8 @@ function startScheduler(app) {
     checkBookings(app).catch((err) =>
       console.error('[ParkingScheduler] Interval checkBookings error:', err.message)
     );
+    checkDirectBookingPayments(app);
+    checkBookingWalletPayments(app);
     checkExpiredHolds(app).catch((err) =>
       console.error('[ParkingScheduler] Interval checkExpiredHolds error:', err.message)
     );

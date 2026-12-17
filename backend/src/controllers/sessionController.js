@@ -1,3 +1,6 @@
+const { authorizeSlotReservation } = require('../services/slotReservationAuthorizationService');
+const { assertBookingSlotAvailable } = require('../services/bookingSlotCommitService');
+const packageParking = require('../services/packageParkingService');
 const axios = require('axios');
 const { assertCredentialCurrent, recordPassCommit } = require('../services/parkingTransitionService');
 const parkingPassService = require('../services/parkingPassService');
@@ -1730,6 +1733,8 @@ exports.createKioskSession = async (req, res, next) => {
       holdToConsume = await BookingHold.findOne({
         _id: bookingHoldId,
         status: 'active',
+        paymentOrderCode: { $exists: false },
+        paymentBookingId: { $exists: false },
         expiresAt: { $gt: now },
       });
 
@@ -1763,6 +1768,8 @@ exports.createKioskSession = async (req, res, next) => {
       holdToConsume = await BookingHold.findOne({
         _id: bookingHoldId,
         status: 'active',
+        paymentOrderCode: { $exists: false },
+        paymentBookingId: { $exists: false },
         expiresAt: { $gt: now },
       });
       if (!holdToConsume) {
@@ -1930,6 +1937,12 @@ exports.createKioskSession = async (req, res, next) => {
         if (activeBooking) {
           const bookingUpdate = { $set: { status: 'ACTIVE' } };
           if (bookingSlotChange) {
+            await assertBookingSlotAvailable({
+              floorId: finalFloorId, slotCode: normalizedFinalSlot, userId: activeBooking.userId,
+              vehicleId: activeBooking.vehicleId, licensePlate: cleanPlate, bookingId: activeBooking._id,
+              start: activeBooking.scheduledStart, end: activeBooking.scheduledEnd,
+              purpose: 'booking_time_change', session: entryDbSession,
+            });
             bookingUpdate.$set.parkingSlot = activeBooking.parkingSlot;
             bookingUpdate.$set.floorId = activeBooking.floorId;
             bookingUpdate.$push = { slotChangesHistory: bookingSlotChange };
@@ -2010,6 +2023,8 @@ exports.createKioskSession = async (req, res, next) => {
             {
               _id: holdToConsume._id,
               status: 'active',
+              paymentOrderCode: { $exists: false },
+              paymentBookingId: { $exists: false },
               expiresAt: { $gt: now },
             },
             { $set: { status: 'consumed' } },

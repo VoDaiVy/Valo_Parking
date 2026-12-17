@@ -87,7 +87,7 @@ const navAvatarThemes = {
   },
 };
 
-export default function Navbar() {
+export default function Navbar({ inFlow = false }) {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
@@ -116,7 +116,9 @@ export default function Navbar() {
   } =
     useNotifications({ contextRole: 'customer', limit: 5 });
 
-  const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead);
+  const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead, {
+    walletCreditUserId: user?.role === 'customer' ? user._id || user.id : undefined,
+  });
 
   const toggleNotificationDetails = useCallback((notificationId) => {
     const id = String(notificationId);
@@ -282,7 +284,7 @@ export default function Navbar() {
     "User"
     : "User";
 
-  const isScrolled = scrollY > 40;
+  const isScrolled = !inFlow && scrollY > 40;
   const membershipTier = getMembershipTier(user?.membership);
   const navAvatarTheme = navAvatarThemes[membershipTier];
   const navAvatarClass = navAvatarTheme?.className || "bg-gradient-to-br from-gray-200 to-gray-400 shadow-sm";
@@ -292,7 +294,7 @@ export default function Navbar() {
   return (
     <>
       {user?.role === 'customer' && <NotificationDetailModal notification={selectedNotification} contextRole="customer" onClose={() => { closeNotification(); notifRef.current?.querySelector('#nav-notifications')?.focus(); }} />}
-      <nav id="main-navbar" className={location.pathname === "/membership" ? "relative z-40" : "fixed top-0 left-0 right-0 z-50"}>
+      <nav id="main-navbar" className={inFlow ? "relative z-50" : location.pathname === "/membership" ? "relative z-40" : "fixed top-0 left-0 right-0 z-50"}>
         {/* ─── Outer wrapper: adds margin + pill shape when scrolled ─── */}
         <div
           className="transition-all duration-700 ease-[cubic-bezier(0.4,0,0.2,1)]"

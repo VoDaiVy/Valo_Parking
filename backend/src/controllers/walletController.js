@@ -2,6 +2,7 @@ const { validationResult } = require('express-validator');
 const payos = require('../config/payos');
 const walletService = require('../services/walletService');
 const WalletTransaction = require('../models/WalletTransaction');
+const bookingPayment = require('../services/bookingCheckoutPaymentService');
 const notifTriggers = require('../services/notificationTriggers');
 const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 
@@ -40,7 +41,7 @@ const createTopUp = async (req, res, next) => {
       });
     }
 
-    const { amount } = req.body;
+    let { amount } = req.body;
     const userId = req.user._id;
     const clientUrl = getPrimaryClientUrl();
 
@@ -51,11 +52,17 @@ const createTopUp = async (req, res, next) => {
         .padStart(2, '0')}`
     );
 
-    // Create payOS payment link using v2 SDK
+    let transaction;
+    if (req.body.checkout) {
+      transaction = await bookingPayment.reserve(req, orderCode);
+      amount = transaction.amount;
+    }
+    const expiresAt = transaction?.bookingCheckout?.expiresAt;
     const paymentData = {
       orderCode,
       amount: parseInt(amount),
       description: `VALO NapVi`,
+      ...(expiresAt ? { expiredAt: Math.floor(expiresAt.getTime() / 1000) } : {}),
       returnUrl:
         process.env.PAYOS_RETURN_URL ||
         `${clientUrl}/customer/wallet?orderCode=${orderCode}`,
@@ -71,10 +78,19 @@ const createTopUp = async (req, res, next) => {
       ],
     };
 
-    const paymentLink = await payos.paymentRequests.create(paymentData);
+    let paymentLink;
+    try {
+      paymentLink = await payos.paymentRequests.create(paymentData);
+    } catch (error) {
+      if (transaction) await bookingPayment.close(transaction, req.app);
+      throw error;
+    }
 
-    // Save pending transaction
-    const transaction = await walletService.createPendingTopUp(
+    if (transaction) {
+      await WalletTransaction.updateOne({ _id: transaction._id }, { $set: {
+        payosPaymentLinkId: paymentLink.paymentLinkId, payosCheckoutUrl: paymentLink.checkoutUrl,
+      } });
+    } else transaction = await walletService.createPendingTopUp(
       userId,
       parseInt(amount),
       orderCode,
@@ -93,6 +109,7 @@ const createTopUp = async (req, res, next) => {
         checkoutUrl: paymentLink.checkoutUrl,
         qrCode: paymentLink.qrCode,
         paymentLinkId: paymentLink.paymentLinkId,
+        ...(expiresAt ? { expiresAt } : {}),
       },
     });
   } catch (error) {
@@ -130,6 +147,19 @@ const getTopUpStatus = async (req, res, next) => {
     }
 
     const { cancel } = req.query;
+    if (transaction.bookingCheckout) {
+      const current = await bookingPayment.refresh(transaction, req.app, { cancel: cancel === 'true' });
+      return res.json({ success: true, data: {
+        transactionId: current._id,
+        orderCode: current.payosOrderCode,
+        amount: current.amount,
+        status: current.status,
+        bookingStatus: current.bookingCheckout.state,
+        expiresAt: current.bookingCheckout.expiresAt,
+        walletOnlyReason: current.bookingCheckout.walletOnlyReason,
+        booking: current.bookingCheckout.result,
+      } });
+    }
 
     // Explicitly cancel if requested by frontend
     if (cancel === 'true' && transaction.status === 'PENDING') {
@@ -224,6 +254,28 @@ const handleWebhook = async (req, res, next) => {
 
     // Only process successful payments (code === "00")
     if (code === '00') {
+      const bookingTransaction = await WalletTransaction.findOne({
+        payosOrderCode: orderCode, 'bookingCheckout.state': { $exists: true },
+      });
+      if (bookingTransaction) {
+        try {
+          const exactTransfer = bookingTransaction.payosPaymentLinkId
+            && webhookData.paymentLinkId === bookingTransaction.payosPaymentLinkId
+            && Number(amount) === bookingTransaction.amount && reference;
+          // A verified transfer can arrive after the checkout link expired.
+          const provider = exactTransfer ? {
+            status: 'PAID', id: webhookData.paymentLinkId, orderCode,
+            amount, amountPaid: amount, transactions: [{ reference, transactionDateTime: webhookData.transactionDateTime }],
+          } : await payos.paymentRequests.get(orderCode);
+          const confirmed = await bookingPayment.confirm(bookingTransaction, provider, req.app);
+          if (confirmed.status !== 'COMPLETED') {
+            return res.status(503).json({ message: 'Booking top-up confirmation is not available yet' });
+          }
+          return res.status(200).json({ message: 'OK' });
+        } catch (error) {
+          return next(error);
+        }
+      }
       try {
         const result = await walletService.completePendingTopUp(orderCode, reference);
 
@@ -243,7 +295,11 @@ const handleWebhook = async (req, res, next) => {
       }
     } else {
       // Payment failed or cancelled
-      await walletService.cancelPendingTopUp(orderCode);
+      const bookingTransaction = await WalletTransaction.findOne({
+        payosOrderCode: orderCode, 'bookingCheckout.state': { $exists: true },
+      });
+      if (bookingTransaction) await bookingPayment.refresh(bookingTransaction, req.app);
+      else await walletService.cancelPendingTopUp(orderCode);
       console.log(`⚠️ Payment not successful for orderCode ${orderCode}: ${desc}`);
     }
 

@@ -14,6 +14,13 @@ const getMinimumTopUpAmount = (purpose) =>
  * Validation rules for wallet top-up
  */
 const topUpValidator = [
+  body('checkout').optional().custom((checkout, { req }) =>
+    req.body.purpose === BOOKING_SHORTFALL_PURPOSE
+    && checkout && Array.isArray(checkout.items) && checkout.items.length >= 1 && checkout.items.length <= 5
+    && checkout.items.every(item => item && /^[a-f0-9]{24}$/i.test(item.holdId))
+    && Number.isSafeInteger(checkout.expectedTotal) && checkout.expectedTotal > 0
+    && ['WEB_BOOKING', 'AI_QUICK'].includes(checkout.bookingSource))
+    .withMessage('Invalid booking checkout'),
   body('purpose')
     .optional()
     .isIn([BOOKING_SHORTFALL_PURPOSE])

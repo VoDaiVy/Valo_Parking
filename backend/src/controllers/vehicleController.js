@@ -2,6 +2,8 @@ const { validationResult } = require('express-validator');
 const Vehicle = require('../models/Vehicle');
 const Session = require('../models/Session');
 const Booking = require('../models/Booking');
+const Subscription = require('../models/Subscription');
+const MembershipSlotEntitlement = require('../models/MembershipSlotEntitlement');
 const cloudinary = require('../config/cloudinary');
 const streamifier = require('streamifier');
 const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
@@ -332,6 +334,8 @@ const deleteVehicle = async (req, res) => {
       vehicle,
       SessionModel: Session,
       BookingModel: Booking,
+      SubscriptionModel: Subscription,
+      EntitlementModel: MembershipSlotEntitlement,
     });
     if (blocker) {
       return res.status(409).json({

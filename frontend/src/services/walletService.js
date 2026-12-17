@@ -17,6 +17,7 @@ export const createTopUpUrl = (amount, options = {}) =>
     body: JSON.stringify({
       amount: Number(amount),
       ...(options.purpose ? { purpose: options.purpose } : {}),
+      ...(options.checkout ? { checkout: options.checkout } : {}),
     }),
   });
 

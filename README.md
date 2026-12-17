@@ -47,12 +47,13 @@ mongorestore --uri="mongodb+srv://<user>:<password>@<cluster>/valo_parking" Data
 ```
 
 ### Step 2: Configure Environment Files
-- `backend/.env` $\leftarrow$ copy from `backend/.env.example` and fill in `MONGODB_URI`, `JWT_SECRET`, `PAYOS_*`, `CLOUDINARY_*`, `GEMINI_API_KEY`, `IOT_BRIDGE_SECRET`.
-- `frontend/.env` $\leftarrow$ create with:
+- `backend/.env` — copy from `backend/.env.example` and fill in `MONGODB_URI`, `JWT_SECRET`, `PAYOS_*`, `CLOUDINARY_*`, `GEMINI_API_KEY`, `IOT_BRIDGE_TOKEN`, `IOT_BRIDGE_SECRET`.
+- `frontend/.env` — copy from `frontend/.env.example` and set:
   ```env
-  VITE_API_URL=http://localhost:5001/api
+  VITE_API_BASE_URL=http://localhost:5001/api
+  VITE_GOOGLE_CLIENT_ID=<your-google-oauth-client-id>
   ```
-- `mobile/.env` $\leftarrow$ copy from `mobile/.env.example` and set `http://<LAN_IP>:5001/api`.
+- `mobile/.env` — copy from `mobile/.env.example` and set `http://<LAN_IP>:5001/api`.
 
 ### Step 3: Start Services
 Open separate terminals for each service:
@@ -89,9 +90,10 @@ Because the **AI Vision service** and **ESP32 Barrier Hardware** connect directl
 2. **Backend (Render Web Service):**
    - Root Directory: `backend` · Build: `npm install` · Start: `npm start`
    - Configure all environment variables from `backend/.env.example`.
-3. **Frontend (Vercel):**
+3. **Frontend (Vercel + Custom Domain `https://valoparking.com.vn`):**
    - Root Directory: `frontend` · Build: `npm run build` · Output: `dist` (SPA routing configured in `frontend/vercel.json`)
-   - Set `VITE_API_URL` to your deployed Render Backend URL (`https://<your-backend>.onrender.com/api`).
+   - Set `VITE_API_BASE_URL` to your deployed Render Backend URL (`https://valoparking-server.onrender.com/api`) or Cloudflare backup route (`https://api.valoparking.com.vn/api`), and set `VITE_GOOGLE_CLIENT_ID`.
+   - **Cloudflare DNS & Backup Failover:** `valoparking.com.vn` is proxied via Cloudflare DNS (Full Strict SSL/TLS), with `api.valoparking.com.vn` configured as Cloudflare backup failover for Render.
 4. **Mobile (Expo EAS, Optional):** Configured via `mobile/eas.json` (`eas build --platform all`).
 
 ### Step 2: Expose Local AI Service via `ngrok`

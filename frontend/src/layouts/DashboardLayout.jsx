@@ -1,6 +1,7 @@
 import NotificationDropdownItem from '../components/notifications/NotificationDropdownItem';
 import NotificationDetailModal from '../components/notifications/NotificationDetailModal';
 import { useNotificationDetails } from '../hooks/useNotificationDetails';
+import { useViolationBadge } from '../hooks/useViolationBadge';
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Outlet, NavLink, useNavigate } from "react-router-dom";
 import { apiFetch } from "../services/api";
@@ -278,8 +279,11 @@ export default function DashboardLayout() {
   } =
     useNotifications({ contextRole: user?.role });
 
-  const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead);
   const role = user?.role;
+  const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead, {
+    walletCreditUserId: role === 'customer' ? user._id || user.id : undefined,
+  });
+  const { sidebarCount: violationSidebarCount, dismissSidebar: dismissViolationSidebar } = useViolationBadge(role);
   useEffect(() => {
     if (!staffDrawerOpen) return;
     const menuButton = staffMenuRef.current;
