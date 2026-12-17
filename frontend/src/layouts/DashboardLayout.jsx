@@ -22,9 +22,11 @@ import { StaffCameraProvider, useStaffCamera } from '../contexts/StaffCameraCont
 import { scopeAdminTypography } from './adminTypography';
 import '../styles/adminTypography.css';
 import '../styles/adminScrolling.css';
+import '../styles/adminResponsive.css';
 import { scopeStaffTypography } from './staffTypography';
 import '../styles/staffTypography.css';
 import '../styles/staffPanel.css';
+import './customerDashboard.css';
 import LanguageSwitch from '../i18n/components/LanguageSwitch';
 import { useLanguage } from '../i18n/hooks/useLanguage';
 import {
@@ -437,7 +439,7 @@ function DashboardLayoutInner() {
   };
 
   return (
-    <div className={`${densityClass} staff-dashboard-shell h-screen overflow-hidden bg-gray-100 dark:bg-[#0D0D0D] flex font-sans transition-colors duration-300`}>
+    <div data-customer-collapsed={role === 'customer' ? collapsed : undefined} className={`${role === 'customer' ? 'customer-dashboard-shell' : ''} ${densityClass} staff-dashboard-shell h-screen overflow-hidden bg-gray-100 dark:bg-[#0D0D0D] flex font-sans transition-colors duration-300`}>
       {role === "customer" && <NotificationDetailModal notification={selectedNotification} onClose={() => { closeNotification(); notifRef.current?.querySelector("button")?.focus(); }} contextRole="customer" />}
       {/* ══════════ SIDEBAR ══════════ */}
       {role === 'staff' && staffDrawerOpen && <button type="button" className="staff-drawer-backdrop" aria-label="Close navigation" onClick={() => setStaffDrawerOpen(false)} />}

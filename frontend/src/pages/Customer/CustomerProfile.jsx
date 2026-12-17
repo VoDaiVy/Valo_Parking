@@ -952,12 +952,12 @@ export default function CustomerProfile() {
       </section>
 
       {/* ════════════════════ CONTENT GRID ════════════════════ */}
-      <section className="scrollbar-hidden px-8 py-8 grid grid-cols-12 gap-8 flex-1 overflow-y-auto">
+      <section className="scrollbar-hidden min-w-0 px-4 sm:px-6 lg:px-8 py-8 grid grid-cols-12 gap-5 lg:gap-8 flex-1 overflow-y-auto">
         {/* ── VIP Pass Banner (Full Width) ── */}
         {isVip && profile.membership?.reservedSlots?.length > 0 && (
-          <div className="col-span-12">
+          <div className="col-span-12 min-w-0">
             <div
-              className="rounded-2xl p-6 lg:p-8 border relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6 shadow-xl"
+              className="min-w-0 rounded-2xl p-4 sm:p-6 lg:p-8 border relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6 shadow-xl"
               style={{
                 background: "linear-gradient(135deg, rgba(30,25,10,0.8) 0%, rgba(10,8,4,0.9) 100%)",
                 borderColor: "rgba(234, 179, 8, 0.4)",
@@ -972,7 +972,7 @@ export default function CustomerProfile() {
               </div>
 
               {/* Left: Branding & Info */}
-              <div className="relative z-10 flex items-center gap-5 md:w-1/3">
+              <div className="relative z-10 flex min-w-0 items-center gap-3 sm:gap-5 md:w-1/3">
                 <div className="p-4 rounded-full bg-gradient-to-br from-yellow-400 to-yellow-600 shadow-[0_0_20px_rgba(234,179,8,0.3)]">
                   <Crown size={28} className="text-black" />
                 </div>
@@ -983,7 +983,7 @@ export default function CustomerProfile() {
               </div>
 
               {/* Middle: Slots list */}
-              <div className="relative z-10 flex gap-4 overflow-x-auto custom-scrollbar flex-1 justify-center md:justify-start px-4 border-l border-r border-yellow-500/10">
+              <div className="relative z-10 flex min-w-0 max-w-full gap-4 overflow-x-auto custom-scrollbar flex-1 justify-center md:justify-start px-2 sm:px-4 border-l border-r border-yellow-500/10">
                 {profile.membership.reservedSlots.map((slot, idx) => (
                   <div key={idx} className="flex-shrink-0 flex items-center gap-3 bg-black/40 border border-yellow-500/20 rounded-xl px-5 py-3 shadow-[0_0_15px_rgba(234,179,8,0.05)]">
                     <div>

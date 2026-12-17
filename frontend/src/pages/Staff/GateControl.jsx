@@ -1279,7 +1279,7 @@ export default function GateControl() {
   };
 
   return (
-    <div className={`p-4 sm:p-6 lg:p-8 ${STAFF_THEME.page}`}>
+    <div className={`staff-gate-responsive p-4 sm:p-6 lg:p-8 ${STAFF_THEME.page}`}>
       <Toaster
         position="top-right"
         toastOptions={{

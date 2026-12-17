@@ -33,6 +33,7 @@
 .booking-floor { color: #a9c1bc; font-size: 12px; }
 .booking-time { grid-column: 1 / -1; color: #dce5e0; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .booking-amount { font-size: 13px; }
+.booking-amount > :last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .booking-status { justify-self: end; }
 .booking-status > span { display: inline-block; text-align: center; }
 .booking-notes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }

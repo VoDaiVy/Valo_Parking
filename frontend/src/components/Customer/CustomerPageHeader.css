@@ -6,4 +6,5 @@
 .customer-page-header__actions{display:flex;justify-content:flex-end;flex-shrink:0;max-width:100%}
 .customer-page-header__actions>div{flex-wrap:wrap;justify-content:flex-end;max-width:100%}
 .customer-page-header__actions button{max-width:100%;white-space:normal}
+@media(min-width:640px) and (max-width:900px){.customer-page-header{flex-wrap:wrap}.customer-page-header__actions{flex:0 1 auto}}
 @media(max-width:639px){.customer-page-header{align-items:stretch;flex-direction:column;gap:16px}.customer-page-header .customer-page-header__title{font-size:28px}.customer-page-header__actions{align-self:flex-end}}

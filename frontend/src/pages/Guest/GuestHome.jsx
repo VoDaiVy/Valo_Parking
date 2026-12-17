@@ -389,7 +389,7 @@ export default function GuestHome() {
                     return (
                       <div key={slot.id} className="bg-charcoal border border-gray-800 rounded-lg p-3 h-24 flex flex-col justify-center items-center">
                         <span className="text-xs font-bold text-gray-500">{slot.id}</span>
-                        <span className="text-[10px] font-bold text-white mt-2 uppercase tracking-wider text-center">{t('homePage.maintenance')}</span>
+                        <span className="mt-2 max-w-full break-words px-1 text-[10px] font-bold text-white uppercase tracking-normal sm:tracking-wider text-center">{t('homePage.maintenance')}</span>
                       </div>
                     );
                   }

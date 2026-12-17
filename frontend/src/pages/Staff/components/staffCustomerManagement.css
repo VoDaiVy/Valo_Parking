@@ -18,7 +18,9 @@ body[data-valo-typography="staff"] .g3-management-content.g3-customer-main .g3-t
 body[data-valo-typography="staff"] .g3-management-content.g3-customer-main .g3-toolbar input { height: 44px; min-height: 44px; padding-block: 10px; box-shadow: none; border-radius: 10px; font-size: 13px; }
 body[data-valo-typography="staff"] .g3-management-content.g3-customer-main .g3-toolbar button[aria-haspopup="menu"] { height: 44px; min-height: 44px; padding: 10px 12px; box-shadow: none; font-size: 13px; }
 body[data-valo-typography="staff"] .g3-management-content.g3-customer-main > .g3-table-scroll { margin-inline: 24px; min-height: 0; flex: 1 1 0%; border-radius: 10px; background: #0B1214; scrollbar-gutter: stable; }
-body[data-valo-typography="staff"] .g3-management-content.g3-customer-main table { table-layout: fixed; min-width: 880px; }
+body[data-valo-typography="staff"] .g3-management-content.g3-customer-main table { table-layout: fixed; min-width: 1040px; }
+body[data-valo-typography="staff"] .g3-management-content.g3-customer-main thead th:nth-child(5) { width: 120px; }
+body[data-valo-typography="staff"] .g3-management-content.g3-customer-main thead th:nth-child(6) { width: 100px; }
 body[data-valo-typography="staff"] .g3-management-content.g3-customer-main thead { position: sticky; top: 0; z-index: 20; }
 body[data-valo-typography="staff"] .g3-management-content.g3-customer-main thead th { height: 44px; padding: 10px; white-space: nowrap; background: #10201E; }
 body[data-valo-typography="staff"] .g3-management-content.g3-customer-main thead th span { background: transparent; font-size: 11px; letter-spacing: .025em; }
