@@ -3,9 +3,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState, type ElementRef } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -60,6 +62,50 @@ export function StaffAssistantPopup({ visible, onOpen, onClose }: Props) {
   const counter = useRef(0);
   const inFlight = useRef(false);
   const mounted = useRef(true);
+  const launcherPosition = useRef(new Animated.ValueXY({
+    x: Math.max(8, width - 106),
+    y: Math.max(insets.top + 8, height - Math.max(insets.bottom, 12) - 180),
+  })).current;
+  const launcherPoint = useRef({
+    x: Math.max(8, width - 106),
+    y: Math.max(insets.top + 8, height - Math.max(insets.bottom, 12) - 180),
+  });
+  const dragStart = useRef(launcherPoint.current);
+  const dragged = useRef(false);
+  const launcherBounds = useRef({ minX: 8, maxX: 8, minY: 8, maxY: 8 });
+  launcherBounds.current = {
+    minX: insets.left + 8,
+    maxX: Math.max(insets.left + 8, width - insets.right - 96),
+    minY: insets.top + 8,
+    maxY: Math.max(insets.top + 8, height - Math.max(insets.bottom, 12) - 180),
+  };
+  const launcherPan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 6 || Math.abs(gesture.dy) > 6,
+    onPanResponderGrant: () => {
+      dragged.current = true;
+      dragStart.current = { ...launcherPoint.current };
+    },
+    onPanResponderMove: (_, gesture) => {
+      const bounds = launcherBounds.current;
+      const point = {
+        x: Math.min(bounds.maxX, Math.max(bounds.minX, dragStart.current.x + gesture.dx)),
+        y: Math.min(bounds.maxY, Math.max(bounds.minY, dragStart.current.y + gesture.dy)),
+      };
+      launcherPoint.current = point;
+      launcherPosition.setValue(point);
+    },
+    onPanResponderTerminationRequest: () => false,
+  })).current;
+
+  useEffect(() => {
+    const bounds = launcherBounds.current;
+    const point = {
+      x: Math.min(bounds.maxX, Math.max(bounds.minX, launcherPoint.current.x)),
+      y: Math.min(bounds.maxY, Math.max(bounds.minY, launcherPoint.current.y)),
+    };
+    launcherPoint.current = point;
+    launcherPosition.setValue(point);
+  }, [width, height, insets.top, insets.bottom, insets.left, insets.right, launcherPosition]);
 
   useEffect(() => {
     mounted.current = true;
@@ -133,13 +179,18 @@ export function StaffAssistantPopup({ visible, onOpen, onClose }: Props) {
   return (
     <>
       {!visible && !keyboardVisible ? (
+        <Animated.View
+          {...launcherPan.panHandlers}
+          onTouchStart={() => { dragged.current = false; }}
+          style={[styles.launcherPosition, { transform: launcherPosition.getTranslateTransform() }]}
+        >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={translateUi("Open VALO AI chat")}
-          onPress={onOpen}
+          onPress={() => { if (!dragged.current) onOpen(); }}
           style={({ pressed }) => [
             styles.launcher,
-            { bottom: Math.max(insets.bottom, 12) + 84, opacity: pressed ? 0.8 : 1 },
+            { opacity: pressed ? 0.8 : 1 },
           ]}
         >
           <View pointerEvents="none" style={styles.mascotGlow} />
@@ -147,6 +198,7 @@ export function StaffAssistantPopup({ visible, onOpen, onClose }: Props) {
           <Text style={styles.launcherLabel}>VALO AI</Text>
           {busy ? <View testID="assistant-busy-indicator" style={styles.busyDot} /> : null}
         </Pressable>
+        </Animated.View>
       ) : null}
       <Modal
         visible={visible}
@@ -354,9 +406,8 @@ export function StaffAssistantPopup({ visible, onOpen, onClose }: Props) {
 }
 
 const styles = StyleSheet.create({
+  launcherPosition: { position: 'absolute', top: 0, left: 0, width: 88, height: 96 },
   launcher: {
-    position: 'absolute',
-    right: 18,
     alignItems: 'center',
     justifyContent: 'center',
     width: 88,

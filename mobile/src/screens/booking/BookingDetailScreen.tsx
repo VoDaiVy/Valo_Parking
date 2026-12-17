@@ -3,10 +3,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { format } from 'date-fns';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
+  Animated,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -72,14 +73,38 @@ const PAYMENT_LABELS: Record<PaymentStatus, string> = {
   pending: 'Payment pending',
 };
 
-function InfoRow({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
+function InfoRow({
+  label,
+  value,
+  valueColor,
+}: {
+  label: string;
+  value: string;
+  valueColor?: string;
+}) {
   const { t: translateUi } = useLanguage();
   return (
     <View style={styles.infoRow}>
       <Text style={styles.infoLabel}>{translateUi(label)}</Text>
-      <Text style={[styles.infoValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
+      <Text style={[styles.infoValue, valueColor ? { color: valueColor } : null]}>
+        {translateUi(value)}
+      </Text>
     </View>
   );
+}
+
+function DetailFadeIn({ children }: { children: ReactNode }) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const animation = Animated.timing(opacity, {
+      toValue: 1,
+      duration: 200,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [opacity]);
+  return <Animated.View style={[styles.detailContent, { opacity }]}>{children}</Animated.View>;
 }
 
 export const BookingDetailScreen = ({ navigation, route }: Props) => {
@@ -108,9 +133,11 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
   const [qrError, setQrError] = useState('');
   const booking = getBookingById(route.params.bookingId);
 
-  useFocusEffect(useCallback(() => {
-    void fetchBookings();
-  }, [fetchBookings]));
+  useFocusEffect(
+    useCallback(() => {
+      void fetchBookings();
+    }, [fetchBookings]),
+  );
 
   useEffect(() => {
     if (!booking || !['confirmed', 'active', 'paused'].includes(booking.status)) {
@@ -122,7 +149,8 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     let active = true;
     setQrLoading(true);
     setQrError('');
-    void bookingService.getBookingQr(booking._id)
+    void bookingService
+      .getBookingQr(booking._id)
       .then((response) => {
         if (!active) return;
         setQrPayload(response.data?.payload || null);
@@ -145,24 +173,35 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
 
     let active = true;
     setVehiclesLoading(true);
-    void vehiclesService.getMyVehicles()
+    void vehiclesService
+      .getMyVehicles()
       .then((response) => {
         if (!active) return;
-        const approved = (response.data || []).filter((vehicle) => !vehicle.status || vehicle.status === 'approved');
+        const approved = (response.data || []).filter(
+          (vehicle) => !vehicle.status || vehicle.status === 'approved',
+        );
         setVehicles(approved);
-        setSelectedVehicleId((current) => current || String(approved[0]?._id ?? approved[0]?.id ?? ''));
+        setSelectedVehicleId(
+          (current) => current || String(approved[0]?._id ?? approved[0]?.id ?? ''),
+        );
       })
       .catch((error) => {
         if (active) {
           setVehicleModalVisible(false);
-          showFeedback('error', 'Unable to load vehicles', error instanceof Error ? error.message : 'Unable to load the vehicle list.');
+          showFeedback(
+            'error',
+            'Unable to load vehicles',
+            error instanceof Error ? error.message : 'Unable to load the vehicle list.',
+          );
         }
       })
       .finally(() => {
         if (active) setVehiclesLoading(false);
       });
 
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [vehicleModalVisible]);
 
   const showFeedback = (variant: BookingModalVariant, title: string, message: string) => {
@@ -182,7 +221,11 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
       await action();
       showFeedback('success', successTitle, successMessage);
     } catch (error) {
-      showFeedback('error', 'Action unavailable', error instanceof Error ? error.message : fallbackError);
+      showFeedback(
+        'error',
+        'Action unavailable',
+        error instanceof Error ? error.message : fallbackError,
+      );
     } finally {
       mutationLock.current = false;
       setActionLoading(false);
@@ -219,7 +262,8 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     setActionDialog({
       variant: 'warning',
       title: 'End parking session?',
-      message: 'The final fee will be calculated automatically, with any difference charged to or refunded to your wallet.',
+      message:
+        'The final fee will be calculated automatically, with any difference charged to or refunded to your wallet.',
       primaryLabel: 'Confirm check-out',
       secondaryLabel: 'Keep parking',
       onConfirm: () =>
@@ -242,25 +286,33 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     try {
       const response = await bookingService.getCancellationQuote(booking._id);
       const amount = response.data?.refundAmount;
-      if (typeof amount !== 'number' || !Number.isFinite(amount)) throw new Error('Unable to load the refund amount. Please try again.');
+      if (typeof amount !== 'number' || !Number.isFinite(amount))
+        throw new Error('Unable to load the refund amount. Please try again.');
       setActionDialog({
-      variant: 'error',
-      title: 'Cancel booking?',
-      message: `Estimated refund: ${formatCurrency(amount)}. The booking refund policy applies; the final amount is calculated when cancellation is confirmed.`,
-      primaryLabel: 'Confirm cancellation',
-      secondaryLabel: 'Keep booking',
-      destructive: true,
-      onConfirm: () =>
-        runAction(
-          () => cancelBooking(booking._id),
-          'Booking cancelled',
-          'Booking cancelled. Check your wallet and transaction history for the policy-based refund.',
-          'Cancellation failed',
-        ),
+        variant: 'error',
+        title: 'Cancel booking?',
+        message: `Estimated refund: ${formatCurrency(amount)}. The booking refund policy applies; the final amount is calculated when cancellation is confirmed.`,
+        primaryLabel: 'Confirm cancellation',
+        secondaryLabel: 'Keep booking',
+        destructive: true,
+        onConfirm: () =>
+          runAction(
+            () => cancelBooking(booking._id),
+            'Booking cancelled',
+            'Booking cancelled. Check your wallet and transaction history for the policy-based refund.',
+            'Cancellation failed',
+          ),
       });
     } catch (error) {
-      showFeedback('error', 'Unable to load refund quote', error instanceof Error ? error.message : 'Please try again.');
-    } finally { mutationLock.current = false; setActionLoading(false); }
+      showFeedback(
+        'error',
+        'Unable to load refund quote',
+        error instanceof Error ? error.message : 'Please try again.',
+      );
+    } finally {
+      mutationLock.current = false;
+      setActionLoading(false);
+    }
   };
 
   const handleExtend = async (minutes: number) => {
@@ -273,7 +325,11 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     }
 
     if (!canExtendBookingBy(booking, minutes)) {
-      showFeedback('warning', 'Invalid extension', 'The new end time must be in the future and total duration must be at least one hour.');
+      showFeedback(
+        'warning',
+        'Invalid extension',
+        'The new end time must be in the future and total duration must be at least one hour.',
+      );
       return;
     }
 
@@ -317,7 +373,11 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
       showFeedback('success', 'Vehicle updated', 'The vehicle for this booking has been updated.');
     } catch (error) {
       setVehicleModalVisible(false);
-      showFeedback('error', 'Unable to change vehicle', error instanceof Error ? error.message : 'Failed to change the vehicle.');
+      showFeedback(
+        'error',
+        'Unable to change vehicle',
+        error instanceof Error ? error.message : 'Failed to change the vehicle.',
+      );
     } finally {
       mutationLock.current = false;
       setActionLoading(false);
@@ -328,15 +388,15 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     return (
       <SafeAreaView edges={['top']} style={styles.safe}>
         <StatusBar barStyle="light-content" />
-        <ScreenHeader title={translateUi("Booking details")} onBack={() => navigation.goBack()} />
+        <ScreenHeader title={translateUi('Booking details')} onBack={() => navigation.goBack()} />
         <View style={styles.center}>
           {isLoading ? (
             <ActivityIndicator color={COLORS.gold} size="large" />
           ) : (
             <EmptyState
               icon="calendar-outline"
-              title={translateUi("Booking not found")}
-              message={translateUi("The booking may have changed. Return to the list and refresh.")}
+              title={translateUi('Booking not found')}
+              message={translateUi('The booking may have changed. Return to the list and refresh.')}
             />
           )}
         </View>
@@ -346,213 +406,245 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
 
   const statusConfig = STATUS_LABELS[booking.status];
   const floorName = typeof booking.floorId === 'object' ? booking.floorId.name : booking.floorId;
-  const { canCancel, canChangeVehicle, canCheckIn, canCheckOut, canExtend } = getBookingActionAvailability(booking);
+  const { canCancel, canChangeVehicle, canCheckIn, canCheckOut, canExtend } =
+    getBookingActionAvailability(booking);
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
       <StatusBar barStyle="light-content" />
-      <ScreenHeader title={translateUi("Booking details")} onBack={() => navigation.goBack()} />
+      <ScreenHeader title={translateUi('Booking details')} onBack={() => navigation.goBack()} />
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.statusCard}>
-          <LinearGradient
-            colors={[COLORS.gold, 'transparent']}
-            end={{ x: 1, y: 0 }}
-            start={{ x: 0, y: 0 }}
-            style={styles.cardTopLine}
-          />
-          <View style={styles.statusRow}>
-            <View style={styles.slotCircle}>
-              <Ionicons name="location" size={20} color={COLORS.gold} />
-              <Text style={styles.slotBig}>{booking.slotCode}</Text>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
+        <DetailFadeIn>
+          <View style={styles.statusCard}>
+            <View style={styles.statusRow}>
+              <View style={styles.slotCircle}>
+                <Ionicons name="location" size={20} color={COLORS.gold} />
+                <Text style={styles.slotBig}>{booking.slotCode}</Text>
+              </View>
+              <View style={[styles.statusPill, { backgroundColor: statusConfig.bg }]}>
+                <Text style={[styles.statusText, { color: statusConfig.color }]}>
+                  {translateUi(statusConfig.label)}
+                </Text>
+              </View>
             </View>
-            <View style={[styles.statusPill, { backgroundColor: statusConfig.bg }]}>
-              <Text style={[styles.statusText, { color: statusConfig.color }]}>{translateUi(statusConfig.label)}</Text>
+            {floorName ? (
+              <Text style={styles.floorName}>
+                {translateUi('Floor:')} {floorName}
+              </Text>
+            ) : null}
+            {booking.status === 'active' ||
+            (booking.paymentStatus === 'paid' &&
+              ['pending', 'confirmed', 'paused'].includes(booking.status)) ? (
+              <BookingLocationSection
+                key={booking._id}
+                floorId={
+                  typeof booking.floorId === 'object' ? booking.floorId._id : booking.floorId
+                }
+                slotCode={booking.slotCode}
+              />
+            ) : null}
+          </View>
+
+          {['confirmed', 'active', 'paused'].includes(booking.status) ? (
+            <View style={styles.section}>
+              <SectionTitle>{translateUi('Booking QR')}</SectionTitle>
+              {qrLoading ? (
+                <ActivityIndicator color={COLORS.gold} size="large" />
+              ) : qrPayload ? (
+                <>
+                  <QRCodeDisplay value={qrPayload} reference={booking._id} showBrightnessControl />
+                  <Text style={styles.qrHint}>
+                    {' '}
+                    {translateUi(
+                      'Present this same code on mobile or web to the kiosk or a staff member.',
+                    )}{' '}
+                  </Text>
+                </>
+              ) : (
+                <Text style={styles.qrError}>
+                  {qrError || 'This QR code is no longer available.'}
+                </Text>
+              )}
+            </View>
+          ) : null}
+
+          <View style={styles.section}>
+            <SectionTitle>{translateUi('Booking time')}</SectionTitle>
+            <View style={styles.timeRow}>
+              <View style={styles.timeBlock}>
+                <Text style={styles.timeLabel}>{translateUi('Arrival')}</Text>
+                <Text style={styles.timeValue}>{safeFormat(booking.startTime, 'HH:mm')}</Text>
+                <Text style={styles.timeDate}>{safeFormat(booking.startTime, 'dd/MM/yyyy')}</Text>
+              </View>
+              <View style={styles.timeSep}>
+                <Ionicons name="arrow-forward" size={18} color={COLORS.textMuted} />
+                <Text style={styles.timeDuration}>{booking.paidHours}h</Text>
+              </View>
+              <View style={[styles.timeBlock, styles.timeBlockRight]}>
+                <Text style={styles.timeLabel}>{translateUi('Departure')}</Text>
+                <Text style={styles.timeValue}>{safeFormat(booking.endTime, 'HH:mm')}</Text>
+                <Text style={styles.timeDate}>{safeFormat(booking.endTime, 'dd/MM/yyyy')}</Text>
+              </View>
             </View>
           </View>
-          {floorName ? <Text style={styles.floorName}>{translateUi("Floor:")}{" "}{floorName}</Text> : null}
-          {(booking.status === 'active' || (booking.paymentStatus === 'paid' && ['pending', 'confirmed', 'paused'].includes(booking.status))) ? (
-            <BookingLocationSection
+
+          <View style={styles.section}>
+            <SectionTitle>{translateUi('Vehicle')}</SectionTitle>
+            <View style={styles.vehicleContent}>
+              <View style={styles.plateBig}>
+                <Ionicons name="car-sport-outline" size={26} color={COLORS.goldLight} />
+                <Text style={styles.plateBigText}>{booking.licensePlate}</Text>
+              </View>
+              {canChangeVehicle ? (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  disabled={actionLoading}
+                  style={styles.changeVehicleBtn}
+                  onPress={() => setVehicleModalVisible(true)}
+                >
+                  <Ionicons name="swap-horizontal-outline" size={18} color={COLORS.staffBlue} />
+                  <Text style={styles.changeVehicleText}>{translateUi('Change vehicle')}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+
+          <View style={styles.section}>
+            <SectionTitle>{translateUi('Payment')}</SectionTitle>
+            <View>
+              <InfoRow
+                label={translateUi('Method')}
+                value={booking.paymentMethod === 'vietqr' ? 'VietQR' : 'VALO Wallet'}
+              />
+              <View style={styles.divider} />
+              <InfoRow
+                label={translateUi('Status')}
+                value={PAYMENT_LABELS[booking.paymentStatus]}
+                valueColor={booking.paymentStatus === 'paid' ? COLORS.success : undefined}
+              />
+              <View style={styles.divider} />
+              <InfoRow
+                label={translateUi('Prepaid')}
+                value={formatCurrency(booking.prepaidAmount)}
+              />
+              {booking.serviceAmount > 0 ? (
+                <>
+                  <View style={styles.divider} />
+                  <InfoRow
+                    label={translateUi('Services')}
+                    value={formatCurrency(booking.serviceAmount)}
+                  />
+                </>
+              ) : null}
+              {(booking.refundAmount ?? 0) > 0 ? (
+                <>
+                  <View style={styles.divider} />
+                  <InfoRow
+                    label={translateUi('Refund')}
+                    value={`-${formatCurrency(booking.refundAmount ?? 0)}`}
+                    valueColor={COLORS.success}
+                  />
+                </>
+              ) : null}
+              <View style={[styles.divider, styles.strongDivider]} />
+              <View style={styles.infoRow}>
+                <Text style={styles.totalLabel}>{translateUi('Total')}</Text>
+                <Text style={styles.totalValue}>
+                  {formatCurrency(booking.finalAmount ?? booking.prepaidAmount ?? 0)}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {booking.status === 'completed' &&
+          (booking.canSubmitFeedback || booking.feedbackSummary) ? (
+            <BookingFeedbackSection
               key={booking._id}
-              floorId={typeof booking.floorId === 'object' ? booking.floorId._id : booking.floorId}
-              slotCode={booking.slotCode}
+              bookingId={booking._id}
+              canSubmit={booking.canSubmitFeedback === true}
             />
           ) : null}
-        </View>
 
-        {['confirmed', 'active', 'paused'].includes(booking.status) ? (
-          <View style={styles.section}>
-            <SectionTitle>{translateUi("Booking QR")}</SectionTitle>
-            {qrLoading ? (
-              <ActivityIndicator color={COLORS.gold} size="large" />
-            ) : qrPayload ? (
-              <>
-                <QRCodeDisplay
-                  value={qrPayload}
-                  reference={booking._id}
-                  showBrightnessControl
-                />
-                <Text style={styles.qrHint}>
-                  {" "}{translateUi("Present this same code on mobile or web to the kiosk or a staff member.")}{" "}</Text>
-              </>
-            ) : (
-              <Text style={styles.qrError}>{qrError || 'This QR code is no longer available.'}</Text>
-            )}
-          </View>
-        ) : null}
-
-        <View style={styles.section}>
-          <SectionTitle>{translateUi("Booking time")}</SectionTitle>
-          <View style={styles.timeRow}>
-            <View style={styles.timeBlock}>
-              <Text style={styles.timeLabel}>{translateUi("Arrival")}</Text>
-              <Text style={styles.timeValue}>{safeFormat(booking.startTime, 'HH:mm')}</Text>
-              <Text style={styles.timeDate}>{safeFormat(booking.startTime, 'dd/MM/yyyy')}</Text>
+          {canExtend || canCancel ? (
+            <View style={styles.managementRow}>
+              {canExtend ? (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  disabled={actionLoading}
+                  style={[styles.managementBtn, styles.extendBtn]}
+                  onPress={() => setExtendModalVisible(true)}
+                >
+                  <Ionicons name="time-outline" size={19} color={COLORS.gold} />
+                  <Text style={styles.extendText}>{translateUi('Extend')}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {canCancel ? (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  disabled={actionLoading}
+                  style={[styles.managementBtn, styles.cancelBtn]}
+                  onPress={handleCancel}
+                >
+                  <Ionicons name="trash-outline" size={19} color={COLORS.error} />
+                  <Text style={styles.cancelText}>{translateUi('Cancel booking')}</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
-            <View style={styles.timeSep}>
-              <Ionicons name="arrow-forward" size={18} color={COLORS.textMuted} />
-              <Text style={styles.timeDuration}>{booking.paidHours}h</Text>
-            </View>
-            <View style={[styles.timeBlock, styles.timeBlockRight]}>
-              <Text style={styles.timeLabel}>{translateUi("Departure")}</Text>
-              <Text style={styles.timeValue}>{safeFormat(booking.endTime, 'HH:mm')}</Text>
-              <Text style={styles.timeDate}>{safeFormat(booking.endTime, 'dd/MM/yyyy')}</Text>
-            </View>
-          </View>
-        </View>
+          ) : null}
 
-        <View style={styles.section}>
-          <SectionTitle>{translateUi("Vehicle")}</SectionTitle>
-          <View style={styles.infoCard}>
-            <View style={styles.plateBig}>
-              <Text style={styles.plateBigText}>{booking.licensePlate}</Text>
-            </View>
-            {canChangeVehicle ? (
-              <TouchableOpacity
-                activeOpacity={0.8}
-                disabled={actionLoading}
-                style={styles.changeVehicleBtn}
-                onPress={() => setVehicleModalVisible(true)}
-              >
-                <Ionicons name="swap-horizontal-outline" size={18} color={COLORS.staffBlue} />
-                <Text style={styles.changeVehicleText}>{translateUi("Change vehicle")}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <SectionTitle>{translateUi("Payment")}</SectionTitle>
-          <View style={styles.infoCard}>
-            <InfoRow label={translateUi("Method")} value={booking.paymentMethod === 'vietqr' ? 'VietQR' : 'VALO Wallet'} />
-            <View style={styles.divider} />
-            <InfoRow
-              label={translateUi("Status")}
-              value={PAYMENT_LABELS[booking.paymentStatus]}
-              valueColor={booking.paymentStatus === 'paid' ? COLORS.success : undefined}
-            />
-            <View style={styles.divider} />
-            <InfoRow label={translateUi("Prepaid")} value={formatCurrency(booking.prepaidAmount)} />
-            {booking.serviceAmount > 0 ? (
-              <>
-                <View style={styles.divider} />
-                <InfoRow label={translateUi("Services")} value={formatCurrency(booking.serviceAmount)} />
-              </>
-            ) : null}
-            {(booking.refundAmount ?? 0) > 0 ? (
-              <>
-                <View style={styles.divider} />
-                <InfoRow
-                  label={translateUi("Refund")}
-                  value={`-${formatCurrency(booking.refundAmount ?? 0)}`}
-                  valueColor={COLORS.success}
-                />
-              </>
-            ) : null}
-            <View style={[styles.divider, styles.strongDivider]} />
-            <View style={styles.infoRow}>
-              <Text style={styles.totalLabel}>{translateUi("Total")}</Text>
-              <Text style={styles.totalValue}>{formatCurrency(booking.finalAmount ?? booking.prepaidAmount ?? 0)}</Text>
-            </View>
-          </View>
-        </View>
-
-        {booking.status === 'completed' && (booking.canSubmitFeedback || booking.feedbackSummary) ? (
-          <BookingFeedbackSection key={booking._id} bookingId={booking._id} canSubmit={booking.canSubmitFeedback === true} />
-        ) : null}
-
-        {canExtend || canCancel ? (
-          <View style={styles.managementRow}>
-            {canExtend ? (
-              <TouchableOpacity
-                activeOpacity={0.8}
-                disabled={actionLoading}
-                style={[styles.managementBtn, styles.extendBtn]}
-                onPress={() => setExtendModalVisible(true)}
-              >
-                <Ionicons name="time-outline" size={19} color={COLORS.gold} />
-                <Text style={styles.extendText}>{translateUi("Extend")}</Text>
-              </TouchableOpacity>
-            ) : null}
-            {canCancel ? (
-              <TouchableOpacity
-                activeOpacity={0.8}
-                disabled={actionLoading}
-                style={[styles.managementBtn, styles.cancelBtn]}
-                onPress={handleCancel}
-              >
-                <Ionicons name="trash-outline" size={19} color={COLORS.error} />
-                <Text style={styles.cancelText}>{translateUi("Cancel booking")}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        ) : null}
-
-        {canCheckIn || canCheckOut ? (
-          <View style={styles.actionsRow}>
-            {canCheckIn ? (
-              <TouchableOpacity
-                activeOpacity={0.8}
-                disabled={actionLoading}
-                style={styles.checkInBtn}
-                onPress={handleCheckIn}
-              >
-                {actionLoading ? (
-                  <ActivityIndicator color={COLORS.staffBlue} size="small" />
-                ) : (
-                  <>
-                    <Ionicons name="log-in-outline" size={20} color={COLORS.staffBlue} />
-                    <Text style={styles.checkInText}>{translateUi("Check-in")}</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            ) : null}
-            {canCheckOut ? (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                disabled={actionLoading}
-                style={styles.checkoutBtn}
-                onPress={handleCheckOut}
-              >
-                <LinearGradient
-                  colors={[COLORS.goldLight, COLORS.gold, COLORS.goldDark]}
-                  end={{ x: 1, y: 0 }}
-                  start={{ x: 0, y: 0 }}
-                  style={styles.checkoutGrad}
+          {canCheckIn || canCheckOut ? (
+            <View style={styles.actionsRow}>
+              {canCheckIn ? (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  disabled={actionLoading}
+                  style={styles.checkInBtn}
+                  onPress={handleCheckIn}
                 >
                   {actionLoading ? (
-                    <ActivityIndicator color={COLORS.textInverse} size="small" />
+                    <ActivityIndicator color={COLORS.staffBlue} size="small" />
                   ) : (
                     <>
-                      <Ionicons name="log-out-outline" size={20} color={COLORS.textInverse} />
-                      <Text style={styles.checkoutText}>{translateUi("Check-out")}</Text>
+                      <Ionicons name="log-in-outline" size={20} color={COLORS.staffBlue} />
+                      <Text style={styles.checkInText}>{translateUi('Check-in')}</Text>
                     </>
                   )}
-                </LinearGradient>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        ) : null}
+                </TouchableOpacity>
+              ) : null}
+              {canCheckOut ? (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  disabled={actionLoading}
+                  style={styles.checkoutBtn}
+                  onPress={handleCheckOut}
+                >
+                  <LinearGradient
+                    colors={[COLORS.goldLight, COLORS.gold, COLORS.goldDark]}
+                    end={{ x: 1, y: 0 }}
+                    start={{ x: 0, y: 0 }}
+                    style={styles.checkoutGrad}
+                  >
+                    {actionLoading ? (
+                      <ActivityIndicator color={COLORS.textInverse} size="small" />
+                    ) : (
+                      <>
+                        <Ionicons name="log-out-outline" size={20} color={COLORS.textInverse} />
+                        <Text style={styles.checkoutText}>{translateUi('Check-out')}</Text>
+                      </>
+                    )}
+                  </LinearGradient>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+        </DetailFadeIn>
       </ScrollView>
 
       <AppSheet
@@ -561,50 +653,63 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
         subtitle="Only approved vehicles can be used for this booking."
         busy={actionLoading}
         onClose={() => setVehicleModalVisible(false)}
-        footer={(
-            <TouchableOpacity
-              activeOpacity={0.8}
-              disabled={!selectedVehicleId || actionLoading || vehiclesLoading}
-              style={[styles.vehicleConfirmBtn, (!selectedVehicleId || vehiclesLoading) && styles.vehicleConfirmDisabled]}
-              onPress={() => void handleChangeVehicle()}
-            >
-              {actionLoading ? <ActivityIndicator color={COLORS.textInverse} size="small" /> : <Text style={styles.vehicleConfirmText}>{translateUi("Confirm vehicle")}</Text>}
-            </TouchableOpacity>
-        )}
-      >
-            {vehiclesLoading ? (
-              <ActivityIndicator color={COLORS.gold} size="large" style={styles.vehicleLoader} />
+        footer={
+          <TouchableOpacity
+            activeOpacity={0.8}
+            disabled={!selectedVehicleId || actionLoading || vehiclesLoading}
+            style={[
+              styles.vehicleConfirmBtn,
+              (!selectedVehicleId || vehiclesLoading) && styles.vehicleConfirmDisabled,
+            ]}
+            onPress={() => void handleChangeVehicle()}
+          >
+            {actionLoading ? (
+              <ActivityIndicator color={COLORS.textInverse} size="small" />
             ) : (
-              <View style={styles.vehicleOptions}>
-                {vehicles.map((vehicle) => {
-                  const vehicleId = String(vehicle._id ?? vehicle.id);
-                  const selected = vehicleId === selectedVehicleId;
-                  return (
-                    <TouchableOpacity
-                      key={vehicleId}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected, disabled: actionLoading }}
-                      accessibilityLabel={vehicle.licensePlate}
-                      disabled={actionLoading}
-                      activeOpacity={0.8}
-                      style={[styles.vehicleOption, selected && styles.vehicleOptionSelected]}
-                      onPress={() => setSelectedVehicleId(vehicleId)}
-                    >
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={styles.vehiclePlate}>{vehicle.licensePlate}</Text>
-                        <Text style={styles.vehicleMeta}>{[vehicle.brand, vehicle.model].filter(Boolean).join(' ')}</Text>
-                      </View>
-                      <Ionicons
-                        name={selected ? 'radio-button-on' : 'radio-button-off'}
-                        size={20}
-                        color={selected ? COLORS.gold : COLORS.textMuted}
-                      />
-                    </TouchableOpacity>
-                  );
-                })}
-                {!vehicles.length ? <Text style={styles.modalNote}>{translateUi("You do not have any approved vehicles.")}</Text> : null}
-              </View>
+              <Text style={styles.vehicleConfirmText}>{translateUi('Confirm vehicle')}</Text>
             )}
+          </TouchableOpacity>
+        }
+      >
+        {vehiclesLoading ? (
+          <ActivityIndicator color={COLORS.gold} size="large" style={styles.vehicleLoader} />
+        ) : (
+          <View style={styles.vehicleOptions}>
+            {vehicles.map((vehicle) => {
+              const vehicleId = String(vehicle._id ?? vehicle.id);
+              const selected = vehicleId === selectedVehicleId;
+              return (
+                <TouchableOpacity
+                  key={vehicleId}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected, disabled: actionLoading }}
+                  accessibilityLabel={vehicle.licensePlate}
+                  disabled={actionLoading}
+                  activeOpacity={0.8}
+                  style={[styles.vehicleOption, selected && styles.vehicleOptionSelected]}
+                  onPress={() => setSelectedVehicleId(vehicleId)}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.vehiclePlate}>{vehicle.licensePlate}</Text>
+                    <Text style={styles.vehicleMeta}>
+                      {[vehicle.brand, vehicle.model].filter(Boolean).join(' ')}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name={selected ? 'radio-button-on' : 'radio-button-off'}
+                    size={20}
+                    color={selected ? COLORS.gold : COLORS.textMuted}
+                  />
+                </TouchableOpacity>
+              );
+            })}
+            {!vehicles.length ? (
+              <Text style={styles.modalNote}>
+                {translateUi('You do not have any approved vehicles.')}
+              </Text>
+            ) : null}
+          </View>
+        )}
       </AppSheet>
       <AppSheet
         visible={extendModalVisible}
@@ -613,42 +718,48 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
         busy={actionLoading}
         onClose={() => setExtendModalVisible(false)}
       >
-        <Text style={styles.modalSubtitle}>{translateUi('Current end time:')} {safeFormat(booking.endTime, 'HH:mm dd/MM/yyyy')}</Text>
-            <View style={styles.extensionOptions}>
-              {EXTENSION_OPTIONS.map((minutes) => {
-                const optionAvailable = canExtendBookingBy(booking, minutes);
-                return (
-                  <TouchableOpacity
-                    key={minutes}
-                    activeOpacity={0.8}
-                    disabled={actionLoading || !optionAvailable}
-                    style={[styles.extensionOption, !optionAvailable && styles.extensionOptionDisabled]}
-                    onPress={() => void handleExtend(minutes)}
-                  >
-                    {extendingMinutes === minutes ? (
-                      <ActivityIndicator color={COLORS.gold} size="small" />
-                    ) : (
-                      <>
-                        <Ionicons
-                          name="add-circle-outline"
-                          size={20}
-                          color={optionAvailable ? COLORS.gold : COLORS.textMuted}
-                        />
-                        <Text
-                          style={[
-                            styles.extensionOptionText,
-                            !optionAvailable && styles.extensionOptionTextDisabled,
-                          ]}
-                        >
-                          {translateUi('Add {minutes} minutes', { minutes })}
-                        </Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-        <Text style={styles.modalNote}>{translateUi('Any additional fee will be charged to your wallet after availability is verified.')}</Text>
+        <Text style={styles.modalSubtitle}>
+          {translateUi('Current end time:')} {safeFormat(booking.endTime, 'HH:mm dd/MM/yyyy')}
+        </Text>
+        <View style={styles.extensionOptions}>
+          {EXTENSION_OPTIONS.map((minutes) => {
+            const optionAvailable = canExtendBookingBy(booking, minutes);
+            return (
+              <TouchableOpacity
+                key={minutes}
+                activeOpacity={0.8}
+                disabled={actionLoading || !optionAvailable}
+                style={[styles.extensionOption, !optionAvailable && styles.extensionOptionDisabled]}
+                onPress={() => void handleExtend(minutes)}
+              >
+                {extendingMinutes === minutes ? (
+                  <ActivityIndicator color={COLORS.gold} size="small" />
+                ) : (
+                  <>
+                    <Ionicons
+                      name="add-circle-outline"
+                      size={20}
+                      color={optionAvailable ? COLORS.gold : COLORS.textMuted}
+                    />
+                    <Text
+                      style={[
+                        styles.extensionOptionText,
+                        !optionAvailable && styles.extensionOptionTextDisabled,
+                      ]}
+                    >
+                      {translateUi('Add {minutes} minutes', { minutes })}
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <Text style={styles.modalNote}>
+          {translateUi(
+            'Any additional fee will be charged to your wallet after availability is verified.',
+          )}
+        </Text>
       </AppSheet>
 
       <BookingActionModal
@@ -672,47 +783,57 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.background },
   center: { alignItems: 'center', flex: 1, justifyContent: 'center' },
-  scroll: { gap: SPACING.lg, padding: SPACING.lg, paddingBottom: SPACING.xxl },
+  scroll: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.sm, paddingBottom: 140 },
+  detailContent: { gap: SPACING.md },
   statusCard: {
-    backgroundColor: COLORS.surface,
-    borderColor: 'rgba(212,175,55,0.2)',
-    borderRadius: RADIUS.xl,
-    borderWidth: 1,
+    borderBottomColor: COLORS.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: SPACING.sm,
-    overflow: 'hidden',
-    padding: SPACING.lg,
+    paddingBottom: SPACING.md,
   },
-  cardTopLine: { height: 2, left: 0, position: 'absolute', right: 0, top: 0 },
-  statusRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm, justifyContent: 'space-between' },
+  statusRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+    justifyContent: 'space-between',
+  },
   slotCircle: { alignItems: 'center', flexDirection: 'row', gap: SPACING.xs },
-  slotBig: { color: COLORS.textPrimary, fontSize: FONT_SIZES.xxl, fontWeight: '800' },
-  statusPill: { borderRadius: RADIUS.round, paddingHorizontal: SPACING.md, paddingVertical: 5 },
-  statusText: { fontSize: FONT_SIZES.sm, fontWeight: '600' },
+  slotBig: { flexShrink: 1, color: COLORS.textPrimary, fontSize: FONT_SIZES.xl, fontWeight: '700' },
+  statusPill: {
+    maxWidth: '100%',
+    borderRadius: RADIUS.round,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 5,
+  },
+  statusText: { fontSize: FONT_SIZES.xs, lineHeight: 18, fontWeight: '600' },
   floorName: { color: COLORS.textSecondary, fontSize: FONT_SIZES.sm },
-  section: { gap: SPACING.sm },
+  section: {
+    gap: SPACING.sm,
+    paddingBottom: SPACING.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.border,
+  },
   timeRow: {
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
     flexDirection: 'row',
-    padding: SPACING.lg,
+    paddingVertical: SPACING.sm,
+    gap: SPACING.sm,
   },
-  timeBlock: { flex: 1 },
+  timeBlock: { flex: 1, minWidth: 0, gap: 3 },
   timeBlockRight: { alignItems: 'flex-end' },
   timeLabel: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs },
-  timeValue: { color: COLORS.textPrimary, fontSize: FONT_SIZES.xl, lineHeight: 28, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  timeDate: { color: COLORS.textSecondary, fontSize: FONT_SIZES.xs },
-  timeSep: { alignItems: 'center', paddingHorizontal: SPACING.sm },
-  timeDuration: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, marginTop: 2 },
-  infoCard: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    padding: SPACING.md,
+  timeValue: {
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.xl,
+    lineHeight: 28,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
+  timeDate: { color: COLORS.textSecondary, fontSize: FONT_SIZES.xs },
+  timeSep: { alignItems: 'center', flexShrink: 1, paddingHorizontal: SPACING.xs },
+  timeDuration: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, marginTop: 2 },
+  vehicleContent: { gap: SPACING.xs },
   qrHint: {
     color: COLORS.textMuted,
     fontSize: FONT_SIZES.sm,
@@ -726,27 +847,32 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   plateBig: {
-    alignSelf: 'center',
-    backgroundColor: COLORS.surfaceElevated,
-    borderColor: COLORS.borderLight,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.border,
     borderRadius: RADIUS.md,
-    borderWidth: 2,
-    paddingHorizontal: SPACING.xl,
+    borderWidth: 1,
+    paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.md,
   },
   plateBigText: {
+    flexShrink: 1,
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.xxl,
-    fontWeight: '800',
-    letterSpacing: 3,
+    fontSize: FONT_SIZES.xl,
+    lineHeight: 28,
+    fontWeight: '700',
+    letterSpacing: 0.8,
   },
   changeVehicleBtn: {
     alignItems: 'center',
     alignSelf: 'center',
     flexDirection: 'row',
     gap: SPACING.xs,
-    marginTop: SPACING.md,
-    paddingVertical: SPACING.xs,
+    marginTop: SPACING.xs,
+    paddingVertical: SPACING.sm,
     minHeight: 44,
   },
   changeVehicleText: { color: COLORS.staffBlue, fontSize: FONT_SIZES.sm, fontWeight: '700' },
@@ -758,11 +884,26 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
   },
   infoLabel: { color: COLORS.textSecondary, fontSize: FONT_SIZES.sm, lineHeight: 20, flex: 1 },
-  infoValue: { color: COLORS.textPrimary, fontSize: FONT_SIZES.sm, lineHeight: 20, fontWeight: '500', flex: 1.4, textAlign: 'right' },
-  divider: { backgroundColor: COLORS.border, height: 1, marginVertical: 2 },
+  infoValue: {
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.sm,
+    lineHeight: 20,
+    fontWeight: '500',
+    flex: 1.4,
+    textAlign: 'right',
+  },
+  divider: { backgroundColor: COLORS.border, height: StyleSheet.hairlineWidth },
   strongDivider: { backgroundColor: COLORS.borderLight },
   totalLabel: { color: COLORS.textPrimary, fontSize: FONT_SIZES.sm, fontWeight: '700' },
-  totalValue: { color: COLORS.gold, fontSize: FONT_SIZES.lg, lineHeight: 24, fontWeight: '700', fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
+  totalValue: {
+    color: COLORS.goldLight,
+    fontSize: FONT_SIZES.xl,
+    lineHeight: 28,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    textAlign: 'right',
+  },
   actionsRow: { flexDirection: 'row', gap: SPACING.md, marginTop: SPACING.sm },
   managementRow: { flexDirection: 'row', gap: SPACING.md, marginTop: SPACING.sm },
   managementBtn: {
@@ -777,9 +918,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   extendBtn: { backgroundColor: 'rgba(212,175,55,0.1)', borderColor: COLORS.gold },
-  extendText: { color: COLORS.gold, fontSize: FONT_SIZES.md, lineHeight: 24, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
+  extendText: {
+    color: COLORS.gold,
+    fontSize: FONT_SIZES.md,
+    lineHeight: 24,
+    fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   cancelBtn: { backgroundColor: 'rgba(255,77,77,0.1)', borderColor: COLORS.error },
-  cancelText: { color: COLORS.error, fontSize: FONT_SIZES.md, lineHeight: 24, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
+  cancelText: {
+    color: COLORS.error,
+    fontSize: FONT_SIZES.md,
+    lineHeight: 24,
+    fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   checkInBtn: {
     alignItems: 'center',
     backgroundColor: 'rgba(96,180,255,0.12)',
@@ -793,7 +948,14 @@ const styles = StyleSheet.create({
     padding: 12,
     justifyContent: 'center',
   },
-  checkInText: { color: COLORS.staffBlue, fontSize: FONT_SIZES.md, lineHeight: 24, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
+  checkInText: {
+    color: COLORS.staffBlue,
+    fontSize: FONT_SIZES.md,
+    lineHeight: 24,
+    fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   checkoutBtn: { borderRadius: RADIUS.md, flex: 1, overflow: 'hidden' },
   checkoutGrad: {
     alignItems: 'center',
@@ -803,7 +965,14 @@ const styles = StyleSheet.create({
     padding: 12,
     justifyContent: 'center',
   },
-  checkoutText: { color: COLORS.textInverse, fontSize: FONT_SIZES.md, lineHeight: 24, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
+  checkoutText: {
+    color: COLORS.textInverse,
+    fontSize: FONT_SIZES.md,
+    lineHeight: 24,
+    fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   modalOverlay: {
     alignItems: 'center',
     backgroundColor: 'rgba(0,0,0,0.72)',
@@ -842,7 +1011,12 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     textAlign: 'center',
   },
-  modalHint: { color: COLORS.textPrimary, fontSize: FONT_SIZES.sm, fontWeight: '600', marginTop: SPACING.lg },
+  modalHint: {
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.sm,
+    fontWeight: '600',
+    marginTop: SPACING.lg,
+  },
   extensionOptions: { gap: SPACING.sm, marginTop: SPACING.md, width: '100%' },
   vehicleLoader: { marginVertical: SPACING.xl },
   vehicleOptions: { gap: SPACING.sm, marginTop: SPACING.lg, width: '100%' },
@@ -882,7 +1056,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   extensionOptionText: { color: COLORS.gold, fontSize: FONT_SIZES.md, fontWeight: '700' },
-  extensionOptionDisabled: { backgroundColor: COLORS.surfaceElevated, borderColor: COLORS.border, opacity: 0.55 },
+  extensionOptionDisabled: {
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
+    opacity: 0.55,
+  },
   extensionOptionTextDisabled: { color: COLORS.textMuted },
   modalNote: {
     color: COLORS.textMuted,

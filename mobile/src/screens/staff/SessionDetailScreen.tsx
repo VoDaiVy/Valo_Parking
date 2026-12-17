@@ -5,21 +5,24 @@ import { Ionicons } from '@expo/vector-icons';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { format } from 'date-fns';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Image,
   Modal,
   Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
+  type StyleProp,
+  type ViewStyle,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FadeInView, StaffHeader, StatusBadge } from '@/components/staff';
+import { StatusBadge } from '@/components/staff';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { formatCurrency } from '@/utils/formatters';
 import type { StaffSessionStackParamList } from './SessionListScreen';
@@ -27,6 +30,29 @@ import { SessionActionsPanel } from '@/components/staff/SessionActionsPanel';
 
 type Props = NativeStackScreenProps<StaffSessionStackParamList, 'SessionDetail'>;
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+function FadeInView({
+  children,
+  style,
+  delay = 0,
+}: {
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  delay?: number;
+}) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const animation = Animated.timing(opacity, {
+      toValue: 1,
+      duration: 200,
+      delay,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [delay, opacity]);
+  return <Animated.View style={[style, { opacity }]}>{children}</Animated.View>;
+}
 
 const SOURCE_LABELS: Record<string, string> = {
   kiosk: 'Self-service kiosk',
@@ -67,8 +93,8 @@ function DetailLine({
       </View>
       <View style={styles.lineCopy}>
         <Text style={styles.lineLabel}>{translateUi(label)}</Text>
-        <Text numberOfLines={1} style={[styles.lineValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
       </View>
+      <Text style={[styles.lineValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
     </View>
   );
 }
@@ -93,12 +119,9 @@ function EvidenceRow({
 
   return (
     <View style={styles.evidenceRow}>
-      <View style={[styles.evidenceIcon, { backgroundColor: `${tone}14` }]}>
+      <View style={styles.evidenceHeading}>
         <Ionicons name="camera-outline" size={18} color={tone} />
-      </View>
-      <View style={styles.evidenceCopy}>
         <Text style={styles.evidenceTitle}>{translateUi(label)}</Text>
-        <Text numberOfLines={1} style={styles.evidenceMeta}>{meta}</Text>
       </View>
       {hasImage ? (
         <TouchableOpacity
@@ -118,16 +141,23 @@ function EvidenceRow({
             source={{ uri: imageUrl as string }}
             style={styles.thumbImage}
           />
-          {loading ? <ActivityIndicator color={tone} size="small" style={StyleSheet.absoluteFill} /> : null}
+          {loading ? (
+            <ActivityIndicator color={tone} size="small" style={StyleSheet.absoluteFill} />
+          ) : null}
         </TouchableOpacity>
       ) : (
         <View style={styles.emptyThumb}>
-          <Ionicons name={failed ? 'cloud-offline-outline' : 'camera-outline'} size={20} color={COLORS.textMuted} />
-          <Text numberOfLines={1} style={styles.emptyThumbText}>
+          <Ionicons
+            name={failed ? 'cloud-offline-outline' : 'camera-outline'}
+            size={20}
+            color={COLORS.textMuted}
+          />
+          <Text style={styles.emptyThumbText}>
             {failed ? 'Image failed' : `No ${label.toLowerCase()} image`}
           </Text>
         </View>
       )}
+      <Text style={styles.evidenceMeta}>{meta}</Text>
     </View>
   );
 }
@@ -144,18 +174,26 @@ export const SessionDetailScreen = ({ navigation, route }: Props) => {
     ? Math.floor((checkOut.getTime() - checkIn.getTime()) / 60000)
     : Math.floor((Date.now() - checkIn.getTime()) / 60000);
   const isActive = session.status === 'active';
-  const statusTone = COLORS.success;
   const paymentStatus = session.paymentStatus ?? 'unpaid';
 
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
       <StatusBar barStyle="light-content" />
-      <StaffHeader
-        eyebrow="Sessions"
-        title={translateUi("Session details")}
-        onBack={() => navigation.goBack()}
-        right={<StatusBadge label={isActive ? translateUi("Active") : translateUi("Done")} tone="success" />}
-      />
+      <View style={styles.header}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={translateUi('Go back')}
+          onPress={() => navigation.goBack()}
+          style={styles.backButton}
+        >
+          <Ionicons name="arrow-back" size={22} color={COLORS.textSecondary} />
+        </Pressable>
+        <Text style={styles.headerTitle}>{translateUi('Session details')}</Text>
+        <StatusBadge
+          label={isActive ? translateUi('Active') : translateUi('Done')}
+          tone={isActive ? 'info' : 'success'}
+        />
+      </View>
 
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingBottom: tabBarHeight + SPACING.lg }]}
@@ -164,56 +202,73 @@ export const SessionDetailScreen = ({ navigation, route }: Props) => {
         <FadeInView>
           <View style={styles.summary}>
             <View style={styles.summaryTop}>
-              <Text adjustsFontSizeToFit numberOfLines={1} style={styles.plate}>{session.licensePlate}</Text>
-              <View style={[styles.inlineStatus, { borderColor: `${statusTone}44`, backgroundColor: `${statusTone}14` }]}>
-                <View style={[styles.statusDot, { backgroundColor: statusTone }]} />
-                <Text style={[styles.inlineStatusText, { color: statusTone }]}>{isActive ? translateUi("Active") : translateUi("Done")}</Text>
-              </View>
+              <Ionicons name="car-sport-outline" size={28} color={COLORS.goldLight} />
+              <Text style={styles.plate}>{session.licensePlate}</Text>
             </View>
             <View style={styles.spaceRow}>
-              <Ionicons name="location" size={15} color={COLORS.gold} />
-              <Text numberOfLines={1} style={styles.spaceText}>{session.parkingSlot ?? 'Space not assigned'}</Text>
+              <Ionicons name="location-outline" size={15} color={COLORS.textMuted} />
+              <Text style={styles.spaceText}>
+                {session.parkingSlot ?? 'Space not assigned'} ·{' '}
+                {translateUi(SOURCE_LABELS[session.source ?? ''] ?? session.source ?? 'Unknown')}
+              </Text>
             </View>
             <View style={styles.timelineRow}>
               <View style={styles.timeCell}>
-                <Text style={styles.timeLabel}>{translateUi("Check-in")}</Text>
+                <Text style={styles.timeLabel}>{translateUi('Check-in')}</Text>
                 <Text style={styles.timeValue}>{format(checkIn, 'HH:mm')}</Text>
                 <Text style={styles.timeMeta}>{format(checkIn, 'dd/MM')}</Text>
               </View>
               <View style={styles.durationCell}>
+                <Text style={styles.timeLabel}>{translateUi('Duration')}</Text>
                 <Text style={styles.duration}>{durationLabel(elapsedMins)}</Text>
-                <View style={styles.durationLine} />
               </View>
               <View style={[styles.timeCell, styles.timeCellRight]}>
-                <Text style={styles.timeLabel}>{translateUi("Check-out")}</Text>
-                <Text style={[styles.timeValue, !checkOut && styles.mutedValue]}>{checkOut ? format(checkOut, 'HH:mm') : '--:--'}</Text>
-                <Text style={styles.timeMeta}>{checkOut ? format(checkOut, 'dd/MM') : translateUi("Pending")}</Text>
+                <Text style={styles.timeLabel}>{translateUi('Check-out')}</Text>
+                <Text style={[styles.timeValue, !checkOut && styles.mutedValue]}>
+                  {checkOut ? format(checkOut, 'HH:mm') : '--:--'}
+                </Text>
+                <Text style={styles.timeMeta}>
+                  {checkOut ? format(checkOut, 'dd/MM') : translateUi('Pending')}
+                </Text>
               </View>
+            </View>
+            <View style={styles.timelineTrack}>
+              <View style={[styles.timelineDot, { backgroundColor: COLORS.staffBlue }]} />
+              <View style={styles.timelineRule} />
+              <View style={[styles.timelineDot, { backgroundColor: COLORS.goldLight }]} />
+              <View style={styles.timelineRule} />
+              <View
+                style={[
+                  styles.timelineDot,
+                  { backgroundColor: checkOut ? COLORS.success : COLORS.borderLight },
+                ]}
+              />
             </View>
           </View>
         </FadeInView>
 
         <FadeInView delay={60} style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>{translateUi("Security records")}</Text>
+            <Text style={styles.sectionTitle}>{translateUi('Security records')}</Text>
             <View style={styles.evidenceBadge}>
               <Ionicons name="shield-checkmark-outline" size={13} color={COLORS.staffBlue} />
               <Text style={styles.evidenceBadgeText}>
-                {[session.entryImage_url, session.exitImage_url].filter(Boolean).length}{translateUi("/2 images")}{" "}</Text>
+                {[session.entryImage_url, session.exitImage_url].filter(Boolean).length}
+                {translateUi('/2 images')}{' '}
+              </Text>
             </View>
           </View>
-          <View style={styles.rowsPanel}>
+          <View style={styles.evidenceColumns}>
             <EvidenceRow
               imageUrl={session.entryImage_url}
-              label={translateUi("Entry")}
+              label={translateUi('Entry')}
               meta={session.checkInTime ? format(checkIn, 'HH:mm:ss dd/MM/yyyy') : 'Not recorded'}
               onPreview={setPreviewImage}
               tone={COLORS.staffBlue}
             />
-            <View style={styles.divider} />
             <EvidenceRow
               imageUrl={session.exitImage_url}
-              label={translateUi("Exit")}
+              label={translateUi('Exit')}
               meta={checkOut ? format(checkOut, 'HH:mm:ss dd/MM/yyyy') : 'Not recorded'}
               onPreview={setPreviewImage}
               tone={COLORS.success}
@@ -222,23 +277,29 @@ export const SessionDetailScreen = ({ navigation, route }: Props) => {
         </FadeInView>
 
         <FadeInView delay={110} style={styles.section}>
-          <Text style={styles.sectionTitle}>{translateUi("Operations")}</Text>
-          <View style={styles.rowsPanel}>
+          <Text style={styles.sectionTitle}>{translateUi('Operations')}</Text>
+          <View>
             <DetailLine
               icon="car-outline"
-              label={translateUi("Vehicle type")}
-              value={VEHICLE_TYPE_LABELS[session.vehicleType ?? ''] ?? session.vehicleType ?? 'Unknown'}
+              label={translateUi('Vehicle type')}
+              value={
+                VEHICLE_TYPE_LABELS[session.vehicleType ?? ''] ?? session.vehicleType ?? 'Unknown'
+              }
             />
             <View style={styles.divider} />
             <DetailLine
               icon="git-branch-outline"
-              label={translateUi("Entry source")}
+              label={translateUi('Entry source')}
               value={SOURCE_LABELS[session.source ?? ''] ?? session.source ?? 'Unknown'}
             />
             {session.phone ? (
               <>
                 <View style={styles.divider} />
-                <DetailLine icon="call-outline" label={translateUi("Phone")} value={session.phone} />
+                <DetailLine
+                  icon="call-outline"
+                  label={translateUi('Phone')}
+                  value={session.phone}
+                />
               </>
             ) : null}
           </View>
@@ -246,26 +307,36 @@ export const SessionDetailScreen = ({ navigation, route }: Props) => {
 
         {session.totalPrice !== undefined ? (
           <FadeInView delay={160} style={styles.section}>
-            <Text style={styles.sectionTitle}>{translateUi("Payment")}</Text>
-            <View style={styles.rowsPanel}>
-              <DetailLine
-                icon="wallet-outline"
-                label={translateUi("Status")}
-                value={paymentStatus}
-                valueColor={paymentStatus === 'paid' ? COLORS.success : undefined}
-              />
-              <View style={styles.divider} />
-              <View style={styles.totalRow}>
-                <Text style={styles.totalLabel}>{translateUi("Total")}</Text>
+            <Text style={styles.sectionTitle}>{translateUi('Payment')}</Text>
+            <View style={styles.totalRow}>
+              <View style={styles.paymentStatus}>
+                <Ionicons
+                  name="wallet-outline"
+                  size={18}
+                  color={paymentStatus === 'paid' ? COLORS.success : COLORS.textMuted}
+                />
+                <Text
+                  style={[styles.totalLabel, paymentStatus === 'paid' && { color: COLORS.success }]}
+                >
+                  {paymentStatus}
+                </Text>
+              </View>
+              <View style={styles.totalCopy}>
+                <Text style={styles.totalLabel}>{translateUi('Total')}</Text>
                 <Text style={styles.totalValue}>{formatCurrency(session.totalPrice ?? 0)}</Text>
               </View>
             </View>
           </FadeInView>
         ) : null}
 
-        <PackageParkingBreakdown pricing={session.pricingBreakdown} paymentStatus={session.paymentStatus} />
+        <PackageParkingBreakdown
+          pricing={session.pricingBreakdown}
+          paymentStatus={session.paymentStatus}
+        />
         <SessionActionsPanel session={session} onUpdated={setSession} />
-        <Text style={styles.idRef}>{translateUi("ID:")}{" "}{session._id}</Text>
+        <Text style={styles.idRef}>
+          {translateUi('ID:')} {session._id}
+        </Text>
       </ScrollView>
 
       <Modal
@@ -277,13 +348,13 @@ export const SessionDetailScreen = ({ navigation, route }: Props) => {
       >
         <View style={styles.previewModal}>
           <Pressable
-            accessibilityLabel={translateUi("Close image preview")}
+            accessibilityLabel={translateUi('Close image preview')}
             accessibilityRole="button"
             onPress={() => setPreviewImage(null)}
             style={StyleSheet.absoluteFill}
           />
           <TouchableOpacity
-            accessibilityLabel={translateUi("Close image preview")}
+            accessibilityLabel={translateUi('Close image preview')}
             accessibilityRole="button"
             onPress={() => setPreviewImage(null)}
             style={styles.previewClose}
@@ -292,7 +363,7 @@ export const SessionDetailScreen = ({ navigation, route }: Props) => {
           </TouchableOpacity>
           {previewImage ? (
             <Image
-              accessibilityLabel={translateUi("Security image preview")}
+              accessibilityLabel={translateUi('Security image preview')}
               resizeMode="contain"
               source={{ uri: previewImage }}
               style={styles.previewImage}
@@ -306,10 +377,25 @@ export const SessionDetailScreen = ({ navigation, route }: Props) => {
 
 const styles = StyleSheet.create({
   safe: { backgroundColor: COLORS.background, flex: 1 },
-  scroll: { gap: SPACING.md, padding: SPACING.md },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  backButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: {
+    flex: 1,
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.xl,
+    lineHeight: 26,
+    fontWeight: '700',
+  },
+  scroll: { gap: SPACING.md, paddingHorizontal: SPACING.lg, paddingTop: SPACING.sm },
   summary: {
     backgroundColor: COLORS.surface,
-    borderColor: 'rgba(96,180,255,0.22)',
+    borderColor: COLORS.border,
     borderRadius: RADIUS.lg,
     borderWidth: 1,
     gap: SPACING.sm,
@@ -321,88 +407,73 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: FONT_SIZES.xl,
     fontWeight: '700',
-    letterSpacing: 2,
+    letterSpacing: 0.4,
   },
-  inlineStatus: {
-    alignItems: 'center',
-    borderRadius: RADIUS.round,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 5,
-    minHeight: 28,
-    paddingHorizontal: SPACING.sm,
-  },
-  statusDot: { borderRadius: 3, height: 6, width: 6 },
-  inlineStatusText: { fontSize: FONT_SIZES.xs, fontWeight: '700' },
   spaceRow: { alignItems: 'center', flexDirection: 'row', gap: 5 },
-  spaceText: { color: COLORS.gold, flex: 1, fontSize: FONT_SIZES.md, fontWeight: '800' },
+  spaceText: { color: COLORS.textSecondary, flex: 1, fontSize: FONT_SIZES.sm, lineHeight: 20 },
   timelineRow: {
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: RADIUS.md,
     flexDirection: 'row',
-    padding: SPACING.sm,
+    paddingTop: SPACING.sm,
+    gap: SPACING.sm,
   },
-  timeCell: { flex: 1 },
+  timeCell: { flex: 1, minWidth: 0, gap: 3 },
   timeCellRight: { alignItems: 'flex-end' },
   timeLabel: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs },
   timeValue: { color: COLORS.textPrimary, fontSize: FONT_SIZES.lg, fontWeight: '700' },
   timeMeta: { color: COLORS.textSecondary, fontSize: FONT_SIZES.xs },
   mutedValue: { color: COLORS.textMuted },
-  durationCell: { alignItems: 'center', flex: 0.7, paddingHorizontal: SPACING.sm },
-  duration: { color: COLORS.gold, fontSize: FONT_SIZES.xs, fontWeight: '700' },
-  durationLine: { backgroundColor: COLORS.borderLight, height: 1, marginTop: 5, width: 44 },
-  section: { gap: SPACING.sm },
-  sectionHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
-  sectionTitle: {
-    color: COLORS.textMuted,
-    fontSize: FONT_SIZES.xs,
+  durationCell: { alignItems: 'center', flex: 1, minWidth: 0, gap: 3 },
+  duration: {
+    color: COLORS.goldLight,
+    fontSize: FONT_SIZES.md,
     fontWeight: '700',
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
+    textAlign: 'center',
+  },
+  timelineTrack: { flexDirection: 'row', alignItems: 'center', paddingVertical: SPACING.xs },
+  timelineDot: { width: 5, height: 5, borderRadius: 3 },
+  timelineRule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: COLORS.borderLight },
+  section: { gap: SPACING.sm },
+  sectionHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  sectionTitle: {
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.sm,
+    fontWeight: '700',
   },
   evidenceBadge: {
     alignItems: 'center',
-    backgroundColor: 'rgba(96,180,255,0.1)',
-    borderRadius: RADIUS.round,
     flexDirection: 'row',
     gap: 5,
-    minHeight: 28,
-    paddingHorizontal: SPACING.sm,
   },
   evidenceBadgeText: { color: COLORS.staffBlue, fontSize: FONT_SIZES.xs, fontWeight: '800' },
-  rowsPanel: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
+  evidenceColumns: { flexDirection: 'row', alignItems: 'stretch', gap: SPACING.sm },
   evidenceRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: SPACING.sm,
-    minHeight: 94,
-    padding: SPACING.sm,
+    flex: 1,
+    minWidth: 0,
+    gap: 6,
   },
-  evidenceIcon: {
-    alignItems: 'center',
-    borderRadius: RADIUS.sm,
-    height: 40,
-    justifyContent: 'center',
-    width: 40,
+  evidenceHeading: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  evidenceTitle: {
+    flexShrink: 1,
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.sm,
+    fontWeight: '600',
   },
-  evidenceCopy: { flex: 1, minWidth: 0 },
-  evidenceTitle: { color: COLORS.textPrimary, fontSize: FONT_SIZES.md, fontWeight: '700' },
-  evidenceMeta: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, marginTop: 3 },
+  evidenceMeta: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, lineHeight: 18 },
   thumb: {
     backgroundColor: COLORS.surfaceElevated,
     borderColor: COLORS.borderLight,
     borderRadius: RADIUS.md,
     borderWidth: 1,
-    height: 74,
+    aspectRatio: 1.4,
     overflow: 'hidden',
-    width: 96,
+    width: '100%',
   },
   thumbImage: { height: '100%', width: '100%' },
   emptyThumb: {
@@ -412,42 +483,63 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.md,
     borderWidth: 1,
     gap: 4,
-    height: 74,
+    aspectRatio: 1.4,
     justifyContent: 'center',
     paddingHorizontal: SPACING.xs,
-    width: 96,
+    width: '100%',
   },
-  emptyThumbText: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, fontWeight: '700', textAlign: 'center' },
+  emptyThumbText: {
+    color: COLORS.textMuted,
+    fontSize: FONT_SIZES.xs,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
   detailLine: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: SPACING.sm,
-    minHeight: 56,
-    paddingHorizontal: SPACING.md,
+    minHeight: 48,
     paddingVertical: SPACING.sm,
   },
   lineIcon: {
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: RADIUS.sm,
-    height: 36,
     justifyContent: 'center',
-    width: 36,
+    width: 20,
   },
   lineCopy: { flex: 1, minWidth: 0 },
-  lineLabel: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs },
-  lineValue: { color: COLORS.textPrimary, fontSize: FONT_SIZES.sm, fontWeight: '800', marginTop: 2 },
-  divider: { backgroundColor: COLORS.border, height: StyleSheet.hairlineWidth, marginHorizontal: SPACING.md },
+  lineLabel: { color: COLORS.textMuted, fontSize: FONT_SIZES.sm, lineHeight: 20 },
+  lineValue: {
+    flex: 1,
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.sm,
+    fontWeight: '600',
+    textAlign: 'right',
+    lineHeight: 20,
+  },
+  divider: { backgroundColor: COLORS.border, height: StyleSheet.hairlineWidth },
   totalRow: {
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    minHeight: 54,
-    paddingHorizontal: SPACING.md,
+    minHeight: 48,
+    gap: SPACING.sm,
+    paddingVertical: SPACING.sm,
+    borderTopColor: COLORS.border,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  totalLabel: { color: COLORS.textPrimary, fontSize: FONT_SIZES.md, fontWeight: '700' },
-  totalValue: { color: COLORS.gold, fontSize: FONT_SIZES.lg, lineHeight: 24, fontWeight: '700', fontVariant: ['tabular-nums'], flexShrink: 1 },
-  idRef: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, textAlign: 'center' },
+  paymentStatus: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  totalCopy: { flex: 1, alignItems: 'flex-end', gap: 3 },
+  totalLabel: { flexShrink: 1, color: COLORS.textMuted, fontSize: FONT_SIZES.xs },
+  totalValue: {
+    color: COLORS.goldLight,
+    fontSize: FONT_SIZES.lg,
+    lineHeight: 24,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    textAlign: 'right',
+  },
+  idRef: { color: COLORS.textMuted, fontSize: 11 },
   previewModal: {
     alignItems: 'center',
     backgroundColor: 'rgba(0,0,0,0.94)',

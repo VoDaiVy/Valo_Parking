@@ -520,6 +520,8 @@ function HeroMetricTile({ metric, index }: { metric: HeroMetric; index: number }
 
   return (
     <Animated.View
+      accessible
+      accessibilityLabel={`${translateUi(metric.label)}: ${metric.value}`}
       style={[
         styles.metricTile,
         {
@@ -544,10 +546,7 @@ function HeroMetricTile({ metric, index }: { metric: HeroMetric; index: number }
       <View style={[styles.metricIcon, { borderColor: `${accentColor}55` }]}>
         <Ionicons name={metric.icon} size={16} color={accentColor} />
       </View>
-      <Text numberOfLines={1} style={styles.metricLabel}>
-        {translateUi(metric.label)}
-      </Text>
-      <Text numberOfLines={1} adjustsFontSizeToFit style={styles.metricValue}>
+      <Text style={styles.metricValue}>
         {metric.value}
       </Text>
     </Animated.View>
@@ -1174,8 +1173,8 @@ export default function HomeScreen({ navigation }: { navigation?: any }) {
     [animatedBalance],
   );
   const heroTitle = language === 'vi'
-    ? (isCompact ? 'Chỗ đỗ sẵn sàng khi bạn cần.' : 'Chỗ đỗ của bạn, sẵn sàng khi bạn cần.')
-    : (isCompact ? 'Your parking, ready when you are.' : 'Your parking space, ready when you are.');
+    ? 'Tổng quan đỗ xe của bạn'
+    : 'Your parking at a glance';
 
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
@@ -1436,10 +1435,10 @@ const styles = StyleSheet.create({
     width: 92,
   },
   heroContent: {
-    padding: SPACING.md,
+    padding: 12,
   },
   heroContentCompact: {
-    padding: SPACING.md,
+    padding: 12,
   },
   heroTopRow: {
     alignItems: 'center',
@@ -1496,14 +1495,14 @@ const styles = StyleSheet.create({
   },
   heroTitle: {
     color: COLORS.textPrimary,
-    fontSize: 25,
-    fontWeight: '900',
+    fontSize: 20,
+    fontWeight: '700',
     letterSpacing: 0,
-    lineHeight: 29,
+    lineHeight: 25,
   },
   heroTitleCompact: {
-    fontSize: 23,
-    lineHeight: 27,
+    fontSize: 18,
+    lineHeight: 23,
   },
   metricGrid: {
     alignItems: 'center',
@@ -1514,19 +1513,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 0,
     marginTop: SPACING.sm,
-    minHeight: 58,
+    minHeight: 50,
     overflow: 'hidden',
   },
   metricGridCompact: {
-    minHeight: 56,
+    minHeight: 50,
   },
   metricTile: {
     alignItems: 'center',
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
-    gap: SPACING.sm,
-    minHeight: 58,
-    overflow: 'hidden',
+    gap: 6,
+    minHeight: 50,
+    paddingVertical: 6,
     paddingHorizontal: SPACING.sm,
   },
   metricIcon: {
@@ -1538,17 +1538,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 28,
   },
-  metricLabel: {
-    color: COLORS.textMuted,
-    fontSize: FONT_SIZES.xs,
-    fontWeight: '800',
-  },
   metricValue: {
     color: COLORS.textPrimary,
     fontSize: FONT_SIZES.sm,
     fontWeight: '900',
-    marginLeft: 'auto',
-    maxWidth: 92,
+    flex: 1,
+    minWidth: 0,
+    lineHeight: 20,
     textAlign: 'right',
   },
   metricSeparator: {

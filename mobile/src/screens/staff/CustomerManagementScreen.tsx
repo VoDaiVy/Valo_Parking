@@ -1,10 +1,13 @@
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   FlatList,
   Image,
   Modal,
@@ -23,7 +26,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyState, ErrorState } from '@/components/common';
-import { AnimatedPressable, FadeInView, StaffHeader, StatusBadge } from '@/components/staff';
+import { AnimatedPressable, FadeInView, MetricStrip, StatusBadge } from '@/components/staff';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { useAppAlert } from '@/contexts/AppAlertContext';
 import { useToast } from '@/hooks/useToast';
@@ -31,14 +34,18 @@ import type { StaffManagementStackParamList } from '@/navigation/StaffNavigator'
 import { staffService, type StaffCustomer } from '@/services/api/staff';
 
 type Props = NativeStackScreenProps<StaffManagementStackParamList, 'Customers'>;
+const FILTERS = ['all', 'active', 'blocked'] as const;
+const PAGE_SIZE = 5;
+const FILTER_COLORS = { all: COLORS.goldLight, active: COLORS.staffBlue, blocked: COLORS.error };
 
 const customerName = (customer: StaffCustomer) =>
-  customer.profile?.fullName
-  || [customer.profile?.firstName, customer.profile?.lastName].filter(Boolean).join(' ')
-  || customer.username
-  || 'Customer';
+  customer.profile?.fullName ||
+  [customer.profile?.firstName, customer.profile?.lastName].filter(Boolean).join(' ') ||
+  customer.username ||
+  '';
 
-const isCustomerActive = (customer: StaffCustomer) => customer.status !== false;
+const isCustomerActive = (customer: StaffCustomer) => customer.status === true;
+const isCustomerBlocked = (customer: StaffCustomer) => customer.status === false;
 
 const formatDate = (value?: string) => {
   if (!value) return 'Not available';
@@ -58,6 +65,14 @@ export function CustomerManagementScreen({ navigation }: Props) {
   const toast = useToast();
   const [customers, setCustomers] = useState<StaffCustomer[]>([]);
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]>('all');
+  const [page, setPage] = useState(1);
+  const [tabsWidth, setTabsWidth] = useState(0);
+  const tabPosition = useRef(new Animated.Value(0)).current;
+  const tabColor = useRef(new Animated.Color(FILTER_COLORS.all)).current;
+  const tabWidth = Math.max(0, (tabsWidth - 12) / 3);
+  const listRef = useRef<FlatList<StaffCustomer>>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -74,31 +89,66 @@ export function CustomerManagementScreen({ navigation }: Props) {
     setError('');
     try {
       const response = await staffService.getCustomers();
-      setCustomers(response.data ?? []);
+      if (!response.success || !Array.isArray(response.data)) {
+        throw new Error('Unable to load customers.');
+      }
+      setCustomers(response.data);
     } catch (loadError) {
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : 'Unable to load customers.',
-      );
+      setCustomers([]);
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load customers.');
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    setLoading(true);
     void load();
-  }, [load]);
+  }, [load]));
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    if (!normalized) return customers;
-    return customers.filter((customer) =>
-      [customerName(customer), customer.email, customer.profile?.phone]
-        .filter(Boolean)
-        .some((value) => value?.toLowerCase().includes(normalized)),
+    return customers.filter(
+      (customer) =>
+        (filter === 'all' ||
+          (filter === 'active' ? isCustomerActive(customer) : isCustomerBlocked(customer))) &&
+        (!normalized ||
+          [customerName(customer), customer.email, customer.profile?.phone]
+            .filter(Boolean)
+            .some((value) => value?.toLowerCase().includes(normalized))),
     );
-  }, [customers, query]);
+  }, [customers, query, filter]);
+  const activeCount = customers.filter(isCustomerActive).length;
+  const blockedCount = customers.filter(isCustomerBlocked).length;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageItems = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const firstPage = Math.max(1, Math.min(currentPage - 2, totalPages - 4));
+  const pages = Array.from({ length: Math.min(5, totalPages) }, (_, index) => firstPage + index);
+  useEffect(() => {
+    setPage(1);
+  }, [query, filter]);
+
+  useEffect(() => {
+    const animation = Animated.parallel([
+      Animated.timing(tabPosition, {
+        toValue: FILTERS.indexOf(filter),
+        duration: 230,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+      Animated.timing(tabColor, {
+        toValue: new Animated.Color(FILTER_COLORS[filter]),
+        duration: 230,
+        useNativeDriver: false,
+      }),
+    ]);
+    animation.start();
+    return () => animation.stop();
+  }, [filter, tabPosition, tabColor]);
+  useEffect(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [query, filter, currentPage]);
 
   const fillEditor = (customer: StaffCustomer) => {
     setFirstName(customer.profile?.firstName ?? '');
@@ -119,9 +169,7 @@ export function CustomerManagementScreen({ navigation }: Props) {
   };
 
   const updateCustomerLocally = (updated: StaffCustomer) => {
-    setCustomers((current) =>
-      current.map((item) => (item._id === updated._id ? updated : item)),
-    );
+    setCustomers((current) => current.map((item) => (item._id === updated._id ? updated : item)));
     setSelectedCustomer(updated);
   };
 
@@ -157,10 +205,7 @@ export function CustomerManagementScreen({ navigation }: Props) {
       setIsEditing(false);
       toast.showSuccess('Customer updated');
     } catch (saveError) {
-      toast.showError(
-        'Update failed',
-        saveError instanceof Error ? saveError.message : undefined,
-      );
+      toast.showError('Update failed', saveError instanceof Error ? saveError.message : undefined);
     } finally {
       mutationLock.current = false;
       setSaving(false);
@@ -185,14 +230,18 @@ export function CustomerManagementScreen({ navigation }: Props) {
             mutationLock.current = true;
             setStatusSaving(true);
             try {
-              await staffService.updateCustomerStatus(customer._id, nextStatus);
-              const updated = { ...customer, status: nextStatus };
-              setCustomers((current) =>
-                current.map((item) => (item._id === customer._id ? updated : item)),
-              );
-              setSelectedCustomer((current) =>
-                current?._id === customer._id ? { ...current, status: nextStatus } : current,
-              );
+              const response = await staffService.updateCustomerStatus(customer._id, nextStatus);
+              if (response.data) {
+                const updated = { ...customer, ...response.data };
+                setCustomers((current) =>
+                  current.map((item) => (item._id === updated._id ? updated : item)),
+                );
+                setSelectedCustomer((current) =>
+                  current?._id === updated._id ? updated : current,
+                );
+              } else {
+                await load();
+              }
               toast.showSuccess(nextStatus ? 'Customer restored' : 'Customer blocked');
             } catch (statusError) {
               toast.showError(
@@ -212,32 +261,146 @@ export function CustomerManagementScreen({ navigation }: Props) {
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
       <StatusBar barStyle="light-content" />
-      <StaffHeader
-        title={translateUi("Customers")}
-        subtitle={`${customers.length} customers`}
-        onBack={() => navigation.navigate('ManagementHome')}
-      />
-
-      <FadeInView style={styles.searchWrap}>
-        <Ionicons name="search-outline" size={19} color={COLORS.textMuted} />
-        <TextInput
-          accessibilityLabel={translateUi("Search customers")}
-          onChangeText={setQuery}
-          placeholder={translateUi("Search name, email or phone")}
-          placeholderTextColor={COLORS.textMuted}
-          style={styles.searchInput}
-          value={query}
-        />
-        {query ? (
-          <TouchableOpacity
-            accessibilityLabel={translateUi("Clear search")}
-            accessibilityRole="button"
-            onPress={() => setQuery('')}
+      <View style={styles.header}>
+        <Text style={styles.eyebrow}>{translateUi('manage')}</Text>
+        <View style={styles.headerLine}>
+          <AnimatedPressable
+            accessibilityLabel={translateUi('Go back')}
+            onPress={() => navigation.navigate('ManagementHome')}
           >
-            <Ionicons name="close-circle" size={20} color={COLORS.textMuted} />
-          </TouchableOpacity>
+            <View style={styles.iconButton}>
+              <Ionicons name="arrow-back" size={22} color={COLORS.textSecondary} />
+            </View>
+          </AnimatedPressable>
+          <Text style={styles.headerTitle}>{translateUi('Customers')}</Text>
+          <AnimatedPressable
+            accessibilityLabel={translateUi('Search customers')}
+            onPress={() => {
+              if (searchOpen) setQuery('');
+              setSearchOpen((open) => !open);
+            }}
+          >
+            <View style={styles.iconButton}>
+              <Ionicons name="search-outline" size={21} color={COLORS.goldLight} />
+            </View>
+          </AnimatedPressable>
+        </View>
+        {searchOpen ? (
+          <FadeInView style={styles.searchWrap}>
+            <Ionicons name="search-outline" size={19} color={COLORS.textMuted} />
+            <TextInput
+              autoFocus
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel={translateUi('Search customers')}
+              onChangeText={setQuery}
+              placeholder={translateUi('Search name, email or phone')}
+              placeholderTextColor={COLORS.textMuted}
+              style={styles.searchInput}
+              value={query}
+            />
+            {query ? (
+              <AnimatedPressable
+                accessibilityLabel={translateUi('Clear search')}
+                accessibilityRole="button"
+                onPress={() => setQuery('')}
+              >
+                <View style={styles.iconButton}>
+                  <Ionicons name="close-circle-outline" size={19} color={COLORS.textMuted} />
+                </View>
+              </AnimatedPressable>
+            ) : null}
+            <AnimatedPressable
+              accessibilityLabel={translateUi('Close')}
+              onPress={() => {
+                setSearchOpen(false);
+                setQuery('');
+              }}
+            >
+              <View style={styles.iconButton}>
+                <Ionicons name="close-outline" size={21} color={COLORS.textSecondary} />
+              </View>
+            </AnimatedPressable>
+          </FadeInView>
         ) : null}
-      </FadeInView>
+      </View>
+      <MetricStrip style={styles.metrics}>
+        {[
+          {
+            label: 'Total',
+            value: customers.length,
+            icon: 'people-outline' as const,
+            color: COLORS.goldLight,
+          },
+          {
+            label: 'Active',
+            value: activeCount,
+            icon: 'checkmark-circle-outline' as const,
+            color: COLORS.staffBlue,
+          },
+          {
+            label: 'Blocked',
+            value: blockedCount,
+            icon: 'ban-outline' as const,
+            color: COLORS.error,
+          },
+        ].map((metric) => (
+          <View key={metric.label} style={styles.metric}>
+            <View style={styles.metricLabelRow}>
+              <Ionicons name={metric.icon} size={14} color={metric.color} />
+              <Text style={styles.metricLabel}>{translateUi(metric.label)}</Text>
+            </View>
+            {loading ? (
+              <ActivityIndicator color={metric.color} size="small" />
+            ) : (
+              <Text
+                adjustsFontSizeToFit
+                numberOfLines={1}
+                style={[styles.metricValue, { color: metric.color }]}
+              >
+                {error && customers.length === 0 ? '—' : metric.value}
+              </Text>
+            )}
+          </View>
+        ))}
+      </MetricStrip>
+      <View
+        style={styles.filters}
+        onLayout={(event) => setTabsWidth(event.nativeEvent.layout.width)}
+      >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.tabIndicator,
+            {
+              width: tabWidth,
+              opacity: tabsWidth ? 1 : 0,
+              transform: [{ translateX: Animated.multiply(tabPosition, tabWidth + 2) }],
+              borderColor: tabColor,
+              shadowColor: tabColor,
+            },
+          ]}
+        >
+          <Animated.View
+            style={[StyleSheet.absoluteFill, styles.tabTint, { backgroundColor: tabColor }]}
+          />
+        </Animated.View>
+        {FILTERS.map((item) => (
+          <AnimatedPressable
+            key={item}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: filter === item }}
+            onPress={() => setFilter(item)}
+            style={styles.filterWrap}
+          >
+            <View style={styles.filterButton}>
+              <Text style={[styles.filterLabel, filter === item && { color: FILTER_COLORS[item] }]}>
+                {translateUi(item === 'all' ? 'All' : item === 'active' ? 'Active' : 'Blocked')}
+              </Text>
+            </View>
+          </AnimatedPressable>
+        ))}
+      </View>
 
       {loading ? (
         <View style={styles.center}>
@@ -247,8 +410,11 @@ export function CustomerManagementScreen({ navigation }: Props) {
         <ErrorState message={translateUi(error)} onRetry={load} />
       ) : (
         <FlatList
+          ref={listRef}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           contentContainerStyle={[styles.list, { paddingBottom: tabBarHeight + SPACING.lg }]}
-          data={filtered}
+          data={pageItems}
           keyExtractor={(item) => item._id}
           refreshControl={
             <RefreshControl
@@ -263,6 +429,7 @@ export function CustomerManagementScreen({ navigation }: Props) {
           }
           renderItem={({ item, index }) => {
             const active = isCustomerActive(item);
+            const blocked = isCustomerBlocked(item);
             return (
               <FadeInView delay={Math.min(index * 28, 180)}>
                 <AnimatedPressable
@@ -274,13 +441,16 @@ export function CustomerManagementScreen({ navigation }: Props) {
                     <CustomerAvatar customer={item} size={46} />
                     <View style={styles.cardCopy}>
                       <Text numberOfLines={1} style={styles.name}>
-                        {customerName(item)}
+                        {customerName(item) || translateUi('Not available')}
                       </Text>
                       <Text numberOfLines={1} style={styles.email}>
-                        {item.email || item.profile?.phone || 'No contact'}
+                        {item.email || item.profile?.phone || translateUi('Not available')}
                       </Text>
                     </View>
-                    <StatusBadge label={active ? translateUi("Active") : translateUi("Blocked")} tone={active ? 'success' : 'danger'} />
+                    <StatusBadge
+                      label={translateUi(active ? 'Active' : blocked ? 'Blocked' : 'Not available')}
+                      tone={active ? 'info' : blocked ? 'danger' : 'muted'}
+                    />
                     <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
                   </View>
                 </AnimatedPressable>
@@ -290,9 +460,61 @@ export function CustomerManagementScreen({ navigation }: Props) {
           ListEmptyComponent={
             <EmptyState
               icon="people-outline"
-              title={translateUi("No customers found")}
-              message={translateUi("Try a different search term.")}
+              title={translateUi(filter === 'blocked' && blockedCount === 0 ? 'No blocked customers' : 'No customers found')}
+              message={translateUi('Try a different search term.')}
             />
+          }
+          ListFooterComponent={
+            filtered.length > 0 ? (
+              <View style={styles.pagination}>
+                <View style={styles.pageNavigation}>
+                  <AnimatedPressable
+                    disabled={currentPage === 1}
+                    accessibilityLabel={translateUi('Previous page')}
+                    onPress={() => setPage(currentPage - 1)}
+                  >
+                    <View style={styles.pageButton}>
+                      <Ionicons name="chevron-back" size={16} color={COLORS.textSecondary} />
+                      <Text style={styles.pageText}>{translateUi('Previous')}</Text>
+                    </View>
+                  </AnimatedPressable>
+                  <Text style={styles.pageText}>
+                    {translateUi('Page')} <Text style={styles.currentPage}>{currentPage}</Text> /{' '}
+                    {totalPages}
+                  </Text>
+                  <AnimatedPressable
+                    disabled={currentPage === totalPages}
+                    accessibilityLabel={translateUi('Next page')}
+                    onPress={() => setPage(currentPage + 1)}
+                  >
+                    <View style={styles.pageButton}>
+                      <Text style={styles.pageText}>{translateUi('Next')}</Text>
+                      <Ionicons name="chevron-forward" size={16} color={COLORS.textSecondary} />
+                    </View>
+                  </AnimatedPressable>
+                </View>
+                <View style={styles.pageNumbers}>
+                  {pages.map((number) => (
+                    <AnimatedPressable
+                      key={number}
+                      accessibilityLabel={`${translateUi('Page')} ${number}`}
+                      accessibilityState={{ selected: currentPage === number }}
+                      onPress={() => setPage(number)}
+                    >
+                      <View
+                        style={[styles.pageNumber, currentPage === number && styles.pageSelected]}
+                      >
+                        <Text
+                          style={[styles.pageText, currentPage === number && styles.currentPage]}
+                        >
+                          {number}
+                        </Text>
+                      </View>
+                    </AnimatedPressable>
+                  ))}
+                </View>
+              </View>
+            ) : undefined
           }
         />
       )}
@@ -361,21 +583,30 @@ function CustomerDetailSheet({
 }) {
   const { t: translateUi } = useLanguage();
   const active = customer ? isCustomerActive(customer) : false;
-  const username = customer?.username || customer?.email.split('@')[0] || 'customer';
+  const blocked = customer ? isCustomerBlocked(customer) : false;
+  const statusKnown = active || blocked;
+  const username = customer?.username;
 
   return (
     <Modal
       animationType="slide"
-      onRequestClose={() => { if (!saving && !statusSaving) onClose(); }}
+      onRequestClose={() => {
+        if (!saving && !statusSaving) onClose();
+      }}
       statusBarTranslucent
       transparent
       visible={Boolean(customer)}
     >
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.overlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.overlay}
+      >
         <Pressable
-          accessibilityLabel={translateUi("Close customer details")}
+          accessibilityLabel={translateUi('Close customer details')}
           accessibilityRole="button"
-          onPress={() => { if (!saving && !statusSaving) onClose(); }}
+          onPress={() => {
+            if (!saving && !statusSaving) onClose();
+          }}
           style={StyleSheet.absoluteFill}
         />
         <SafeAreaView accessibilityViewIsModal edges={['bottom']} style={styles.sheet}>
@@ -386,9 +617,11 @@ function CustomerDetailSheet({
             </Text>
             <TouchableOpacity
               disabled={saving || statusSaving}
-              accessibilityLabel={translateUi("Close customer details")}
+              accessibilityLabel={translateUi('Close customer details')}
               accessibilityRole="button"
-              onPress={() => { if (!saving && !statusSaving) onClose(); }}
+              onPress={() => {
+                if (!saving && !statusSaving) onClose();
+              }}
               style={styles.closeButton}
             >
               <Ionicons name="close" size={21} color={COLORS.textSecondary} />
@@ -410,70 +643,78 @@ function CustomerDetailSheet({
                         <View
                           style={[
                             styles.presenceDot,
-                            !active && styles.presenceDotBlocked,
+                            blocked && styles.presenceDotBlocked,
+                            !statusKnown && styles.unknownDot,
                           ]}
                         />
                       </View>
-                      <Text style={styles.profileName}>{customerName(customer)}</Text>
-                      <Text style={styles.username}>@{username}</Text>
+                      <Text style={styles.profileName}>
+                        {customerName(customer) || translateUi('Not available')}
+                      </Text>
+                      <Text style={styles.username}>
+                        {username ? `@${username}` : translateUi('Not available')}
+                      </Text>
                       <View style={styles.badges}>
                         <View style={styles.roleBadge}>
                           <View style={styles.roleDot} />
-                          <Text style={styles.roleText}>{translateUi("Customer")}</Text>
+                          <Text style={styles.roleText}>{translateUi('Customer')}</Text>
                         </View>
                         <View
                           style={[
                             styles.activeBadge,
-                            !active && styles.blockedBadge,
+                            blocked && styles.blockedBadge,
+                            !statusKnown && styles.unknownBadge,
                           ]}
                         >
                           <View
                             style={[
                               styles.activeDot,
-                              !active && styles.blockedDot,
+                              blocked && styles.blockedDot,
+                              !statusKnown && styles.unknownDot,
                             ]}
                           />
                           <Text
                             style={[
                               styles.activeText,
-                              !active && styles.blockedText,
+                              blocked && styles.blockedText,
+                              !statusKnown && styles.unknownText,
                             ]}
                           >
-                            {active ? translateUi("Active") : translateUi("Blocked")}
+                            {translateUi(active ? 'Active' : blocked ? 'Blocked' : 'Not available')}
                           </Text>
                         </View>
                       </View>
                     </View>
 
                     <View style={styles.infoCard}>
-                      <Text style={styles.cardTitle}>{translateUi("Basic info")}</Text>
+                      <Text style={styles.cardTitle}>{translateUi('Basic info')}</Text>
                       <CustomerInfoRow
                         icon="mail-outline"
-                        label={translateUi("Email address")}
-                        value={customer.email}
+                        label={translateUi('Email address')}
+                        value={customer.email || 'Not available'}
                       />
                       <CustomerInfoRow
                         icon="call-outline"
-                        label={translateUi("Phone number")}
-                        value={customer.profile?.phone || 'Not provided'}
+                        label={translateUi('Phone number')}
+                        value={customer.profile?.phone || 'Not available'}
                       />
                       <CustomerInfoRow
                         icon="calendar-outline"
-                        label={translateUi("Join date")}
+                        label={translateUi('Join date')}
                         value={formatDate(customer.createdAt)}
                       />
                     </View>
 
                     <View style={styles.infoCard}>
-                      <Text style={styles.cardTitle}>{translateUi("Account activity")}</Text>
+                      <Text style={styles.cardTitle}>{translateUi('Account activity')}</Text>
                       <ActivityItem
                         color="#34D399"
-                        label={translateUi("Account created")}
+                        label={translateUi('Account created')}
                         value={formatDate(customer.createdAt)}
                       />
                       <ActivityItem
                         color={COLORS.gold}
-                        label={translateUi("Last updated")}
+                        label={translateUi('Last updated')}
                         value={formatDate(customer.updatedAt)}
                         last
                       />
@@ -485,33 +726,33 @@ function CustomerDetailSheet({
                       <CustomerAvatar customer={customer} size={54} />
                       <View style={styles.editCustomerCopy}>
                         <Text style={styles.editCustomerName}>
-                          {customerName(customer)}
+                          {customerName(customer) || translateUi('Not available')}
                         </Text>
                         <Text numberOfLines={1} style={styles.editCustomerEmail}>
-                          {customer.email}
+                          {customer.email || translateUi('Not available')}
                         </Text>
                       </View>
                     </View>
-                    <Text style={styles.cardTitle}>{translateUi("Edit basic info")}</Text>
-                    <Text style={styles.label}>{translateUi("First name")}</Text>
+                    <Text style={styles.cardTitle}>{translateUi('Edit basic info')}</Text>
+                    <Text style={styles.label}>{translateUi('First name')}</Text>
                     <TextInput
                       editable={!saving && !statusSaving}
                       value={firstName}
                       onChangeText={onChangeFirstName}
                       style={styles.input}
-                      placeholder={translateUi("First name")}
+                      placeholder={translateUi('First name')}
                       placeholderTextColor={COLORS.textMuted}
                     />
-                    <Text style={styles.label}>{translateUi("Last name")}</Text>
+                    <Text style={styles.label}>{translateUi('Last name')}</Text>
                     <TextInput
                       editable={!saving && !statusSaving}
                       value={lastName}
                       onChangeText={onChangeLastName}
                       style={styles.input}
-                      placeholder={translateUi("Last name")}
+                      placeholder={translateUi('Last name')}
                       placeholderTextColor={COLORS.textMuted}
                     />
-                    <Text style={styles.label}>{translateUi("Phone number")}</Text>
+                    <Text style={styles.label}>{translateUi('Phone number')}</Text>
                     <TextInput
                       editable={!saving && !statusSaving}
                       value={phone}
@@ -524,9 +765,11 @@ function CustomerDetailSheet({
                     <View style={styles.roleLock}>
                       <Ionicons name="shield-checkmark-outline" size={18} color={COLORS.gold} />
                       <View style={styles.roleLockCopy}>
-                        <Text style={styles.roleLockLabel}>{translateUi("Customer role")}</Text>
+                        <Text style={styles.roleLockLabel}>{translateUi('Customer role')}</Text>
                         <Text style={styles.roleLockHint}>
-                          {" "}{translateUi("Staff cannot change account roles.")}{" "}</Text>
+                          {' '}
+                          {translateUi('Staff cannot change account roles.')}{' '}
+                        </Text>
                       </View>
                       <Ionicons name="lock-closed" size={15} color={COLORS.textMuted} />
                     </View>
@@ -542,7 +785,7 @@ function CustomerDetailSheet({
                       onPress={onCancelEdit}
                       style={[styles.footerButton, styles.cancelButton]}
                     >
-                      <Text style={styles.cancelText}>{translateUi("Cancel")}</Text>
+                      <Text style={styles.cancelText}>{translateUi('Cancel')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       disabled={saving}
@@ -552,7 +795,7 @@ function CustomerDetailSheet({
                       {saving ? (
                         <ActivityIndicator color={COLORS.textInverse} />
                       ) : (
-                        <Text style={styles.saveText}>{translateUi("Save changes")}</Text>
+                        <Text style={styles.saveText}>{translateUi('Save changes')}</Text>
                       )}
                     </TouchableOpacity>
                   </>
@@ -563,31 +806,30 @@ function CustomerDetailSheet({
                       onPress={onEdit}
                       style={[styles.footerButton, styles.editButton]}
                     >
-                      <Text style={styles.editButtonText}>{translateUi("Edit customer")}</Text>
+                      <Text style={styles.editButtonText}>{translateUi('Edit customer')}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      disabled={statusSaving}
-                      onPress={onToggleStatus}
-                      style={[
-                        styles.footerButton,
-                        styles.blockButton,
-                        !active && styles.restoreButton,
-                        statusSaving && styles.disabled,
-                      ]}
-                    >
-                      {statusSaving ? (
-                        <ActivityIndicator color={active ? COLORS.error : COLORS.success} />
-                      ) : (
-                        <Text
-                          style={[
-                            styles.blockButtonText,
-                            !active && styles.restoreButtonText,
-                          ]}
-                        >
-                          {translateUi(active ? 'Block customer' : 'Unblock customer')}
-                        </Text>
-                      )}
-                    </TouchableOpacity>
+                    {blocked ? (
+                      <TouchableOpacity
+                        disabled={statusSaving}
+                        onPress={onToggleStatus}
+                        style={[
+                          styles.footerButton,
+                          styles.blockButton,
+                          !active && styles.restoreButton,
+                          statusSaving && styles.disabled,
+                        ]}
+                      >
+                        {statusSaving ? (
+                          <ActivityIndicator color={active ? COLORS.error : COLORS.success} />
+                        ) : (
+                          <Text
+                            style={[styles.blockButtonText, !active && styles.restoreButtonText]}
+                          >
+                            {translateUi(active ? 'Block customer' : 'Unblock customer')}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    ) : null}
                   </>
                 )}
               </View>
@@ -599,13 +841,7 @@ function CustomerDetailSheet({
   );
 }
 
-function CustomerAvatar({
-  customer,
-  size,
-}: {
-  customer: StaffCustomer;
-  size: number;
-}) {
+function CustomerAvatar({ customer, size }: { customer: StaffCustomer; size: number }) {
   const avatar = customer.profile?.avatar;
   if (avatar) {
     return (
@@ -627,9 +863,13 @@ function CustomerAvatar({
         },
       ]}
     >
-      <Text style={[styles.avatarText, { fontSize: Math.max(17, size * 0.36) }]}>
-        {customerName(customer).charAt(0).toUpperCase()}
-      </Text>
+      {customerName(customer) ? (
+        <Text style={[styles.avatarText, { fontSize: Math.max(17, size * 0.36) }]}>
+          {customerName(customer).charAt(0).toUpperCase()}
+        </Text>
+      ) : (
+        <Ionicons name="person-outline" size={size * 0.45} color={COLORS.textMuted} />
+      )}
     </View>
   );
 }
@@ -652,7 +892,7 @@ function CustomerInfoRow({
       <View style={styles.infoCopy}>
         <Text style={styles.infoLabel}>{translateUi(label)}</Text>
         <Text numberOfLines={2} style={styles.infoValue}>
-          {value}
+          {translateUi(value || 'Not available')}
         </Text>
       </View>
     </View>
@@ -681,7 +921,7 @@ function ActivityItem({
       </View>
       <View style={styles.activityCopy}>
         <Text style={styles.activityLabel}>{translateUi(label)}</Text>
-        <Text style={styles.activityDate}>{value}</Text>
+        <Text style={styles.activityDate}>{translateUi(value || 'Not available')}</Text>
       </View>
     </View>
   );
@@ -689,22 +929,133 @@ function ActivityItem({
 
 const styles = StyleSheet.create({
   safe: { backgroundColor: COLORS.background, flex: 1 },
+  header: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.md,
+    gap: SPACING.xs,
+  },
+  eyebrow: { color: COLORS.goldLight, fontSize: FONT_SIZES.xs, fontWeight: '700' },
+  headerLine: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  headerTitle: {
+    flex: 1,
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.xxl,
+    lineHeight: 30,
+    fontWeight: '700',
+  },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  metrics: { marginHorizontal: SPACING.lg, marginBottom: SPACING.sm },
+  metric: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: SPACING.xs,
+    paddingVertical: SPACING.sm,
+  },
+  metricLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  metricLabel: {
+    flexShrink: 1,
+    color: COLORS.textMuted,
+    fontSize: 10,
+    lineHeight: 14,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  metricValue: { fontSize: FONT_SIZES.xl, lineHeight: 24, fontWeight: '700' },
+  filters: {
+    flexDirection: 'row',
+    gap: 2,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.round,
+    minHeight: 46,
+    padding: 3,
+    marginHorizontal: SPACING.lg,
+    marginBottom: SPACING.sm,
+  },
+  filterWrap: { flex: 1 },
+  filterButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xs,
+    paddingVertical: SPACING.sm,
+  },
+  filterLabel: {
+    color: COLORS.textMuted,
+    fontSize: FONT_SIZES.xs,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  tabIndicator: {
+    position: 'absolute',
+    left: 4,
+    top: 4,
+    bottom: 4,
+    borderRadius: RADIUS.round,
+    borderWidth: 1,
+    shadowOpacity: 0.16,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 0 },
+  },
+  tabTint: { borderRadius: RADIUS.round, opacity: 0.12 },
   center: { alignItems: 'center', flex: 1, justifyContent: 'center' },
   searchWrap: {
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    gap: SPACING.xs,
+    marginTop: SPACING.xs,
+    minHeight: 44,
+  },
+  searchInput: {
+    color: COLORS.textPrimary,
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    fontSize: FONT_SIZES.sm,
+  },
+  list: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md },
+  pagination: { gap: SPACING.sm, paddingTop: SPACING.md },
+  pageNavigation: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.xs,
+  },
+  pageButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    paddingHorizontal: SPACING.xs,
+  },
+  pageText: { color: COLORS.textSecondary, fontSize: FONT_SIZES.xs },
+  currentPage: { color: COLORS.goldLight, fontWeight: '700' },
+  pageNumbers: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+  },
+  pageNumber: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: RADIUS.md,
     borderWidth: 1,
-    flexDirection: 'row',
-    gap: SPACING.sm,
-    marginHorizontal: SPACING.lg,
-    marginTop: SPACING.sm,
-    minHeight: 50,
-    paddingHorizontal: SPACING.sm,
+    borderColor: 'transparent',
   },
-  searchInput: { color: COLORS.textPrimary, flex: 1, fontSize: FONT_SIZES.sm },
-  list: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.md },
+  pageSelected: { backgroundColor: COLORS.goldTint, borderColor: COLORS.goldLight },
+  unknownDot: { backgroundColor: COLORS.textMuted },
+  unknownText: { color: COLORS.textMuted },
+  unknownBadge: { backgroundColor: COLORS.surfaceElevated, borderColor: COLORS.borderLight },
   customerRow: {
     alignItems: 'center',
     borderBottomColor: COLORS.border,
