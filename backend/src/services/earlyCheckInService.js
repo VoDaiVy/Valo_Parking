@@ -41,7 +41,7 @@ async function quoteEarlyArrivalFee(scheduledStart, now = new Date(), config = n
   return { ...classification, baseBlockPrice, earlyFeeAmount, policyVersionId, policyRuleSnapshot: rule };
 }
 
-async function checkSlotAvailabilityForWindow(floorId, slotCode, startTime, endTime, excludeBookingId = null) {
+async function checkSlotAvailabilityForWindow(floorId, slotCode, startTime, endTime, excludeBookingId = null, excludeHoldId = null) {
   const normSlot = normalizeSlotCode(slotCode);
   if (!floorId || !normSlot) {
     return { available: false, reason: 'INVALID_SLOT' };
@@ -67,6 +67,7 @@ async function checkSlotAvailabilityForWindow(floorId, slotCode, startTime, endT
       scheduledEnd: { $gt: startTime },
     }).select('_id scheduledStart scheduledEnd').lean(),
     BookingHold.findOne({
+      ...(excludeHoldId ? { _id: { $ne: excludeHoldId } } : {}),
       floorId,
       slotCode: normSlot,
       status: 'active',
