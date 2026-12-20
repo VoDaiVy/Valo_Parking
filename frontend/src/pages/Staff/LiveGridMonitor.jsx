@@ -445,11 +445,11 @@ export default function LiveGridMonitor() {
   };
 
   return (
-    <div className={`${STAFF_THEME.page} relative flex h-[calc(100vh-70px)] flex-col overflow-hidden font-sans`}
+    <div className={`${STAFF_THEME.page} staff-live-responsive relative flex h-[calc(100vh-70px)] flex-col overflow-hidden font-sans`}
       style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)`, backgroundSize: '30px 30px' }}>
 
       {/* Top Toolbar: Minimal, Clean, Focused */}
-      <div className="absolute left-8 top-4 z-50 flex items-center gap-3 rounded-xl border border-[#ffd555]/15 bg-[#111111]/95 p-2 shadow-[0_18px_45px_rgba(0,0,0,0.35)] backdrop-blur flex-wrap">
+      <div className="staff-live-responsive-toolbar absolute left-8 top-4 z-50 flex items-center gap-3 rounded-xl border border-[#ffd555]/15 bg-[#111111]/95 p-2 shadow-[0_18px_45px_rgba(0,0,0,0.35)] backdrop-blur flex-wrap">
         <div className="flex items-center gap-2 px-3 border-r border-white/10">
           <MonitorCheck size={18} className="text-[#ffd555]" />
           <span className="text-xs font-bold uppercase tracking-widest text-[#ffd555]">Live Monitor</span>
@@ -529,7 +529,7 @@ export default function LiveGridMonitor() {
       {/* Real-Time Violation Alert Banner */}
       {violations.length > 0 && (
         <div className="absolute top-20 left-8 right-8 z-40 bg-gradient-to-r from-red-950/95 via-red-900/90 to-red-950/95 border border-red-500/60 backdrop-blur-md px-5 py-3 rounded-2xl shadow-[0_10px_35px_rgba(239,68,68,0.3)] flex items-center justify-between text-white animate-in slide-in-from-top-4 duration-300 flex-wrap gap-3">
-          <div className="flex items-center gap-3.5 flex-1 min-w-[320px]">
+          <div className="flex items-center gap-3.5 flex-1 min-w-0">
             <div className="p-2.5 rounded-xl bg-red-500/30 text-red-400 border border-red-500/50 shadow-inner shrink-0">
               <ShieldAlert size={22} className="animate-pulse" />
             </div>
@@ -635,7 +635,7 @@ export default function LiveGridMonitor() {
 
       {/* Slide-over panel for slots */}
       <div className={`absolute inset-0 bg-black/60 backdrop-blur-sm z-40 transition-opacity duration-300 ${selectedSlot ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`} onClick={() => setSelectedSlot(null)}></div>
-      <div className={`absolute bottom-0 right-0 top-0 z-50 flex w-[440px] transform flex-col border-l border-[#ffd555]/20 bg-[#111111]/[0.98] p-8 text-slate-200 shadow-[-20px_0_50px_rgba(0,0,0,0.38)] backdrop-blur-3xl transition-transform duration-300 ease-in-out ${selectedSlot ? 'translate-x-0' : 'translate-x-full'}`}>
+      <div className={`absolute bottom-0 right-0 top-0 z-50 flex w-[440px] max-w-full transform flex-col border-l border-[#ffd555]/20 bg-[#111111]/[0.98] p-4 sm:p-8 text-slate-200 shadow-[-20px_0_50px_rgba(0,0,0,0.38)] backdrop-blur-3xl transition-transform duration-300 ease-in-out ${selectedSlot ? 'translate-x-0' : 'translate-x-full'}`}>
         {selectedSlot && (
           <>
             <div className="flex justify-between items-start mb-4 flex-shrink-0">
@@ -790,8 +790,11 @@ export default function LiveGridMonitor() {
                           )}
                           <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">License Plate</span><span className="font-mono text-sm font-semibold text-white bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700/50">{selectedSlot.session.licensePlate}</span></div>
                           <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Phone</span><span className="font-medium text-white">{selectedSlot.session.phone || <span className="text-slate-500 italic">Walk-in</span>}</span></div>
-                          {selectedSlot.session.userId?.email && (
-                            <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Email</span><span className="font-medium text-emerald-400">{selectedSlot.session.userId.email}</span></div>
+                          {(selectedSlot.session.account?.fullName || selectedSlot.session.userId?.fullName || selectedSlot.session.userId?.username) && (
+                            <div className="flex justify-between items-center gap-3 pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Customer</span><span className="font-medium text-white text-right">{selectedSlot.session.account?.fullName || selectedSlot.session.userId?.fullName || selectedSlot.session.userId?.username}</span></div>
+                          )}
+                          {(selectedSlot.session.account?.email || selectedSlot.session.userId?.email) && (
+                            <div className="flex justify-between items-center gap-3 pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Email</span><span className="min-w-0 break-all text-right font-medium text-emerald-400">{selectedSlot.session.account?.email || selectedSlot.session.userId.email}</span></div>
                           )}
                           <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Vehicle Type</span><span className="font-medium text-white uppercase">{selectedSlot.session.vehicleType || 'Car'}</span></div>
                           <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Check-in Time</span><span className="font-medium text-white">{new Date(selectedSlot.session.checkInTime).toLocaleString('en-US')}</span></div>

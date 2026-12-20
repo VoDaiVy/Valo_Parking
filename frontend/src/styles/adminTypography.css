@@ -1,3 +1,18 @@
+/* Profile presentation only; existing inline styles and event handlers stay intact. */
+body[data-valo-typography="admin"] .admin-profile { min-width: 0; }
+body[data-valo-typography="admin"] .admin-profile .admin-profile-decoration { display: none; }
+body[data-valo-typography="admin"] .admin-profile .admin-profile-avatar { transform: none !important; }
+body[data-valo-typography="admin"] .admin-profile .admin-profile-avatar-surface { border-color: #e8d5ad !important; box-shadow: none !important; background: #171717 !important; }
+body[data-valo-typography="admin"] .admin-profile .admin-profile-name { color: #f5f5f5 !important; text-shadow: none !important; overflow-wrap: anywhere; }
+body[data-valo-typography="admin"] .admin-profile .admin-profile-role { color: #e8d5ad !important; }
+body[data-valo-typography="admin"] .admin-profile .admin-profile-primary { box-shadow: none !important; }
+body[data-valo-typography="admin"] .admin-profile .admin-profile-primary:not(:disabled) { background: #e8d5ad !important; color: #171717 !important; }
+body[data-valo-typography="admin"] .admin-profile .admin-profile-primary:not(:disabled):hover { background: #f0dfbe !important; }
+body[data-valo-typography="admin"] .admin-profile > section > div { min-width: 0; }
+@media (max-width: 639px) {
+  body[data-valo-typography="admin"] .admin-profile > section { padding: 20px 16px; gap: 20px; }
+}
+
 /* Montserrat is already loaded by index.css and used by Home's font-sans.
    Every rule is scoped to the active Admin layout, including body portals.
    Important declarations are typography-only: existing utility/inline font

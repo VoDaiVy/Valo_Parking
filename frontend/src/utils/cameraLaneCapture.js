@@ -10,6 +10,8 @@ export const DEFAULT_CAMERA_CONFIG = {
   exitRotation: 180,
   entryRotate180: false,
   exitRotate180: true,
+  entryGateFlip180: false,
+  exitGateFlip180: false,
 };
 
 export function normalizeRotation(value, fallback = 0) {
@@ -40,13 +42,17 @@ export function normalizeCameraConfig(raw) {
     exitRotation,
     entryRotate180: entryRotation === 180,
     exitRotate180: exitRotation === 180,
+    entryGateFlip180: Boolean(raw?.entryGateFlip180),
+    exitGateFlip180: Boolean(raw?.exitGateFlip180),
   };
 }
 
 /**
  * Resolve source crop side ('left' | 'right' | 'full'), split boundary/overlap, and rotation (0|90|180|270).
+ * When activeRole ('entry' | 'exit') is provided (Tidal Flow), rotation follows the active role's preset
+ * plus any per-gate physical camera flip (entryGateFlip180 / exitGateFlip180).
  */
-export function resolveLaneTransform(lane = 'full', cameraConfig = DEFAULT_CAMERA_CONFIG) {
+export function resolveLaneTransform(lane = 'full', cameraConfig = DEFAULT_CAMERA_CONFIG, activeRole = null) {
   const cfg = normalizeCameraConfig(cameraConfig);
   if (lane !== 'entry' && lane !== 'exit') {
     return {
@@ -58,7 +64,10 @@ export function resolveLaneTransform(lane = 'full', cameraConfig = DEFAULT_CAMER
     };
   }
 
-  const rotation = lane === 'entry' ? cfg.entryRotation : cfg.exitRotation;
+  const effectiveRole = activeRole === 'entry' || activeRole === 'exit' ? activeRole : lane;
+  const baseRotation = effectiveRole === 'entry' ? cfg.entryRotation : cfg.exitRotation;
+  const gateFlip = (lane === 'entry' && cfg.entryGateFlip180) || (lane === 'exit' && cfg.exitGateFlip180) ? 180 : 0;
+  const rotation = (baseRotation + gateFlip) % 360;
   if (!cfg.splitMode) {
     return {
       side: 'full',
@@ -136,12 +145,12 @@ export function renderOrientedCanvas(canvas, source, { sx, sy, sw, sh }, outW, o
 /**
  * Capture a single lane ROI from a dual-lane camera video element using shared config.
  */
-export function captureVideoLaneBase64(video, canvas, lane = 'full', cameraConfig = DEFAULT_CAMERA_CONFIG) {
+export function captureVideoLaneBase64(video, canvas, lane = 'full', cameraConfig = DEFAULT_CAMERA_CONFIG, activeRole = null) {
   if (!video || !canvas || !video.videoWidth || !video.videoHeight) return null;
 
   const vWidth = video.videoWidth;
   const vHeight = video.videoHeight;
-  const { side, rotation, splitRatio, laneOverlap } = resolveLaneTransform(lane, cameraConfig);
+  const { side, rotation, splitRatio, laneOverlap } = resolveLaneTransform(lane, cameraConfig, activeRole);
   const rect = getSourceRectForSide(vWidth, vHeight, side, splitRatio, laneOverlap);
 
   const scale = Math.min(1.0, MAX_CAPTURE_DIM / Math.max(rect.sw, rect.sh));
@@ -250,4 +259,38 @@ export function hasLaneMotionChanged(prevSig, nextSig, meanDiffThreshold = 8.5) 
     totalDiff += Math.abs(nextSig[i] - prevSig[i]);
   }
   return totalDiff / nextSig.length >= meanDiffThreshold;
+}
+
+let remoteMotionProbeCanvas = null;
+
+/**
+ * Compute a lightweight 24x24 grayscale signature from an already-cropped JPEG data URL
+ * (used by Kiosk pages to detect motion on Socket.IO live frames with near-zero CPU).
+ */
+export function computeDataUrlMotionSignature(dataUrl) {
+  if (!dataUrl || typeof document === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        if (!remoteMotionProbeCanvas) {
+          remoteMotionProbeCanvas = document.createElement('canvas');
+          remoteMotionProbeCanvas.width = MOTION_SAMPLE_SIZE;
+          remoteMotionProbeCanvas.height = MOTION_SAMPLE_SIZE;
+        }
+        const ctx = remoteMotionProbeCanvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, MOTION_SAMPLE_SIZE, MOTION_SAMPLE_SIZE);
+        const { data } = ctx.getImageData(0, 0, MOTION_SAMPLE_SIZE, MOTION_SAMPLE_SIZE);
+        const sig = new Uint8Array(MOTION_SAMPLE_SIZE * MOTION_SAMPLE_SIZE);
+        for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+          sig[p] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+        }
+        resolve(sig);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
 }

@@ -11,6 +11,8 @@ const {
   normalizeCancellationLimit,
 } = require('./bookingRestrictionPolicyService');
 
+const { EARLY_ARRIVAL_CATEGORY, normalizeEarlyArrivalRule } = require('../utils/earlyArrivalPolicy');
+
 const normalizeSlug = Policy.normalizeSlug;
 
 const pickDefined = (source, fields) =>
@@ -162,6 +164,7 @@ const createPolicyWithDraft = async (payload, userId) => {
       content,
       effectiveDate: parseDate(payload.effectiveDate),
       changeNote: payload.changeNote || '',
+      earlyArrivalRule: policy.category === EARLY_ARRIVAL_CATEGORY ? normalizeEarlyArrivalRule(payload.earlyArrivalRule) : null,
       bookingCancellationLimit: controlsBookingRestrictions
         ? bookingCancellationLimitFor(payload, DEFAULT_DAILY_CANCELLATION_LIMIT)
         : null,
@@ -339,9 +342,9 @@ const updatePolicyMetadata = async (policyId, payload, userId) => {
 
   const nextCategory = payload.category ?? currentPolicy.category;
   const changesBookingLimitCategory = nextCategory !== currentPolicy.category &&
-    [nextCategory, currentPolicy.category].includes(BOOKING_LIMIT_CATEGORY);
+    [nextCategory, currentPolicy.category].some((category) => [BOOKING_LIMIT_CATEGORY, EARLY_ARRIVAL_CATEGORY].includes(category));
   if (currentPolicy.currentVersionId && changesBookingLimitCategory) {
-    throw Object.assign(new Error('A published policy cannot be moved into or out of Booking Limits'), { statusCode: 409 });
+    throw Object.assign(new Error('A published policy cannot change its configurable booking category'), { statusCode: 409 });
   }
   const nextControls =
     payload.controlsBookingRefunds === undefined
@@ -456,6 +459,9 @@ const updateDraftVersion = async (policyId, versionId, payload, userId) => {
       ...payload.bookingCreationLimits,
     });
   }
+  if (policy?.category === EARLY_ARRIVAL_CATEGORY && payload.earlyArrivalRule !== undefined) {
+    updateData.earlyArrivalRule = normalizeEarlyArrivalRule(payload.earlyArrivalRule);
+  }
   if (updateData.effectiveDate !== undefined) {
     updateData.effectiveDate = parseDate(updateData.effectiveDate, version.effectiveDate);
   }
@@ -525,6 +531,8 @@ const createNextDraftVersion = async (policyId, payload, userId) => {
     content: payload.content || latestVersion?.content || '',
     effectiveDate: parseDate(payload.effectiveDate, latestVersion?.effectiveDate || new Date()),
     changeNote: payload.changeNote || '',
+    earlyArrivalRule: policy.category === EARLY_ARRIVAL_CATEGORY
+      ? normalizeEarlyArrivalRule(payload.earlyArrivalRule ?? latestVersion?.earlyArrivalRule ?? undefined) : null,
     bookingCancellationLimit: policy.controlsBookingRestrictions
       ? bookingCancellationLimitFor(
           payload,
@@ -641,6 +649,12 @@ const publishVersion = async (policyId, versionId, userId) => {
         throw Object.assign(new Error('Only one Booking Limits policy can be published at a time'), { statusCode: 409 });
       }
       version.bookingCreationLimits = normalizeBookingCreationLimits(version.bookingCreationLimits?.toObject());
+    }
+
+    if (policy.category === EARLY_ARRIVAL_CATEGORY) {
+      const otherPolicy = await Policy.exists({ _id: { $ne: policy._id }, category: EARLY_ARRIVAL_CATEGORY, status: 'published', deletedAt: null }).session(session);
+      if (otherPolicy) throw Object.assign(new Error('Only one early arrival policy can be published at a time'), { statusCode: 409 });
+      version.earlyArrivalRule = normalizeEarlyArrivalRule(version.earlyArrivalRule ?? undefined);
     }
 
     const publishedAt = new Date();

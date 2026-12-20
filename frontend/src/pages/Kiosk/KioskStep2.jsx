@@ -251,7 +251,27 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
       try {
         const effectiveHours = Number(formData.durationHours || (bookingMode === 'daily' ? 24 : 1));
         const startTimeStr = new Date().toISOString();
-        const endTimeStr = new Date(Date.now() + effectiveHours * 60 * 60 * 1000).toISOString();
+        let endTimeMs = Date.now() + effectiveHours * 60 * 60 * 1000;
+        if (
+          formData.earlyCheckInAccepted &&
+          formData.earlyCheckInMode === 'SWAP_BOOKING_SLOT' &&
+          formData.upcomingBookingTooEarly?.scheduledEnd
+        ) {
+          const parsedEnd = new Date(formData.upcomingBookingTooEarly.scheduledEnd).getTime();
+          if (!Number.isNaN(parsedEnd) && parsedEnd > Date.now()) {
+            endTimeMs = parsedEnd;
+          }
+        } else if (
+          formData.earlyCheckInAccepted &&
+          formData.earlyCheckInMode === 'TEMP_SLOT_MOVE' &&
+          formData.upcomingBookingTooEarly?.scheduledStart
+        ) {
+          const parsedStart = new Date(formData.upcomingBookingTooEarly.scheduledStart).getTime();
+          if (!Number.isNaN(parsedStart) && parsedStart > Date.now()) {
+            endTimeMs = parsedStart;
+          }
+        }
+        const endTimeStr = new Date(endTimeMs).toISOString();
 
         const availableRes = await getAvailableBookingSlots({
           startTime: startTimeStr,
@@ -273,7 +293,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
     };
 
     fetchAvailable();
-  }, [formData.durationHours, bookingMode]);
+  }, [formData.durationHours, bookingMode, formData.earlyCheckInAccepted, formData.earlyCheckInMode, formData.upcomingBookingTooEarly]);
 
   // Khóa ô đỗ (Hold) tuần tự khi khách chọn ô trên bản đồ 2D, chống race condition khi bấm nhanh hoặc mạng deploy trễ
   const handleSlotSelect = async (slot, floorId) => {
@@ -578,7 +598,12 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
                   <span>All of your VIP subscription slots are currently occupied by your vehicles. Select an available slot below — standard hourly rate applies.</span>
                 )}
                 {!formData.isVipReallocation && !formData.isBookingReallocation && !formData.quotaExhausted && formData.upcomingBookingTooEarly && (
-                  <span>Your booking at slot <strong>{formData.upcomingBookingTooEarly.parkingSlot}</strong> is scheduled for {new Date(formData.upcomingBookingTooEarly.scheduledStart).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} (more than 30 min away). Continuing now starts a standard hourly session.</span>
+                  <span>
+                    Booked slot <strong>{formData.upcomingBookingTooEarly.slotCode || formData.upcomingBookingTooEarly.parkingSlot}</strong> ({new Date(formData.upcomingBookingTooEarly.scheduledStart).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}) is currently busy.{' '}
+                    {formData.earlyCheckInMode === 'SWAP_BOOKING_SLOT'
+                      ? `Select an available slot below to transfer your booking cleanly (early surcharge: ${Number(formData.upcomingBookingTooEarly.earlyFeeAmount || 0).toLocaleString('vi-VN')} VND).`
+                      : `Select a temporary slot below before moving to ${formData.upcomingBookingTooEarly.slotCode || formData.upcomingBookingTooEarly.parkingSlot} at booking time (early surcharge: ${Number(formData.upcomingBookingTooEarly.earlyFeeAmount || 0).toLocaleString('vi-VN')} VND).`}
+                  </span>
                 )}
               </div>
             )}
@@ -649,7 +674,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
         {/* Side panel drawer for Booking Details - slides in smoothly without blackening the map */}
         <div className="absolute top-0 right-0 h-full z-50 overflow-hidden rounded-r-[32px] pointer-events-none">
           <div
-            className={`relative w-[380px] sm:w-[400px] h-full bg-white/95 backdrop-blur-md shadow-[-20px_0_40px_rgba(0,0,0,0.25)] border-l border-gray-100 flex flex-col transition-transform duration-300 ease-out pointer-events-auto
+            className={`relative w-[min(380px,100vw-2rem)] sm:w-[400px] h-full bg-white/95 backdrop-blur-md shadow-[-20px_0_40px_rgba(0,0,0,0.25)] border-l border-gray-100 flex flex-col transition-transform duration-300 ease-out pointer-events-auto
           ${formData.selectedSlot ? 'translate-x-0' : 'translate-x-full'}`}
           >
             <div className="flex justify-between items-center p-6 border-b border-gray-100">

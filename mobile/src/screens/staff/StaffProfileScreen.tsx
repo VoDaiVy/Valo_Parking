@@ -1,21 +1,21 @@
-import { useFocusEffect } from '@react-navigation/native';
-import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
+import type React from 'react';
 import { RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { fetchProfile, type Profile } from '@/api/profile.api';
+import { useStaffIdentity } from '@/hooks/useStaffIdentity';
+import { StaffAvatar } from '@/components/staff/dashboard/StaffAvatar';
+import { DashboardEntry as FadeInView, DashboardPressable } from '@/components/staff/dashboard';
 import {
   ConfirmationPanel,
-  FadeInView,
-  OperationalRow,
   SectionTitle,
   SkeletonBlock,
   StaffHeader,
   StatusBadge,
 } from '@/components/staff';
-import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
+import { COLORS, FONT_SIZES, SPACING } from '@/constants/theme';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { LanguageToggle } from '@/components/common/LanguageToggle';
@@ -23,32 +23,30 @@ import type { StaffProfileStackParamList, StaffTabParamList } from '@/navigation
 
 type Props = NativeStackScreenProps<StaffProfileStackParamList, 'StaffProfileHome'>;
 
+function OperationalRow({ icon, title, meta, tone = 'brand', onPress }: {
+  icon: React.ComponentProps<typeof Ionicons>['name']; title: string; meta?: string;
+  tone?: 'brand' | 'muted' | 'danger'; onPress: () => void;
+}) {
+  const color = tone === 'danger' ? COLORS.error : tone === 'muted' ? COLORS.textMuted : '#E8D5A8';
+  return (
+    <DashboardPressable onPress={onPress} accessibilityLabel={title}>
+      <View style={styles.menuRow}>
+        <Ionicons name={icon} size={21} color={color} />
+        <Text style={styles.menuTitle}>{title}</Text>
+        {meta ? <Text style={[styles.menuMeta, { color }]}>{meta}</Text> : null}
+        <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
+      </View>
+    </DashboardPressable>
+  );
+}
+
 export default function StaffProfileScreen({ navigation }: Props) {
   const { t: translateUi } = useLanguage();
-  const tabBarHeight = useBottomTabBarHeight();
-  const { user, logout } = useAuth();
+  const { logout } = useAuth();
   const { t } = useLanguage();
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { displayName, avatar, email, loading, loadProfile } = useStaffIdentity();
   const [refreshing, setRefreshing] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
-
-  const loadProfile = useCallback(async () => {
-    try {
-      const data = await fetchProfile();
-      setProfile(data);
-    } catch {
-      // Auth context remains the fallback source for staff identity.
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      void loadProfile();
-    }, [loadProfile]),
-  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -56,30 +54,25 @@ export default function StaffProfileScreen({ navigation }: Props) {
     setRefreshing(false);
   };
 
-  const displayName = profile?.fullName || user?.username || 'Staff member';
-  const email = profile?.email || user?.email || '';
-  const initial = displayName.charAt(0).toUpperCase();
   const goToTab = (screen: keyof StaffTabParamList) => navigation.getParent()?.navigate(screen);
 
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
       <StatusBar barStyle="light-content" />
       <StaffHeader
-        eyebrow={t('staffProfile')}
         title={t('profile')}
         right={<View style={styles.headerActions}><LanguageToggle inline /><StatusBadge label={translateUi("Ops")} /></View>}
       />
 
       <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingBottom: tabBarHeight + SPACING.lg }]}
+        style={styles.contentViewport}
+        contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.gold} colors={[COLORS.gold]} />}
         showsVerticalScrollIndicator={false}
       >
         <FadeInView>
           <View style={styles.identity}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initial}</Text>
-            </View>
+            <StaffAvatar name={displayName} uri={avatar} size={56} />
             <View style={styles.identityCopy}>
               {loading ? (
                 <>
@@ -88,12 +81,13 @@ export default function StaffProfileScreen({ navigation }: Props) {
                 </>
               ) : (
                 <>
-                  <Text numberOfLines={1} style={styles.name}>{displayName}</Text>
-                  <Text numberOfLines={1} style={styles.email}>{email || translateUi("No email available")}</Text>
+                  <Text style={styles.name}>{displayName}</Text>
+                  <Text style={styles.email}>{email || translateUi("No email available")}</Text>
                 </>
               )}
               <View style={styles.roleLine}>
-                <StatusBadge label={t('operationsStaff')} tone="success" />
+                <Ionicons name="shield-checkmark-outline" size={14} color={COLORS.success} />
+                <Text style={styles.roleText}>{t('operationsStaff')}</Text>
               </View>
             </View>
           </View>
@@ -138,7 +132,9 @@ export default function StaffProfileScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   safe: { backgroundColor: COLORS.background, flex: 1 },
   headerActions: { alignItems: 'center', flexDirection: 'row', gap: SPACING.sm },
-  scroll: { gap: SPACING.lg, padding: SPACING.lg },
+  // Keep AI clearance inside the content so the viewport remains full-height.
+  contentViewport: { flex: 1 },
+  scroll: { gap: SPACING.md, paddingHorizontal: SPACING.lg, paddingTop: SPACING.sm, paddingBottom: SPACING.lg + 124 },
   identity: {
     alignItems: 'center',
     borderBottomColor: COLORS.border,
@@ -147,19 +143,14 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
     paddingBottom: SPACING.md,
   },
-  avatar: {
-    alignItems: 'center',
-    backgroundColor: COLORS.gold,
-    borderRadius: RADIUS.round,
-    height: 64,
-    justifyContent: 'center',
-    width: 64,
-  },
-  avatarText: { color: COLORS.textInverse, fontSize: 25, fontWeight: '700' },
   identityCopy: { flex: 1, gap: 5, minWidth: 0 },
   name: { color: COLORS.textPrimary, fontSize: FONT_SIZES.xl, lineHeight: 28, fontWeight: '700' },
   email: { color: COLORS.textMuted, fontSize: FONT_SIZES.sm },
-  roleLine: { marginTop: 4 },
-  block: { gap: SPACING.md },
+  roleLine: { alignItems: 'center', flexDirection: 'row', gap: 5, marginTop: 2 },
+  roleText: { color: COLORS.success, fontSize: FONT_SIZES.xs, flexShrink: 1 },
+  block: { gap: SPACING.sm },
   list: { borderTopColor: COLORS.border, borderTopWidth: StyleSheet.hairlineWidth },
+  menuRow: { alignItems: 'center', flexDirection: 'row', gap: 12, minHeight: 54, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.border },
+  menuTitle: { color: COLORS.textPrimary, flex: 1, fontSize: FONT_SIZES.sm, fontWeight: '600', lineHeight: 20 },
+  menuMeta: { fontSize: FONT_SIZES.xs, maxWidth: '25%' },
 });

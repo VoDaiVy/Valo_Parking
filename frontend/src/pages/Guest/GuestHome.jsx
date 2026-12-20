@@ -242,9 +242,13 @@ export default function GuestHome() {
   const [pulse, setPulse] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [mapData, setMapData] = useState([]);
-  const [mapStats, setMapStats] = useState({ available: 12, total: 50 });
+  const [mapStats, setMapStats] = useState(null);
+
+  const [mapLoading, setMapLoading] = useState(true);
+  const [mapError, setMapError] = useState(false);
 
   useEffect(() => {
+    let active = true;
     const interval = setInterval(() => setPulse(p => !p), 1500);
     
     const checkAuth = () => {
@@ -257,8 +261,10 @@ export default function GuestHome() {
     const fetchMap = async () => {
       try {
         const { ok, data } = await getLiveMapData();
-        if (ok && data?.data) {
+        if (!ok || !data?.success || !Array.isArray(data.data)) throw new Error('Live map unavailable');
+        if (active) {
           const slots = data.data;
+          setMapError(false);
           setMapStats({
             available: slots.filter(s => s.status === 'available').length,
             total: slots.length
@@ -268,12 +274,16 @@ export default function GuestHome() {
         }
       } catch (e) {
         console.error('Live Map fetch error:', e);
+        if (active) { setMapError(true); setMapStats(null); setMapData([]); }
+      } finally {
+        if (active) setMapLoading(false);
       }
     };
     fetchMap();
     const mapInterval = setInterval(fetchMap, 10000);
 
     return () => {
+      active = false;
       clearInterval(interval);
       clearInterval(mapInterval);
       window.removeEventListener('valo_auth_change', checkAuth);
@@ -348,7 +358,7 @@ export default function GuestHome() {
                 <p className="text-xs text-gray-400">{isLoggedIn ? t('homePage.viewInteractiveMap') : t('homePage.currentParkingStatus')}</p>
               </div>
               <div className="bg-green-50 text-green-600 px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 border border-green-100">
-                <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div> {mapStats.available}/{mapStats.total} {t('homePage.available')}
+                <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div> {mapLoading ? t('common.loading') : mapError ? t('adminDashboard.unavailable') : `${mapStats.available}/${mapStats.total} ${t('homePage.available')}`}
               </div>
             </div>
             <div className="grid grid-cols-4 gap-3 relative">
@@ -379,22 +389,15 @@ export default function GuestHome() {
                     return (
                       <div key={slot.id} className="bg-charcoal border border-gray-800 rounded-lg p-3 h-24 flex flex-col justify-center items-center">
                         <span className="text-xs font-bold text-gray-500">{slot.id}</span>
-                        <span className="text-[10px] font-bold text-white mt-2 uppercase tracking-wider text-center">{t('homePage.maintenance')}</span>
+                        <span className="mt-2 max-w-full break-words px-1 text-[10px] font-bold text-white uppercase tracking-normal sm:tracking-wider text-center">{t('homePage.maintenance')}</span>
                       </div>
                     );
                   }
                 })
               ) : (
-                <>
-                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 h-24 flex flex-col justify-center items-center"><span className="text-xs font-bold text-gray-400">A-01</span><Car size={24} className="text-gray-600 mt-2" /></div>
-                  <div className={`bg-white border-2 border-green-400 rounded-lg p-3 h-24 flex flex-col justify-center items-center transition-all duration-300 ${pulse ? 'shadow-[0_0_15px_rgba(34,197,94,0.3)]' : ''}`}><span className="text-xs font-bold text-green-600">A-02</span><span className="text-[10px] font-bold text-green-500 mt-2 uppercase tracking-wider bg-green-50 px-2 py-1 rounded">{t('homePage.empty')}</span></div>
-                  <div className="bg-yellow-50 border border-yellow-300 rounded-lg p-3 h-24 flex flex-col justify-center items-center"><span className="text-xs font-bold text-yellow-700">A-03</span><span className="text-[10px] font-bold text-yellow-600 mt-2 uppercase tracking-wider">{t('homePage.booked')}</span></div>
-                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 h-24 flex flex-col justify-center items-center"><span className="text-xs font-bold text-gray-400">A-04</span><Car size={24} className="text-gray-600 mt-2" /></div>
-                  <div className={`bg-white border-2 border-green-400 rounded-lg p-3 h-24 flex flex-col justify-center items-center transition-all duration-300 ${!pulse ? 'shadow-[0_0_15px_rgba(34,197,94,0.3)]' : ''}`}><span className="text-xs font-bold text-green-600">A-05</span><span className="text-[10px] font-bold text-green-500 mt-2 uppercase tracking-wider bg-green-50 px-2 py-1 rounded">{t('homePage.empty')}</span></div>
-                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 h-24 flex flex-col justify-center items-center"><span className="text-xs font-bold text-gray-400">A-06</span><Car size={24} className="text-gray-600 mt-2" /></div>
-                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 h-24 flex flex-col justify-center items-center"><span className="text-xs font-bold text-gray-400">A-07</span><Car size={24} className="text-gray-600 mt-2" /></div>
-                  <div className="bg-charcoal border border-gray-800 rounded-lg p-3 h-24 flex flex-col justify-center items-center"><span className="text-xs font-bold text-gray-500">A-08</span><span className="text-[10px] font-bold text-white mt-2 uppercase tracking-wider text-center">{t('homePage.maintenance')}</span></div>
-                </>
+                <div className="col-span-4 h-[204px] flex items-center justify-center text-sm text-gray-400" role="status">
+                  {mapLoading ? t('common.loading') : mapError ? t('adminDashboard.unavailable') : t('common.noData')}
+                </div>
               )}
             </div>
             {!isLoggedIn && (
@@ -504,7 +507,7 @@ export default function GuestHome() {
             <p className="text-gray-400 max-w-2xl mx-auto">Just 2 seconds to pass the gate. VALO's technology completely eliminates traditional paper tickets and cash.</p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
             {[
               { step: "01", icon: <Smartphone size={28}/>, title: "Book Slot", desc: "Open the VALO app, select your preferred parking slot and time." },
               { step: "02", icon: <Camera size={28}/>, title: "AI Plate Scan", desc: "Drive to the gate, the camera automatically recognizes your plate in 1s." },

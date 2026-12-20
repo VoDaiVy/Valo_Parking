@@ -137,7 +137,7 @@ const ServiceNavCard = ({ service, isActive, onClick, style, t, locale }) => (
       {/* Center: Name & Time */}
       <div className="flex-1 min-w-0 pr-2">
         <p
-          className="font-semibold text-sm leading-tight truncate transition-colors duration-200"
+          className="font-semibold text-sm leading-snug break-words transition-colors duration-200"
           style={{ color: isActive ? '#F5C542' : '#F5F5F5' }}
         >
           {service.name}
@@ -300,7 +300,7 @@ const ServiceList = () => {
         {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
             COMPACT HERO
         ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
-        <div className="text-center pt-16 md:pt-20 pb-6 max-w-2xl mx-auto hero-entrance">
+        <div className="text-center pt-24 md:pt-28 lg:pt-20 pb-6 max-w-2xl mx-auto hero-entrance">
           {/* Badge */}
           <div
             className="inline-flex items-center gap-2 py-1 px-4 rounded-full text-xs font-bold tracking-widest uppercase mb-4"
@@ -349,7 +349,7 @@ const ServiceList = () => {
             {/* ─────────────────────────────────────────────
                 LEFT — SELECTED SERVICE PANEL (60%)
             ───────────────────────────────────────────── */}
-            <div className="lg:w-[60%] flex-shrink-0">
+            <div className="min-w-0 lg:flex-[3]">
               {selectedService && (
                 <div
                   className="rounded-2xl overflow-hidden card-entrance"
@@ -494,7 +494,7 @@ const ServiceList = () => {
             {/* ─────────────────────────────────────────────
                 RIGHT — SERVICE NAVIGATION LIST (40%)
             ───────────────────────────────────────────── */}
-            <div className="lg:w-[40%] flex-shrink-0">
+            <div className="min-w-0 lg:flex-[2]">
               <div className="h-full">
                 <p
                   className="text-[10px] font-bold tracking-widest uppercase mb-3 px-1"
@@ -511,7 +511,7 @@ const ServiceList = () => {
                   {localizedServices.map((service, idx) => (
                     <div 
                       key={service._id} 
-                      className="flex-shrink-0 lg:flex-shrink lg:w-full list-entrance" 
+                      className="w-[calc(100vw-3rem)] sm:w-[360px] flex-shrink-0 lg:flex-shrink lg:w-full list-entrance"
                       style={{ minWidth: '180px', animationDelay: `${idx * 70}ms` }}
                     >
                       <ServiceNavCard

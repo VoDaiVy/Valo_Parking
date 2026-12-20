@@ -1,0 +1,42 @@
+/* Opaque pinned cells keep actions readable while account/VIP data scrolls. */
+.management-actions-heading,
+.management-actions-cell {
+  position: sticky;
+  right: 0;
+  box-shadow: -8px 0 12px -8px #000b;
+}
+.management-actions-heading { z-index: 3; background: #171717; }
+.management-actions-cell { z-index: 2; background: #080808; }
+.g3-customer-page .management-actions-cell { background: #0b1214; }
+.g3-customer-page .g3-data-row:is(:hover, :focus-within) .management-actions-cell { background: #102a25; }
+.g3-customer-page .customer-ai-highlight .management-actions-cell { background: #39321b; }
+.admin-account-management .account-row:is(:hover, :focus-within) .management-actions-cell,
+.admin-vip-memberships .admin-vip-row:is(:hover, :focus-within) .management-actions-cell { background: #171717; }
+body[data-valo-typography="admin"] .admin-vip-memberships th.vip-actions-heading { width: 76px; padding-inline: 8px; text-align: center; }
+body[data-valo-typography="admin"] .admin-vip-memberships td.vip-actions-cell { padding-inline: 8px; text-align: center; }
+.vip-details-action { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 8px; color: #e8d5ad; }
+.vip-details-action:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+
+@media (min-width: 768px) {
+  /* The scroll region must be outside each row for grid items to stick to it. */
+  body[data-valo-typography="staff"] .g3-vip-page .g3-membership-row { overflow: visible; }
+  body[data-valo-typography="staff"] .g3-vip-page .g3-membership-list .g3-membership-grid,
+  body[data-valo-typography="staff"] .g3-vip-page .g3-membership-list .g3-membership-columns {
+    grid-template-columns: minmax(180px,1.35fr) minmax(120px,.9fr) minmax(120px,1fr) minmax(110px,.8fr) minmax(130px,.9fr) 110px 64px;
+  }
+  .g3-vip-page :is(.staff-vip-actions, .staff-vip-actions-heading) { position: sticky; right: 0; z-index: 2; justify-content: center; text-align: center; box-shadow: -8px 0 12px -8px #000b; }
+  .g3-vip-page .staff-vip-actions { align-self: stretch; margin-block: -18px; padding-block: 18px; background: #0b1716; }
+  .g3-vip-page .staff-vip-actions-heading { background: #14212a; }
+}
+.g3-vip-page .staff-vip-actions button { width: 44px; min-width: 44px; height: 44px; flex-shrink: 0; }
+@media (max-width: 767px) {
+  .g3-vip-page .g3-membership-grid > div:first-child { padding-right: 48px; }
+  .g3-vip-page .staff-vip-actions { position: absolute; top: 12px; right: 12px; }
+}
+
+@media (max-width: 1023px), (max-height: 650px) {
+  body[data-valo-typography="admin"] :is(.admin-account-management, .admin-vip-memberships) { height: auto; min-height: 100%; overflow: visible; }
+  body[data-valo-typography="admin"] .admin-account-management .account-main,
+  body[data-valo-typography="admin"] .admin-vip-memberships .g3-vip-main { overflow: visible; }
+  body[data-valo-typography="admin"] :is(.account-table-scroll, .admin-vip-scroll) { flex: 0 0 auto; }
+}

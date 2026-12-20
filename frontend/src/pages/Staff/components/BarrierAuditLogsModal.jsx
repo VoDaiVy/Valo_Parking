@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   X,
   RefreshCw,
@@ -14,28 +14,136 @@ import {
   PauseCircle,
   Search,
   Calendar,
+  ChevronDown,
   RotateCcw,
 } from 'lucide-react';
 import { formatLicensePlateDisplay } from '../../../utils/licensePlate';
 import { apiFetch } from '../../../services/api';
+
+const TIME_PRESETS = [
+  { id: 'today', label: 'Today' },
+  { id: 'yesterday', label: 'Yesterday' },
+  { id: '7d', label: 'Last 7 Days' },
+  { id: '30d', label: 'Last 30 Days' },
+  { id: 'all', label: 'All History' },
+];
+
+function toLocalDateInputValue(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function resolveTimeRange(timeMode, customFrom, customTo) {
+  const now = new Date();
+  const startOfDay = (d) => {
+    const copy = new Date(d);
+    copy.setHours(0, 0, 0, 0);
+    return copy;
+  };
+  const endOfDay = (d) => {
+    const copy = new Date(d);
+    copy.setHours(23, 59, 59, 999);
+    return copy;
+  };
+
+  if (timeMode === 'today') {
+    return { start: startOfDay(now), end: endOfDay(now) };
+  }
+  if (timeMode === 'yesterday') {
+    const y = new Date(now);
+    y.setDate(y.getDate() - 1);
+    return { start: startOfDay(y), end: endOfDay(y) };
+  }
+  if (timeMode === '7d') {
+    const s = new Date(now);
+    s.setDate(s.getDate() - 6);
+    return { start: startOfDay(s), end: endOfDay(now) };
+  }
+  if (timeMode === '30d') {
+    const s = new Date(now);
+    s.setDate(s.getDate() - 29);
+    return { start: startOfDay(s), end: endOfDay(now) };
+  }
+  if (timeMode === 'custom') {
+    let start = null;
+    let end = null;
+    if (customFrom) {
+      const [fy, fm, fd] = customFrom.split('-').map(Number);
+      start = startOfDay(new Date(fy, fm - 1, fd));
+    }
+    if (customTo) {
+      const [ty, tm, td] = customTo.split('-').map(Number);
+      end = endOfDay(new Date(ty, tm - 1, td));
+    } else if (start) {
+      end = endOfDay(start);
+    }
+    if (start && end && start > end) {
+      return { start: startOfDay(end), end: endOfDay(start) };
+    }
+    return { start, end };
+  }
+  return { start: null, end: null };
+}
+
+function formatShortDate(dateStr) {
+  if (!dateStr) return '';
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
 
 export default function BarrierAuditLogsModal({ isOpen, onClose }) {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  // Filters State
+  // Filters State (default to 'today' for fast initial load)
   const [gateFilter, setGateFilter] = useState('ALL');
   const [actionFilter, setActionFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedDate, setSelectedDate] = useState(''); // YYYY-MM-DD
+  const [timeMode, setTimeMode] = useState('today'); // 'today' | 'yesterday' | '7d' | '30d' | 'all' | 'custom'
+  const [customFrom, setCustomFrom] = useState(() => toLocalDateInputValue(new Date()));
+  const [customTo, setCustomTo] = useState(() => toLocalDateInputValue(new Date()));
+  const [draftFrom, setDraftFrom] = useState(() => toLocalDateInputValue(new Date()));
+  const [draftTo, setDraftTo] = useState(() => toLocalDateInputValue(new Date()));
+  const [isDatePopoverOpen, setIsDatePopoverOpen] = useState(false);
+  const datePopoverRef = useRef(null);
   const [previewImage, setPreviewImage] = useState(null);
+
+  useEffect(() => {
+    if (!isDatePopoverOpen) return undefined;
+    const handleOutside = (e) => {
+      if (datePopoverRef.current && !datePopoverRef.current.contains(e.target)) {
+        setIsDatePopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isDatePopoverOpen]);
+
+  const activeRange = useMemo(
+    () => resolveTimeRange(timeMode, customFrom, customTo),
+    [timeMode, customFrom, customTo]
+  );
+
+  const timeRangeLabel = useMemo(() => {
+    const preset = TIME_PRESETS.find((p) => p.id === timeMode);
+    if (preset) return preset.label;
+    if (customFrom && customTo && customFrom !== customTo) {
+      return `${formatShortDate(customFrom)} – ${formatShortDate(customTo)}`;
+    }
+    if (customFrom) return formatShortDate(customFrom);
+    if (customTo) return `Until ${formatShortDate(customTo)}`;
+    return 'Custom';
+  }, [timeMode, customFrom, customTo]);
 
   const resetAllFilters = () => {
     setGateFilter('ALL');
     setActionFilter('ALL');
     setSearchQuery('');
-    setSelectedDate('');
+    setTimeMode('today');
+    setIsDatePopoverOpen(false);
   };
 
   const fetchLogs = useCallback(async () => {
@@ -55,10 +163,11 @@ export default function BarrierAuditLogsModal({ isOpen, onClose }) {
       }
 
       const params = new URLSearchParams();
-      params.append('limit', '300');
+      params.append('limit', timeMode === 'today' ? '150' : '300');
       if (gateFilter !== 'ALL') params.append('gate', gateFilter);
       if (actionFilter !== 'ALL') params.append('action', actionFilter.toLowerCase());
-      if (selectedDate) params.append('date', selectedDate);
+      if (activeRange.start) params.append('startIso', activeRange.start.toISOString());
+      if (activeRange.end) params.append('endIso', activeRange.end.toISOString());
       if (searchQuery.trim()) params.append('search', searchQuery.trim());
 
       const res = await apiFetch(`/iot/barrier-audit-logs?${params.toString()}`, {
@@ -76,7 +185,7 @@ export default function BarrierAuditLogsModal({ isOpen, onClose }) {
     } finally {
       setLoading(false);
     }
-  }, [gateFilter, actionFilter, selectedDate, searchQuery]);
+  }, [gateFilter, actionFilter, timeMode, activeRange, searchQuery]);
 
   useEffect(() => {
     if (isOpen) {
@@ -109,13 +218,14 @@ export default function BarrierAuditLogsModal({ isOpen, onClose }) {
           gate.includes(q);
         if (!match) return false;
       }
-      if (selectedDate) {
-        const logDateStr = new Date(log.createdAt).toISOString().slice(0, 10);
-        if (logDateStr !== selectedDate) return false;
+      if (activeRange.start || activeRange.end) {
+        const logMs = new Date(log.createdAt).getTime();
+        if (activeRange.start && logMs < activeRange.start.getTime()) return false;
+        if (activeRange.end && logMs > activeRange.end.getTime()) return false;
       }
       return true;
     });
-  }, [logs, gateFilter, actionFilter, searchQuery, selectedDate]);
+  }, [logs, gateFilter, actionFilter, searchQuery, activeRange]);
 
   // Group logs by Date
   const groupedLogs = useMemo(() => {
@@ -226,7 +336,7 @@ export default function BarrierAuditLogsModal({ isOpen, onClose }) {
     gateFilter !== 'ALL' ||
     actionFilter !== 'ALL' ||
     searchQuery.trim() !== '' ||
-    selectedDate !== '';
+    timeMode !== 'today';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md animate-in fade-in duration-150">
@@ -301,24 +411,107 @@ export default function BarrierAuditLogsModal({ isOpen, onClose }) {
 
           {/* Right: Date picker & Filter dropdowns */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Date filter */}
-            <div className="flex items-center gap-1.5 bg-[#161b28] border border-white/10 rounded-lg px-2 py-1">
-              <Calendar size={13} className="text-amber-400 flex-shrink-0" />
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="bg-transparent text-xs text-white focus:outline-none cursor-pointer [color-scheme:dark]"
-              />
-              {selectedDate && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedDate('')}
-                  className="text-white/40 hover:text-white"
-                  title="Clear date"
-                >
-                  <X size={11} />
-                </button>
+            {/* Smart Compact Time Range Selector */}
+            <div className="relative" ref={datePopoverRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isDatePopoverOpen) {
+                    setDraftFrom(customFrom);
+                    setDraftTo(customTo);
+                  }
+                  setIsDatePopoverOpen((v) => !v);
+                }}
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  timeMode !== 'today'
+                    ? 'bg-amber-400/15 border-amber-400/40 text-amber-300'
+                    : 'bg-[#161b28] border-white/10 text-white/90 hover:border-white/20'
+                }`}
+                title="Filter by date or time range"
+              >
+                <Calendar size={13} className="text-amber-400 flex-shrink-0" />
+                <span>{timeRangeLabel}</span>
+                <ChevronDown size={12} className={`text-white/50 transition-transform ${isDatePopoverOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {isDatePopoverOpen && (
+                <div className="absolute right-0 mt-1.5 w-72 rounded-xl border border-white/15 bg-[#121622] p-3 shadow-2xl z-30 space-y-3">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5">
+                      Quick Range
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {TIME_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setTimeMode(preset.id);
+                            setIsDatePopoverOpen(false);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-left transition cursor-pointer ${
+                            timeMode === preset.id
+                              ? 'bg-amber-400 text-black font-bold'
+                              : 'bg-white/5 text-white/75 hover:bg-white/10 hover:text-white'
+                          } ${preset.id === 'all' ? 'col-span-2 text-center' : ''}`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-2.5 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-white/40">
+                      Custom Date / Range
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-white/45 mb-0.5">From</label>
+                        <input
+                          type="date"
+                          value={draftFrom}
+                          onChange={(e) => setDraftFrom(e.target.value)}
+                          className="w-full px-2 py-1 rounded-lg bg-[#161b28] border border-white/10 text-[11px] text-white focus:outline-none focus:border-amber-400/50 [color-scheme:dark]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-white/45 mb-0.5">To</label>
+                        <input
+                          type="date"
+                          value={draftTo}
+                          onChange={(e) => setDraftTo(e.target.value)}
+                          className="w-full px-2 py-1 rounded-lg bg-[#161b28] border border-white/10 text-[11px] text-white focus:outline-none focus:border-amber-400/50 [color-scheme:dark]"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const todayStr = toLocalDateInputValue(new Date());
+                          setDraftFrom(todayStr);
+                          setDraftTo(todayStr);
+                        }}
+                        className="text-[11px] text-white/50 hover:text-white transition cursor-pointer"
+                      >
+                        Reset dates
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomFrom(draftFrom);
+                          setCustomTo(draftTo || draftFrom);
+                          setTimeMode('custom');
+                          setIsDatePopoverOpen(false);
+                        }}
+                        className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-black text-[11px] font-bold transition cursor-pointer"
+                      >
+                        Apply Range
+                      </button>
+                    </div>
+                  </div>
+                </div>
               )}
             </div>
 
@@ -386,16 +579,29 @@ export default function BarrierAuditLogsModal({ isOpen, onClose }) {
           ) : groupedLogs.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-white/40">
               <Shield size={28} className="text-white/20 mb-2" />
-              <p className="text-xs font-semibold text-white/60">No activity logs found.</p>
-              {isFilteringActive && (
-                <button
-                  type="button"
-                  onClick={resetAllFilters}
-                  className="mt-2.5 px-3 py-1 bg-white/10 hover:bg-white/15 rounded-lg text-xs text-amber-300 font-semibold transition"
-                >
-                  Clear all filters
-                </button>
-              )}
+              <p className="text-xs font-semibold text-white/60">
+                No activity logs found for {timeRangeLabel.toLowerCase()}.
+              </p>
+              <div className="flex items-center gap-2 mt-2.5">
+                {timeMode === 'today' && (
+                  <button
+                    type="button"
+                    onClick={() => setTimeMode('7d')}
+                    className="px-3 py-1 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 rounded-lg text-xs text-amber-300 font-semibold transition cursor-pointer"
+                  >
+                    View Last 7 Days
+                  </button>
+                )}
+                {isFilteringActive && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="px-3 py-1 bg-white/10 hover:bg-white/15 rounded-lg text-xs text-amber-300 font-semibold transition cursor-pointer"
+                  >
+                    Reset to Today
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             groupedLogs.map((group) => (

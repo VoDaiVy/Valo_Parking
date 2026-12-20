@@ -33,6 +33,8 @@ const createEmptyKioskFormData = () => ({
   suggestedFloorId: null,
   suggestedFloorName: null,
   upcomingBookingTooEarly: null,
+  earlyCheckInAccepted: false,
+  earlyCheckInMode: null,
   step3Mode: 'policy',
   durationHours: 1,
   entryImageBase64: null,
@@ -64,6 +66,8 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   const location = useLocation();
   const socket = useSocket();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [syncedEarlyArrival, setSyncedEarlyArrival] = useState(null);
+  const clearSyncedEarlyArrival = useCallback(() => setSyncedEarlyArrival(null), []);
   const [successSession, setSuccessSession] = useState(null); // stores the successful session data
   const [kioskAlert, setKioskAlert] = useState(null);
   const lastEntrySyncRef = useRef({ key: '', at: 0 });
@@ -94,6 +98,12 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   const handleNext = (step) => {
     activeStepRef.current = `step${step}`;
     navigate(`${basePath}/step${step}`);
+  };
+
+  const handleEarlyArrival = (request) => {
+    setSyncedEarlyArrival(request);
+    activeStepRef.current = 'welcome';
+    navigate(basePath);
   };
 
   const applySyncedEntryScan = useCallback((payload) => {
@@ -155,6 +165,16 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     }
 
     if (!onIdleEntryScreen) return;
+
+    if (verifyData.upcomingBookingTooEarly?.requiresConfirmation) {
+      lastEntrySyncRef.current = { key: dedupeKey, at: now };
+      setSyncedEarlyArrival({ licensePlate, verifyData, entryImageBase64 });
+      if (location.pathname !== basePath && location.pathname !== basePath + '/') {
+        activeStepRef.current = 'welcome';
+        navigate(basePath);
+      }
+      return;
+    }
 
     const hasReservedSlot = Boolean(
       verifyData.hasPreBooking ||
@@ -381,7 +401,24 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
         ? latestFormData.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
         : '';
       const now = new Date();
-      const endTime = new Date(now.getTime() + 60 * 60 * 1000);
+      let endTime = new Date(now.getTime() + 60 * 60 * 1000);
+      if (
+        latestFormData.earlyCheckInMode === 'SWAP_BOOKING_SLOT' &&
+        latestFormData.upcomingBookingTooEarly?.scheduledEnd
+      ) {
+        const bookingEndDate = new Date(latestFormData.upcomingBookingTooEarly.scheduledEnd);
+        if (!Number.isNaN(bookingEndDate.getTime()) && bookingEndDate > now) {
+          endTime = bookingEndDate;
+        }
+      } else if (
+        latestFormData.earlyCheckInMode === 'TEMP_SLOT_MOVE' &&
+        latestFormData.upcomingBookingTooEarly?.scheduledStart
+      ) {
+        const bookingStartDate = new Date(latestFormData.upcomingBookingTooEarly.scheduledStart);
+        if (!Number.isNaN(bookingStartDate.getTime()) && bookingStartDate > now) {
+          endTime = bookingStartDate;
+        }
+      }
 
       const res = await createBookingHold({
         floorId: latestFormData.floorId,
@@ -454,6 +491,8 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
           bookingId: formData.bookingId,
           bookingHoldId: formData.bookingHoldId,
           isAutoReallocated: Boolean(formData.slotAutoReallocated),
+          earlyCheckInAccepted: Boolean(formData.earlyCheckInAccepted),
+          earlyCheckInMode: formData.earlyCheckInMode || null,
           entryGate: assignedGate || 'ENTRY_1',
         }),
       });
@@ -506,6 +545,8 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
         bookingId: formData.bookingId,
         bookingHoldId: formData.bookingHoldId,
         isAutoReallocated: Boolean(formData.slotAutoReallocated),
+        earlyCheckInAccepted: Boolean(formData.earlyCheckInAccepted),
+        earlyCheckInMode: formData.earlyCheckInMode || null,
         entryGate: assignedGate || 'ENTRY_1',
       }),
     });
@@ -529,7 +570,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   };
 
   return (
-    <div className="w-screen h-screen overflow-hidden bg-white selection:bg-gold/30 relative">
+    <div className="kiosk-app w-full h-dvh overflow-hidden bg-white selection:bg-gold/30 relative">
       {isSubmitting && (
         <div className="fixed inset-0 bg-white/80 z-[100] flex items-center justify-center">
           <div className="text-2xl font-bold text-[#0f172a] animate-pulse">CREATING SESSION...</div>
@@ -561,13 +602,13 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
       <Routes>
         {/* Step 0: Welcome Screen (Full width, no split layout) */}
-        <Route index element={<KioskWelcome onStart={(step = 1) => handleNext(step)} updateFormData={updateFormData} onDirectFastPass={handleDirectFastPass} targetGate={assignedGate} basePath={basePath} />} />
+        <Route index element={<KioskWelcome syncedEarlyArrival={syncedEarlyArrival} onSyncedEarlyArrivalHandled={clearSyncedEarlyArrival} onStart={(step = 1) => handleNext(step)} updateFormData={updateFormData} onDirectFastPass={handleDirectFastPass} targetGate={assignedGate} basePath={basePath} />} />
 
         {/* Steps 1-3 use the Split-Screen KioskLayout */}
         <Route element={<KioskLayout />}>
           <Route
             path="step1"
-            element={<KioskStep1 formData={formData} updateFormData={updateFormData} onNext={handleNext} />}
+            element={<KioskStep1 formData={formData} updateFormData={updateFormData} onNext={handleNext} onEarlyArrival={handleEarlyArrival} />}
           />
           <Route
             path="step2"

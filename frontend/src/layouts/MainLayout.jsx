@@ -1,6 +1,7 @@
 import { Outlet, useMatch } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import '../styles/guestResponsive.css';
 
 export default function MainLayout() {
   const hasMapToolbar = Boolean(useMatch('/parking-map'));

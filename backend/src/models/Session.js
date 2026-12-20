@@ -135,6 +135,28 @@ const sessionSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: null,
     },
+    earlyCheckIn: {
+      isEarlyCheckIn: { type: Boolean, default: false },
+      tier: {
+        type: String,
+        enum: ['NONE', 'GRACE_15M', 'TIER_16_30', 'TIER_31_60', 'OVER_60M', 'CUSTOM'],
+        default: 'NONE',
+      },
+      earlyMinutes: { type: Number, default: 0 },
+      surchargePercent: { type: Number, default: 0 },
+      earlyFeeAmount: { type: Number, default: 0 },
+      graceMinutes: { type: Number, default: 15 },
+      feeType: { type: String, enum: ['free', 'percent', 'fixed'], default: 'free' },
+      feeValue: { type: Number, default: 0 },
+      policyVersionId: { type: mongoose.Schema.Types.ObjectId, ref: 'PolicyVersion', default: null },
+      policyRuleSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+      scheduledStartAtEntry: { type: Date, default: null },
+      pendingMoveToSlot: { type: String, trim: true, uppercase: true, default: null },
+      pendingMoveToFloorId: { type: mongoose.Schema.Types.ObjectId, ref: 'ParkingFloor', default: null },
+      pendingMoveAt: { type: Date, default: null },
+      movedFromTempSlot: { type: String, trim: true, uppercase: true, default: null },
+      moveNotifiedAt: { type: Date, default: null },
+    },
   },
   { timestamps: true }
 );

@@ -511,7 +511,7 @@ export default function LoginPage() {
       {/* ════════════════════════════════════════════
           RIGHT PANEL – Auth Form
       ════════════════════════════════════════════ */}
-      <div className="w-full lg:w-1/2 flex flex-col items-center justify-center px-6 py-12 relative">
+      <div className="w-full lg:w-1/2 flex flex-col items-center justify-center px-4 sm:px-6 pb-12 pt-20 lg:py-12 relative">
 
         {/* Subtle bg glow for right panel */}
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_70%_30%,rgba(212,175,55,0.06)_0%,transparent_60%)] pointer-events-none" />

@@ -659,6 +659,33 @@ export function useExitLaneController({
     setDepositChangeToWallet(false);
   }, [gate, setSnapshot]);
 
+  const applySyncedExit = useCallback((invoice, plateStr, imageBase64 = null) => {
+    const cleanPlate = normalizeLicensePlate(plateStr || invoice?.session?.licensePlate || plate);
+    if (!cleanPlate) return;
+    isAutoSettingPlateRef.current = true;
+    lastScannedPlateRef.current = cleanPlate;
+    setPlate(formatLicensePlateDisplay(cleanPlate));
+    if (imageBase64) setSnapshot(imageBase64);
+    if (invoice) {
+      setInvoiceData({
+        ...invoice,
+        checkoutToken: invoice.checkoutToken || null,
+        totalAmount: Number(invoice.amountToPay || 0),
+        parkingFee: Number(invoice.totalPrice || invoice.amountToPay || 0),
+      });
+      setStatusInfo({
+        found: true,
+        licensePlate: cleanPlate,
+        sessionType: invoice.session?.type || invoice.sessionType || 'WALK_IN',
+        bookingId: invoice.session?.bookingId || invoice.bookingId || null,
+        parkingSlot: invoice.session?.parkingSlot || invoice.parkingSlot || null,
+        violationDetails: invoice.violationDetails || null,
+        violations: invoice.violations || null,
+      });
+      setCashReceivedAmount(String(Number(invoice.amountToPay || 0)));
+    }
+  }, [plate, setSnapshot]);
+
   const lookupSession = useCallback(async (plateToLookup, imageOverride = null, isAuto = false) => {
     const cleanPlate = normalizeLicensePlate(plateToLookup || plate);
     if (!cleanPlate) return;
@@ -958,6 +985,7 @@ export function useExitLaneController({
     depositChangeToWallet,
     setDepositChangeToWallet,
     scanLockRef,
+    applySyncedExit,
     lookupSession,
     scanPlate,
     checkOut,

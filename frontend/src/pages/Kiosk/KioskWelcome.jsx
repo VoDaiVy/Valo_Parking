@@ -7,7 +7,13 @@ import PlateMismatchModal from './PlateMismatchModal';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
 import { normalizeLicensePlate } from '../../utils/licensePlate';
-import { captureVideoLaneBase64, rotateImageBase64 } from '../../utils/cameraLaneCapture';
+import {
+  captureVideoLaneBase64,
+  computeDataUrlMotionSignature,
+  computeLaneFrameSignature,
+  hasLaneMotionChanged,
+  rotateImageBase64,
+} from '../../utils/cameraLaneCapture';
 import { useQrScannerListener } from '../../hooks/useQrScannerListener';
 
 const SCAN_ATTEMPTS = 20;
@@ -33,7 +39,7 @@ const plateFingerprint = (plate) => {
   return `${clean.slice(0, 4)}-${clean.slice(-4)}`;
 };
 
-export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
+export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyArrivalHandled, onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
   const socket = useSocket();
   const [remoteFrame, setRemoteFrame] = useState(null);
   const remoteFrameRef = useRef(null);
@@ -48,6 +54,23 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const blockedPlateRef = useRef('');
   const [inlineNotice, setInlineNotice] = useState(null);
   const [mismatchData, setMismatchData] = useState(null);
+  const [earlyArrivalModal, setEarlyArrivalModal] = useState(null);
+  const [isConfirmingEarly, setIsConfirmingEarly] = useState(false);
+  const cancelledEarlyPlateRef = useRef({ plate: '', until: 0 });
+  useEffect(() => {
+    if (!syncedEarlyArrival?.verifyData?.upcomingBookingTooEarly?.requiresConfirmation) return;
+    onSyncedEarlyArrivalHandled?.();
+    const plate = normalizeLicensePlate(syncedEarlyArrival.licensePlate);
+    if (cancelledEarlyPlateRef.current.plate === plate && Date.now() < cancelledEarlyPlateRef.current.until) return;
+    setEarlyArrivalModal({
+      plate: syncedEarlyArrival.licensePlate,
+      phone: syncedEarlyArrival.verifyData.phone || '',
+      imageBase64: syncedEarlyArrival.entryImageBase64 || null,
+      qrPayload: syncedEarlyArrival.qrPayload || null,
+      verifyData: syncedEarlyArrival.verifyData,
+      earlyContext: syncedEarlyArrival.verifyData.upcomingBookingTooEarly,
+    });
+  }, [syncedEarlyArrival, onSyncedEarlyArrivalHandled]);
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -517,6 +540,28 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       return true;
     }
 
+    if (verifyData.upcomingBookingTooEarly?.requiresConfirmation) {
+      const cleanEarlyPlate = normalizeLicensePlate(formatted);
+      if (
+        cancelledEarlyPlateRef.current.plate === cleanEarlyPlate &&
+        Date.now() < cancelledEarlyPlateRef.current.until
+      ) {
+        return true;
+      }
+      if (cancelledEarlyPlateRef.current.plate && cancelledEarlyPlateRef.current.plate !== cleanEarlyPlate) {
+        cancelledEarlyPlateRef.current = { plate: '', until: 0 };
+      }
+      setEarlyArrivalModal({
+        plate: formatted,
+        phone: verifyData.phone || '',
+        imageBase64,
+        qrPayload: null,
+        verifyData,
+        earlyContext: verifyData.upcomingBookingTooEarly,
+      });
+      return true;
+    }
+
     const hasReservedSlot = Boolean(
       verifyData.hasPreBooking ||
       verifyData.isVIP ||
@@ -619,16 +664,32 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
 
       if (candidateFrame) {
         const cameraLane = targetGate === 'EXIT_1' ? 'exit' : 'entry';
-        // Quét ngầm: 1 lần/nhịp và giữ nguyên nút Click to start; Bấm thủ công (hoặc đang quét ngầm mà khách bấm): quét tiếp tới 3 lần
+        const usingRemoteStream = Boolean(remoteFrameRef.current);
+        // Quét ngầm: 1 lần/nhịp (kèm burst 2 frame để AI chọn ảnh nét nhất); Bấm thủ công: quét tới 3 lần
         for (let attempt = 0; attempt < (isAutoScan && !manualRequestedRef.current ? 1 : 3); attempt++) {
           const frameToScan = remoteFrameRef.current || candidateFrame;
+          let burstFrames;
+          if (isAutoScan && !manualRequestedRef.current) {
+            await wait(120);
+            const secondFrame = remoteFrameRef.current || (videoRef.current?.videoWidth ? await buildScanImageBase64().catch(() => null) : null);
+            if (secondFrame && secondFrame !== frameToScan) {
+              burstFrames = [secondFrame];
+            }
+          }
           try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS);
             const response = await fetch(`${API_BASE}/ai/scan-plate`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ image: frameToScan, lane: cameraLane, gate: targetGate || 'ENTRY_1' }),
+              body: JSON.stringify({
+                image: frameToScan,
+                ...(burstFrames ? { frames: burstFrames } : {}),
+                upright: usingRemoteStream,
+                autoScan: isAutoScan && !manualRequestedRef.current,
+                lane: cameraLane,
+                gate: targetGate || 'ENTRY_1',
+              }),
               signal: controller.signal,
             });
             clearTimeout(timeoutId);
@@ -657,10 +718,11 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         }
       }
 
-      // Xe đã lùi ra khỏi khung hình (không còn biển số) -> xóa trạng thái kẹt 3 phút
+      // Xe đã lùi ra khỏi khung hình (không còn biển số) -> xóa trạng thái kẹt 3 phút & cooldown hủy early check-in
       blockedStartAtRef.current = null;
       blockedPlateRef.current = '';
       setBlockingTimedOut(false);
+      cancelledEarlyPlateRef.current = { plate: '', until: 0 };
 
       // Nếu sau 3 lần quét vẫn chưa đọc được biển số, chỉ chuyển sang Step 1 nếu khách chủ động bấm
       await checkFullPromise;
@@ -691,19 +753,60 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   }, [socket, targetGate]);
 
   useEffect(() => {
-    modalOpenRef.current = Boolean(showFullModal || showAlreadyInsideModal || inlineNotice || mismatchData);
-  }, [showFullModal, showAlreadyInsideModal, inlineNotice, mismatchData]);
+    modalOpenRef.current = Boolean(showFullModal || showAlreadyInsideModal || inlineNotice || mismatchData || earlyArrivalModal);
+  }, [showFullModal, showAlreadyInsideModal, inlineNotice, mismatchData, earlyArrivalModal]);
 
-  // Tự động quét biển số khi có frame camera (khách đến Kiosk không cần bấm Click to Start)
+  const motionSigRef = useRef(null);
+  const lastAutoScanAtRef = useRef(0);
+  const motionProbeBusyRef = useRef(false);
+
+  // Instant Motion Trigger + nhẹ CPU: chỉ gọi AI ngay khi có xe/chuyển động vào cổng,
+  // lúc cổng trống AI nghỉ gần như 100% (heartbeat dự phòng 8s).
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (Date.now() < resumeCooldownUntilRef.current) return;
-      if (isScanningRef.current || qrProcessingRef.current || modalOpenRef.current) return;
-      const hasFrame = Boolean(remoteFrameRef.current || videoRef.current?.videoWidth);
-      if (hasFrame) {
+    const interval = setInterval(async () => {
+      const now = Date.now();
+      if (now < resumeCooldownUntilRef.current) return;
+      if (isScanningRef.current || qrProcessingRef.current || modalOpenRef.current || motionProbeBusyRef.current) return;
+
+      const remote = remoteFrameRef.current;
+      const hasLocal = Boolean(videoRef.current?.videoWidth);
+      if (!remote && !hasLocal) return;
+
+      motionProbeBusyRef.current = true;
+      try {
+        const sig = remote
+          ? await computeDataUrlMotionSignature(remote)
+          : computeLaneFrameSignature(videoRef.current, 'full');
+
+        if (!sig) return;
+
+        const changed = motionSigRef.current
+          ? hasLaneMotionChanged(motionSigRef.current, sig, 6.5)
+          : true;
+        const heartbeatDue = now - lastAutoScanAtRef.current >= 8000;
+
+        if (!changed && !heartbeatDue) return;
+        if (changed && now - lastAutoScanAtRef.current < 900) return;
+
+        if (changed) {
+          // Chờ ngắn 220ms để tay đặt xe mô hình rút ra hoặc xe tiến vào vùng nét nhất
+          await wait(220);
+          if (isScanningRef.current || qrProcessingRef.current || modalOpenRef.current) return;
+          const settledRemote = remoteFrameRef.current;
+          const settledSig = settledRemote
+            ? await computeDataUrlMotionSignature(settledRemote)
+            : (videoRef.current?.videoWidth ? computeLaneFrameSignature(videoRef.current, 'full') : null);
+          motionSigRef.current = settledSig || sig;
+        } else {
+          motionSigRef.current = sig;
+        }
+
+        lastAutoScanAtRef.current = Date.now();
         handleStart(true);
+      } finally {
+        motionProbeBusyRef.current = false;
       }
-    }, 2500);
+    }, 160);
     return () => clearInterval(interval);
   }, []);
 
@@ -796,6 +899,22 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         setIsScanning(false);
         setScanMessage('Scanning Plate...');
         setShowAlreadyInsideModal(true);
+        return;
+      }
+
+      const earlyQrContext = verifyData?.upcomingBookingTooEarly || qrData.upcomingBookingTooEarly;
+      if (earlyQrContext?.requiresConfirmation) {
+        cancelledEarlyPlateRef.current = { plate: '', until: 0 };
+        setIsScanning(false);
+        setScanMessage('Scanning Plate...');
+        setEarlyArrivalModal({
+          plate: cleanPlate,
+          phone: phone || verifyData?.phone || '',
+          imageBase64: entryImage,
+          qrPayload,
+          verifyData: verifyData || {},
+          earlyContext: earlyQrContext,
+        });
         return;
       }
 
@@ -933,7 +1052,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
     }
   };
 
-  useQrScannerListener(handleHardwareQrScan, !showFullModal && !showAlreadyInsideModal && !inlineNotice && !mismatchData);
+  useQrScannerListener(handleHardwareQrScan, !showFullModal && !showAlreadyInsideModal && !inlineNotice && !mismatchData && !earlyArrivalModal);
 
   // Nhận lệnh điều phối từ Shared GM65 Smart Router (cắm ở máy Staff)
   const handleHardwareQrScanRef = useRef(handleHardwareQrScan);
@@ -955,8 +1074,114 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
     return () => socket.off('kiosk:gm65_routed', onGm65Routed);
   }, [socket, targetGate]);
 
+  const handleCancelEarlyArrival = () => {
+    if (earlyArrivalModal?.plate) {
+      cancelledEarlyPlateRef.current = {
+        plate: normalizeLicensePlate(earlyArrivalModal.plate),
+        until: Date.now() + 30000,
+      };
+    }
+    setEarlyArrivalModal(null);
+  };
+
+  const handleConfirmEarlyArrival = async () => {
+    if (!earlyArrivalModal || isConfirmingEarly) return;
+    const ctx = earlyArrivalModal.earlyContext || {};
+    const canUseBookedSlot = Boolean(ctx.bookedSlotAvailableNow);
+    const bookedSlotCode = ctx.parkingSlot || ctx.slotCode;
+
+    if (!canUseBookedSlot) {
+      const fallbackMode = ctx.canSwapFullWindow ? 'SWAP_BOOKING_SLOT' : 'TEMP_SLOT_MOVE';
+      updateFormData({
+        step3Mode: 'policy',
+        qrPayload: earlyArrivalModal.qrPayload || null,
+        licensePlate: earlyArrivalModal.plate,
+        phone: earlyArrivalModal.phone || '',
+        entryImageBase64: earlyArrivalModal.imageBase64 || null,
+        bookingId: ctx.bookingId || null,
+        upcomingBookingTooEarly: ctx,
+        earlyCheckInAccepted: true,
+        earlyCheckInMode: fallbackMode,
+        pricingPackage: earlyArrivalModal.verifyData?.pricingPackage || null,
+        pricingSource: earlyArrivalModal.verifyData?.pricingSource || 'default',
+        ticketPackageId: ctx.ticketPackageId || earlyArrivalModal.verifyData?.pricingPackage?._id || null,
+        bookingMode: 'hourly',
+        selectedSlot: null,
+        floorId: null,
+        bookingFloorName: null,
+      });
+      setEarlyArrivalModal(null);
+      onStart(2);
+      return;
+    }
+
+    setIsConfirmingEarly(true);
+    try {
+      const entryRes = await fetch(`${API_BASE}/sessions/kiosk-entry`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': getFastPassKey(`${earlyArrivalModal.plate}-early-${ctx.bookingId || 'bk'}`),
+        },
+        body: JSON.stringify({
+          qrPayload: earlyArrivalModal.qrPayload || null,
+          licensePlate: earlyArrivalModal.plate,
+          phone: earlyArrivalModal.phone || '',
+          parkingSlot: bookedSlotCode,
+          floorId: ctx.floorId,
+          durationHours: 1,
+          entryImageBase64: earlyArrivalModal.imageBase64 || null,
+          ticketPackageId: ctx.ticketPackageId || earlyArrivalModal.verifyData?.pricingPackage?._id || null,
+          bookingMode: 'hourly',
+          bookingId: ctx.bookingId,
+          bookingHoldId: null,
+          earlyCheckInAccepted: true,
+          earlyCheckInMode: 'BOOKED_SLOT',
+          entryGate: targetGate || 'ENTRY_1',
+        }),
+      });
+      if (isUnmountedRef.current) return;
+      const entryData = await entryRes.json();
+      if (entryData.success) {
+        stopCamera();
+        setEarlyArrivalModal(null);
+        onDirectFastPass?.({ ...entryData.data, pass: entryData.pass }, {
+          qrPayload: earlyArrivalModal.qrPayload || null,
+          licensePlate: earlyArrivalModal.plate,
+          phone: earlyArrivalModal.phone || '',
+          selectedSlot: bookedSlotCode,
+          floorId: ctx.floorId,
+          step3Mode: 'fastpass',
+          hasPreBooking: true,
+          bookingId: ctx.bookingId,
+          upcomingBookingTooEarly: ctx,
+          earlyCheckInAccepted: true,
+          earlyCheckInMode: 'BOOKED_SLOT',
+          bookingEnd: ctx.scheduledEnd || null,
+          entryImageBase64: earlyArrivalModal.imageBase64 || null,
+        });
+        return;
+      }
+      // A failed entry request does not prove that the booked slot is occupied.
+      // Keep the confirmation visible and show the actual backend failure.
+      setInlineNotice({
+        title: 'Check-in Error',
+        message: entryData.message || 'Unable to check in. Please try again or contact staff.',
+      });
+    } catch (err) {
+      console.error('Early check-in confirm error:', err);
+      setInlineNotice({
+        title: 'Check-in Error',
+        message: 'Unable to complete early check-in. Please try again or contact staff.',
+      });
+      setEarlyArrivalModal(null);
+    } finally {
+      setIsConfirmingEarly(false);
+    }
+  };
+
   return (
-    <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
+    <div className="kiosk-welcome relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
       {/* Background Image */}
       <div
         className="absolute inset-0 z-0 bg-cover bg-center blur-sm scale-105 opacity-90"
@@ -964,21 +1189,21 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       ></div>
 
       {/* Main Card */}
-      <div className="relative z-10 bg-white/95 backdrop-blur-md w-[85%] max-w-[1000px] rounded-[32px] shadow-[0_30px_60px_rgba(0,0,0,0.3)] p-16 flex flex-col items-center">
+      <div className="relative z-10 bg-white/95 backdrop-blur-md w-[calc(100%-2rem)] sm:w-[85%] max-w-[1000px] rounded-[32px] shadow-[0_30px_60px_rgba(0,0,0,0.3)] p-5 sm:p-8 lg:p-16 flex flex-col items-center">
 
-        <div className="absolute top-5 right-0 w-44">
+        <div className="relative self-end w-28 mb-2 sm:mb-0 sm:absolute sm:top-5 sm:right-0 sm:w-44">
           <img src={logoImage} alt="Valo Parking" className="w-full h-auto object-contain" />
         </div>
 
-        <div className="w-full text-left mt-8 mb-10">
-          <h2 className="text-4xl font-extrabold text-[#0f172a] tracking-tight mb-2">WELCOME TO</h2>
+        <div className="w-full text-left mt-2 sm:mt-8 mb-6 sm:mb-10">
+          <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0f172a] tracking-tight mb-2">WELCOME TO</h2>
           <h1
-            className="text-[100px] font-black tracking-tight leading-none text-[#FFEB00]"
+            className="text-[clamp(2.5rem,8vw,100px)] font-black tracking-tight leading-none text-[#FFEB00]"
             style={{ textShadow: '2px 4px 10px rgba(0,0,0,0.3), 1px 1px 0px #0f172a' }}
           >
             VALO PARKING
           </h1>
-          <p className="text-2xl font-bold text-gray-600 mt-6 tracking-wide">
+          <p className="text-base sm:text-2xl font-bold text-gray-600 mt-6 tracking-wide">
             Fast, Secure, and Fully Automated Experience
           </p>
         </div>
@@ -986,7 +1211,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         <button
           onClick={() => handleStart(false)}
           disabled={isScanning}
-          className="mt-12 bg-[#FFEB00] hover:bg-[#FFE000] text-[#0f172a] font-black text-3xl px-16 py-6 rounded-full flex items-center gap-4 transition-all shadow-[0_15px_30px_rgba(255,235,0,0.4)] border border-[#F2D600] group min-w-[400px] justify-center hover:shadow-[0_20px_40px_rgba(255,235,0,0.6)] active:scale-95 active:shadow-md cursor-pointer"
+          className="mt-6 sm:mt-12 bg-[#FFEB00] hover:bg-[#FFE000] text-[#0f172a] font-black text-xl sm:text-3xl px-5 sm:px-16 py-4 sm:py-6 rounded-full flex items-center gap-4 transition-all shadow-[0_15px_30px_rgba(255,235,0,0.4)] border border-[#F2D600] group w-full min-w-0 sm:w-auto sm:min-w-[400px] max-w-full justify-center hover:shadow-[0_20px_40px_rgba(255,235,0,0.6)] active:scale-95 active:shadow-md cursor-pointer"
         >
           {isScanning ? 'Scanning...' : 'Click to start'}
           {isScanning ? (
@@ -1064,6 +1289,81 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
           setMismatchData(null);
         }}
       />
+
+      {/* Early Check-in Confirmation Modal */}
+      {earlyArrivalModal && (() => {
+        const ctx = earlyArrivalModal.earlyContext || {};
+        const startTimeStr = ctx.scheduledStart
+          ? new Date(ctx.scheduledStart).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+          : '--:--';
+        const graceTimeStr = ctx.graceEntryTime
+          ? new Date(ctx.graceEntryTime).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+          : '--:--';
+        const feeFormatted = Number(ctx.earlyFeeAmount || 0).toLocaleString('vi-VN');
+        const canUseBookedSlot = Boolean(ctx.bookedSlotAvailableNow);
+        const bookedSlotCode = ctx.parkingSlot || ctx.slotCode;
+        const minutesUntilGraceOpen = Math.max(0, Number(ctx.earlyMinutes || 0) - Number(ctx.graceMinutes ?? 15));
+
+        return (
+          <div className="fixed inset-0 z-[1060] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 select-none">
+            <div className="max-w-xl w-full bg-[#0f172a] border-2 border-amber-400 rounded-3xl p-8 shadow-2xl text-white">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-xs font-extrabold uppercase tracking-wider mb-4">
+                Early Booking Arrival • {ctx.earlyMinutes} min early
+              </div>
+              <h2 className="text-2xl font-black text-white mb-2">
+                {canUseBookedSlot
+                  ? `Confirm Early Check-in to Slot ${bookedSlotCode}`
+                  : `Booked Slot ${bookedSlotCode} Currently Busy`}
+              </h2>
+              <p className="text-slate-300 text-base leading-relaxed mb-4">
+                Vehicle <span className="font-black text-amber-300">{earlyArrivalModal.plate}</span> has a booking at{' '}
+                <span className="font-bold text-white">{startTimeStr}</span> (slot{' '}
+                <span className="font-bold text-white">{bookedSlotCode}</span>).
+                {ctx.requiresConfirmation && (
+                  <> Booking check-in opens at <span className="font-bold text-amber-300">{graceTimeStr}</span> (in {minutesUntilGraceOpen} min).</>
+                )}
+              </p>
+
+              <div className="rounded-2xl bg-slate-800/80 border border-slate-700 p-4 mb-5 space-y-2 text-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Early arrival surcharge:</span>
+                  <span className="font-black text-amber-300 text-base">
+                    {feeFormatted} VND {ctx.feeType !== 'fixed' && `(${ctx.surchargePercent}%)`}
+                  </span>
+                </div>
+                <p className="text-slate-300 text-xs leading-relaxed">
+                  {canUseBookedSlot
+                    ? `Slot ${bookedSlotCode} is free now. Agreeing lets you park directly in ${bookedSlotCode} and settle the ${feeFormatted} VND early fee at checkout (auto-deducted from Valo Wallet if sufficient).`
+                    : `Slot ${bookedSlotCode} is not available before ${startTimeStr}. Agreeing lets you pick another slot for early parking with ${feeFormatted} VND early surcharge at checkout.`}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <button
+                  type="button"
+                  disabled={isConfirmingEarly}
+                  onClick={handleCancelEarlyArrival}
+                  className="py-4 px-5 rounded-2xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-base transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isConfirmingEarly}
+                  onClick={handleConfirmEarlyArrival}
+                  className="py-4 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isConfirmingEarly
+                    ? 'Processing...'
+                    : canUseBookedSlot
+                      ? `Agree & Park in ${bookedSlotCode}`
+                      : 'Agree & Choose Slot'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

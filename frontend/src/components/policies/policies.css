@@ -2,8 +2,28 @@
 div:has(> main .policy-page) { display: flex; flex-direction: column; min-height: 100vh; overflow-x: clip; }
 div:has(> main .policy-page) > main { flex: 1; }
 .policy-page { min-width: 0; }
+.policy-page .policy-markdown { line-height: 1.85; }
+.policy-page .policy-markdown :is(h2, h3, h4, h5, h6) { font-weight: 700; line-height: 1.45; }
+.policy-page .policy-markdown > :is(h2, h3, h4, h5, h6):not(:first-child) { margin-top: 1.75rem; }
+.policy-section-number { color: var(--gold-deep, #996d00); }
+.policy-page .policy-markdown :is(ol, ul) { padding-left: 1.5rem; }
+.policy-page .policy-markdown li + li { margin-top: 0.5rem; }
 .policy-toc a { overflow-wrap: anywhere; }
+.policy-markdown :is(h2, h3, h4, h5, h6) { scroll-margin-top: 7rem; }
 .policy-toc summary:focus-visible, .policy-toc a:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 @media (min-width: 1024px) {
   .policy-toc { position: sticky; top: 6rem; max-height: calc(100vh - 7rem); overflow-y: auto; }
 }
+
+.policy-page .policy-pagination button {
+  min-height: 44px;
+  padding: 0.625rem 1rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: white;
+  color: #242424;
+  font-weight: 600;
+}
+.policy-page .policy-pagination button:hover:not(:disabled) { border-color: var(--gold); }
+.policy-page .policy-pagination button:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.policy-page .policy-pagination button:disabled { opacity: 0.4; cursor: not-allowed; }

@@ -1,0 +1,56 @@
+/* Admin responsive adjustments. Kept below desktop breakpoints so the existing
+   desktop presentation remains unchanged; selectors are scoped to Admin only. */
+@media (max-width: 1023px) {
+  body[data-valo-typography="admin"] .staff-dashboard-shell { min-width: 0; }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar { width: 4.5rem; flex: 0 0 4.5rem; }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar nav a { justify-content: center; padding-inline: 0; }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar nav a > span:last-child { display: none; }
+  body[data-valo-typography="admin"] .staff-dashboard-collapse { display: none; }
+  body[data-valo-typography="admin"] .staff-dashboard-main,
+  body[data-valo-typography="admin"] .dashboard-page-content,
+  body[data-valo-typography="admin"] .dashboard-page-content > * { min-width: 0; max-width: 100%; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar { padding-inline: 14px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-toolbar { min-width: 0; gap: 8px; }
+}
+
+@media (max-width: 639px) {
+  body[data-valo-typography="admin"] .staff-dashboard-shell { height: 100dvh; }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar { width: 0; flex-basis: 0; border: 0; overflow: hidden; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar { height: 3.75rem; min-height: 3.75rem; padding-inline: 10px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar > button { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-toolbar { gap: 6px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-role-badge { padding: 6px 8px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-role-badge > span { font-size: 10px; }
+  body[data-valo-typography="admin"] .dashboard-page-content { overflow-x: hidden; }
+
+  /* Allow page headers, filters and action groups to wrap inside their cards. */
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.admin-page-header, .c4-header, .account-filters, .c4-controls) { min-width: 0; }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.admin-page-header, .c4-header) { flex-wrap: wrap; }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.admin-page-header, .c4-header) > :last-child { max-width: 100%; }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.admin-page-header, .c4-header) button { max-width: 100%; }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.c4-four, .c4-three, .c4-revenue) { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.c4-four, .c4-three, .c4-revenue) > div { min-width: 0; border-left: 0 !important; border-top: 1px solid rgb(255 255 255 / .1); }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.c4-four, .c4-three, .c4-revenue) > div:first-child { border-top: 0; }
+
+  /* Keep wide data readable by scrolling the table region, not the page. */
+  body[data-valo-typography="admin"] .dashboard-page-content :is(table, [role="table"]) { max-width: 100%; }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.account-table-scroll, .g3-table-scroll, .services-table-scroll, .admin-table-scroll, .table-scroll) {
+    max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain;
+  }
+
+  /* Keep dialogs within the viewport and let their content scroll. */
+  body[data-valo-typography="admin"] [role="dialog"],
+  body[data-valo-typography="admin"] .admin-modal,
+  body[data-valo-typography="admin"] .voucher-modal { width: min(100%, 100vw - 20px); max-width: calc(100vw - 20px); max-height: calc(100dvh - 24px); }
+  body[data-valo-typography="admin"] .admin-modal-body,
+  body[data-valo-typography="admin"] .voucher-modal-body { min-height: 0; overflow-y: auto; }
+  body[data-valo-typography="admin"] .admin-modal :is(input, select, textarea),
+  body[data-valo-typography="admin"] .voucher-modal :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+}
+
+@media (max-width: 359px) {
+  body[data-valo-typography="admin"] .staff-dashboard-topbar { padding-inline: 7px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-toolbar { gap: 4px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-role-badge { gap: 4px; padding-inline: 6px; }
+  body[data-valo-typography="admin"] .dashboard-page-content { min-width: 0; }
+}

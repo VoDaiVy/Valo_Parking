@@ -22,6 +22,9 @@ app = FastAPI(title="ValoParking ALPR & Document AI Service")
 class ScanRequest(BaseModel):
     image: str # Base64 encoded image
     lane: Optional[str] = None # 'entry' (nửa phải, 0°) | 'exit' (nửa trái, xoay 180°) | None (toàn khung)
+    frames: Optional[List[str]] = None # Optional burst frames; sharpest frame is scanned first
+    upright: Optional[bool] = False # True when frontend already oriented frame upright per lane/Tidal Flow
+    autoScan: Optional[bool] = False # True for motion/auto-scan to skip heavy full-ROI EasyOCR fallback when YOLO finds 0 boxes
 
 class SlotROI(BaseModel):
     slotCode: str
@@ -1700,7 +1703,30 @@ def _extract_valid_plate_from_easyocr(ocr_rows):
     return None, "", 0.0
 
 
-def _scan_plate_from_image(img_bgr):
+def _decode_base64_image(raw_b64: str):
+    """Decode a raw or data-URI base64 string into an OpenCV BGR image."""
+    if not raw_b64:
+        return None
+    data_part = raw_b64.split(",", 1)[1] if "," in raw_b64 else raw_b64
+    contents = base64.b64decode(data_part)
+    nparr = np.frombuffer(contents, np.uint8)
+    return cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+
+
+def _compute_laplacian_sharpness(img_bgr) -> float:
+    """Fast Laplacian-variance sharpness score used to rank burst frames."""
+    if img_bgr is None or img_bgr.size == 0:
+        return 0.0
+    h, w = img_bgr.shape[:2]
+    sample = img_bgr
+    if max(h, w) > 360:
+        s = 360.0 / max(h, w)
+        sample = cv2.resize(img_bgr, (max(1, int(w * s)), max(1, int(h * s))), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY)
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
+def _scan_plate_from_image(img_bgr, allow_full_fallback: bool = True):
     """Run YOLO plate detection + EasyOCR (with CLAHE fallback) on a single oriented frame/ROI."""
     if img_bgr is None or img_bgr.size == 0:
         return None, "", 0.0
@@ -1741,71 +1767,90 @@ def _scan_plate_from_image(img_bgr):
                         if candidate:
                             return candidate, txt, float(b.conf[0])
 
-        # 2. Fallback nếu YOLO không tìm thấy hoặc chưa trích xuất được: Quét trực tiếp trên toàn ROI (resize <= 560px để tăng tốc CPU)
-        direct_img = work_img
-        if max(h, w) > 560:
-            s_dir = 560.0 / max(h, w)
-            direct_img = cv2.resize(work_img, (max(1, int(w * s_dir)), max(1, int(h * s_dir))), interpolation=cv2.INTER_AREA)
-        direct_ocr = reader.readtext(direct_img, allowlist=allowlist)
-        candidate, txt, conf = _extract_valid_plate_from_easyocr(direct_ocr)
-        if candidate:
-            return candidate, txt, conf
+        # 2. Fallback nếu YOLO không tìm thấy hoặc chưa trích xuất được:
+        #    Khi autoScan=True và yolo_model đang hoạt động, bỏ qua full-ROI EasyOCR để không đốt CPU khi cổng trống.
+        if allow_full_fallback or not yolo_model:
+            direct_img = work_img
+            if max(h, w) > 560:
+                s_dir = 560.0 / max(h, w)
+                direct_img = cv2.resize(work_img, (max(1, int(w * s_dir)), max(1, int(h * s_dir))), interpolation=cv2.INTER_AREA)
+            direct_ocr = reader.readtext(direct_img, allowlist=allowlist)
+            candidate, txt, conf = _extract_valid_plate_from_easyocr(direct_ocr)
+            if candidate:
+                return candidate, txt, conf
 
     return None, "", 0.0
 
 
 @app.post("/scan")
 def scan_license_plate(request: ScanRequest):
-    """Quét Biển số xe (ALPR) đơn lẻ, hỗ trợ chia đôi 1 camera cho Entry (phải) & Exit (trái, xoay 180°)."""
+    """Quét Biển số xe (ALPR) đơn lẻ hoặc burst nhiều frame, hỗ trợ single-pass upright theo Tidal Flow."""
     if not reader:
         raise HTTPException(status_code=500, detail="OCR engine not initialized.")
 
     try:
-        base64_data = request.image
-        if "," in base64_data:
-            base64_data = base64_data.split(",")[1]
+        raw_payloads = [request.image]
+        if request.frames:
+            for extra in request.frames[:3]:
+                if extra and extra != request.image:
+                    raw_payloads.append(extra)
 
-        contents = base64.b64decode(base64_data)
-        nparr = np.frombuffer(contents, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        if img is None or img.size == 0:
+        decoded_imgs = []
+        for payload in raw_payloads:
+            try:
+                decoded = _decode_base64_image(payload)
+                if decoded is not None and decoded.size > 0:
+                    decoded_imgs.append(decoded)
+            except Exception:
+                continue
+
+        if not decoded_imgs:
             raise HTTPException(status_code=400, detail="Invalid image payload.")
 
-        h_orig, w_orig = img.shape[:2]
+        # Nếu có nhiều frame (burst), ưu tiên quét frame nét nhất trước
+        if len(decoded_imgs) > 1:
+            decoded_imgs.sort(key=_compute_laplacian_sharpness, reverse=True)
+
         lane_mode = (request.lane or "").strip().lower()
-
-        # Nếu ảnh đã được frontend crop theo từng trạm (w < h * 2.0),
-        # KHÔNG crop đôi thêm lần nào nữa! Luôn quét cả ảnh gốc và ảnh xoay 180°.
-        is_already_cropped = w_orig < int(h_orig * 2.0)
-
-        if not is_already_cropped and lane_mode == "exit":
-            # Làn ra nằm nửa bên trái trên khung toàn cảnh
-            roi = img[:, :max(1, w_orig // 2)]
-            orientations = [cv2.rotate(roi, cv2.ROTATE_180), roi]
-        elif not is_already_cropped and lane_mode == "entry":
-            # Làn vào nằm nửa bên phải trên khung toàn cảnh
-            roi = img[:, w_orig // 2:]
-            orientations = [roi, cv2.rotate(roi, cv2.ROTATE_180)]
-        else:
-            # Đã cắt đúng trạm (Staff stream): Thử cả 0° và 180° để nhận diện mọi chiều xe
-            orientations = [img, cv2.rotate(img, cv2.ROTATE_180)]
+        allow_fallback = not bool(request.autoScan)
 
         best_candidate = None
         best_raw_text = ""
         best_conf = 0.0
 
-        for candidate_img in orientations:
-            cand_plate, cand_raw, cand_conf = _scan_plate_from_image(candidate_img)
-            if cand_plate:
-                if _is_valid_vn_province_plate(cand_plate):
-                    best_candidate = cand_plate
-                    best_raw_text = cand_raw
-                    best_conf = cand_conf
-                    break
-                elif not best_candidate or cand_conf > best_conf:
-                    best_candidate = cand_plate
-                    best_raw_text = cand_raw
-                    best_conf = cand_conf
+        for img in decoded_imgs:
+            h_orig, w_orig = img.shape[:2]
+            is_already_cropped = w_orig < int(h_orig * 2.0)
+
+            if request.upright and is_already_cropped:
+                # Ảnh đã được Frontend xoay xuôi chiều theo Tidal Flow / laneRole -> chỉ quét 1 chiều 0°
+                orientations = [img]
+            elif not is_already_cropped and lane_mode == "exit":
+                roi = img[:, :max(1, w_orig // 2)]
+                orientations = [cv2.rotate(roi, cv2.ROTATE_180), roi]
+            elif not is_already_cropped and lane_mode == "entry":
+                roi = img[:, w_orig // 2:]
+                orientations = [roi, cv2.rotate(roi, cv2.ROTATE_180)]
+            else:
+                orientations = [img, cv2.rotate(img, cv2.ROTATE_180)]
+
+            for candidate_img in orientations:
+                cand_plate, cand_raw, cand_conf = _scan_plate_from_image(
+                    candidate_img, allow_full_fallback=allow_fallback
+                )
+                if cand_plate:
+                    if _is_valid_vn_province_plate(cand_plate):
+                        best_candidate = cand_plate
+                        best_raw_text = cand_raw
+                        best_conf = cand_conf
+                        break
+                    elif not best_candidate or cand_conf > best_conf:
+                        best_candidate = cand_plate
+                        best_raw_text = cand_raw
+                        best_conf = cand_conf
+
+            if best_candidate and _is_valid_vn_province_plate(best_candidate):
+                break
 
         cleaned_plate = best_candidate
         raw_text = best_raw_text

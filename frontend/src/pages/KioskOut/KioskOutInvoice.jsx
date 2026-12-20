@@ -314,7 +314,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
       /\.(png|jpe?g|webp|svg)(\?|$)/i.test(currentQr));
 
   return (
-    <div className="w-full h-full flex flex-col md:flex-row bg-[#0D0D0D]">
+    <div className="kiosk-invoice w-full h-full flex flex-col lg:flex-row bg-[#0D0D0D]">
 
       {/* LEFT: Dual Screen Camera View */}
       <div className="flex-1 bg-black flex flex-col border-r border-white/10">
@@ -349,7 +349,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
       </div>
 
       {/* RIGHT: Invoice & Payment */}
-      <div className="w-full md:w-[450px] bg-[#111] flex flex-col">
+      <div className="kiosk-invoice-payment w-full lg:w-[450px] lg:shrink-0 bg-[#111] flex flex-col">
         <div className="p-8 flex-1 overflow-y-auto">
           <h2 className="text-3xl font-black text-white mb-2">CHECKOUT</h2>
           <p className="text-gray-400 text-sm mb-8">Please review your parking details and complete payment.</p>

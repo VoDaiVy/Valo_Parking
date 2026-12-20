@@ -21,6 +21,8 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import EarlyArrivalRuleEditor from '../../components/policies/EarlyArrivalRuleEditor';
+import { createDefaultEarlyArrivalRule, validateEarlyArrivalRule } from '../../utils/earlyArrivalPolicy';
 import RefundRuleEditor from '../../components/policies/RefundRuleEditor';
 import RefundRulePreview from '../../components/policies/RefundRulePreview';
 import AdminSelect from '../../components/Admin/AdminSelect';
@@ -42,6 +44,7 @@ import {
   validateBookingCancellationLimit,
 } from '../../services/policyService';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
+import { POLICY_SLUG_PATTERN, isValidPolicySlug, policyResponseMessage as responseMessage } from '../../utils/policyValidation';
 
 const categories = [
   ['terms', 'Terms'],
@@ -49,6 +52,7 @@ const categories = [
   ['refund', 'Refund'],
   ['booking', 'Booking'],
   ['booking_limits', 'Booking Limits'],
+  ['early_arrival', 'Early booking arrival'],
   ['parking_rules', 'Parking rules'],
   ['safety', 'Safety'],
   ['other', 'Other'],
@@ -74,20 +78,6 @@ const bookingRestrictionError = ({ bookingCancellationLimit, bookingBanDays }) =
   return null;
 };
 
-const violationRuleError = (values) => {
-  if (values?.policyType !== 'violation') return null;
-  if (!values.violationCategory || !values.violationSeverity || !values.penaltyType) return 'policyUi.violation.required';
-  const windowMinutes = Number(values.violationWindowMinutes);
-  const repeatThreshold = Number(values.repeatThreshold);
-  const escalationLevel = Number(values.escalationLevel);
-  const penaltyValue = Number(values.penaltyValue ?? 0);
-  if (!Number.isInteger(windowMinutes) || windowMinutes < 1 || windowMinutes > 10080) return 'policyUi.violation.windowError';
-  if (!Number.isInteger(repeatThreshold) || repeatThreshold < 1 || repeatThreshold > 100) return 'policyUi.violation.repeatError';
-  if (!Number.isInteger(escalationLevel) || escalationLevel < 1 || escalationLevel > 10) return 'policyUi.violation.escalationError';
-  if (!Number.isFinite(penaltyValue) || penaltyValue < 0) return 'policyUi.violation.penaltyValueError';
-  return null;
-};
-
 const emptyCreateForm = {
   title: '',
   slug: '',
@@ -99,19 +89,12 @@ const emptyCreateForm = {
   bookingCancellationLimit: DEFAULT_BOOKING_CANCELLATION_LIMIT,
   bookingBanDays: DEFAULT_BOOKING_BAN_DAYS,
   bookingCreationLimits: DEFAULT_BOOKING_LIMITS,
+  earlyArrivalRule: createDefaultEarlyArrivalRule(),
   summary: '',
   content: '',
   effectiveDate: '',
   changeNote: '',
   refundRule: null,
-  policyType: 'general',
-  violationCategory: '',
-  violationSeverity: '',
-  violationWindowMinutes: 30,
-  penaltyType: 'warning',
-  penaltyValue: 0,
-  repeatThreshold: 1,
-  escalationLevel: 1,
 };
 
 const formatDate = (value) =>
@@ -139,11 +122,6 @@ const toDateInputValue = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
 };
-
-const responseMessage = (res, fallback) =>
-  typeof res?.data?.message === 'string' && res.data.message.trim()
-    ? res.data.message
-    : fallback;
 
 const statusClass = (status) => {
   if (status === 'published') return 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300';
@@ -325,9 +303,6 @@ export default function PolicyManagement() {
       title: policy.title || '',
       slug: policy.slug || '',
       category: policy.category || 'other',
-      policyType: policy.policyType || 'general',
-      violationCategory: policy.violationCategory || '',
-      violationSeverity: policy.violationSeverity || '',
       description: policy.description || '',
       requiresAcceptance: Boolean(policy.requiresAcceptance),
       controlsBookingRefunds: Boolean(policy.controlsBookingRefunds),
@@ -341,14 +316,10 @@ export default function PolicyManagement() {
       content: nextDraft.content || '',
       effectiveDate: toDateInputValue(nextDraft.effectiveDate),
       changeNote: nextDraft.changeNote || '',
-      violationWindowMinutes: nextDraft.violationWindowMinutes ?? 30,
-      penaltyType: nextDraft.penaltyType || 'warning',
-      penaltyValue: nextDraft.penaltyValue ?? 0,
-      repeatThreshold: nextDraft.repeatThreshold ?? 1,
-      escalationLevel: nextDraft.escalationLevel ?? 1,
       bookingCancellationLimit: nextDraft.bookingCancellationLimit ?? DEFAULT_BOOKING_CANCELLATION_LIMIT,
       bookingBanDays: nextDraft.bookingBanDays ?? DEFAULT_BOOKING_BAN_DAYS,
       bookingCreationLimits: nextDraft.bookingCreationLimits ?? DEFAULT_BOOKING_LIMITS,
+      earlyArrivalRule: nextDraft.earlyArrivalRule || createDefaultEarlyArrivalRule(),
       refundRule: policy.controlsBookingRefunds
         ? normalizeRefundRule(nextDraft.refundRule ?? nextDetail.refundRule)
         : null,
@@ -410,6 +381,10 @@ export default function PolicyManagement() {
 
   const handleCreate = async (event) => {
     event.preventDefault();
+    if (!isValidPolicySlug(createForm.slug)) {
+      setError(t('policyUi.createWorkspace.slugError'));
+      return;
+    }
     const ruleErrors = createForm.controlsBookingRefunds
       ? validateRefundRule(createForm.refundRule)
       : {};
@@ -418,6 +393,7 @@ export default function PolicyManagement() {
       setError(t('policyUi.errors.createRule'));
       return;
     }
+    if (createForm.category === 'early_arrival' && !validateEarlyArrivalRule(createForm.earlyArrivalRule)) { setError(t('policyUi.earlyArrival.invalid')); return; }
     const restrictionError = createForm.controlsBookingRestrictions && bookingRestrictionError(createForm);
     if (createForm.category === 'booking_limits' && !validBookingLimits(createForm.bookingCreationLimits)) {
       setError(t('policyUi.bookingLimits.invalid'));
@@ -427,30 +403,19 @@ export default function PolicyManagement() {
       setError(t(restrictionError));
       return;
     }
-    const violationError = violationRuleError(createForm);
-    if (violationError) {
-      setError(t(violationError));
-      return;
-    }
 
     setSaving(true);
     setError('');
     const payload = {
       ...createForm,
+      slug: createForm.slug.trim(),
       bookingCancellationLimit: createForm.controlsBookingRestrictions ? createForm.bookingCancellationLimit : undefined,
       bookingBanDays: createForm.controlsBookingRestrictions ? createForm.bookingBanDays : undefined,
       bookingCreationLimits: createForm.category === 'booking_limits' ? createForm.bookingCreationLimits : undefined,
+      earlyArrivalRule: createForm.category === 'early_arrival' ? createForm.earlyArrivalRule : undefined,
       refundRule: createForm.controlsBookingRefunds
         ? normalizeRefundRule(createForm.refundRule)
         : undefined,
-      policyType: createForm.policyType,
-      violationCategory: createForm.policyType === 'violation' ? createForm.violationCategory : undefined,
-      violationSeverity: createForm.policyType === 'violation' ? createForm.violationSeverity : undefined,
-      violationWindowMinutes: createForm.policyType === 'violation' ? Number(createForm.violationWindowMinutes) : undefined,
-      penaltyType: createForm.policyType === 'violation' ? createForm.penaltyType : undefined,
-      penaltyValue: createForm.policyType === 'violation' ? Number(createForm.penaltyValue || 0) : undefined,
-      repeatThreshold: createForm.policyType === 'violation' ? Number(createForm.repeatThreshold) : undefined,
-      escalationLevel: createForm.policyType === 'violation' ? Number(createForm.escalationLevel) : undefined,
     };
     try {
       let res;
@@ -486,24 +451,15 @@ export default function PolicyManagement() {
 
   const handleMetadataSave = async () => {
     if (!selectedPolicy) return;
-    const violationError = violationRuleError(metadata);
-    if (violationError) {
-      setError(t(violationError));
-      return;
-    }
     setSaving(true);
     setError('');
-    const res = await updatePolicy(selectedPolicy._id, {
-      ...metadata,
-      violationCategory: metadata.policyType === 'violation' ? metadata.violationCategory : undefined,
-      violationSeverity: metadata.policyType === 'violation' ? metadata.violationSeverity : undefined,
-    });
+    const res = await updatePolicy(selectedPolicy._id, metadata);
     if (res.ok && res.data?.success) {
       showToast(t('policyUi.toasts.metadataSaved'));
       await fetchPolicies();
       await loadDetail(selectedPolicy._id);
     } else {
-      setError(res.data?.message || t('policyUi.errors.saveMetadata'));
+      setError(responseMessage(res, t('policyUi.errors.saveMetadata')));
     }
     setSaving(false);
   };
@@ -518,6 +474,7 @@ export default function PolicyManagement() {
       setError(t('policyUi.errors.saveRule'));
       return;
     }
+    if (selectedPolicy.category === 'early_arrival' && !validateEarlyArrivalRule(draft?.earlyArrivalRule)) { setError(t('policyUi.earlyArrival.invalid')); return; }
     const restrictionError = selectedPolicy.controlsBookingRestrictions && bookingRestrictionError(draft ?? {});
     if (selectedPolicy.category === 'booking_limits' && !validBookingLimits(draft?.bookingCreationLimits)) {
       setError(t('policyUi.bookingLimits.invalid'));
@@ -525,11 +482,6 @@ export default function PolicyManagement() {
     }
     if (restrictionError) {
       setError(t(restrictionError));
-      return;
-    }
-    const violationError = violationRuleError({ ...draft, policyType: selectedPolicy.policyType });
-    if (violationError) {
-      setError(t(violationError));
       return;
     }
 
@@ -540,21 +492,17 @@ export default function PolicyManagement() {
       bookingCancellationLimit: selectedPolicy.controlsBookingRestrictions ? draft.bookingCancellationLimit : undefined,
       bookingBanDays: selectedPolicy.controlsBookingRestrictions ? draft.bookingBanDays : undefined,
       bookingCreationLimits: selectedPolicy.category === 'booking_limits' ? draft.bookingCreationLimits : undefined,
+      earlyArrivalRule: selectedPolicy.category === 'early_arrival' ? draft.earlyArrivalRule : undefined,
       refundRule: selectedPolicy.controlsBookingRefunds
         ? normalizeRefundRule(draft.refundRule)
         : undefined,
-      violationWindowMinutes: selectedPolicy.policyType === 'violation' ? Number(draft.violationWindowMinutes) : undefined,
-      penaltyType: selectedPolicy.policyType === 'violation' ? draft.penaltyType : undefined,
-      penaltyValue: selectedPolicy.policyType === 'violation' ? Number(draft.penaltyValue || 0) : undefined,
-      repeatThreshold: selectedPolicy.policyType === 'violation' ? Number(draft.repeatThreshold) : undefined,
-      escalationLevel: selectedPolicy.policyType === 'violation' ? Number(draft.escalationLevel) : undefined,
     };
     const res = await updatePolicyVersion(selectedPolicy._id, activeDraft._id, payload);
     if (res.ok && res.data?.success) {
       showToast(t('policyUi.toasts.draftSaved'));
       await loadDetail(selectedPolicy._id);
     } else {
-      setError(res.data?.message || t('policyUi.errors.saveDraft'));
+      setError(responseMessage(res, t('policyUi.errors.saveDraft')));
     }
     setSaving(false);
   };
@@ -574,6 +522,7 @@ export default function PolicyManagement() {
       summary: current.summary || '',
       content: current.content || '',
       effectiveDate: current.effectiveDate,
+      earlyArrivalRule: selectedPolicy.category === 'early_arrival' ? current.earlyArrivalRule || currentPublishedVersion?.earlyArrivalRule || createDefaultEarlyArrivalRule() : undefined,
       refundRule: selectedPolicy.controlsBookingRefunds
         ? normalizeRefundRule(current.refundRule || currentPublishedVersion?.refundRule)
         : undefined,
@@ -582,21 +531,6 @@ export default function PolicyManagement() {
         : undefined,
       bookingBanDays: selectedPolicy.controlsBookingRestrictions
         ? current.bookingBanDays ?? currentPublishedVersion?.bookingBanDays ?? DEFAULT_BOOKING_BAN_DAYS
-        : undefined,
-      violationWindowMinutes: selectedPolicy.policyType === 'violation'
-        ? current.violationWindowMinutes ?? currentPublishedVersion?.violationWindowMinutes ?? 30
-        : undefined,
-      penaltyType: selectedPolicy.policyType === 'violation'
-        ? current.penaltyType ?? currentPublishedVersion?.penaltyType ?? 'warning'
-        : undefined,
-      penaltyValue: selectedPolicy.policyType === 'violation'
-        ? current.penaltyValue ?? currentPublishedVersion?.penaltyValue ?? 0
-        : undefined,
-      repeatThreshold: selectedPolicy.policyType === 'violation'
-        ? current.repeatThreshold ?? currentPublishedVersion?.repeatThreshold ?? 1
-        : undefined,
-      escalationLevel: selectedPolicy.policyType === 'violation'
-        ? current.escalationLevel ?? currentPublishedVersion?.escalationLevel ?? 1
         : undefined,
     });
     if (res.ok && res.data?.success) {
@@ -624,14 +558,10 @@ export default function PolicyManagement() {
       setError(t('policyUi.errors.publishRule'));
       return;
     }
+    if (selectedPolicy.category === 'early_arrival' && !validateEarlyArrivalRule(draft?.earlyArrivalRule)) { setError(t('policyUi.earlyArrival.invalid')); return; }
     const restrictionError = selectedPolicy.controlsBookingRestrictions && bookingRestrictionError(draft ?? {});
     if (restrictionError) {
       setError(t(restrictionError));
-      return;
-    }
-    const violationError = violationRuleError({ ...draft, policyType: selectedPolicy.policyType });
-    if (violationError) {
-      setError(t(violationError));
       return;
     }
 
@@ -651,6 +581,10 @@ export default function PolicyManagement() {
       action: async () => {
         setSaving(true);
         setError('');
+        if (selectedPolicy.category === 'early_arrival') {
+          const saved = await updatePolicyVersion(selectedPolicy._id, activeDraft._id, { ...draft, earlyArrivalRule: draft.earlyArrivalRule });
+          if (!saved.ok || !saved.data?.success) { setError(saved.data?.message || t('policyUi.errors.saveDraft')); setSaving(false); return; }
+        }
         if (publishesBookingLimits && BOOKING_LIMIT_FIELDS.some(([key]) =>
           Number(draft.bookingCreationLimits[key]) !== activeDraft.bookingCreationLimits?.[key]
         )) {
@@ -1143,61 +1077,6 @@ function BookingCreationLimitFields({ values, setValues, setError, t }) {
   );
 }
 
-function ViolationRuleFields({ values, setValues, setError, t }) {
-  if (values?.policyType !== 'violation') return null;
-  const update = (key, value) => {
-    setValues((current) => ({ ...current, [key]: value }));
-    setError('');
-  };
-  const selectClass = `${inputClass} rounded-[14px] [color-scheme:dark]`;
-  return (
-    <div className={`${policyRuleCardClass} grid gap-4`}>
-      <div>
-        <SectionLabel>{t('policyUi.violation.rulesTitle')}</SectionLabel>
-        <p className="mt-2 text-sm leading-6 text-slate-400">{t('policyUi.violation.rulesHint')}</p>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label>
-          <span className={labelClass}>{t('policyUi.violation.category')}</span>
-          <select value={values.violationCategory || ''} onChange={(event) => update('violationCategory', event.target.value)} className={selectClass} required>
-            <option value="">{t('policyUi.violation.selectCategory')}</option>
-            {['late_checkout', 'no_show', 'damage', 'unsafe_behavior', 'payment_abuse', 'other'].map((key) => <option key={key} value={key}>{t(`policyUi.violation.categories.${key}`)}</option>)}
-          </select>
-        </label>
-        <label>
-          <span className={labelClass}>{t('policyUi.violation.severity')}</span>
-          <select value={values.violationSeverity || ''} onChange={(event) => update('violationSeverity', event.target.value)} className={selectClass} required>
-            <option value="">{t('policyUi.violation.selectSeverity')}</option>
-            {['low', 'medium', 'high', 'critical'].map((key) => <option key={key} value={key}>{t(`policyUi.violation.severities.${key}`)}</option>)}
-          </select>
-        </label>
-        <label>
-          <span className={labelClass}>{t('policyUi.violation.windowMinutes')}</span>
-          <input type="number" min="1" max="10080" step="1" value={values.violationWindowMinutes ?? 30} onChange={(event) => update('violationWindowMinutes', event.target.value)} className={`${inputClass} rounded-[14px]`} required />
-        </label>
-        <label>
-          <span className={labelClass}>{t('policyUi.violation.penaltyType')}</span>
-          <select value={values.penaltyType || 'warning'} onChange={(event) => update('penaltyType', event.target.value)} className={selectClass} required>
-            {['warning', 'fee', 'suspend', 'ban', 'voucher_revoke'].map((key) => <option key={key} value={key}>{t(`policyUi.violation.penalties.${key}`)}</option>)}
-          </select>
-        </label>
-        <label>
-          <span className={labelClass}>{t('policyUi.violation.penaltyValue')}</span>
-          <input type="number" min="0" step="1" value={values.penaltyValue ?? 0} onChange={(event) => update('penaltyValue', event.target.value)} className={`${inputClass} rounded-[14px]`} />
-        </label>
-        <label>
-          <span className={labelClass}>{t('policyUi.violation.repeatThreshold')}</span>
-          <input type="number" min="1" max="100" step="1" value={values.repeatThreshold ?? 1} onChange={(event) => update('repeatThreshold', event.target.value)} className={`${inputClass} rounded-[14px]`} required />
-        </label>
-        <label>
-          <span className={labelClass}>{t('policyUi.violation.escalationLevel')}</span>
-          <input type="number" min="1" max="10" step="1" value={values.escalationLevel ?? 1} onChange={(event) => update('escalationLevel', event.target.value)} className={`${inputClass} rounded-[14px]`} required />
-        </label>
-      </div>
-    </div>
-  );
-}
-
 function CreatePolicyWorkspace({
   createForm,
   setCreateForm,
@@ -1231,10 +1110,19 @@ function CreatePolicyWorkspace({
             <span className={labelClass}>{t('policyUi.createWorkspace.slugLabel')}</span>
             <input
               value={createForm.slug}
-              onChange={(event) => setCreateForm((current) => ({ ...current, slug: event.target.value }))}
+              onChange={(event) => {
+                setCreateForm((current) => ({ ...current, slug: event.target.value }));
+                setError('');
+              }}
+              onBlur={() => setCreateForm((current) => ({ ...current, slug: current.slug.trim() }))}
+              pattern={POLICY_SLUG_PATTERN}
+              title={t('policyUi.createWorkspace.slugError')}
+              aria-describedby="policy-create-slug-hint"
+              aria-invalid={!isValidPolicySlug(createForm.slug)}
               className={`${inputClass} rounded-[14px]`}
               placeholder={t('policyUi.createWorkspace.slugPlaceholder')}
             />
+            <span id="policy-create-slug-hint" className="mt-2 block text-xs font-normal leading-relaxed text-slate-400">{t('policyUi.createWorkspace.slugHint')}</span>
           </label>
           <label className="block">
             <span className={labelClass}>{t('policyUi.createWorkspace.categoryLabel')}</span>
@@ -1264,17 +1152,6 @@ function CreatePolicyWorkspace({
               ariaLabel={t('policyUi.createWorkspace.selectCategory')}
             />
           </label>
-          <label className="block">
-            <span className={labelClass}>{t('policyUi.violation.policyType')}</span>
-            <select
-              value={createForm.policyType}
-              onChange={(event) => setCreateForm((current) => ({ ...current, policyType: event.target.value }))}
-              className={`${inputClass} rounded-[14px] [color-scheme:dark]`}
-            >
-              <option value="general">{t('policyUi.violation.policyTypes.general')}</option>
-              <option value="violation">{t('policyUi.violation.policyTypes.violation')}</option>
-            </select>
-          </label>
           <div className="flex items-end">
             <label className="flex min-h-[48px] w-full cursor-pointer items-center gap-3 text-sm font-bold text-slate-300">
               <input
@@ -1288,8 +1165,7 @@ function CreatePolicyWorkspace({
           </div>
         </div>
 
-        <ViolationRuleFields values={createForm} setValues={setCreateForm} setError={setError} t={t} />
-
+        {createForm.category === 'early_arrival' && <EarlyArrivalRuleEditor value={createForm.earlyArrivalRule} onChange={(earlyArrivalRule) => setCreateForm((current) => ({ ...current, earlyArrivalRule }))} />}
         {createForm.category === 'booking_limits' && (
           <BookingCreationLimitFields values={createForm} setValues={setCreateForm} setError={setError} t={t} />
         )}
@@ -1537,13 +1413,6 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
         <InfoLine label={t('policyUi.overview.policyName')} value={selectedPolicy.title} />
         <InfoLine label={t('policyUi.overview.slug')} value={`/${selectedPolicy.slug}`} />
         <InfoLine label={t('policyUi.overview.category')} value={categoryLabel(selectedPolicy.category, t)} />
-        <InfoLine label={t('policyUi.violation.policyType')} value={selectedPolicy.policyType === 'violation' ? t('policyUi.violation.policyTypes.violation') : t('policyUi.violation.policyTypes.general')} />
-        {selectedPolicy.policyType === 'violation' && (
-          <>
-            <InfoLine label={t('policyUi.violation.category')} value={t(`policyUi.violation.categories.${selectedPolicy.violationCategory}`, { defaultValue: selectedPolicy.violationCategory || '-' })} />
-            <InfoLine label={t('policyUi.violation.severity')} value={t(`policyUi.violation.severities.${selectedPolicy.violationSeverity}`, { defaultValue: selectedPolicy.violationSeverity || '-' })} />
-          </>
-        )}
         <InfoLine label={t('policyUi.overview.latestVersion')} value={`v${selectedPolicy.currentVersionNumber || 0}`} />
         <InfoLine label={t('policyUi.overview.status')}>
           <StatusBadge status={selectedPolicy.status} t={t} />
@@ -1562,6 +1431,12 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
             />
           ))}
       </div>
+
+      {selectedPolicy.category === 'early_arrival' && selectedPolicy.currentVersion?.earlyArrivalRule && (
+        <div className="mt-6 min-w-0">
+          <EarlyArrivalRuleEditor value={selectedPolicy.currentVersion.earlyArrivalRule} readOnly />
+        </div>
+      )}
 
       {metadata && (
         <div className="policy-metadata mt-8 border-t border-white/[0.08] pt-7">
@@ -1593,7 +1468,7 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
               <span className={labelClass}>{t('policyUi.overview.category')}</span>
               <AdminSelect
                 value={metadata.category}
-                disabled={Boolean(selectedPolicy.currentVersionId) && selectedPolicy.category === 'booking_limits'}
+                disabled={Boolean(selectedPolicy.currentVersionId) && ['booking_limits', 'early_arrival'].includes(selectedPolicy.category)}
                 onChange={(nextCategory) =>
                   setMetadata((current) => ({
                     ...current,
@@ -1611,7 +1486,7 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
                 options={categories.map(([value]) => ({
                   value,
                   label: t(`policyUi.categories.${value}`),
-                  disabled: value === 'booking_limits' && Boolean(selectedPolicy.currentVersionId),
+                  disabled: ['booking_limits', 'early_arrival'].includes(value) && Boolean(selectedPolicy.currentVersionId),
                 }))}
                 icon={FileText}
                 className="w-full"
@@ -1619,38 +1494,6 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
                 ariaLabel={t('policyUi.createWorkspace.selectCategory')}
               />
             </label>
-            <label>
-              <span className={labelClass}>{t('policyUi.violation.policyType')}</span>
-              <select
-                value={metadata.policyType || 'general'}
-                onChange={(event) => setMetadata((current) => ({ ...current, policyType: event.target.value }))}
-                className={`${inputClass} rounded-[14px]`}
-              >
-                <option value="general">{t('policyUi.violation.policyTypes.general')}</option>
-                <option value="violation">{t('policyUi.violation.policyTypes.violation')}</option>
-              </select>
-            </label>
-            {metadata.policyType === 'violation' && (
-              <div className={`col-span-full ${policyRuleCardClass}`}>
-                <SectionLabel>{t('policyUi.violation.metadataTitle')}</SectionLabel>
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
-                  <label>
-                    <span className={labelClass}>{t('policyUi.violation.category')}</span>
-                    <select value={metadata.violationCategory || ''} onChange={(event) => setMetadata((current) => ({ ...current, violationCategory: event.target.value }))} className={`${inputClass} rounded-[14px]`}>
-                      <option value="">{t('policyUi.violation.selectCategory')}</option>
-                      {['late_checkout', 'no_show', 'damage', 'unsafe_behavior', 'payment_abuse', 'other'].map((value) => <option key={value} value={value}>{t(`policyUi.violation.categories.${value}`)}</option>)}
-                    </select>
-                  </label>
-                  <label>
-                    <span className={labelClass}>{t('policyUi.violation.severity')}</span>
-                    <select value={metadata.violationSeverity || ''} onChange={(event) => setMetadata((current) => ({ ...current, violationSeverity: event.target.value }))} className={`${inputClass} rounded-[14px]`}>
-                      <option value="">{t('policyUi.violation.selectSeverity')}</option>
-                      {['low', 'medium', 'high', 'critical'].map((value) => <option key={value} value={value}>{t(`policyUi.violation.severities.${value}`)}</option>)}
-                    </select>
-                  </label>
-                </div>
-              </div>
-            )}
             <label className="flex min-h-[48px] cursor-pointer items-center gap-3 self-end text-sm font-bold text-slate-300">
               <input
                 type="checkbox"
@@ -1805,14 +1648,7 @@ function DraftPanel({
               placeholder={t('policyUi.draftPanel.changeNotePlaceholder')}
             />
           </label>
-          {selectedPolicy.policyType === 'violation' && (
-            <ViolationRuleFields
-              values={{ ...draft, policyType: selectedPolicy.policyType }}
-              setValues={setDraft}
-              setError={setError}
-              t={t}
-            />
-          )}
+          {selectedPolicy.category === 'early_arrival' && <EarlyArrivalRuleEditor value={draft.earlyArrivalRule} onChange={(earlyArrivalRule) => setDraft((current) => ({ ...current, earlyArrivalRule }))} />}
           {selectedPolicy.category === 'booking_limits' && (
             <BookingCreationLimitFields values={draft} setValues={setDraft} setError={setError} t={t} />
           )}

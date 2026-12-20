@@ -481,19 +481,19 @@ export default function AdminProfile() {
   // ───────────────────────────────────────────────────────────────────────────
   return (
     <div
-      className="relative h-full flex flex-col overflow-hidden"
+      className="admin-profile relative min-h-full flex flex-col"
       style={{ backgroundColor: "#080808", fontFamily: "'Plus Jakarta Sans', 'Montserrat', sans-serif" }}
     >
       {/* ── Cursor spotlight ── */}
       <div
         ref={spotlightRef}
-        className="fixed inset-0 pointer-events-none z-10"
+        className="admin-profile-decoration fixed inset-0 pointer-events-none z-10"
         style={{ background: `radial-gradient(circle at var(--x, 50%) var(--y, 50%), ${ACCENT_BG} 0%, transparent 40%)` }}
       />
 
       {/* ── Red dust dot pattern ── */}
       <div
-        className="absolute inset-0 pointer-events-none"
+        className="admin-profile-decoration absolute inset-0 pointer-events-none"
         style={{
           backgroundImage: `radial-gradient(circle at 1px 1px, ${ACCENT_BORDER} 1px, transparent 0)`,
           backgroundSize: "40px 40px",
@@ -504,11 +504,11 @@ export default function AdminProfile() {
       <section className="relative flex items-center px-8 py-5 overflow-hidden flex-shrink-0">
         {/* Ambient glow */}
         <div
-          className="absolute inset-0 pointer-events-none"
+          className="admin-profile-decoration absolute inset-0 pointer-events-none"
           style={{ background: `radial-gradient(ellipse at 15% 60%, ${ACCENT_GLOW} 0%, transparent 55%)` }}
         />
         <div
-          className="absolute inset-0 pointer-events-none"
+          className="admin-profile-decoration absolute inset-0 pointer-events-none"
           style={{ background: "linear-gradient(to top, #050505 0%, transparent 60%)" }}
         />
 
@@ -516,23 +516,23 @@ export default function AdminProfile() {
           {/* ── 3D Avatar Orb ── */}
           <div
             ref={orbRef}
-            className="relative flex-shrink-0"
+            className="admin-profile-avatar relative flex-shrink-0"
             style={{ width: 150, height: 150, perspective: "1000px", transition: "transform 0.1s ease-out" }}
           >
             {/* Outer rotating ring */}
             <div
-              className="absolute inset-0 rounded-full border border-red-500"
+              className="admin-profile-decoration absolute inset-0 rounded-full border border-red-500"
               style={{ opacity: 0.55, animation: "valo-rotateRing 8s linear infinite" }}
             />
             {/* Inner rotating ring */}
             <div
-              className="absolute rounded-full border"
+              className="admin-profile-decoration absolute rounded-full border"
               style={{ inset: "8px", borderColor: "#ffd0d0", opacity: 0.35, animation: "valo-rotateRing 5s linear infinite reverse" }}
             />
 
             {/* Avatar sphere */}
             <div
-              className="w-full h-full rounded-full overflow-hidden"
+              className="admin-profile-avatar-surface w-full h-full rounded-full overflow-hidden"
               style={{
                 border: `2px solid ${ACCENT}`,
                 padding: "3px",
@@ -543,7 +543,7 @@ export default function AdminProfile() {
               {profile.avatar ? (
                 <img src={profile.avatar} alt={profile.name} className="w-full h-full rounded-full object-cover" />
               ) : (
-                <div className="w-full h-full rounded-full bg-gradient-to-br from-red-400 to-red-700 flex items-center justify-center text-white font-extrabold text-2xl">
+                <div className="w-full h-full rounded-full bg-[#e8d5ad] flex items-center justify-center text-[#171717] font-extrabold text-2xl">
                   {getInitials(profile.name)}
                 </div>
               )}
@@ -564,23 +564,23 @@ export default function AdminProfile() {
                 </svg>
               ) : (
                 <>
-                  <Camera size={22} className="text-red-400 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <span className="text-red-400 text-[9px] font-bold tracking-wider uppercase opacity-0 group-hover:opacity-100 transition-opacity">Change</span>
+                  <Camera size={22} className="text-[#e8d5ad] opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <span className="text-[#e8d5ad] text-[9px] font-bold tracking-wider uppercase opacity-0 group-hover:opacity-100 transition-opacity">Change</span>
                 </>
               )}
             </label>
             <input id="admin-avatar-upload" disabled={avatarLoading} ref={avatarInputRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
 
             {/* Spark dot */}
-            <div className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-red-500 rounded-full animate-ping" />
+            <div className="admin-profile-decoration absolute -top-1 -right-1 w-2.5 h-2.5 bg-red-500 rounded-full animate-ping" />
           </div>
 
           {/* ── Name & role ── */}
           <div className="flex-1 text-center md:text-left">
-            <h2 className="text-3xl font-black leading-none" style={{ color: ACCENT_TEXT, textShadow: `0 4px 24px ${ACCENT_GLOW}` }}>
+            <h2 className="admin-profile-name text-3xl font-black leading-none" style={{ color: ACCENT_TEXT, textShadow: `0 4px 24px ${ACCENT_GLOW}` }}>
               {profile.name || "—"}
             </h2>
-            <p className="mt-1.5 tracking-[0.15em] text-xs font-semibold uppercase" style={{ color: ACCENT_DIM }}>
+            <p className="admin-profile-role mt-1.5 tracking-[0.15em] text-xs font-semibold uppercase" style={{ color: ACCENT_DIM }}>
               {profile.role}
             </p>
           </div>
@@ -592,12 +592,12 @@ export default function AdminProfile() {
         {/* ── Left: Personal Records ── */}
         <div className="col-span-12 md:col-span-7">
           <h3 className="text-2xl font-bold mt-1 mb-10" style={{ color: "#ffdea8" }}>
-            Personal Records
+            Personal Information
           </h3>
 
           {editMode ? (
             <div className="space-y-5">
-              <div className="grid grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 <div>
                   <label className="flex items-center gap-1 mb-1 tracking-[0.2em] text-[10px] font-semibold" style={{ color: "rgba(234,179,8,0.7)" }}>
                     <User size={10} /> NAME
@@ -635,7 +635,7 @@ export default function AdminProfile() {
             </div>
           ) : (
             <div className="space-y-5">
-              <div className="grid grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 <GoldUnderlineField field="name" label="NAME" icon={User} value={profile.name} onSave={handleSaveProfile} />
                 <GoldUnderlineField field="phone" label="PHONE" icon={Phone} value={profile.phone} onSave={handleSaveProfile} />
               </div>
@@ -653,7 +653,7 @@ export default function AdminProfile() {
             {editMode && (
               <button
                 onClick={saveAll}
-                className="px-6 py-2 rounded-full text-xs font-semibold tracking-wider transition-colors duration-200"
+                className="admin-profile-primary px-6 py-2 rounded-full text-xs font-semibold tracking-wider transition-colors duration-200"
                 style={{ background: GOLD, color: "#ffffff" }}
                 onMouseEnter={(e) => (e.currentTarget.style.background = "#CA8A04")}
                 onMouseLeave={(e) => (e.currentTarget.style.background = GOLD)}
@@ -779,7 +779,7 @@ export default function AdminProfile() {
                     <button
                       onClick={handleFpVerifyOTP}
                       disabled={fpLoading || fpOtpDigits.join("").length !== 6}
-                      className="w-full flex items-center justify-center gap-2 rounded-full text-xs font-bold tracking-wider py-2.5 transition-all duration-300"
+                      className="admin-profile-primary w-full flex items-center justify-center gap-2 rounded-full text-xs font-bold tracking-wider py-2.5 transition-all duration-300"
                       style={{
                         background: fpOtpDigits.join("").length === 6 ? GOLD : GOLD_BG,
                         color: fpOtpDigits.join("").length === 6 ? "#ffffff" : GOLD_DIM,
@@ -862,7 +862,7 @@ export default function AdminProfile() {
                       <button
                         onClick={handleFpReset}
                         disabled={fpLoading || fpStrength < 4 || fpNewPwd !== fpConfirmPwd}
-                        className="relative overflow-hidden flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-bold tracking-wider"
+                        className="admin-profile-primary relative overflow-hidden flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-bold tracking-wider"
                         style={{ background: fpStrength === 4 && fpNewPwd === fpConfirmPwd && fpConfirmPwd ? GOLD : GOLD_BG, color: fpStrength === 4 && fpNewPwd === fpConfirmPwd && fpConfirmPwd ? "#ffffff" : GOLD_DIM, border: fpStrength === 4 && fpNewPwd === fpConfirmPwd && fpConfirmPwd ? "none" : `1px solid ${GOLD}`, cursor: fpLoading || fpStrength < 4 || fpNewPwd !== fpConfirmPwd ? "not-allowed" : "pointer", boxShadow: fpStrength === 4 && fpNewPwd === fpConfirmPwd && fpConfirmPwd ? `0 0 22px ${GOLD_GLOW}` : "none", transition: "all 0.3s" }}
                       >
                         <Lock size={13} />
@@ -965,7 +965,7 @@ export default function AdminProfile() {
                     <button
                       onClick={handleChangePwd}
                       disabled={!cpIsValid || cpLoading}
-                      className="relative overflow-hidden flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-bold tracking-wider"
+                      className="admin-profile-primary relative overflow-hidden flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-bold tracking-wider"
                       style={{ background: cpIsValid ? GOLD : GOLD_BG, color: cpIsValid ? "#ffffff" : GOLD_DIM, border: cpIsValid ? "none" : `1px solid ${GOLD}`, cursor: cpIsValid && !cpLoading ? "pointer" : "not-allowed", boxShadow: cpIsValid ? `0 0 22px ${GOLD_GLOW}` : "none", transition: "all 0.3s" }}
                     >
                       {cpRipple && (<span className="absolute inset-0 rounded-full pointer-events-none" style={{ background: "rgba(255,255,255,0.25)", animation: "cp-ripple 0.7s ease-out forwards", transformOrigin: "center" }} />)}

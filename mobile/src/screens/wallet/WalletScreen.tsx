@@ -88,7 +88,7 @@ export const WalletScreen = ({ navigation }: Props) => {
               <View style={styles.actionsRow}>
                 <ActionBtn icon="add-circle-outline" label={translateUi("Top up")} color={COLORS.gold} bg="rgba(226,186,75,0.12)" onPress={() => navigation.navigate('TopUp')} />
                 <ActionBtn icon="time-outline" label={translateUi("History")} color={COLORS.gold} bg="rgba(226,186,75,0.12)" onPress={() => navigation.navigate('TransactionHistory')} />
-                <ActionBtn icon="ribbon-outline" label={translateUi("Membership")} color={COLORS.gold} bg="rgba(226,186,75,0.12)" onPress={() => navigation.navigate('MembershipHub')} />
+                <ActionBtn icon="ribbon-outline" label={translateUi("Membership")} color={COLORS.gold} bg="rgba(226,186,75,0.12)" onPress={() => navigation.navigate('Membership')} />
                 <ActionBtn icon="cube-outline" label={translateUi("Plans")} color={COLORS.gold} bg="rgba(226,186,75,0.12)" onPress={() => navigation.navigate('SubscriptionPackages')} />
                 <ActionBtn icon="gift-outline" label={translateUi("Voucher")} color={COLORS.gold} bg="rgba(226,186,75,0.12)" onPress={() => navigation.navigate('Rewards')} />
                 <ActionBtn icon="swap-horizontal-outline" label={translateUi("Transfers")} color={COLORS.gold} bg="rgba(226,186,75,0.12)" onPress={() => navigation.navigate('MembershipMarketplace')} />

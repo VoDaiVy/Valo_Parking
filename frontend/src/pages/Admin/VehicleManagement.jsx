@@ -166,7 +166,7 @@ function PendingCard({ vehicle, models, processing, onApprove, onReject, onPrevi
   const typeLabel = { car: 'Car', electric_car: 'Electric car' }[vehicle.vehicleType] || vehicle.vehicleType;
 
   return (
-    <div className="group relative grid gap-4 border-t border-white/[0.08] py-4 pl-4 transition hover:bg-yellow-400/[0.025] md:grid-cols-[96px_minmax(220px,1.2fr)_minmax(180px,0.8fr)_minmax(240px,1fr)_auto] md:items-center">
+    <div className="admin-vehicle-list-row group relative grid gap-4 border-t border-white/[0.08] py-4 pl-4 transition hover:bg-yellow-400/[0.025] md:grid-cols-[96px_minmax(220px,1.2fr)_minmax(180px,0.8fr)_minmax(240px,1fr)_auto] md:items-center">
       <span className="absolute left-0 top-4 h-[calc(100%-32px)] w-0.5 origin-top scale-y-0 rounded-full bg-yellow-300 transition group-hover:scale-y-100" />
       <button
         type="button"
@@ -230,7 +230,7 @@ function PendingCard({ vehicle, models, processing, onApprove, onReject, onPrevi
       <div className="min-w-0 text-sm">
         <p className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-600">{t('vehicleManagement.owner')}</p>
         <p className="mt-1 truncate font-bold text-slate-300">{vehicle.owner?.name || vehicle.owner?.email || '—'}</p>
-        <p className="mt-1 truncate text-xs font-semibold text-slate-600">{vehicle.owner?.email || t('vehicleManagement.noEmail')}</p>
+        <p className="mt-1 truncate text-xs font-semibold text-slate-600">{vehicle.owner?.email || t('adminPresentation.accountUnavailable')}</p>
       </div>
 
       <div className="min-w-0">
@@ -317,7 +317,7 @@ function ApprovedVehicleCard({ vehicle, models, onPreviewImage, onPreview3D }) {
   const approvedDate = formatDate(vehicle.updatedAt || vehicle.createdAt);
 
   return (
-    <div className="group relative grid gap-4 border-t border-white/[0.08] py-4 pl-4 transition hover:bg-emerald-400/[0.025] md:grid-cols-[96px_minmax(220px,1.1fr)_minmax(180px,0.8fr)_minmax(220px,0.9fr)_minmax(180px,0.8fr)] md:items-center">
+    <div className="admin-vehicle-list-row group relative grid gap-4 border-t border-white/[0.08] py-4 pl-4 transition hover:bg-emerald-400/[0.025] md:grid-cols-[96px_minmax(220px,1.1fr)_minmax(180px,0.8fr)_minmax(220px,0.9fr)_minmax(180px,0.8fr)] md:items-center">
       <span className="absolute left-0 top-4 h-[calc(100%-32px)] w-0.5 origin-top scale-y-0 rounded-full bg-emerald-300 transition group-hover:scale-y-100" />
       <button
         type="button"
@@ -368,7 +368,7 @@ function ApprovedVehicleCard({ vehicle, models, onPreviewImage, onPreview3D }) {
       <div className="min-w-0 text-sm">
         <p className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-600">{t('vehicleManagement.owner')}</p>
         <p className="mt-1 truncate font-bold text-slate-300">{vehicle.owner?.name || vehicle.owner?.email || '—'}</p>
-        <p className="mt-1 truncate text-xs font-semibold text-slate-600">{vehicle.owner?.email || t('vehicleManagement.noEmail')}</p>
+        <p className="mt-1 truncate text-xs font-semibold text-slate-600">{vehicle.owner?.email || t('adminPresentation.accountUnavailable')}</p>
       </div>
 
       <div className="min-w-0">
@@ -1037,7 +1037,7 @@ export default function VehicleManagement() {
               <EmptyState icon={Search} title={t('vehicleManagement.noVehicleMatch')} subtitle={t('vehicleManagement.tryVehicleFilters')} />
             ) : (
               <div>
-                <div className="hidden border-b border-white/[0.08] px-4 pb-3 text-[10px] font-black uppercase tracking-[0.16em] text-slate-600 md:grid md:grid-cols-[96px_minmax(220px,1.2fr)_minmax(180px,0.8fr)_minmax(240px,1fr)_auto]">
+                <div className="admin-vehicle-list-heading hidden border-b border-white/[0.08] px-4 pb-3 text-[10px] font-black uppercase tracking-[0.16em] text-slate-600 md:grid md:grid-cols-[96px_minmax(220px,1.2fr)_minmax(180px,0.8fr)_minmax(240px,1fr)_auto]">
                   <span>{t('vehicleManagement.card')}</span>
                   <span>{t('vehicleManagement.vehicle')}</span>
                   <span>{t('vehicleManagement.owner')}</span>
@@ -1089,7 +1089,7 @@ export default function VehicleManagement() {
               <EmptyState icon={Search} title={t('vehicleManagement.noApprovedMatch')} subtitle={t('vehicleManagement.tryVehicleFilters')} />
             ) : (
               <div>
-                <div className="hidden border-b border-white/[0.08] px-4 pb-3 text-[10px] font-black uppercase tracking-[0.16em] text-slate-600 md:grid md:grid-cols-[96px_minmax(220px,1.1fr)_minmax(180px,0.8fr)_minmax(220px,0.9fr)_minmax(180px,0.8fr)]">
+                <div className="admin-vehicle-list-heading hidden border-b border-white/[0.08] px-4 pb-3 text-[10px] font-black uppercase tracking-[0.16em] text-slate-600 md:grid md:grid-cols-[96px_minmax(220px,1.1fr)_minmax(180px,0.8fr)_minmax(220px,0.9fr)_minmax(180px,0.8fr)]">
                   <span>{t('vehicleManagement.card')}</span>
                   <span>{t('vehicleManagement.vehicle')}</span>
                   <span>{t('vehicleManagement.owner')}</span>

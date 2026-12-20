@@ -45,6 +45,182 @@ body[data-valo-typography="staff"] .g4-session-details .g4-session-close { backg
 body[data-valo-typography="staff"] .g4-session-details .g4-session-close:hover { background: #16C99A; box-shadow: inset 0 0 0 1px #54E3B040; }
 body[data-valo-typography="staff"] .g4-session-details button:focus-visible { outline: 2px solid #54E3B0; outline-offset: 3px; }
 
+/* Compact Staff detail layout; shared Admin modal keeps its existing theme. */
+body[data-valo-typography="staff"] .g4-session-details .g4-session-dialog {
+  background: #0b1213;
+  border-color: #254039;
+}
+body[data-valo-typography="staff"] .g4-session-details .g4-session-header {
+  background: #0b1213;
+  box-shadow: none;
+  gap: 12px;
+}
+body[data-valo-typography="staff"] .g4-session-details .g4-session-header > div { min-width: 0; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+}
+body[data-valo-typography="staff"] .g4-session-details .g4-session-title svg { flex-shrink: 0; color: #54e3b0; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-subtitle { display: none; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-dismiss { flex-shrink: 0; border-radius: 9px; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-body {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  background: #0b1213;
+  gap: 20px;
+}
+body[data-valo-typography="staff"] .g4-session-details .g4-session-vehicle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #ffffff0f;
+}
+body[data-valo-typography="staff"] .g4-session-details .g4-session-vehicle-label { color: #91a59f; font-size: 12px; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-plate {
+  margin-top: 4px;
+  color: #f0faf5;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  overflow-wrap: anywhere;
+}
+body[data-valo-typography="staff"] .g4-session-details .g4-session-status {
+  border: 1px solid #ffffff20;
+  border-radius: 99px;
+  padding: 5px 10px;
+  color: #a3b5af;
+  background: #ffffff06;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+body[data-valo-typography="staff"] .g4-session-details .g4-session-status[data-status="active"] { color: #93c5fd; border-color: #60a5fa40; background: #3b82f612; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-status[data-status="completed"] { color: #6ee7b7; border-color: #34d39940; background: #10b98112; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-record { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-record > * { margin: 0; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-record h4 { font-size: 14px; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-icon { width: 28px; height: 28px; border-radius: 8px; background: transparent; box-shadow: none; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-time { order: 1; padding: 0; border: 0; border-radius: 0; background: transparent; overflow-wrap: anywhere; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-time p { font-size: 12px; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-image { height: 180px; background: #101b1b; border-color: #ffffff0d; border-radius: 10px; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-image > div svg { width: 26px; height: 26px; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-image > div span { font-size: 12px; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-fee {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+  padding: 16px;
+  border-top: 1px solid #ffffff0f;
+  color: #a3b5af;
+  font-size: 13px;
+}
+body[data-valo-typography="staff"] .g4-session-details .g4-session-fee strong { color: #6ee7b7; font-size: 20px; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-footer { background: #0b1213; justify-content: flex-end; }
+body[data-valo-typography="staff"] .g4-session-details .g4-session-close {
+  flex: 0 0 120px;
+  width: 120px;
+  min-width: 120px;
+  max-width: 120px;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid #34d39938;
+  border-radius: 9px;
+  background: #10b9811c;
+  color: #6ee7b7;
+  font-size: 13px;
+}
+body[data-valo-typography="staff"] .g4-session-details .g4-session-close:hover { background: #10b98130; }
+@media (max-width: 600px) {
+  body[data-valo-typography="staff"] .g4-session-details .g4-session-body { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  body[data-valo-typography="staff"] .g4-session-details .g4-session-plate { font-size: 23px; }
+}
+
+/* Coverage uses the existing packageContext / appliedEntitlement visibility rules. */
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-dialog {
+  max-width: min(1160px, calc(100vw - 32px));
+}
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-header { padding: 10px 16px; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-body {
+  grid-template-columns: minmax(0, 4fr) repeat(2, minmax(0, 3fr));
+  grid-template-rows: auto auto;
+  align-items: start;
+  gap: 14px 18px;
+  padding: 14px 16px;
+}
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-vehicle { padding-bottom: 8px; gap: 8px; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-plate { margin-top: 2px; font-size: 22px; line-height: 1.2; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-status { padding: 3px 9px; font-size: 11px; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing {
+  grid-column: 1;
+  min-width: 0;
+  padding-right: 18px;
+  border-right: 1px solid #ffffff0f;
+  overflow-wrap: anywhere;
+}
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-package-context {
+  color: #a3b5af;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-package-context p:first-child { color: #d8eee5; font-weight: 600; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing > section {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #edf6f1;
+}
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing > section > p { color: #a3b5af; margin-top: 8px; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing > section > p:first-child { color: #6ee7b7; margin-top: 0; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing dl { margin-top: 10px; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing dl > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing dt { color: #91a59f; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing dl > div:last-child { border-color: #34d39926; padding-top: 10px; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing dl > div:last-child dd { color: #6ee7b7; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-record { gap: 10px; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-image { height: 150px; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-image img { width: 100%; height: 100%; object-fit: contain; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-footer {
+  padding: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-footer .g4-session-fee {
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 4px 12px;
+  padding: 0;
+  border: 0;
+}
+@media (max-width: 767px) {
+  body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing {
+    padding-right: 0;
+    padding-bottom: 16px;
+    border-right: 0;
+    border-bottom: 1px solid #ffffff0f;
+  }
+}
+
 /* Original purple utility classes are retained on the trigger; no emerald
    action class overrides them. Only interaction feedback is refined here. */
 body[data-valo-typography="staff"] .g4-ai-plate-trigger { transition: color 200ms, background-color 200ms, border-color 200ms, box-shadow 200ms; }
