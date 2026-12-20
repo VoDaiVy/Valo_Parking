@@ -15,6 +15,7 @@ import {
   rotateImageBase64,
 } from '../../utils/cameraLaneCapture';
 import { useQrScannerListener } from '../../hooks/useQrScannerListener';
+import { useGateCameraConfig } from '../../hooks/useGateCameraConfig';
 
 const SCAN_ATTEMPTS = 20;
 const SCAN_RETRY_DELAY_MS = 800;
@@ -41,6 +42,9 @@ const plateFingerprint = (plate) => {
 
 export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyArrivalHandled, onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
   const socket = useSocket();
+  const { cameraConfig } = useGateCameraConfig();
+  const cameraConfigRef = useRef(cameraConfig);
+  const targetGateRef = useRef(targetGate);
   const [remoteFrame, setRemoteFrame] = useState(null);
   const remoteFrameRef = useRef(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -57,6 +61,14 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
   const [earlyArrivalModal, setEarlyArrivalModal] = useState(null);
   const [isConfirmingEarly, setIsConfirmingEarly] = useState(false);
   const cancelledEarlyPlateRef = useRef({ plate: '', until: 0 });
+  useEffect(() => {
+    cameraConfigRef.current = cameraConfig;
+  }, [cameraConfig]);
+
+  useEffect(() => {
+    targetGateRef.current = targetGate;
+  }, [targetGate]);
+
   useEffect(() => {
     if (!syncedEarlyArrival?.verifyData?.upcomingBookingTooEarly?.requiresConfirmation) return;
     onSyncedEarlyArrivalHandled?.();
@@ -273,7 +285,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
 
   const buildScanImageBase64 = async () => {
     const cameraLane = targetGate === 'EXIT_1' ? 'exit' : 'entry';
-    return captureVideoLaneBase64(videoRef.current, canvasRef.current, cameraLane);
+    return captureVideoLaneBase64(videoRef.current, canvasRef.current, cameraLane, cameraConfigRef.current, 'entry');
   };
 
   const formatVietnamesePlate = (plate) => {
@@ -773,10 +785,11 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
       if (!remote && !hasLocal) return;
 
       motionProbeBusyRef.current = true;
+      const localLane = targetGateRef.current === 'EXIT_1' ? 'exit' : 'entry';
       try {
         const sig = remote
           ? await computeDataUrlMotionSignature(remote)
-          : computeLaneFrameSignature(videoRef.current, 'full');
+          : computeLaneFrameSignature(videoRef.current, localLane, cameraConfigRef.current);
 
         if (!sig) return;
 
@@ -795,7 +808,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
           const settledRemote = remoteFrameRef.current;
           const settledSig = settledRemote
             ? await computeDataUrlMotionSignature(settledRemote)
-            : (videoRef.current?.videoWidth ? computeLaneFrameSignature(videoRef.current, 'full') : null);
+            : (videoRef.current?.videoWidth ? computeLaneFrameSignature(videoRef.current, localLane, cameraConfigRef.current) : null);
           motionSigRef.current = settledSig || sig;
         } else {
           motionSigRef.current = sig;

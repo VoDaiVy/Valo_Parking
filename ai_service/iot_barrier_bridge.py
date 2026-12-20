@@ -191,6 +191,7 @@ def main():
                 ser = connect_serial()
                 if ser and ser.is_open:
                     has_warned_virtual = False
+                    last_lane_mode = None
                     print("📡 Sẵn sàng lắng nghe sự kiện từ Kiosk Web & Staff Panel (Chế độ Hardware Thật)...\n")
                 elif not has_warned_virtual:
                     has_warned_virtual = True
@@ -249,11 +250,11 @@ def main():
                     continue
 
                 if data and data.get('success'):
-                    # Đồng bộ chế độ làn đảo chiều cao điểm (STANDARD / PEAK_ENTRY / PEAK_EXIT)
+                    # Đồng bộ chế độ làn đảo chiều (STANDARD / SWAPPED / PEAK_ENTRY / PEAK_EXIT)
                     current_lane_mode = data.get('laneMode')
                     if current_lane_mode and current_lane_mode != last_lane_mode:
-                        # Tránh trường hợp localhost idle ở STANDARD ghi đè lên PEAK_ENTRY/PEAK_EXIT từ Cloud Render
-                        if current_lane_mode == 'STANDARD' and last_lane_mode in ['PEAK_ENTRY', 'PEAK_EXIT'] and b_id == 'local' and any(b['id'] == 'render' and b['is_online'] for b in TARGET_BACKENDS):
+                        # Tránh trường hợp localhost idle ở STANDARD ghi đè lên chế độ đảo làn từ Cloud Render
+                        if current_lane_mode == 'STANDARD' and last_lane_mode in ['PEAK_ENTRY', 'PEAK_EXIT', 'SWAPPED'] and b_id == 'local' and any(b['id'] == 'render' and b['is_online'] for b in TARGET_BACKENDS):
                             pass
                         else:
                             last_lane_mode = current_lane_mode

@@ -3815,7 +3815,11 @@ exports.kioskCheckout = async (req, res, next) => {
  */
 exports.getAllSessions = async (req, res, next) => {
   try {
-    const sessions = await Session.find().sort({ checkInTime: -1 });
+    let query = Session.find().sort({ checkInTime: -1 });
+    if (String(req.query.excludeImages || '').toLowerCase() === 'true') {
+      query = query.select('-entryImage_url -exitImage_url');
+    }
+    const sessions = await query.lean();
     res.status(200).json({ success: true, data: sessions });
   } catch (error) {
     console.error('Error getting sessions:', error);

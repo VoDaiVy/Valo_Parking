@@ -8,7 +8,7 @@
 
 ### Key Capabilities
 - **AI License Plate Recognition (ALPR) & Slot Vision:** Automatic Vietnamese license plate recognition and 27-slot parking occupancy detection powered by YOLOv8, EasyOCR, OpenCV, and FastAPI.
-- **Touchless Kiosk Check-In & Check-Out:** Automated dual-gate Kiosk workflow supporting walk-in guests, pre-booked QR passes, monthly/VIP subscriptions, and real-time Tidal Flow (`1 IN / 1 OUT`, `2 IN`, `2 OUT`).
+- **Touchless Kiosk Check-In & Check-Out:** Automated dual-gate Kiosk workflow supporting walk-in guests, pre-booked QR passes, monthly/VIP subscriptions, and 4-mode real-time **Tidal Flow** (`1 IN / 1 OUT`, `1 OUT / 1 IN`, `2 IN`, `2 OUT`).
 - **Interactive 2D/3D Parking Map:** Live slot availability map built with **React**, **Vite**, **Three.js**, and **Socket.IO**, plus a cross-platform mobile app (**React Native / Expo**).
 - **Cashless Wallet & PayOS Integration:** Automated fee calculation, wallet top-ups, and VietQR / PayOS checkout.
 - **IoT Dual-Gate Hardware Control:** Real-time barrier servo actuation, IR anti-smash safety sensors, and dual I2C LCD displays driven by **ESP32**.
@@ -123,7 +123,29 @@ Because the **AI Vision service** and **ESP32 Barrier Hardware** connect directl
 
 ---
 
-## 4. Automated Tests
+## 4. Tidal Flow Gate Modes & IoT Hardware Behavior
+
+Staff can dynamically switch lane directions at runtime from **Staff Portal → Gate Control (`/staff/gate`)**, synchronized via `POST /api/iot/lane-mode`, Socket.IO (`gate:lane_mode_changed`), `iot_barrier_bridge.py`, Kiosks (`/kiosk`, `/kiosk-out`), and the ESP32 dual-gate firmware.
+
+### Supported Flow Modes
+
+| UI Button | API Mode | Left Station (`ENTRY_1`) | Right Station (`EXIT_1`) | Kiosk Routing (`/kiosk` / `/kiosk-out`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **`1 IN / 1 OUT`** | `STANDARD` | Entry (`DIRECTION_FORWARD`) | Exit (`DIRECTION_FORWARD`) | `/kiosk` = Check-In · `/kiosk-out` = Check-Out |
+| **`1 OUT / 1 IN`** | `SWAPPED` | Exit (`DIRECTION_REVERSE`) | Entry (`DIRECTION_REVERSE`) | `/kiosk` switches to **Check-Out** (`ENTRY_1`) · `/kiosk-out` switches to **Check-In** (`EXIT_1`) |
+| **`2 IN`** | `PEAK_ENTRY` | Entry (`DIRECTION_FORWARD`) | Entry (`DIRECTION_REVERSE`) | Both `/kiosk` and `/kiosk-out` run Check-In |
+| **`2 OUT`** | `PEAK_EXIT` | Exit (`DIRECTION_REVERSE`) | Exit (`DIRECTION_FORWARD`) | Both `/kiosk` and `/kiosk-out` run Check-Out |
+
+### Reversed Gate & Anti-Pinch Safety (`ValoParking_ESP32_Gate.ino`)
+- **ESP32 Pin Mapping:** `ENTRY_1` (Servo GPIO `13`, IR Sensor GPIO `19` Active `LOW`, LCD 1 `SDA 21 / SCL 22`) and `EXIT_1` (Servo GPIO `17`, IR Sensor GPIO `27` Active `HIGH`, LCD 2 `SDA 25 / SCL 26`).
+- **Direction-Aware IR Sensing:** In `DIRECTION_FORWARD`, the sensor sits behind the barrier; in `DIRECTION_REVERSE` (reversed lanes in `SWAPPED`, `PEAK_ENTRY`, `PEAK_EXIT`), the sensor sits in front of the barrier and handles both vehicles waiting before the sensor and vehicles already covering the sensor, keeping the gate open until cleared (`1.8s` buffer).
+- **Anti-Pinch Bounce-Back:** Automatic close (`CLOSE`) enforces sensor blocking protection (`BLOCK-CLOSE` + continuous `checkAntiPinchReverse` sweep back to `90°` if an obstacle appears while closing). Manual staff/admin override uses `FORCE_CLOSE`.
+- **Serial Protocol (`115200` baud):** `MODE|STANDARD`, `MODE|SWAPPED`, `MODE|PEAK_ENTRY`, `MODE|PEAK_EXIT`, `OPEN|<plate>|<slot>|<gate>`, `CLOSE|<gate>`, `FORCE_CLOSE|<gate>`, `HOLD|<gate>`, `RESUME|<gate>`, `CAPACITY|<available>|<occupied>|<total>`.
+- *Note:* After pulling firmware updates, re-flash `firmware/ValoParking_ESP32_Gate/ValoParking_ESP32_Gate.ino` to the ESP32 via Arduino IDE before running `python iot_barrier_bridge.py`.
+
+---
+
+## 5. Automated Tests
 
 ```bash
 cd backend && npm test

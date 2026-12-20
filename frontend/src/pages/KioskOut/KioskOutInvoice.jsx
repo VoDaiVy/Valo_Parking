@@ -127,6 +127,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               licensePlate: targetPlate,
               detectedPlate: targetPlate,
               exitImageBase64: exitImage,
+              gate: targetGate || 'EXIT_1',
             })
           });
           const refreshed = await refreshRes.json();
@@ -184,7 +185,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
       setCheckoutError(msg);
       setIsProcessing(false);
     } finally { processingRef.current = false; }
-  }, [exitImage, onCheckoutSuccess, sessionData, paymentError, checkoutError]);
+  }, [exitImage, onCheckoutSuccess, sessionData, paymentError, checkoutError, targetGate]);
 
   const autoCheckoutTriggeredRef = useRef(null);
   useEffect(() => {

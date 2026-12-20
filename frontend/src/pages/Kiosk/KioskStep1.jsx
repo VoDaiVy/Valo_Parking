@@ -7,7 +7,7 @@ import ParkingFullModal from './ParkingFullModal';
 import PlateMismatchModal from './PlateMismatchModal';
 import { useQrScannerListener } from '../../hooks/useQrScannerListener';
 
-export default function KioskStep1({ formData, updateFormData, onNext, onEarlyArrival }) {
+export default function KioskStep1({ formData, updateFormData, onNext, onEarlyArrival, basePath = '/kiosk' }) {
   const [activeField, setActiveField] = useState('plate'); // Default to plate
   const [isVerifying, setIsVerifying] = useState(false);
   const [showFullModal, setShowFullModal] = useState(false);
@@ -603,7 +603,7 @@ export default function KioskStep1({ formData, updateFormData, onNext, onEarlyAr
 
       <ParkingFullModal
         isOpen={showFullModal}
-        onClose={() => window.location.replace('/kiosk')}
+        onClose={() => window.location.replace(basePath || '/kiosk')}
         title={modalTitle}
         message={modalMessage}
       />

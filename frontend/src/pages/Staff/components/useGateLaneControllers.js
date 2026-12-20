@@ -225,7 +225,7 @@ export function useEntryLaneController({
     scanLockRef.current = true;
     try {
       const rawImage = manualImage
-        ? await cropImageDataUrlForLane(manualImage, cameraLane, cameraConfigRef.current)
+        ? await cropImageDataUrlForLane(manualImage, cameraLane, cameraConfigRef.current, 'entry')
         : captureFrame(cameraLane);
       if (manualImage) setSnapshot(rawImage);
       const imageToScan = rawImage;
@@ -809,7 +809,7 @@ export function useExitLaneController({
     scanLockRef.current = true;
     try {
       const rawImage = manualImage
-        ? await cropImageDataUrlForLane(manualImage, cameraLane, cameraConfigRef.current)
+        ? await cropImageDataUrlForLane(manualImage, cameraLane, cameraConfigRef.current, 'exit')
         : captureFrame(cameraLane);
       if (manualImage) setSnapshot(rawImage);
       const imageToScan = rawImage;
