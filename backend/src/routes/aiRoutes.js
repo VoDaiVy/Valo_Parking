@@ -15,6 +15,9 @@ const {
   clearAllViolations,
   getDriverContactInfo,
   sendViolationEmail,
+  confirmSlotParked,
+  cancelHangingSession,
+  resolveOverdueExit,
 } = require('../controllers/aiController');
 const { protect, authorize } = require('../middlewares/authMiddleware');
 const aiBookingController = require('../controllers/aiBookingController');
@@ -105,5 +108,20 @@ router.get('/driver-contact', protect, authorize('staff', 'admin'), getDriverCon
 // @desc    Send urgent violation warning email to vehicle driver
 // @access  Public / Staff
 router.post('/send-warning-email', protect, authorize('staff', 'admin'), sendViolationEmail);
+
+// @route   POST /api/ai/confirm-parked
+// @desc    Staff confirms vehicle parked at actual slot with optional camera snapshot
+// @access  Staff / Admin
+router.post('/confirm-parked', protect, authorize('staff', 'admin'), confirmSlotParked);
+
+// @route   POST /api/ai/cancel-hanging-session
+// @desc    Staff cancels a hanging IN_TRANSIT / OVERDUE_TRANSIT session (logged to Gate History)
+// @access  Staff / Admin
+router.post('/cancel-hanging-session', protect, authorize('staff', 'admin'), cancelHangingSession);
+
+// @route   POST /api/ai/resolve-overdue-exit
+// @desc    Staff resolves an OVERDUE_EXIT slot (STILL_PARKED or FORCE_CHECKOUT)
+// @access  Staff / Admin
+router.post('/resolve-overdue-exit', protect, authorize('staff', 'admin'), resolveOverdueExit);
 
 module.exports = router;

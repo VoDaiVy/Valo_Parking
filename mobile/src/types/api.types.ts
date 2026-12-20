@@ -49,6 +49,12 @@ export interface BulkBookingItem {
   serviceIds?: string[];
   holdId?: string;
   voucherId?: string;
+  adjacentBookingAcknowledgement?: {
+    existingBookingId: string;
+    relation: 'BEFORE_EXISTING' | 'AFTER_EXISTING';
+    selectedSameSlot: boolean;
+    acknowledgedMoveRequired: boolean;
+  };
 }
 
 export interface BulkBookingQuoteResponse extends APIResponse<{
@@ -118,6 +124,29 @@ export interface ModifyBookingTimeRequest {
   newStart: string;
   newEnd: string;
 }
+
+export interface BookingExtensionQuoteRequest {
+  newEnd: string;
+  expectedPreviousEnd: string;
+}
+
+export interface BookingExtensionConfirmRequest extends BookingExtensionQuoteRequest {
+  expectedExtraAmount: number;
+  idempotencyKey: string;
+}
+
+export interface BookingExtensionQuote {
+  previousEnd: string;
+  newEnd: string;
+  extraAmount: number;
+  newPrice: number;
+  walletBalance: number;
+  hasEnoughBalance: boolean;
+  durationHours: number;
+  bufferMinutes: number;
+}
+
+export interface BookingExtensionQuoteResponse extends APIResponse<BookingExtensionQuote> {}
 
 export interface BookingMutationResponse extends APIResponse<Booking> {}
 

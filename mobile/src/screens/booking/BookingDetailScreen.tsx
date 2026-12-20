@@ -1,6 +1,7 @@
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as Crypto from 'expo-crypto';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { format } from 'date-fns';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -32,6 +33,7 @@ import { bookingService } from '@/services/BookingService';
 import type { BookingStackParamList } from '@/navigation/BookingStackNavigator';
 import { vehiclesService } from '@/services/api/vehicles';
 import type { BookingStatus, PaymentStatus } from '@/types/booking.types';
+import type { BookingExtensionQuote } from '@/types/api.types';
 import type { Vehicle } from '@/types/models';
 import { canExtendBookingBy, getBookingActionAvailability } from '@/utils/bookingActions';
 import { formatCurrency } from '@/utils/formatters';
@@ -116,6 +118,7 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     checkInBooking,
     checkOutBooking,
     cancelBooking,
+    quoteBookingExtension,
     extendBooking,
     updateBookingVehicle,
   } = useBooking();
@@ -123,6 +126,7 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
   const [actionLoading, setActionLoading] = useState(false);
   const [extendModalVisible, setExtendModalVisible] = useState(false);
   const [extendingMinutes, setExtendingMinutes] = useState<number | null>(null);
+  const [extensionQuote, setExtensionQuote] = useState<(BookingExtensionQuote & { idempotencyKey: string }) | null>(null);
   const [vehicleModalVisible, setVehicleModalVisible] = useState(false);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
@@ -325,11 +329,7 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     }
 
     if (!canExtendBookingBy(booking, minutes)) {
-      showFeedback(
-        'warning',
-        'Invalid extension',
-        'The new end time must be in the future and total duration must be at least one hour.',
-      );
+      showFeedback('warning', 'Invalid extension', 'Add at least 30 minutes; the total booking cannot exceed 24 hours.');
       return;
     }
 
@@ -338,16 +338,14 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     setExtendingMinutes(minutes);
     setActionLoading(true);
     try {
-      await extendBooking(booking._id, {
-        newStart: booking.startTime,
+      const quote = await quoteBookingExtension(booking._id, {
         newEnd: newEnd.toISOString(),
+        expectedPreviousEnd: currentEnd.toISOString(),
       });
-      setExtendModalVisible(false);
-      showFeedback(
-        'success',
-        'Booking extended',
-        `New end time: ${safeFormat(newEnd.toISOString(), 'HH:mm dd/MM/yyyy')}`,
-      );
+      setExtensionQuote({
+        ...quote,
+        idempotencyKey: Crypto.randomUUID(),
+      });
     } catch (error) {
       setExtendModalVisible(false);
       showFeedback(
@@ -358,6 +356,29 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     } finally {
       mutationLock.current = false;
       setExtendingMinutes(null);
+      setActionLoading(false);
+    }
+  };
+
+  const confirmExtension = async () => {
+    if (!booking || !extensionQuote || mutationLock.current) return;
+    mutationLock.current = true;
+    setActionLoading(true);
+    try {
+      await extendBooking(booking._id, {
+        newEnd: extensionQuote.newEnd,
+        expectedPreviousEnd: extensionQuote.previousEnd,
+        expectedExtraAmount: extensionQuote.extraAmount,
+        idempotencyKey: extensionQuote.idempotencyKey,
+      });
+      setExtensionQuote(null);
+      setExtendModalVisible(false);
+      showFeedback('success', 'Booking extended', `New end time: ${safeFormat(extensionQuote.newEnd, 'HH:mm dd/MM/yyyy')}`);
+    } catch (error) {
+      setExtensionQuote(null);
+      showFeedback('error', 'Unable to extend', error instanceof Error ? error.message : 'Failed to extend the booking');
+    } finally {
+      mutationLock.current = false;
       setActionLoading(false);
     }
   };
@@ -716,50 +737,69 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
         title="Extend booking"
         subtitle="Choose an extension"
         busy={actionLoading}
-        onClose={() => setExtendModalVisible(false)}
+        onClose={() => { setExtensionQuote(null); setExtendModalVisible(false); }}
       >
-        <Text style={styles.modalSubtitle}>
-          {translateUi('Current end time:')} {safeFormat(booking.endTime, 'HH:mm dd/MM/yyyy')}
-        </Text>
-        <View style={styles.extensionOptions}>
-          {EXTENSION_OPTIONS.map((minutes) => {
-            const optionAvailable = canExtendBookingBy(booking, minutes);
-            return (
-              <TouchableOpacity
-                key={minutes}
-                activeOpacity={0.8}
-                disabled={actionLoading || !optionAvailable}
-                style={[styles.extensionOption, !optionAvailable && styles.extensionOptionDisabled]}
-                onPress={() => void handleExtend(minutes)}
-              >
-                {extendingMinutes === minutes ? (
-                  <ActivityIndicator color={COLORS.gold} size="small" />
-                ) : (
-                  <>
-                    <Ionicons
-                      name="add-circle-outline"
-                      size={20}
-                      color={optionAvailable ? COLORS.gold : COLORS.textMuted}
-                    />
-                    <Text
-                      style={[
-                        styles.extensionOptionText,
-                        !optionAvailable && styles.extensionOptionTextDisabled,
-                      ]}
-                    >
-                      {translateUi('Add {minutes} minutes', { minutes })}
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-        <Text style={styles.modalNote}>
-          {translateUi(
-            'Any additional fee will be charged to your wallet after availability is verified.',
-          )}
-        </Text>
+        <Text style={styles.modalSubtitle}>{translateUi('Current end time:')} {safeFormat(booking.endTime, 'HH:mm dd/MM/yyyy')}</Text>
+            <View style={styles.extensionOptions}>
+              {EXTENSION_OPTIONS.map((minutes) => {
+                const optionAvailable = canExtendBookingBy(booking, minutes);
+                return (
+                  <TouchableOpacity
+                    key={minutes}
+                    activeOpacity={0.8}
+                    disabled={actionLoading || !optionAvailable}
+                    style={[styles.extensionOption, !optionAvailable && styles.extensionOptionDisabled]}
+                    onPress={() => void handleExtend(minutes)}
+                  >
+                    {extendingMinutes === minutes ? (
+                      <ActivityIndicator color={COLORS.gold} size="small" />
+                    ) : (
+                      <>
+                        <Ionicons
+                          name="add-circle-outline"
+                          size={20}
+                          color={optionAvailable ? COLORS.gold : COLORS.textMuted}
+                        />
+                        <Text
+                          style={[
+                            styles.extensionOptionText,
+                            !optionAvailable && styles.extensionOptionTextDisabled,
+                          ]}
+                        >
+                          {translateUi('Add {minutes} minutes', { minutes })}
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+              {extensionQuote ? (
+                <View style={styles.extensionQuote}>
+                  <InfoRow label="New end time" value={safeFormat(extensionQuote.newEnd, 'HH:mm dd/MM/yyyy')} />
+                  <InfoRow label="Extension fee" value={formatCurrency(extensionQuote.extraAmount)} valueColor={COLORS.gold} />
+                  <InfoRow label="Wallet balance" value={formatCurrency(extensionQuote.walletBalance)} />
+                  {!extensionQuote.hasEnoughBalance ? (
+                    <>
+                      <InfoRow
+                        label="Wallet shortfall"
+                        value={formatCurrency(Math.max(0, extensionQuote.extraAmount - extensionQuote.walletBalance))}
+                        valueColor={COLORS.error}
+                      />
+                      <Text style={styles.extensionInsufficient}>{translateUi('Insufficient wallet balance. Please top up before confirming.')}</Text>
+                    </>
+                  ) : null}
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    disabled={actionLoading || !extensionQuote.hasEnoughBalance}
+                    style={[styles.extensionConfirm, !extensionQuote.hasEnoughBalance && styles.extensionOptionDisabled]}
+                    onPress={() => void confirmExtension()}
+                  >
+                    <Text style={styles.extensionConfirmText}>{translateUi('Confirm extension')}</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+        <Text style={styles.modalNote}>{translateUi('Any additional fee will be charged to your wallet after availability is verified.')}</Text>
       </AppSheet>
 
       <BookingActionModal
@@ -1018,6 +1058,24 @@ const styles = StyleSheet.create({
     marginTop: SPACING.lg,
   },
   extensionOptions: { gap: SPACING.sm, marginTop: SPACING.md, width: '100%' },
+  extensionQuote: {
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: 'rgba(212,175,55,0.35)',
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    marginTop: SPACING.md,
+    padding: SPACING.md,
+    width: '100%',
+  },
+  extensionInsufficient: { color: COLORS.error, fontSize: FONT_SIZES.sm, marginTop: SPACING.sm },
+  extensionConfirm: {
+    alignItems: 'center',
+    backgroundColor: COLORS.gold,
+    borderRadius: RADIUS.md,
+    marginTop: SPACING.md,
+    padding: SPACING.md,
+  },
+  extensionConfirmText: { color: COLORS.background, fontSize: FONT_SIZES.md, fontWeight: '800' },
   vehicleLoader: { marginVertical: SPACING.xl },
   vehicleOptions: { gap: SPACING.sm, marginTop: SPACING.lg, width: '100%' },
   vehicleOption: {

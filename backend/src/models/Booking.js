@@ -162,6 +162,20 @@ const bookingSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    extensionRevision: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    extensionHistory: [
+      {
+        idempotencyKey: { type: String, required: true, trim: true },
+        previousEnd: { type: Date, required: true },
+        newEnd: { type: Date, required: true },
+        extraAmount: { type: Number, min: 0, required: true },
+        extendedAt: { type: Date, default: Date.now },
+      },
+    ],
     vietqrOrderCode: {
       type: Number,
       sparse: true,

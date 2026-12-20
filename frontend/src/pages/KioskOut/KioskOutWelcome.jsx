@@ -213,7 +213,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
         type: 'VEHICLE_DETECTED',
         payload: {
           gate: targetGate || 'EXIT_1',
-          mode: cameraLane,
+          mode: 'exit',
           licensePlate: plate,
           exitImageBase64: imageBase64,
           vehicleModelInfo: 'Vehicle at Exit Gate',
@@ -315,7 +315,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
   };
 
   const captureFrameBase64 = () => {
-    return captureVideoLaneBase64(videoRef.current, canvasRef.current, cameraLane, cameraConfigRef.current);
+    return captureVideoLaneBase64(videoRef.current, canvasRef.current, cameraLane, cameraConfigRef.current, 'exit');
   };
   const formatVietnamesePlate = (clean) => {
     let province, series, numbers;
@@ -348,7 +348,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
       const response = await fetch(`${API_BASE}/ai/scan-plate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: imageBase64 })
+        body: JSON.stringify({ image: imageBase64, lane: cameraLane, gate: targetGate || 'EXIT_1' })
       });
 
       const data = await response.json();
@@ -708,6 +708,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
                   <LaneCameraPreview
                     videoRef={videoRef}
                     lane={cameraLane}
+                    role="exit"
                     cameraConfig={cameraConfig}
                     active={!streamError}
                     className="w-full h-full object-cover brightness-[1.04] contrast-[1.03]"
@@ -718,7 +719,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
                     <div className="flex items-center gap-2.5 rounded-full bg-slate-950/60 backdrop-blur-md border border-white/25 px-4 py-1.5">
                       <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-ping" />
                       <span className="text-[11px] font-bold tracking-[0.18em] text-white uppercase">
-                        {cameraLane === 'entry' ? 'Entry Gate Live' : 'Exit Gate Live'}
+                        Exit Gate Live
                       </span>
                     </div>
                     <div className="rounded-full bg-slate-950/60 backdrop-blur-md border border-white/20 px-3.5 py-1.5">

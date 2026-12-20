@@ -4,8 +4,10 @@ import BookingSuccessModal from '../../components/Customer/BookingSuccessModal';
 import { bookingConfirmationSummary } from '../../utils/bookingConfirmation';
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
+import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
 import {
   AlertCircle,
+  Bell,
   Calendar,
   Check,
   CheckCircle2,
@@ -23,6 +25,7 @@ import {
   Ticket,
   Trash2,
   Wallet,
+  X,
 } from 'lucide-react';
 import ParkingMapViewer from '../../components/ParkingMapViewer';
 import AIBusynessForecast from '../../components/AIBusynessForecast';
@@ -50,6 +53,10 @@ import {
   quoteBulkBooking,
   releaseBookingHold,
   getActiveHolds,
+  getMyBookings,
+  extendBooking,
+  quoteManualBookingContinuation,
+  validateBookingVehicleAvailability,
 } from '../../services/bookingService';
 import { QRCodeSVG } from 'qrcode.react';
 import { createTopUpUrl, getTopUpStatus } from '../../services/walletService';
@@ -62,15 +69,28 @@ import {
   writeBookingCart,
 } from '../../utils/bookingCartStorage';
 import { findRequestedService } from '../../utils/bookingNavigation';
+import { findPreviousBookingForExtension } from '../../utils/bookingContinuation';
+import { parkingSlotKey, projectScheduledParkingMap } from '../../utils/scheduledParkingMap';
 import { getVipBookingSelection } from '../../utils/vipBookingPolicy';
 import { getMyVouchers } from '../../services/loyaltyService';
 import {
-  BOOKING_TIME_STEP_MINUTES,
+  BOOKING_CLOCK_OPTIONS,
   MIN_BOOKING_DURATION_MINUTES,
   roundUpToBookingStep,
 } from '../../utils/bookingTimePolicy';
 
+const BOOKING_SUCCESS_REDIRECT_SECONDS = 5;
 const formatMoneyWithLocale = (value = 0, locale) => `${Number(value || 0).toLocaleString(locale)} VND`;
+const continuationErrorKeys = {
+  BOOKING_CONTINUATION_ENDED: 'ended',
+  BOOKING_CONTINUATION_CHECK_IN_EXPIRED: 'checkInExpired',
+};
+const continuationErrorMessage = (response, t) => {
+  const key = continuationErrorKeys[response?.data?.code];
+  if (key) return t(`booking.continuation.${key}`);
+  if (response?.status !== 404 && response?.data?.message) return response.data.message;
+  return t('booking.continuation.unavailable');
+};
 const cartItemBaseAmount = (item) =>
   Number(item.baseTotalAmount ?? (Number(item.totalAmount ?? 0) + Number(item.voucherDiscount ?? 0)));
 const cartItemAmounts = (item, quote) => {
@@ -139,13 +159,6 @@ const toItemErrorMap = (itemErrors = []) =>
     }
     return acc;
   }, {});
-
-const TIME_OPTIONS = [];
-for (let h = 0; h < 24; h++) {
-  for (let m = 0; m < 60; m += BOOKING_TIME_STEP_MINUTES) {
-    TIME_OPTIONS.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
-  }
-}
 
 const parseLocalDate = (value) => {
   const [year, month, day] = String(value || '').split('-').map(Number);
@@ -789,6 +802,7 @@ export default function CreateBookingPage() {
   const [selectedVoucherId, setSelectedVoucherId] = useState('');
   const [wallet, setWallet] = useState(null);
   const [slots, setSlots] = useState([]);
+  const [slotsRangeKey, setSlotsRangeKey] = useState(null);
   const [selectedSlotKey, setSelectedSlotKey] = useState('');
   const [cartItems, setCartItems] = useState(() => readBookingCart());
   const [cartQuote, setCartQuote] = useState(null);
@@ -798,8 +812,18 @@ export default function CreateBookingPage() {
   const [loading, setLoading] = useState(true);
   const [checkingSlots, setCheckingSlots] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [continuation, setContinuation] = useState(null);
+  const [adjacentBookingNotice, setAdjacentBookingNotice] = useState(null);
+  const [adjacentMoveAcknowledged, setAdjacentMoveAcknowledged] = useState(false);
+  const [separateBookingChosen, setSeparateBookingChosen] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  useEffect(() => {
+    setAdjacentBookingNotice(null);
+    setAdjacentMoveAcknowledged(false);
+    setSeparateBookingChosen(false);
+  }, [startTime, endTime, vehicleId, manualPlate]);
 
   // New states for Booking flow
   const [showTopUpModal, setShowTopUpModal] = useState(() => Boolean(readPendingBookingPayment('web')));
@@ -813,7 +837,7 @@ export default function CreateBookingPage() {
   const [showCheckoutConfirm, setShowCheckoutConfirm] = useState(false);
   const [showVipModal, setShowVipModal] = useState(false);
   const [bookingInfo, setBookingInfo] = useState(null);
-  const [successRedirectCountdown, setSuccessRedirectCountdown] = useState(10);
+  const [successRedirectCountdown, setSuccessRedirectCountdown] = useState(BOOKING_SUCCESS_REDIRECT_SECONDS);
 
   const [showGlobalPolicyModal, setShowGlobalPolicyModal] = useState(false);
   const [missingPolicies, setMissingPolicies] = useState([]);
@@ -889,11 +913,13 @@ export default function CreateBookingPage() {
     socket.on('booking:hold_created', handleHoldCreated);
     socket.on('booking:hold_released', handleHoldReleased);
     socket.on('parking:slots_updated', handleSlotsUpdated);
+    socket.on('connect', handleSlotsUpdated);
     return () => {
       socket.off('user:bookingRestriction', handleRestriction);
       socket.off('booking:hold_created', handleHoldCreated);
       socket.off('booking:hold_released', handleHoldReleased);
       socket.off('parking:slots_updated', handleSlotsUpdated);
+      socket.off('connect', handleSlotsUpdated);
     };
   }, [socket]);
 
@@ -929,10 +955,12 @@ export default function CreateBookingPage() {
     return () => window.clearTimeout(timerId);
   }, [fetchDbSlots]);
 
+  const holdsRequestIdRef = useRef(0);
   const fetchActiveHoldsData = async () => {
+    const requestId = ++holdsRequestIdRef.current;
     try {
       const res = await getActiveHolds();
-      if (res.ok && res.data?.data) {
+      if (requestId === holdsRequestIdRef.current && res.ok && res.data?.data) {
         const nextActiveHolds = res.data.data;
         setActiveHolds(nextActiveHolds);
         setCartItems((current) => {
@@ -979,6 +1007,7 @@ export default function CreateBookingPage() {
       setActiveHolds((prev) => prev.filter((h) => !h?.expiresAt || new Date(h.expiresAt).getTime() > now));
       realtimeSyncRef.current.fetchActiveHoldsData?.();
       realtimeSyncRef.current.handleFindSlots?.();
+      realtimeSyncRef.current.fetchLiveMapData?.();
     }, delay + 100);
 
     return () => window.clearTimeout(timerId);
@@ -1179,10 +1208,16 @@ export default function CreateBookingPage() {
     });
   }, [activeHolds, holdClockMs, startMs, endMs]);
 
+  const rangeKey = `${startMs}:${endMs}`;
+  const scheduledSlots = slotsRangeKey === rangeKey ? slots : null;
+  const scheduledMap = useMemo(() => projectScheduledParkingMap(liveMapSlots, scheduledSlots, visibleActiveHolds),
+    [liveMapSlots, scheduledSlots, visibleActiveHolds]);
+  const heldSlotKeys = useMemo(() => new Set(visibleActiveHolds.map(parkingSlotKey)), [visibleActiveHolds]);
   const editingCartItem = editingClientItemId
     ? cartItems.find((item) => item.clientItemId === editingClientItemId)
     : null;
-  const selectedSlot = slots.find((slot) => `${slot.floorId}:${slot.slotCode}` === selectedSlotKey)
+  const selectedSlot = scheduledSlots?.find((slot) => `${slot.floorId}:${slot.slotCode}` === selectedSlotKey
+    && !heldSlotKeys.has(parkingSlotKey(slot)))
     || (editingCartItem && `${editingCartItem.floorId}:${editingCartItem.slotCode}` === selectedSlotKey
       ? {
           floorId: editingCartItem.floorId,
@@ -1191,6 +1226,14 @@ export default function CreateBookingPage() {
         }
       : null);
   const selectedVehicle = vehicles.find((vehicle) => vehicle._id === vehicleId);
+  const selectedAdjacentDifferentSlot = Boolean(adjacentBookingNotice && selectedSlot
+    && (String(selectedSlot.floorId) !== String(adjacentBookingNotice.existingFloorId)
+      || String(selectedSlot.slotCode).toUpperCase() !== String(adjacentBookingNotice.existingSlot).toUpperCase()));
+  const selectedAdjacentSameSlot = Boolean(adjacentBookingNotice && selectedSlot
+    && !selectedAdjacentDifferentSlot);
+  const separateBookingReady = Boolean(selectedSlot
+    && (!selectedAdjacentDifferentSlot || adjacentMoveAcknowledged)
+    && (!selectedAdjacentSameSlot || adjacentBookingNotice?.isSameSlotAvailable));
   const {
     activeMembershipType,
     isRegisteredPlate,
@@ -1226,6 +1269,7 @@ export default function CreateBookingPage() {
       endTime: item.endTime,
       serviceIds: item.serviceIds,
       voucherId: item.voucherId || undefined,
+      adjacentBookingAcknowledgement: item.adjacentBookingAcknowledgement || undefined,
     })),
     [cartItems]
   );
@@ -1407,10 +1451,10 @@ export default function CreateBookingPage() {
   }, [showTopUpModal, topUpData, language, t]);
 
   useEffect(() => {
-    if (!showSuccessModal || !bookingInfo || telegramBookingId) return undefined;
+    if (!showSuccessModal || !bookingInfo) return undefined;
 
     const resetTimer = setTimeout(() => {
-      setSuccessRedirectCountdown(10);
+      setSuccessRedirectCountdown(BOOKING_SUCCESS_REDIRECT_SECONDS);
     }, 0);
 
     const countdownTimer = setInterval(() => {
@@ -1427,21 +1471,24 @@ export default function CreateBookingPage() {
       setShowSuccessModal(false);
       setBookingInfo(null);
       window.location.href = '/customer/booking';
-    }, 10000);
+    }, BOOKING_SUCCESS_REDIRECT_SECONDS * 1000);
 
     return () => {
       clearTimeout(resetTimer);
       clearInterval(countdownTimer);
       clearTimeout(redirectTimer);
     };
-  }, [showSuccessModal, bookingInfo, telegramBookingId]);
+  }, [showSuccessModal, bookingInfo]);
 
-  const handleFindSlots = async () => {
+  const handleFindSlots = async ({ background = false } = {}) => {
     const requestId = ++slotsRequestIdRef.current;
-    setCheckingSlots(true);
-    setError('');
-    setSuccess('');
-    setSlots([]);
+    if (!background) {
+      setCheckingSlots(true);
+      setError('');
+      setSuccess('');
+      setSlots([]);
+      setSlotsRangeKey(null);
+    }
 
     try {
       const res = await getAvailableBookingSlots({
@@ -1452,6 +1499,7 @@ export default function CreateBookingPage() {
       if (requestId !== slotsRequestIdRef.current) return;
 
       if (!res.ok) {
+        if (background) return;
         if (isPolicyAcceptanceRequired(res.data)) {
           setMissingPolicies(extractMissingPolicies(res.data));
           setPendingPolicyAction(() => handleFindSlots);
@@ -1464,6 +1512,7 @@ export default function CreateBookingPage() {
 
       const nextSlots = res.data?.data?.slots || [];
       setSlots(nextSlots);
+      setSlotsRangeKey(rangeKey);
       
       // Preserve selection if it's still available in the new time range
       if (selectedSlotKey) {
@@ -1481,6 +1530,7 @@ export default function CreateBookingPage() {
     } catch (err) {
       if (requestId !== slotsRequestIdRef.current) return;
       console.error('Error finding slots:', err);
+      if (background) return;
       setError(t('booking.networkSlots'));
       setSelectedSlotKey('');
     } finally {
@@ -1493,13 +1543,15 @@ export default function CreateBookingPage() {
   useEffect(() => {
     realtimeSyncRef.current = {
       fetchActiveHoldsData,
-      handleFindSlots: durationMinutes >= MIN_BOOKING_DURATION_MINUTES && startMs > Date.now() ? handleFindSlots : null,
+      handleFindSlots: durationMinutes >= MIN_BOOKING_DURATION_MINUTES && startMs > Date.now()
+        ? () => handleFindSlots({ background: true })
+        : null,
       fetchLiveMapData,
     };
   });
 
 
-  const handleAddOrUpdateCartItem = async () => {
+  const handleAddOrUpdateCartItem = async ({ keepSeparate = false } = {}) => {
     setError('');
     if (!pricePreview) {
       setError(t('booking.pricingUnavailable'));
@@ -1589,6 +1641,62 @@ export default function CreateBookingPage() {
 
     setSubmitting(true);
     try {
+      const vehiclePreflight = await validateBookingVehicleAvailability({
+        ...(vehicleId ? { vehicleId } : { licensePlate: rawManualPlate }),
+        startTime: startObj.toISOString(),
+        endTime: endObj.toISOString(),
+      });
+      if (!vehiclePreflight.ok) {
+        setError(vehiclePreflight.data?.message || t('booking.couldNotCheckAvailableSlots'));
+        return;
+      }
+      const nextAdjacentNotice = vehiclePreflight.data?.data?.adjacentBookingNotice || null;
+
+      if (!keepSeparate && !editingClientItemId && nextAdjacentNotice?.relation === 'AFTER_EXISTING') {
+        const plate = (vehicleId ? selectedVehicle?.licensePlate : rawManualPlate)
+          ?.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        const bookings = await getMyBookings({ includeParkingStatus: true }).catch(() => null);
+        const candidate = bookings?.ok
+          && findPreviousBookingForExtension(bookings.data?.data || [], plate, startObj);
+        const previous = candidate
+          && String(candidate._id) === String(nextAdjacentNotice.existingBookingId)
+          ? candidate
+          : null;
+        if (previous) {
+          const times = {
+            newStart: previous.scheduledStart,
+            newEnd: endObj.toISOString(),
+            expectedPreviousEnd: new Date(previous.scheduledEnd).toISOString(),
+          };
+          const { payload, response } = await quoteManualBookingContinuation(previous._id, times)
+            .catch(() => ({ payload: times, response: null }));
+          setAdjacentBookingNotice(nextAdjacentNotice);
+          setSeparateBookingChosen(false);
+          setContinuation({
+            booking: previous, payload, requestedStart: startObj.toISOString(), slotCode: selectedSlot.slotCode,
+            quote: response?.ok ? response.data?.data : null,
+            error: response?.ok ? '' : continuationErrorMessage(response, t),
+          });
+          return;
+        }
+      }
+
+      // Offer continuation first. Only ask the customer to choose the adjacent
+      // slot or acknowledge a vehicle move after continuation is declined or
+      // is not available. Extension keeps the existing booking and its slot.
+      setAdjacentBookingNotice(nextAdjacentNotice);
+      if (nextAdjacentNotice && !keepSeparate) {
+        setSeparateBookingChosen(true);
+        return;
+      }
+      const selectedDifferentSlot = nextAdjacentNotice
+        && (String(selectedSlot.floorId) !== String(nextAdjacentNotice.existingFloorId)
+          || String(selectedSlot.slotCode).toUpperCase() !== String(nextAdjacentNotice.existingSlot).toUpperCase());
+      const needsMoveAcknowledgement = nextAdjacentNotice
+        && (selectedDifferentSlot || nextAdjacentNotice.requiresMoveConfirmation)
+        && !adjacentMoveAcknowledged;
+      if (needsMoveAcknowledgement) return;
+
       const oldItem = editingClientItemId
         ? cartItems.find((item) => item.clientItemId === editingClientItemId)
         : null;
@@ -1643,6 +1751,12 @@ export default function CreateBookingPage() {
       pricingDetails: pricePreview,
       holdId: holdRes.data?.data?._id,
       holdExpiresAt: holdRes.data?.data?.expiresAt,
+      adjacentBookingAcknowledgement: nextAdjacentNotice ? {
+        existingBookingId: nextAdjacentNotice.existingBookingId,
+        relation: nextAdjacentNotice.relation,
+        selectedSameSlot: !selectedDifferentSlot,
+        acknowledgedMoveRequired: Boolean(selectedDifferentSlot && adjacentMoveAcknowledged),
+      } : null,
     };
 
     setCartItems((current) => {
@@ -1661,11 +1775,57 @@ export default function CreateBookingPage() {
     setSelectedServices([]);
     setSelectedVoucherId('');
     setSelectedSlotKey('');
+    setAdjacentBookingNotice(null);
+    setAdjacentMoveAcknowledged(false);
+    setSeparateBookingChosen(false);
+    setContinuation(null);
     handleFindSlots();
     } finally {
       setSubmitting(false);
     }
   };
+
+  const confirmContinuation = async () => {
+    if (submitting || !continuation?.quote?.hasEnoughBalance) return;
+    setSubmitting(true);
+    try {
+      const { booking, payload, quote } = continuation;
+      const response = await extendBooking(booking._id, {
+        ...payload,
+        expectedExtraAmount: quote.extraAmount,
+      });
+      if (!response.ok) {
+        setContinuation({
+          ...continuation,
+          quote: continuationErrorKeys[response.data?.code] ? null : response.data?.data || quote,
+          error: continuationErrorMessage(response, t),
+        });
+        return;
+      }
+      setContinuation(null);
+      setAdjacentBookingNotice(null);
+      setAdjacentMoveAcknowledged(false);
+      setSeparateBookingChosen(false);
+      setSelectedSlotKey('');
+      setSelectedServices([]);
+      setSelectedVoucherId('');
+      void Promise.allSettled([
+        getWalletInfo().then((result) => { if (result.ok && result.data?.data) setWallet(result.data.data); }),
+        handleFindSlots(),
+        fetchLiveMapData(),
+      ]);
+      setSuccess(t('booking.continuation.success'));
+    } catch {
+      setContinuation({ ...continuation, error: t('booking.continuation.unavailable') });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const continuationRange = (start, end) => new Intl.DateTimeFormat(locale, {
+    day: 'numeric', month: 'short', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
+  }).formatRange(new Date(start), new Date(end));
 
   const handleEditCartItem = (item) => {
     const localStart = toDateTimeLocal(new Date(item.startTime));
@@ -2104,7 +2264,7 @@ export default function CreateBookingPage() {
                     <CustomTimePicker
                       value={startTimeStr}
                       onChange={(val) => handleStartChange(startDate, val)}
-                      options={TIME_OPTIONS}
+                      options={BOOKING_CLOCK_OPTIONS}
                       minTime={startMinTime}
                     />
                   </div>
@@ -2120,7 +2280,7 @@ export default function CreateBookingPage() {
                     <CustomTimePicker
                       value={endTimeStr}
                       onChange={(val) => handleEndChange(endDate, val)}
-                      options={TIME_OPTIONS}
+                      options={BOOKING_CLOCK_OPTIONS}
                       minTime={endMinTime}
                     />
                   </div>
@@ -2183,6 +2343,7 @@ export default function CreateBookingPage() {
                       : t('booking.vipLimit')}
                   </div>
                 )}
+
               </div>
 
               <div className="booking-services mt-4">
@@ -2332,7 +2493,7 @@ export default function CreateBookingPage() {
             <div className="mt-1 shrink-0">
               <button
                 type="button"
-                onClick={handleAddOrUpdateCartItem}
+                onClick={() => handleAddOrUpdateCartItem()}
                 disabled={submitting || topUpLoading || !pricePreview || !selectedSlot || checkingSlots}
                 className="w-full rounded-2xl bg-gradient-to-r from-gold to-yellow-500 hover:from-yellow-500 hover:to-gold disabled:opacity-50 text-black px-4 py-4 font-black transition flex items-center justify-center gap-2 shadow-[0_4px_20px_rgba(212,175,55,0.4)] hover:shadow-[0_8px_25px_rgba(212,175,55,0.5)] active:scale-[0.98]"
               >
@@ -2487,8 +2648,8 @@ export default function CreateBookingPage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="text-sm text-emerald-600 font-bold px-3 py-1 bg-emerald-50 rounded-full border border-emerald-100">
-                  {showLiveMap && liveMapSlots
-                    ? t('aiBookingUi.availableOnFloor', { count: liveMapSlots.filter(s => String(s.floorId) === String(currentFloorId) && isLiveParkingSlotBookable(s, (vehicles.find(v => v._id === vehicleId)?.type === 'electric_car'))).length })
+                  {showLiveMap && scheduledMap
+                    ? t('aiBookingUi.availableOnFloor', { count: scheduledMap.filter(s => String(s.floorId) === String(currentFloorId) && isLiveParkingSlotBookable(s, selectedVehicle?.type === 'electric_car')).length })
                     : t('booking.slotsAvailable', { count: slots.length })}
                 </div>
                 <button
@@ -2547,9 +2708,8 @@ export default function CreateBookingPage() {
                 activeSessions={activeSessions}
                 dbSlots={dbSlots}
                 activeHolds={visibleActiveHolds}
-                liveSlots={showLiveMap ? liveMapSlots : null}
-                availableSlots={slots}
-                allowScheduledAvailabilityOverride={true}
+                liveSlots={showLiveMap ? scheduledMap : null}
+                availableSlots={scheduledSlots}
                 vehicleType={vehicles.find((v) => v._id === vehicleId)?.type || 'car'}
                 selectedSlotId={
                   cartItems.length > 0 
@@ -2606,6 +2766,7 @@ export default function CreateBookingPage() {
                   'car'
                 }
                 floorId={currentFloorId}
+                floorName={floors.find((floor) => floor._id === currentFloorId)?.name}
                 canSelectHour={forecastHourSelection.allowed}
                 isHourSelectable={isForecastHourSelectable}
                 isEndHourSelectable={isForecastEndHourSelectable}
@@ -2650,6 +2811,142 @@ export default function CreateBookingPage() {
         }}
       />
       </div>
+
+      {(continuation || adjacentBookingNotice) && (
+        <Dialog open onClose={() => {
+          if (submitting) return;
+          setContinuation(null);
+          setAdjacentBookingNotice(null);
+          setAdjacentMoveAcknowledged(false);
+          setSeparateBookingChosen(false);
+        }} className="fixed inset-0 z-50 grid place-items-center bg-gray-950/60 p-3 backdrop-blur-sm sm:p-6">
+          <DialogPanel className="max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto rounded-[28px] border border-gray-200 bg-white text-gray-900 shadow-2xl sm:max-h-[calc(100dvh-3rem)]">
+            <div className="flex items-center gap-3 px-4 pt-5 sm:px-6">
+              <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gold/15 text-yellow-800">
+                <Bell size={21} aria-hidden="true" />
+              </span>
+              <DialogTitle className="min-w-0 flex-1 text-lg font-black leading-tight sm:text-xl">
+                {language === 'vi' ? 'Xử lý booking liền kề' : 'Handle adjacent booking'}
+              </DialogTitle>
+              <button type="button" aria-label={t('booking.cancel')} disabled={submitting} onClick={() => {
+                setContinuation(null);
+                setAdjacentBookingNotice(null);
+                setAdjacentMoveAcknowledged(false);
+                setSeparateBookingChosen(false);
+              }} className="grid size-11 shrink-0 place-items-center rounded-xl text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-900 disabled:opacity-50">
+                <X size={20} aria-hidden="true" />
+              </button>
+            </div>
+
+            {!separateBookingChosen && continuation ? (
+              <>
+                <p className="mt-3 px-4 text-sm leading-relaxed text-gray-600 sm:px-6">
+                  {t('booking.continuation.description', { plate: continuation.booking.licensePlate, currentSlot: continuation.booking.parkingSlot, newSlot: continuation.slotCode })}
+                </p>
+                {Date.parse(continuation.requestedStart) > Date.parse(continuation.payload.expectedPreviousEnd) && (
+                  <p className="mt-2 px-4 text-sm text-gray-600 sm:px-6">{t('booking.continuation.includesGap')}</p>
+                )}
+                <dl className="mx-4 mt-4 divide-y divide-gray-200 overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 text-sm sm:mx-6">
+                  {[
+                    ['current', continuation.booking.scheduledStart, continuation.booking.scheduledEnd],
+                    ['requested', continuation.requestedStart, continuation.payload.newEnd],
+                    ['extended', continuation.booking.scheduledStart, continuation.payload.newEnd],
+                  ].map(([label, start, end]) => (
+                    <div key={label} className={`grid gap-1 px-3 py-2.5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:items-baseline sm:gap-3 sm:px-4 ${label === 'extended' ? 'bg-gold/10' : ''}`}>
+                      <dt className={label === 'extended' ? 'font-bold text-gray-900' : 'font-medium text-gray-600'}>{t(`booking.continuation.${label}`)}</dt>
+                      <dd className="font-bold leading-snug tabular-nums text-gray-900 sm:text-right">{continuationRange(start, end)}</dd>
+                    </div>
+                  ))}
+                </dl>
+                {continuation.quote && (
+                  <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-gray-200 px-3 py-2.5 sm:mx-6 sm:px-4">
+                    <span className="inline-flex items-center gap-2 text-sm font-semibold text-gray-600">
+                      <Wallet size={17} aria-hidden="true" className="shrink-0 text-yellow-800" />
+                      {t(continuation.quote.refundAmount > 0 ? 'booking.continuation.refund' : 'booking.continuation.fee')}
+                    </span>
+                    <strong className="text-base font-black tabular-nums text-gray-900">{formatMoney(continuation.quote.refundAmount || continuation.quote.extraAmount)}</strong>
+                  </div>
+                )}
+                {(continuation.error || continuation.quote?.hasEnoughBalance === false) && (
+                  <p role="status" className="mx-4 mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-medium text-amber-900 sm:mx-6">
+                    <AlertCircle size={17} aria-hidden="true" className="mt-0.5 shrink-0" />
+                    {continuation.error || t('booking.continuation.insufficientBalance')}
+                  </p>
+                )}
+                <div className="mt-5 grid gap-2 border-t border-gray-100 bg-gray-50/70 p-4 sm:grid-cols-2 sm:gap-3 sm:px-6">
+                  <button type="button" disabled={submitting} onClick={() => setSeparateBookingChosen(true)} className="min-h-11 rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm font-bold text-gray-800 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-900 disabled:opacity-50">
+                    {t('booking.continuation.keepSeparate')}
+                  </button>
+                  <button type="button" disabled={submitting || !continuation.quote?.hasEnoughBalance} onClick={confirmContinuation} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gold px-3 py-2.5 text-sm font-black text-gray-950 enabled:hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-900 disabled:opacity-50">
+                    {submitting && <Loader2 size={16} aria-hidden="true" className="animate-spin" />}
+                    {t('booking.continuation.confirm')}
+                  </button>
+                </div>
+              </>
+            ) : adjacentBookingNotice && (
+              <>
+                <p className="mt-3 px-4 text-sm leading-relaxed text-gray-600 sm:px-6">
+                  {language === 'vi'
+                    ? `Xe đã có booking ô ${adjacentBookingNotice.existingSlot} từ ${formatDateTime(adjacentBookingNotice.existingStart, locale)} đến ${formatDateTime(adjacentBookingNotice.existingEnd, locale)}. Bạn đang chọn giữ hai booking riêng.`
+                    : `This vehicle already has space ${adjacentBookingNotice.existingSlot} from ${formatDateTime(adjacentBookingNotice.existingStart, locale)} to ${formatDateTime(adjacentBookingNotice.existingEnd, locale)}. You are keeping the bookings separate.`}
+                </p>
+                <div className="mx-4 mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 sm:mx-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-black">{language === 'vi' ? 'Chọn ô cho booking riêng' : 'Choose a space for the separate booking'}</div>
+                      <p className="mt-1 font-medium">
+                        {language === 'vi'
+                          ? `Ô đang chọn: ${selectedSlot?.slotCode || '—'}`
+                          : `Selected space: ${selectedSlot?.slotCode || '—'}`}
+                      </p>
+                    </div>
+                    {adjacentBookingNotice.isSameSlotAvailable && !selectedAdjacentSameSlot && (
+                      <button type="button" onClick={() => {
+                        setCurrentFloorId(adjacentBookingNotice.existingFloorId);
+                        setSelectedSlotKey(`${adjacentBookingNotice.existingFloorId}:${adjacentBookingNotice.existingSlot}`);
+                        setAdjacentMoveAcknowledged(false);
+                      }} className="rounded-xl bg-amber-500 px-3 py-2 font-black text-white hover:bg-amber-600">
+                        {language === 'vi' ? `Dùng tiếp ô ${adjacentBookingNotice.existingSlot}` : `Keep space ${adjacentBookingNotice.existingSlot}`}
+                      </button>
+                    )}
+                  </div>
+                  {!adjacentBookingNotice.isSameSlotAvailable && (
+                    <p className="mt-3 font-bold text-rose-700">
+                      {language === 'vi'
+                        ? `Ô ${adjacentBookingNotice.existingSlot} không còn trống. Bạn phải chọn ô khác và di chuyển xe đúng giờ.`
+                        : `Space ${adjacentBookingNotice.existingSlot} is unavailable. Choose another space and move the vehicle on time.`}
+                    </p>
+                  )}
+                  {selectedAdjacentDifferentSlot && (
+                    <label className="mt-4 flex items-start gap-2 rounded-xl border border-amber-300 bg-white/70 p-3 font-bold">
+                      <input type="checkbox" className="mt-0.5" checked={adjacentMoveAcknowledged} onChange={(event) => setAdjacentMoveAcknowledged(event.target.checked)} />
+                      <span>{language === 'vi' ? 'Tôi xác nhận sẽ di chuyển xe đúng giờ khi hai booking dùng ô khác nhau.' : 'I confirm that I will move the vehicle on time when the bookings use different spaces.'}</span>
+                    </label>
+                  )}
+                </div>
+                <div className="mt-5 grid gap-2 border-t border-gray-100 bg-gray-50/70 p-4 sm:grid-cols-2 sm:gap-3 sm:px-6">
+                  <button type="button" disabled={submitting} onClick={() => {
+                    if (continuation) setSeparateBookingChosen(false);
+                    else {
+                      setAdjacentBookingNotice(null);
+                      setAdjacentMoveAcknowledged(false);
+                      setSeparateBookingChosen(false);
+                    }
+                  }} className="min-h-11 rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm font-bold text-gray-800 hover:bg-gray-100 disabled:opacity-50">
+                    {continuation
+                      ? (language === 'vi' ? 'Quay lại gia hạn' : 'Back to extension')
+                      : t('booking.cancel')}
+                  </button>
+                  <button type="button" disabled={submitting || !separateBookingReady} onClick={() => void handleAddOrUpdateCartItem({ keepSeparate: true })} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gold px-3 py-2.5 text-sm font-black text-gray-950 enabled:hover:brightness-95 disabled:opacity-50">
+                    {submitting && <Loader2 size={16} aria-hidden="true" className="animate-spin" />}
+                    {language === 'vi' ? 'Tiếp tục đặt riêng' : 'Continue separate booking'}
+                  </button>
+                </div>
+              </>
+            )}
+          </DialogPanel>
+        </Dialog>
+      )}
 
       {showCheckoutConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/65 p-4 backdrop-blur-sm">

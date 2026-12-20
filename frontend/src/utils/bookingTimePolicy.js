@@ -1,5 +1,11 @@
 export const BOOKING_TIME_STEP_MINUTES = 15;
 export const MIN_BOOKING_DURATION_MINUTES = 30;
+export const BOOKING_CLOCK_OPTIONS = Array.from({ length: 1440 / BOOKING_TIME_STEP_MINUTES }, (_, index) => {
+  const minuteOfDay = index * BOOKING_TIME_STEP_MINUTES;
+  const hour = String(Math.floor(minuteOfDay / 60)).padStart(2, '0');
+  const minute = String(minuteOfDay % 60).padStart(2, '0');
+  return `${hour}:${minute}`;
+});
 
 export function roundUpToBookingStep(value = new Date(), { strictlyFuture = false } = {}) {
   const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);

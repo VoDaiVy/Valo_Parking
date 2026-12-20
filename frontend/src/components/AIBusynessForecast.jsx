@@ -9,7 +9,7 @@ const COLORS = { low: 'bg-emerald-500', moderate: 'bg-yellow-400', high: 'bg-amb
 const BANNER_COLORS = { low: 'bg-emerald-500/15 text-emerald-300', moderate: 'bg-yellow-400/15 text-yellow-200', high: 'bg-amber-500/15 text-amber-300', peak: 'bg-rose-500/15 text-rose-300' };
 const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-export default function AIBusynessForecast({ selectedDate, selectedHour, vehicleType = 'car', floorId }) {
+export default function AIBusynessForecast({ selectedDate, selectedHour, vehicleType = 'car', floorId, floorName }) {
   const { t, language } = useLanguage();
   const detailsId = useId();
   const infoId = useId();
@@ -24,7 +24,11 @@ export default function AIBusynessForecast({ selectedDate, selectedHour, vehicle
   const hour = isRange ? undefined : selectedHour;
   const requestKey = JSON.stringify([selectedDate, hour, vehicleType, floorId, timeframe, attempt]);
   const loading = result?.key !== requestKey;
-  const data = loading ? null : result.data;
+  const loadedData = loading ? null : result.data;
+  const scopeMatches = (!floorId || !loadedData?.scope?.floorId
+    || String(loadedData.scope.floorId) === String(floorId))
+    && (!loadedData?.scope?.vehicleType || loadedData.scope.vehicleType === vehicleType);
+  const data = scopeMatches ? loadedData : null;
   const chart = readOccupancyChart(data, timeframe);
   const points = chart?.days ?? chart?.hours ?? [];
   const arrivals = chart?.kind === 'arrivals';
@@ -56,6 +60,10 @@ export default function AIBusynessForecast({ selectedDate, selectedHour, vehicle
   const occupancyLabel = active?.dataKind === 'recorded' ? 'observedOccupancy'
     : active?.dataKind === 'known_only' ? 'knownOccupancyRate' : 'estimatedOccupancy';
   const noCapacity = !arrivals && capacity === 0;
+  const scopeFloor = data?.scope?.floorName || floorName || t('forecast.allFloors');
+  const scopeVehicle = t(`forecast.vehicle_${data?.scope?.vehicleType || vehicleType}`);
+  const scopeDate = selectedDate || data?.date;
+  const breakdown = data?.capacityBreakdown;
   const tickIndices = isRange ? (timeframe === 'week' ? [0, 3, 6] : [0, 7, 14, 21, points.length - 1]) : [0, 6, 12, 18, 23];
 
   useEffect(() => {
@@ -104,6 +112,11 @@ export default function AIBusynessForecast({ selectedDate, selectedHour, vehicle
         </div>
       ) : (
         <>
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold leading-5 text-gray-600 dark:text-gray-300" aria-label={t('forecast.scope')}>
+            <span className="rounded-full bg-white/5 px-2.5 py-1">{scopeFloor}</span>
+            <span className="rounded-full bg-white/5 px-2.5 py-1">{scopeVehicle}</span>
+            {scopeDate && <span className="rounded-full bg-white/5 px-2.5 py-1">{scopeDate}</span>}
+          </div>
           {!arrivals && <dl className="mb-4 flex min-w-0 flex-wrap gap-y-2">
             {[
               ['capacity', capacity, ParkingCircle, 'text-yellow-700 dark:text-gold'],
@@ -112,6 +125,17 @@ export default function AIBusynessForecast({ selectedDate, selectedHour, vehicle
             ].map(([key, value, Icon, color]) => <div key={key} className="flex min-w-0 max-w-full items-center gap-1.5 border-l border-gray-200 px-3 first:border-l-0 first:pl-0 dark:border-white/10">
               <dt className="flex min-w-0 items-center gap-1.5 break-words text-xs leading-5 text-gray-500 dark:text-gray-400"><Icon size={14} aria-hidden="true" className={'shrink-0 ' + color} />{t(`forecast.${key}`)}</dt>
               <dd className={'min-w-0 break-words text-sm font-semibold tabular-nums ' + color}>{value ?? t('forecast.unknown')}</dd>
+            </div>)}
+          </dl>}
+          {!arrivals && breakdown && <dl className="mb-4 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-black/15 p-3 text-xs sm:grid-cols-4">
+            {[
+              ['physicalSpaces', breakdown.physicalCompatible],
+              ['dedicatedSpaces', breakdown.dedicatedOrReserved],
+              ['maintenanceSpaces', breakdown.maintenance],
+              ['eligibleSpaces', breakdown.eligible],
+            ].map(([key, value]) => <div key={key} className="min-w-0">
+              <dt className="break-words text-gray-500 dark:text-gray-400">{t(`forecast.${key}`)}</dt>
+              <dd className="mt-0.5 font-bold tabular-nums text-gray-900 dark:text-white">{number(value) ?? t('forecast.unknown')}</dd>
             </div>)}
           </dl>}
           {!arrivals && data.isReferenceOnly && <p className="mb-3 rounded-xl border border-gold/30 bg-gold/10 p-3 text-xs leading-5 text-yellow-900 dark:text-yellow-200">{t('forecast.horizonHelp', { hours: data.forecastHorizonHours ?? 24 })}</p>}
