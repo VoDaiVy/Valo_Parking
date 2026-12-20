@@ -1,3 +1,4 @@
+import CustomerPageHeader from '../../components/Customer/CustomerPageHeader';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
 import NotificationDropdownItem from '../../components/notifications/NotificationDropdownItem';
 import NotificationDetailModal from '../../components/notifications/NotificationDetailModal';
@@ -49,10 +50,11 @@ export default function CustomerNotifications({ contextRole = 'customer' }) {
     <div className="customer-notifications-page">
       <NotificationDetailModal notification={selectedNotification} onClose={closeNotification} />
       <div className="customer-notifications-page__container">
-        <header className="customer-notifications-page__header">
-          <div><h1>{t('notificationInbox.notifications')}</h1><p>{error ? t('notificationInbox.notificationsUnavailable') : unreadCount > 0 ? t('notificationInbox.unread', { count: unreadCount }) : t('notificationInbox.youReAllCaughtUp')}</p></div>
-          {unreadCount > 0 && <button type="button" onClick={markAllAsRead} className="customer-notifications-page__read-all"><CheckCheck size={16} aria-hidden="true" />{t('notificationInbox.markAllAsRead')}</button>}
-        </header>
+        <CustomerPageHeader icon={Bell} title={t('notificationInbox.notifications')}
+          description={error ? t('notificationInbox.notificationsUnavailable') : unreadCount > 0 ? t('notificationInbox.unread', { count: unreadCount }) : t('notificationInbox.youReAllCaughtUp')}
+          className="mb-6 rounded-2xl bg-[#0D0D0D] p-5"
+          action={unreadCount > 0 && <button type="button" onClick={markAllAsRead} className="customer-notifications-page__read-all"><CheckCheck size={16} aria-hidden="true" />{t('notificationInbox.markAllAsRead')}</button>}
+        />
         <section className="customer-notifications-page__list" aria-label={t('notificationInbox.yourNotifications')}>
           <div className="customer-notifications-page__toolbar">
             <div className="customer-notifications-page__filters" aria-label={t('notificationInbox.notificationCategories')}>{TYPE_FILTERS.map((f) => <button type="button" key={f.value} aria-pressed={(filters.type || '') === f.value} onClick={() => updateFilters({ type: f.value || null })}>{t(f.label)}</button>)}</div>
@@ -108,7 +110,7 @@ export default function CustomerNotifications({ contextRole = 'customer' }) {
               </button>
             ))}
           </div>
-          <form onSubmit={handleSearch} className="flex-1 min-w-[200px]">
+          <form onSubmit={handleSearch} className="w-full min-w-0 flex-1 basis-48">
             <div className="relative">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
               <input

@@ -2,24 +2,36 @@ import { MEMBERSHIP_SERVICES_ENABLED } from '@/constants/featureFlags';
 import { Ionicons } from '@expo/vector-icons';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ScrollView, StatusBar, StyleSheet, View } from 'react-native';
+import { ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   FadeInView,
   MetricStrip,
-  OperationalMetric,
   OperationalRow,
   SectionTitle,
-  StaffHeader,
   StatusBadge,
 } from '@/components/staff';
-import { COLORS, SPACING } from '@/constants/theme';
+import { COLORS, FONT_SIZES, SPACING } from '@/constants/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
 import type { StaffManagementStackParamList } from '@/navigation/StaffNavigator';
 
 type Props = NativeStackScreenProps<StaffManagementStackParamList, 'ManagementHome'>;
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+function CompactMetric({ icon, label, value, color }: {
+  icon: IconName; label: string; value: string | number; color: string;
+}) {
+  return (
+    <View style={styles.metric}>
+      <View style={styles.metricLabelRow}>
+        <Ionicons name={icon} size={14} color={color} />
+        <Text style={styles.metricLabel}>{label}</Text>
+      </View>
+      <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.metricValue, { color }]}>{value}</Text>
+    </View>
+  );
+}
 
 const TOOLS: Array<{
   screen: Exclude<keyof StaffManagementStackParamList, 'ManagementHome'>;
@@ -50,19 +62,21 @@ export function ManagementHubScreen({ navigation }: Props) {
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
       <StatusBar barStyle="light-content" />
-      <StaffHeader
-        eyebrow={t('manage')}
-        title={t('operationsTools')}
-        subtitle={t('staffWorkflows')}
-        right={<StatusBadge label={t('staff')} />}
-      />
+      <View style={styles.header}>
+        <Text style={styles.eyebrow}>{t('manage')}</Text>
+        <View style={styles.headerLine}>
+          <Text style={styles.headerTitle}>{t('operationsTools')}</Text>
+          <StatusBadge label={t('staff')} tone="success" />
+        </View>
+        <Text style={styles.subtitle}>{t('staffWorkflows')}</Text>
+      </View>
 
       <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: tabBarHeight + SPACING.lg }]} showsVerticalScrollIndicator={false}>
         <FadeInView>
           <MetricStrip>
-            <OperationalMetric icon="shield-checkmark-outline" label={t('access')} tone="success" value={t('live')} />
-            <OperationalMetric icon="albums-outline" label={t('modules')} value={tools.length} />
-            <OperationalMetric icon="flash-outline" label={t('mode')} tone="warning" value={t('ops')} />
+            <CompactMetric icon="shield-checkmark-outline" label={t('access')} color={COLORS.success} value={t('live')} />
+            <CompactMetric icon="albums-outline" label={t('modules')} color={COLORS.goldLight} value={tools.length} />
+            <CompactMetric icon="flash-outline" label={t('mode')} color={COLORS.warning} value={t('ops')} />
           </MetricStrip>
         </FadeInView>
 
@@ -89,7 +103,16 @@ export function ManagementHubScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   safe: { backgroundColor: COLORS.background, flex: 1 },
-  scroll: { gap: SPACING.lg, padding: SPACING.lg },
-  toolBlock: { gap: SPACING.md },
+  header: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.sm, paddingBottom: SPACING.md, gap: SPACING.xs },
+  eyebrow: { color: COLORS.goldLight, fontSize: FONT_SIZES.xs, fontWeight: '700' },
+  headerLine: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm },
+  headerTitle: { color: COLORS.textPrimary, fontSize: FONT_SIZES.xxl, lineHeight: 30, fontWeight: '700', flexGrow: 1, flexShrink: 1, minWidth: 150 },
+  subtitle: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, lineHeight: 16 },
+  metric: { flex: 1, minWidth: 0, gap: SPACING.xs, paddingHorizontal: SPACING.sm, paddingVertical: SPACING.sm },
+  metricLabelRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
+  metricLabel: { flexShrink: 1, color: COLORS.textMuted, fontSize: 10, lineHeight: 14, fontWeight: '600' },
+  metricValue: { fontSize: FONT_SIZES.xl, fontWeight: '700' },
+  scroll: { gap: SPACING.sm, padding: SPACING.lg, paddingTop: SPACING.xs },
+  toolBlock: { gap: SPACING.sm },
   list: { borderTopColor: COLORS.border, borderTopWidth: StyleSheet.hairlineWidth },
 });

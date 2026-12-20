@@ -5,88 +5,40 @@ const Slot = require('../models/Slot');
 const ParkingFloor = require('../models/ParkingFloor');
 const pricingEngine = require('./pricingEngine');
 
+const { DEFAULT_EARLY_ARRIVAL_RULE, normalizeEarlyArrivalRule } = require('../utils/earlyArrivalPolicy');
+const { getEffectiveEarlyArrivalPolicy } = require('./earlyArrivalPolicyService');
 const EARLY_GRACE_MINUTES = 15;
 
 const normalizeSlotCode = (value) => String(value || '').trim().toUpperCase();
 
-function classifyEarlyArrival(scheduledStart, now = new Date()) {
+function classifyEarlyArrival(scheduledStart, now = new Date(), rule = DEFAULT_EARLY_ARRIVAL_RULE) {
+  rule = normalizeEarlyArrivalRule(rule);
   const startMs = new Date(scheduledStart).getTime();
-  const nowMs = new Date(now).getTime();
-  if (Number.isNaN(startMs) || Number.isNaN(nowMs) || startMs <= nowMs) {
-    return {
-      isEarly: false,
-      tier: 'ON_TIME',
-      earlyMinutes: 0,
-      surchargePercent: 0,
-      requiresConfirmation: false,
-      graceEntryTime: scheduledStart ? new Date(startMs - EARLY_GRACE_MINUTES * 60 * 1000) : null,
-    };
+  const earlyMinutes = Math.max(0, Math.ceil((startMs - new Date(now).getTime()) / 60000)) || 0;
+  const common = { isEarly: earlyMinutes > 0, earlyMinutes, graceMinutes: rule.graceMinutes,
+    graceEntryTime: Number.isFinite(startMs) ? new Date(startMs - rule.graceMinutes * 60000) : null };
+  if (earlyMinutes <= rule.graceMinutes) {
+    return { ...common, tier: earlyMinutes ? 'GRACE_15M' : 'ON_TIME', feeType: 'free', feeValue: 0,
+      surchargePercent: 0, requiresConfirmation: false };
   }
-
-  const earlyMinutes = Math.ceil((startMs - nowMs) / 60000);
-  const graceEntryTime = new Date(startMs - EARLY_GRACE_MINUTES * 60 * 1000);
-
-  if (earlyMinutes <= EARLY_GRACE_MINUTES) {
-    return {
-      isEarly: true,
-      tier: 'GRACE_15M',
-      earlyMinutes,
-      surchargePercent: 0,
-      requiresConfirmation: false,
-      graceEntryTime,
-    };
-  }
-  if (earlyMinutes <= 30) {
-    return {
-      isEarly: true,
-      tier: 'TIER_16_30',
-      earlyMinutes,
-      surchargePercent: 10,
-      requiresConfirmation: true,
-      graceEntryTime,
-    };
-  }
-  if (earlyMinutes <= 60) {
-    return {
-      isEarly: true,
-      tier: 'TIER_31_60',
-      earlyMinutes,
-      surchargePercent: 30,
-      requiresConfirmation: true,
-      graceEntryTime,
-    };
-  }
-  return {
-    isEarly: true,
-    tier: 'OVER_60M',
-    earlyMinutes,
-    surchargePercent: 100,
-    requiresConfirmation: true,
-    graceEntryTime,
-  };
+  const index = rule.tiers.findIndex(t => t.upToMinutes == null || earlyMinutes <= t.upToMinutes);
+  const tier = rule.tiers[index];
+  return { ...common, tier: 'CUSTOM', tierIndex: index, feeType: tier.feeType, feeValue: tier.value,
+    surchargePercent: tier.feeType === 'percent' ? tier.value : 0, requiresConfirmation: true };
 }
 
 async function quoteEarlyArrivalFee(scheduledStart, now = new Date(), config = null) {
-  const classification = classifyEarlyArrival(scheduledStart, now);
-  if (!classification.requiresConfirmation) {
-    return {
-      ...classification,
-      baseBlockPrice: 0,
-      earlyFeeAmount: 0,
-    };
+  const { rule, policyVersionId } = await getEffectiveEarlyArrivalPolicy(now);
+  const classification = classifyEarlyArrival(scheduledStart, now, rule);
+  let baseBlockPrice = 0;
+  if (classification.feeType === 'percent') {
+    const pricing = await pricingEngine.calculatePrice(now, scheduledStart, true, config);
+    baseBlockPrice = Number(pricing?.finalTotal || 0);
   }
-
-  const pricing = await pricingEngine.calculatePrice(now, scheduledStart, true, config);
-  const baseBlockPrice = Number(pricing?.finalTotal || 0);
-  const earlyFeeAmount = classification.surchargePercent >= 100
-    ? baseBlockPrice
-    : Math.round((baseBlockPrice * classification.surchargePercent) / 100 / 1000) * 1000;
-
-  return {
-    ...classification,
-    baseBlockPrice,
-    earlyFeeAmount,
-  };
+  const rawFee = classification.feeType === 'fixed' ? classification.feeValue
+    : classification.feeType === 'percent' ? baseBlockPrice * classification.feeValue / 100 : 0;
+  const earlyFeeAmount = Math.round(rawFee / rule.roundingStep) * rule.roundingStep;
+  return { ...classification, baseBlockPrice, earlyFeeAmount, policyVersionId, policyRuleSnapshot: rule };
 }
 
 async function checkSlotAvailabilityForWindow(floorId, slotCode, startTime, endTime, excludeBookingId = null) {
@@ -227,8 +179,18 @@ async function quoteBookingSessionSettlement(booking, currentSession, asOf = new
     };
   }
 
-  // Departed before scheduledStart (left early before booking started):
-  // settle actual early duration against pre-paid booking
+  // New policy sessions settle the accepted fee even when leaving before the booking starts.
+  // Legacy sessions retain their original actual-usage settlement.
+  if (earlyInfo.policyRuleSnapshot) {
+    const anchoredSession = {
+      ...(currentSession.toObject ? currentSession.toObject() : currentSession),
+      checkInTime: asOf,
+    };
+    const baseSettlement = await bookingRefundService.quoteEarlyCheckout(booking, anchoredSession, asOf);
+    return { ...baseSettlement, earlyCheckInFee: earlyFee,
+      extraAmount: Number(baseSettlement.extraAmount || 0) + earlyFee };
+  }
+
   const baseSettlement = await bookingRefundService.quoteEarlyCheckout(booking, currentSession, asOf);
   return {
     ...baseSettlement,

@@ -2,6 +2,9 @@ const { body, query } = require('express-validator');
 const { POLICY_CATEGORIES } = require('../models/Policy');
 const { BOOKING_LIMIT_FIELDS } = require('../utils/bookingCreationLimits');
 
+const { normalizeEarlyArrivalRule } = require('../utils/earlyArrivalPolicy');
+const earlyArrivalRuleValidator = () => body('earlyArrivalRule').optional().custom((value) => { normalizeEarlyArrivalRule(value); return true; });
+
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const { normalizeRule } = require('../services/refundEngine');
 
@@ -90,6 +93,7 @@ const policyVersionValidator = [
   bookingBanDaysValidator(),
   ...bookingCreationLimitsValidators(),
   optionalRefundRuleValidator(),
+  earlyArrivalRuleValidator(),
 ];
 
 const createPolicyValidator = [
@@ -125,6 +129,7 @@ const createPolicyValidator = [
   bookingBanDaysValidator(),
   ...bookingCreationLimitsValidators(),
   optionalRefundRuleValidator(),
+  earlyArrivalRuleValidator(),
 ];
 
 const acceptanceQueryValidator = [

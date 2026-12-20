@@ -674,7 +674,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
         {/* Side panel drawer for Booking Details - slides in smoothly without blackening the map */}
         <div className="absolute top-0 right-0 h-full z-50 overflow-hidden rounded-r-[32px] pointer-events-none">
           <div
-            className={`relative w-[380px] sm:w-[400px] h-full bg-white/95 backdrop-blur-md shadow-[-20px_0_40px_rgba(0,0,0,0.25)] border-l border-gray-100 flex flex-col transition-transform duration-300 ease-out pointer-events-auto
+            className={`relative w-[min(380px,100vw-2rem)] sm:w-[400px] h-full bg-white/95 backdrop-blur-md shadow-[-20px_0_40px_rgba(0,0,0,0.25)] border-l border-gray-100 flex flex-col transition-transform duration-300 ease-out pointer-events-auto
           ${formData.selectedSlot ? 'translate-x-0' : 'translate-x-full'}`}
           >
             <div className="flex justify-between items-center p-6 border-b border-gray-100">

@@ -1,4 +1,5 @@
 import { Fragment, useMemo } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Menu, Transition } from '@headlessui/react';
 import { Check, ChevronDown } from 'lucide-react';
 import { getSelectedDropdownOption, normalizeDropdownOptions } from './staffDropdownOptions.js';
@@ -16,13 +17,14 @@ export default function StaffDropdown({
   buttonClassName = '',
   menuClassName = '',
 }) {
+  const isAdmin = useLocation().pathname.startsWith('/admin');
   const normalizedOptions = useMemo(() => normalizeDropdownOptions(options), [options]);
   const selectedOption = getSelectedDropdownOption(normalizedOptions, value);
   const horizontalPosition = align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left';
   const verticalPosition = placement === 'top' ? 'bottom-full mb-2' : 'mt-2';
 
   return (
-    <Menu as="div" className={`relative z-40 inline-block min-w-0 text-left ${className}`}>
+    <Menu as="div" className={`staff-dropdown relative z-40 inline-block min-w-0 text-left ${className}`}>
       {({ open }) => (
         <>
           <Menu.Button
@@ -51,7 +53,11 @@ export default function StaffDropdown({
             leaveTo="scale-95 opacity-0 -translate-y-1"
           >
             <Menu.Items
-              className={`absolute z-[90] max-h-64 min-w-full overflow-y-auto rounded-xl border border-[#ffd555]/20 bg-[#111]/[0.98] p-1.5 shadow-2xl shadow-black/60 backdrop-blur-xl outline-none [scrollbar-color:rgba(255,213,85,.25)_transparent] [scrollbar-width:thin] ${horizontalPosition} ${verticalPosition} ${menuClassName}`}
+              portal={isAdmin}
+              modal={isAdmin ? false : undefined}
+              anchor={isAdmin ? { to: `${placement} ${align === 'right' ? 'end' : 'start'}`, gap: 8, padding: 8 } : undefined}
+              style={isAdmin && menuClassName.split(/\s+/).includes('w-full') ? { width: 'min(var(--button-width), calc(100vw - 16px))' } : undefined}
+              className={`${isAdmin ? 'admin-filter-menu' : `absolute min-w-full ${horizontalPosition} ${verticalPosition}`} z-[90] max-h-64 overflow-y-auto rounded-xl border border-[#ffd555]/20 bg-[#111]/[0.98] p-1.5 shadow-2xl shadow-black/60 backdrop-blur-xl outline-none [scrollbar-color:rgba(255,213,85,.25)_transparent] [scrollbar-width:thin] ${menuClassName}`}
             >
               {normalizedOptions.map((option) => (
                 <Menu.Item key={String(option.value)} disabled={option.disabled}>

@@ -135,7 +135,7 @@ export default function ParkingMap() {
   }, [showForecastModal]);
 
   useEffect(() => {
-    document.title = "Live Parking Map - Valo Parking";
+    document.title = "Live Parking Map | VALOParking";
     
     const fetchData = async () => {
       try {

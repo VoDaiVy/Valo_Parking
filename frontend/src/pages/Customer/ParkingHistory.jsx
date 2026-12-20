@@ -36,7 +36,7 @@ function HistoryDropdown({ label, value, onChange, options }) {
           <span>{options.find((option) => option.value === value)?.label}</span>
           <ChevronDown size={16} aria-hidden="true" />
         </ListboxButton>
-        <ListboxOptions anchor="bottom start" className="booking-dropdown-menu">
+        <ListboxOptions modal={false} anchor="bottom start" className="booking-dropdown-menu">
           {options.map((option) => (
             <ListboxOption key={option.value} value={option.value} className="booking-dropdown-option">
               {({ selected }) => <><span>{option.label}</span>{selected && <Check size={16} aria-hidden="true" />}</>}
@@ -331,9 +331,7 @@ export default function ParkingHistory() {
                   <div className="history-status">{getStatusBadge(session.status)}</div>
                   <button type="button" className="history-details" onClick={() => setSelectedSession(session)}
                     aria-label={`${t('common.viewDetails')} ${formatLicensePlateDisplay(session.licensePlate)}`}>
-                    {session.entryImage_url || session.exitImage_url ? (
-                      <img src={session.entryImage_url || session.exitImage_url} alt="" loading="lazy" />
-                    ) : <ImageIcon size={20} aria-hidden="true" />}
+                    <ImageIcon size={20} aria-hidden="true" />
                     <span>{t('common.viewDetails')}</span><ChevronRight size={14} aria-hidden="true" />
                   </button>
                   <div className="history-extras">

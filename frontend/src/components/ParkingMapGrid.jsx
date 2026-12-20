@@ -11,29 +11,42 @@ const SlotElement = React.memo(({ el, floorId, style, isHovered, session, isMain
 
   const vType = aiStatus?.violationType || aiStatus?.status || dbSlot?.aiObservation?.violationType || null;
   const isPendingPark = Boolean(vType === 'CHECKED_IN_PENDING_PARK');
+  const isOverdueTransit = Boolean(vType === 'OVERDUE_TRANSIT');
+  const isExitingGate = Boolean(vType === 'EXITING_TO_GATE');
+  const isOverdueExit = Boolean(vType === 'OVERDUE_EXIT');
+  const isMisplacedHeld = Boolean(vType === 'MISPLACED_HELD');
+  const isAnyExit = isExitingGate || isOverdueExit;
+  const isAnyTransit = isPendingPark || isOverdueTransit;
+  const isCalmState = isPendingPark || isExitingGate || isMisplacedHeld;
   const isDoubleParking = Boolean(vType === 'DOUBLE_PARKING_VIOLATION' || aiStatus?.occupiedByOverlap);
   const hasRealDbViolation = Boolean(
-    dbSlot?.aiObservation?.isViolation && dbSlot?.aiObservation?.violationType !== 'CHECKED_IN_PENDING_PARK'
+    dbSlot?.aiObservation?.isViolation &&
+    !['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE', 'MISPLACED_HELD'].includes(dbSlot?.aiObservation?.violationType)
   );
   const isWrongSlot = Boolean(
-    vType === 'WRONG_SLOT_VIOLATION' ||
-    vType === 'UNAUTHORIZED_PARKING' ||
-    vType === 'UNAUTHORIZED_OCCUPANCY' ||
-    isDoubleParking ||
-    (aiStatus?.isViolation && !isPendingPark) ||
-    hasRealDbViolation
+    !isOverdueTransit &&
+    !isOverdueExit &&
+    !isCalmState &&
+    (
+      vType === 'WRONG_SLOT_VIOLATION' ||
+      vType === 'UNAUTHORIZED_PARKING' ||
+      vType === 'UNAUTHORIZED_OCCUPANCY' ||
+      isDoubleParking ||
+      (aiStatus?.isViolation && !isCalmState) ||
+      hasRealDbViolation
+    )
   );
 
   const hasAiStatus = aiStatus !== undefined && aiStatus !== null;
   const physicalOccupied = hasAiStatus
     ? Boolean(aiStatus.occupied)
     : Boolean(dbSlot?.aiObservation?.occupied || dbSlot?.status === 'occupied');
-  const isOccupied = Boolean(physicalOccupied || (!isPendingPark && session) || isWrongSlot);
+  const isOccupied = Boolean(physicalOccupied || (!isAnyTransit && !isAnyExit && !isMisplacedHeld && session) || isWrongSlot);
 
   const detectedPlate =
     aiStatus?.plate ||
     aiStatus?.detectedPlate ||
-    (isPendingPark ? (aiStatus?.expectedPlate || dbSlot?.aiObservation?.expectedPlate || session?.licensePlate) : null) ||
+    ((isAnyTransit || isAnyExit || isMisplacedHeld) ? (aiStatus?.expectedPlate || dbSlot?.aiObservation?.expectedPlate || session?.licensePlate) : null) ||
     session?.licensePlate ||
     dbSlot?.aiObservation?.detectedPlate ||
     null;
@@ -111,7 +124,11 @@ const SlotElement = React.memo(({ el, floorId, style, isHovered, session, isMain
   let borderColor = cfg.defaultBorder;
   if (isDoubleParking) { bgColor = '#fff7ed'; borderColor = '#ea580c'; }
   else if (isWrongSlot) { bgColor = '#fef2f2'; borderColor = '#ef4444'; }
+  else if (isOverdueTransit) { bgColor = '#f3e8ff'; borderColor = '#d97706'; }
   else if (isPendingPark) { bgColor = '#f5f3ff'; borderColor = '#a855f7'; }
+  else if (isOverdueExit) { bgColor = '#e0f2fe'; borderColor = '#0284c7'; }
+  else if (isExitingGate) { bgColor = '#ecfeff'; borderColor = '#06b6d4'; }
+  else if (isMisplacedHeld) { bgColor = '#fffbeb'; borderColor = '#f59e0b'; }
   else if (isMaintenance) { bgColor = '#fee2e2'; borderColor = '#ef4444'; }
   else if (isOccupied) {
     bgColor = '#fecdd3';
@@ -125,54 +142,84 @@ const SlotElement = React.memo(({ el, floorId, style, isHovered, session, isMain
     ? 'animate-pulse ring-2 ring-orange-500 shadow-[0_0_15px_rgba(234,88,12,0.7)]'
     : isWrongSlot
       ? 'animate-pulse ring-2 ring-red-500 shadow-[0_0_15px_rgba(239,68,68,0.7)]'
-      : isPendingPark
-        ? 'animate-pulse ring-2 ring-purple-500 shadow-[0_0_15px_rgba(168,85,247,0.7)]'
-        : '';
+      : isOverdueTransit
+        ? 'animate-pulse ring-2 ring-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.65)]'
+        : isOverdueExit
+          ? 'animate-pulse ring-2 ring-sky-500 shadow-[0_0_15px_rgba(14,165,233,0.7)]'
+          : isPendingPark
+            ? 'animate-pulse ring-2 ring-purple-500 shadow-[0_0_15px_rgba(168,85,247,0.7)]'
+            : isExitingGate
+              ? 'ring-2 ring-cyan-400 shadow-[0_0_10px_rgba(6,182,212,0.45)]'
+              : '';
 
   const labelColorClass = isDoubleParking
     ? 'text-orange-700'
     : isWrongSlot
       ? 'text-red-700'
-      : isPendingPark
+      : isAnyTransit
         ? 'text-purple-700'
-        : isMaintenance
-          ? 'text-red-700'
-          : isOccupied
-            ? 'text-rose-700'
-            : isReserved
-              ? 'text-purple-700'
-              : isHeld
-                ? 'text-orange-700'
-                : cfg.defaultLabelClass;
+        : isAnyExit
+          ? 'text-sky-700'
+          : isMisplacedHeld
+            ? 'text-amber-700'
+            : isMaintenance
+              ? 'text-red-700'
+              : isOccupied
+                ? 'text-rose-700'
+                : isReserved
+                  ? 'text-purple-700'
+                  : isHeld
+                    ? 'text-orange-700'
+                    : cfg.defaultLabelClass;
 
   const badgeClass = isDoubleParking
     ? 'bg-orange-600 text-white border border-orange-700'
     : isWrongSlot
       ? 'bg-red-600 text-white border border-red-700'
-      : isPendingPark
-        ? 'bg-purple-600 text-white border border-purple-700'
-        : isReserved
-          ? 'bg-amber-400 text-black border border-amber-500 font-extrabold'
-          : 'bg-white border border-gray-400 text-black';
+      : isOverdueTransit
+        ? 'bg-amber-600 text-white border border-amber-700'
+        : isPendingPark
+          ? 'bg-purple-600 text-white border border-purple-700'
+          : isOverdueExit
+            ? 'bg-sky-700 text-white border border-amber-400'
+            : isExitingGate
+              ? 'bg-cyan-600 text-white border border-cyan-700'
+              : isMisplacedHeld
+                ? 'bg-amber-100 text-amber-800 border border-amber-400'
+                : isReserved
+                  ? 'bg-amber-400 text-black border border-amber-500 font-extrabold'
+                  : 'bg-white border border-gray-400 text-black';
 
   const badgeLabel = isDoubleParking
-    ? `⚠️ LẤN ${detectedPlate}`
+    ? `⚠️ OVERLAP ${detectedPlate}`
     : isWrongSlot
       ? `⚠️ ${detectedPlate}`
-      : isPendingPark
-        ? `⏳ ${detectedPlate}`
-        : isReserved
-          ? `⭐ ${detectedPlate}`
-          : detectedPlate;
+      : isOverdueTransit
+        ? `⏰ OVERDUE ${detectedPlate}`
+        : isPendingPark
+          ? `⏳ ${detectedPlate}`
+          : isOverdueExit
+            ? `⏰ EXIT? ${detectedPlate}`
+            : isExitingGate
+              ? `↗ ${detectedPlate}`
+              : isMisplacedHeld
+                ? `📍 ${aiStatus?.spottedSlot || 'MISPLACED'}`
+                : isReserved
+                  ? `⭐ ${detectedPlate}`
+                  : detectedPlate;
 
   const iconClass = isDoubleParking
     ? 'text-orange-600 animate-bounce'
     : isWrongSlot
       ? 'text-red-600 animate-bounce'
-      : isPendingPark
+      : isAnyTransit
         ? 'text-purple-600 animate-bounce'
-        : isMaintenance
-          ? 'text-red-500'
+        : isAnyExit
+          ? 'text-sky-600 animate-pulse'
+          : isMisplacedHeld
+            ? 'text-amber-500'
+            : isMaintenance
+              ? 'text-red-500'
           : isOccupied
             ? 'text-rose-500'
             : isReserved
@@ -194,17 +241,17 @@ const SlotElement = React.memo(({ el, floorId, style, isHovered, session, isMain
       <span className={`text-[10px] font-bold ${isOccupied || isPendingPark || isHeld ? 'mb-0.5' : 'mb-1'} ${labelColorClass}`} style={{ transform: 'translateZ(2px)' }}>
         {hasName ? el.name : ''}
       </span>
-      {(isOccupied || isPendingPark) && canViewLicensePlate && detectedPlate && (
+      {(isOccupied || isAnyTransit || isAnyExit || isMisplacedHeld) && canViewLicensePlate && detectedPlate && (
         <div className={`px-1 py-0.5 mx-1 rounded-[3px] text-[7px] font-black uppercase tracking-tighter shadow-sm mb-0.5 w-[90%] text-center overflow-hidden text-ellipsis whitespace-nowrap ${badgeClass}`} style={{ transform: 'translateZ(3px)' }}>
           {badgeLabel}
         </div>
       )}
-      {isHeld && !isOccupied && !isPendingPark && canViewLicensePlate && (el.holdInfo || el.booking) && (
+      {isHeld && !isOccupied && !isAnyTransit && !isAnyExit && !isMisplacedHeld && canViewLicensePlate && (el.holdInfo || el.booking) && (
         <div className="px-1 py-0.5 mx-1 rounded-[3px] text-[7px] font-black uppercase tracking-tighter shadow-sm mb-0.5 w-[90%] text-center overflow-hidden text-ellipsis whitespace-nowrap bg-orange-500 text-white border border-orange-600" style={{ transform: 'translateZ(3px)' }}>
           {el.holdInfo ? `⏳ ${el.holdInfo.licensePlate || el.holdInfo.maskedPlate || 'HELD'}` : `📅 ${el.booking?.licensePlate || 'BOOKED'}`}
         </div>
       )}
-      <IconComp size={(isOccupied || isPendingPark || (isHeld && canViewLicensePlate)) ? 16 : 20} className={iconClass} style={{ transform: 'translateZ(5px)' }} />
+      <IconComp size={(isOccupied || isAnyTransit || isAnyExit || isMisplacedHeld || (isHeld && canViewLicensePlate)) ? 16 : 20} className={iconClass} style={{ transform: 'translateZ(5px)' }} />
     </div>
   );
 });

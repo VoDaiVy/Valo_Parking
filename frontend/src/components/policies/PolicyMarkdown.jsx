@@ -20,7 +20,13 @@ function inline(text, depth = 0) {
   });
 }
 
-export function PolicySectionLabel({ title }) { return inline(title.replace(/!?\[([^\]]*)\]\([^\s)]+\)/g, '$1')); }
+export function PolicySectionLabel({ title }) {
+  const label = title.replace(/!?\[([^\]]*)\]\([^\s)]+\)/g, '$1');
+  const numbered = label.match(/^(\d+(?:\.\d+)*[.)]?|[IVX]+[.)])(\s+)(.+)$/);
+  return numbered
+    ? <><span className="policy-section-number">{numbered[1]}</span>{numbered[2]}{inline(numbered[3])}</>
+    : inline(label);
+}
 
 export default function PolicyMarkdown({ content }) {
   const lines = policyLines(content);
@@ -40,7 +46,7 @@ export default function PolicyMarkdown({ content }) {
     const heading = headingAt(lines, i);
     if (heading) {
       const Heading = `h${heading.level}`;
-      blocks.push(<Heading key={key} id={`policy-section-${i}`} tabIndex={-1} className="scroll-mt-24 pt-3 text-lg font-extrabold leading-snug text-charcoal focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold">{inline(heading.title)}</Heading>);
+      blocks.push(<Heading key={key} id={`policy-section-${i}`} tabIndex={-1} className="scroll-mt-24 pt-3 text-lg font-bold leading-snug text-charcoal focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold"><PolicySectionLabel title={heading.title} /></Heading>);
       i += heading.count;
       continue;
     }
@@ -70,5 +76,5 @@ export default function PolicyMarkdown({ content }) {
     while (i < lines.length && lines[i].trim() && !headingAt(lines, i) && !/^\s*(#{1,6}\s|>|```|[-+*]\s|\d+[.)]\s)/.test(lines[i]) && !/^\s*(={3,}|-{3,}|\*{3,})\s*$/.test(lines[i])) paragraph.push(lines[i++]);
     blocks.push(<p key={key} className="whitespace-pre-wrap">{inline(paragraph.join('\n'))}</p>);
   }
-  return <div className="space-y-3 [overflow-wrap:anywhere]">{blocks}</div>;
+  return <div className="policy-markdown space-y-4 [overflow-wrap:anywhere]">{blocks}</div>;
 }

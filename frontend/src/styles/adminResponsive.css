@@ -1,0 +1,174 @@
+/* Admin responsive adjustments. Kept below desktop breakpoints so the existing
+   desktop presentation remains unchanged; selectors are scoped to Admin only. */
+@media (max-width: 1023px) {
+  body[data-valo-typography="admin"] .staff-dashboard-shell { min-width: 0; }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar { width: 4.5rem; flex: 0 0 4.5rem; }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar nav a { justify-content: center; padding-inline: 0; }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar nav a > span:last-child { display: none; }
+  body[data-valo-typography="admin"] .staff-dashboard-collapse { display: none; }
+  body[data-valo-typography="admin"] .staff-dashboard-main,
+  body[data-valo-typography="admin"] .dashboard-page-content,
+  body[data-valo-typography="admin"] .dashboard-page-content > * { min-width: 0; max-width: 100%; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar { padding-inline: 14px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-toolbar { min-width: 0; gap: 8px; }
+}
+
+@media (max-width: 639px) {
+  body[data-valo-typography="admin"] .staff-dashboard-shell { height: 100dvh; }
+  body[data-valo-typography="admin"] .staff-dashboard-sidebar { width: 0; flex-basis: 0; border: 0; overflow: hidden; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar { height: 3.75rem; min-height: 3.75rem; padding-inline: 10px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar > button { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-toolbar { gap: 6px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-role-badge { padding: 6px 8px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-role-badge > span { font-size: 10px; }
+
+  /* Allow page headers, filters and action groups to wrap inside their cards. */
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.admin-page-header, .c4-header, .account-filters, .c4-controls) { min-width: 0; }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.admin-page-header, .c4-header) { flex-wrap: wrap; }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.admin-page-header, .c4-header) > :last-child { max-width: 100%; }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.admin-page-header, .c4-header) button { max-width: 100%; }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.c4-four, .c4-three, .c4-revenue) { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.c4-four, .c4-three, .c4-revenue) > div { min-width: 0; border-left: 0 !important; border-top: 1px solid rgb(255 255 255 / .1); }
+  body[data-valo-typography="admin"] .dashboard-page-content :is(.c4-four, .c4-three, .c4-revenue) > div:first-child { border-top: 0; }
+
+  /* Keep dialogs within the viewport and let their content scroll. */
+  body[data-valo-typography="admin"] [role="dialog"],
+  body[data-valo-typography="admin"] .admin-modal,
+  body[data-valo-typography="admin"] .voucher-modal { width: min(100%, 100vw - 20px); max-width: calc(100vw - 20px); max-height: calc(100dvh - 24px); }
+  body[data-valo-typography="admin"] .admin-modal-body,
+  body[data-valo-typography="admin"] .voucher-modal-body { min-height: 0; overflow-y: auto; }
+  body[data-valo-typography="admin"] .admin-modal :is(input, select, textarea),
+  body[data-valo-typography="admin"] .voucher-modal :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+}
+
+@media (max-width: 359px) {
+  body[data-valo-typography="admin"] .staff-dashboard-topbar { padding-inline: 7px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-toolbar { gap: 4px; }
+  body[data-valo-typography="admin"] .staff-dashboard-topbar .staff-shell-role-badge { gap: 4px; padding-inline: 6px; }
+  body[data-valo-typography="admin"] .dashboard-page-content { min-width: 0; }
+}
+
+/* The shell owns vertical scrolling; narrow management pages grow with their rows. */
+@media (max-width: 1023px) {
+  body[data-valo-typography="admin"] .staff-dashboard-shell { height: 100dvh; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .staff-dashboard-main { min-height: 0; min-width: 0; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .staff-dashboard-topbar {
+    height: auto; min-height: 60px; flex-shrink: 0; gap: 8px; padding-block: 8px;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .staff-shell-toolbar { flex-wrap: wrap; justify-content: flex-end; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content {
+    min-height: 0; min-width: 0; padding-bottom: calc(88px + env(safe-area-inset-bottom));
+    scroll-padding-bottom: 88px;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content > :is(
+    .admin-account-management, .admin-session-management, .admin-ticket-packages,
+    .admin-vip-memberships, .admin-services, .admin-vehicle-consistency,
+    .admin-notification-page, .admin-revenue-analytics
+  ) { height: auto; min-height: 100%; min-width: 0; max-width: 100%; overflow: visible; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(
+    .account-main, .services-main, .stp-content, .stp-catalog, .g3-vip-main,
+    .g3-membership-list, .g3-session-panel, .snm-content
+  ) { height: auto; min-height: 0; min-width: 0; max-width: 100%; overflow: visible; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(
+    .account-table-scroll, .g3-table-scroll, .services-table-scroll,
+    .admin-package-table-scroll, .admin-vip-scroll, .anf-table-scroll,
+    .ra-table-scroll, .ra-transaction-table
+  ) { flex: 0 0 auto; min-width: 0; max-width: 100%; overflow: visible; scrollbar-gutter: auto; }
+
+  /* Reuse existing cells, values and actions; translated data-labels identify each field. */
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content table.admin-responsive-table {
+    display: block; width: 100%; min-width: 0; max-width: 100%; white-space: normal;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table colgroup,
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table thead { display: none; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table tbody {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table tbody > tr {
+    display: block; height: auto; min-width: 0; padding: 8px 12px;
+    border: 1px solid rgb(255 255 255 / .1); border-radius: 12px;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table tbody td {
+    display: block; position: static; width: auto; min-width: 0; max-width: 100%; height: auto;
+    padding: 8px 0; text-align: left; white-space: normal; overflow: visible;
+    text-overflow: clip; overflow-wrap: normal; word-break: normal; box-shadow: none;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table td[data-label]::before {
+    content: attr(data-label); display: block; position: static; width: auto; height: auto;
+    margin-bottom: 4px; opacity: 1; transform: none; background: transparent;
+    color: #9ca3af; font-size: 11px; line-height: 1.5; font-weight: 600;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table :is(.truncate, .line-clamp-1, .line-clamp-2, .anf-title, .ra-transaction-description) {
+    display: block; max-width: 100%; white-space: normal; overflow: visible;
+    text-overflow: clip; overflow-wrap: anywhere; -webkit-line-clamp: unset;
+  }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table td :is(p, button, span) { max-width: 100%; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table td > .flex { flex-wrap: wrap; justify-content: flex-start; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table td :is(.whitespace-nowrap, .vip-secondary) { white-space: normal; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .account-table-scroll .admin-responsive-table .account-row > td:first-child { display: none; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table .management-actions-cell { background: transparent; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table :is(.management-actions-cell, td:last-child) > .flex { justify-content: flex-start; flex-wrap: wrap; }
+
+  /* Filters, pagination and tab labels participate in the narrow page flow. */
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(
+    .account-toolbar, .account-filters, .services-toolbar, .services-toolbar > div,
+    .stp-toolbar, .g3-toolbar, .c4-header, .c4-controls, .anf-toolbar,
+    .account-pagination, .g3-pagination, .services-pagination, .admin-vip-pagination,
+    .anf-pagination, .ra-pagination
+  ) { min-width: 0; max-width: 100%; height: auto; flex-wrap: wrap; gap: 10px; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(
+    .account-pagination, .g3-pagination, .services-pagination, .admin-vip-pagination, .anf-pagination, .ra-pagination
+  ) { position: static; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(
+    .account-pagination, .g3-pagination, .services-pagination, .admin-vip-pagination, .anf-pagination, .ra-pagination
+  ) > :is(div, nav) { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(
+    .account-filters, .services-toolbar, .stp-toolbar, .g3-toolbar, .c4-controls, .anf-toolbar
+  ) > * { min-width: 0; max-width: 100%; flex-shrink: 1; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(.vehicle-tabs-scroll, .snm-tabs) { height: auto; min-width: 0; max-width: 100%; overflow: visible; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(.vehicle-tabs, .snm-tabs) { display: flex; width: 100%; min-width: 0; flex-wrap: wrap; gap: 8px; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(.vehicle-tabs, .snm-tabs) > button { flex: 1 1 150px; min-width: 0; height: auto; white-space: normal; padding: 10px; }
+
+  /* Numbers wrap only between words/units, never between individual digits. */
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(
+    .account-metrics > .grid, .services-metrics > .grid, .stp-metrics, .g3-vip-metrics,
+    .admin-session-metrics, .c4-kpis, .snm-metrics
+  ) { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(
+    .account-metric, .services-metric, .stp-metrics > div, .vip-metric, .admin-session-metric, .c4-kpis > div, .snm-metrics > div
+  ) { min-width: 0; height: auto; min-height: 80px; border-left: 0; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(
+    .account-metric, .services-metric, .stp-metrics, .g3-vip-metrics, .admin-session-metrics, .c4-kpis, .snm-metrics
+  ) :is(p, strong, b, .font-mono, .tabular-nums) { overflow-wrap: normal; word-break: normal; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(.account-metric, .services-metric, .c4-kpis) .truncate { white-space: normal; overflow: visible; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content :is(.account-metric, .services-metric, .vip-metric, .admin-session-metric) .items-baseline { flex-wrap: wrap; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .vip-metric span { display: block; white-space: normal; overflow: visible; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-session-metric span { display: inline; white-space: normal; overflow: visible; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .package-kpi .package-kpi-support { display: block; white-space: normal; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-consistency .c4-kpis.c4-kpis { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table td > p:not(.truncate) { overflow-wrap: normal; word-break: normal; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .dashboard-page-content .admin-responsive-table :is(.account-row, .admin-vip-row) td .overflow-hidden { overflow: visible; }
+
+  /* Vehicle rows use their existing labelled blocks as vertical cards. */
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-vehicle-consistency .admin-vehicle-list-heading { display: none; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-vehicle-consistency .admin-vehicle-list-row { grid-template-columns: minmax(0, 1fr); padding: 16px; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-vehicle-consistency .admin-vehicle-list-row > * { min-width: 0; max-width: 100%; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-vehicle-consistency .admin-vehicle-list-row .truncate { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-vehicle-consistency .vehicle-tabs > button > span { min-width: 0; white-space: normal; flex-wrap: wrap; justify-content: center; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-notification-page .anf-title { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-notification-page :is(.snm-compose-grid, .snm-audience-controls) { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-notification-page .snm-recipient-search { grid-column: auto; grid-row: auto; }
+
+  /* Scale viewBox charts to their panel; dropdowns remain above chart content. */
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics :is(.ra-row, .ra-source-legend > div) { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics .ra-row > section + section { border-left: 0; padding-left: 0; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics .ra-chart-scroll { min-width: 0; overflow: visible; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics :is(.ra-revenue-chart, .ra-traffic-chart) { width: 100%; min-width: 0; height: auto; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics :is(.ra-switch, .ra-section-heading) { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics .ra-switch button { flex: 1; min-width: 0; padding-inline: 10px; white-space: normal; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics .ra-select-options { left: 0; right: 0; width: 100%; min-width: 0; max-width: 100%; z-index: 60; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics .ra-select-options [role="option"] { white-space: normal; overflow-wrap: anywhere; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics :is(.ra-source-legend b, .ra-donut strong) { overflow-wrap: normal; word-break: normal; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics .ra-donut { width: 200px; flex-basis: 200px; max-width: 100%; }
+  body[data-valo-typography="admin"] .staff-dashboard-shell .admin-revenue-analytics .ra-donut strong { max-width: 150px; font-size: 14px; }
+}

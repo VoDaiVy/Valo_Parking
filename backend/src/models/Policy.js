@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const { BOOKING_LIMIT_CATEGORY } = require('../utils/bookingCreationLimits');
 
-const POLICY_CATEGORIES = ['terms', 'privacy', 'refund', 'booking', BOOKING_LIMIT_CATEGORY, 'parking_rules', 'safety', 'other'];
+const POLICY_CATEGORIES = ['terms', 'privacy', 'refund', 'booking', BOOKING_LIMIT_CATEGORY, 'early_arrival', 'parking_rules', 'safety', 'other'];
 const POLICY_STATUSES = ['draft', 'published', 'archived'];
 
 const normalizeSlug = (value = '') =>
@@ -98,6 +98,10 @@ policySchema.pre('validate', function normalizePolicySlug(next) {
 
 policySchema.index({ status: 1, requiresAcceptance: 1 });
 policySchema.index({ deletedAt: 1 });
+policySchema.index(
+  { category: 1 },
+  { name: 'one_published_early_arrival_policy', unique: true, partialFilterExpression: { category: 'early_arrival', status: 'published', deletedAt: null } }
+);
 policySchema.index(
   { category: 1 },
   {

@@ -7,7 +7,7 @@ import ParkingFullModal from './ParkingFullModal';
 import PlateMismatchModal from './PlateMismatchModal';
 import { useQrScannerListener } from '../../hooks/useQrScannerListener';
 
-export default function KioskStep1({ formData, updateFormData, onNext }) {
+export default function KioskStep1({ formData, updateFormData, onNext, onEarlyArrival, basePath = '/kiosk' }) {
   const [activeField, setActiveField] = useState('plate'); // Default to plate
   const [isVerifying, setIsVerifying] = useState(false);
   const [showFullModal, setShowFullModal] = useState(false);
@@ -62,6 +62,13 @@ export default function KioskStep1({ formData, updateFormData, onNext }) {
       }
 
       lastCheckedPlateRef.current = '';
+      if (data.upcomingBookingTooEarly?.requiresConfirmation) {
+        onEarlyArrival({ licensePlate: data.licensePlate, verifyData: {
+          ...data, phone: data.phone || formData.phone || '',
+        }, qrPayload, entryImageBase64: formData.entryImageBase64 || null });
+        setIsVerifying(false);
+        return;
+      }
       setUserTypedPlate(true);
       updateFormData({
         qrPayload,
@@ -88,6 +95,16 @@ export default function KioskStep1({ formData, updateFormData, onNext }) {
       setModalTitle('VEHICLE ALREADY INSIDE');
       setModalMessage('This license plate is currently parked in the lot. Please check again.');
       setShowFullModal(true);
+      return true;
+    }
+
+    if (verifyData.upcomingBookingTooEarly?.requiresConfirmation) {
+      onEarlyArrival({
+        licensePlate: formData.licensePlate,
+        verifyData: { ...verifyData, phone: verifyData.phone || phoneFallback || formData.phone || '' },
+        qrPayload: formData.qrPayload || null,
+        entryImageBase64: formData.entryImageBase64 || null,
+      });
       return true;
     }
 
@@ -586,7 +603,7 @@ export default function KioskStep1({ formData, updateFormData, onNext }) {
 
       <ParkingFullModal
         isOpen={showFullModal}
-        onClose={() => window.location.replace('/kiosk')}
+        onClose={() => window.location.replace(basePath || '/kiosk')}
         title={modalTitle}
         message={modalMessage}
       />

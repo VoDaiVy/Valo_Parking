@@ -1,0 +1,46 @@
+/* Public site responsive safeguards. Desktop presentation is untouched. */
+@media (max-width: 1023px) {
+  #main-navbar > div > div { min-width: 0; gap: 8px; }
+  #main-navbar #nav-logo { min-width: 0; }
+  #main-navbar #nav-logo > div:last-child { min-width: 0; }
+  #main-navbar .nav-dropdown-enter { max-width: calc(100vw - 20px); }
+  #main-navbar [class*="w-96"] { width: min(24rem, calc(100vw - 20px)); }
+}
+
+@media (max-width: 639px) {
+  #main-navbar > div > div { padding-inline: 12px; }
+  #main-navbar #nav-btn-signup { padding-inline: 12px; white-space: nowrap; }
+  #main-navbar #nav-mobile-toggle { flex: 0 0 40px; }
+  #mobile-navigation > div:last-child { width: min(300px, 88vw); }
+  #main-navbar .nav-dropdown-enter { right: -4px; }
+
+  /* Keep translated and user supplied copy inside card boundaries. */
+  main :is(h1, h2, h3, p, a, button, label, li, dd, dt) { overflow-wrap: anywhere; }
+  main :is(button, a) { min-width: 0; }
+  main :is(.grid, [role="group"]) > * { min-width: 0; }
+
+  /* Hero and auth headings scale down without changing desktop type sizes. */
+  main h1.text-5xl { font-size: clamp(2rem, 9vw, 3rem); line-height: 1.1; }
+  main h2.text-5xl { font-size: clamp(1.9rem, 8vw, 3rem); line-height: 1.12; }
+  main .text-4xl { font-size: clamp(1.65rem, 7vw, 2.25rem); line-height: 1.15; }
+
+  /* Dialogs fit small screens and keep long forms scrollable. */
+  main [role="dialog"], main .fixed.inset-0 > :is(div, section):not(.absolute) {
+    max-width: calc(100vw - 20px);
+  }
+  main [role="dialog"] { max-height: calc(100dvh - 20px); }
+  main [role="dialog"] > :last-child { min-width: 0; }
+  main :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+
+  /* Parking floor/status controls and service lists may wrap at phone widths. */
+  main .guest-map-toolbar { min-width: 0; }
+  main :is(.overflow-x-auto, [class*="overflow-x-auto"]) { overscroll-behavior-inline: contain; }
+}
+
+@media (max-width: 359px) {
+  #main-navbar > div > div { padding-inline: 8px; }
+  #main-navbar #nav-btn-signup { padding-inline: 9px; font-size: 11px; }
+  #main-navbar .ml-1 { margin-left: 0; }
+  #main-navbar .nav-dropdown-enter { right: -6px; }
+  main .px-6 { padding-inline: 1rem; }
+}

@@ -1,4 +1,4 @@
-import { useBottomTabBarHeight, type BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,7 +17,7 @@ import {
   StaffRecentActivityRow,
 } from '@/components/staff/dashboard';
 import { COLORS, FONT_SIZES, SPACING } from '@/constants/theme';
-import { useAuth } from '@/hooks/useAuth';
+import { useStaffIdentity } from '@/hooks/useStaffIdentity';
 import { useLanguage } from '@/contexts/LanguageContext';
 import type { StaffTabParamList } from '@/navigation/StaffNavigator';
 import { staffService, type StaffBooking, type StaffSession } from '@/services/api/staff';
@@ -38,10 +38,9 @@ const isToday = (value?: string) => Boolean(value && new Date(value).toDateStrin
 
 export default function StaffDashboardScreen({ navigation }: Props) {
   const { t: translateUi } = useLanguage();
-  const { user } = useAuth();
+  const { displayName, avatar } = useStaffIdentity();
   const { t, language } = useLanguage();
   const insets = useSafeAreaInsets();
-  const tabBarHeight = useBottomTabBarHeight();
   const [snapshot, setSnapshot] = useState<Snapshot>({ floors: [], sessions: [], bookings: [] });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -117,11 +116,10 @@ export default function StaffDashboardScreen({ navigation }: Props) {
     [snapshot.bookings],
   );
 
-  const displayName = user?.username || 'Staff';
   const capacityTone: CapacityTone = metrics.occupancy >= 92 ? 'danger' : metrics.occupancy >= 82 ? 'warning' : 'success';
   const capacityLabel = metrics.occupancy >= 92 ? t('parkingAlmostFull') : metrics.occupancy >= 82 ? t('capacityTightening') : t('capacityStable');
   const dateLabel = new Date().toLocaleDateString(language === 'vi' ? 'vi-VN' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
-  const bottomPadding = Math.max(tabBarHeight + insets.bottom + SPACING.lg, 112);
+  const bottomPadding = Math.max(insets.bottom + SPACING.md, SPACING.lg) + 124;
 
   const refresh = async () => {
     setRefreshing(true);
@@ -132,80 +130,82 @@ export default function StaffDashboardScreen({ navigation }: Props) {
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
       <StatusBar barStyle="light-content" />
-      <StaffCommandHeader
-        dateLabel={dateLabel}
-        displayName={displayName}
-        onAvatarPress={() => navigation.navigate('StaffProfile', { screen: 'StaffProfileHome' })}
-      />
-
       <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingBottom: bottomPadding }]}
+        style={styles.contentViewport}
+        contentContainerStyle={{ paddingBottom: bottomPadding }}
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={COLORS.gold} onRefresh={refresh} />}
         showsVerticalScrollIndicator={false}
       >
-        {loading ? (
-          <StaffDashboardSkeleton />
-        ) : error ? (
-          <ErrorState message={translateUi(error)} onRetry={load} />
-        ) : (
-          <>
-            <DashboardEntry delay={120}>
-              <Text style={styles.blockLabel}>{t('today')}</Text>
-              <StaffMetricsStrip
-                active={metrics.active}
-                capacity={`${metrics.occupancy}%`}
-                capacityTone={capacityTone}
-                vehicles={metrics.bookings}
+        <StaffCommandHeader
+          dateLabel={dateLabel}
+          displayName={displayName}
+          avatar={avatar}
+          onAvatarPress={() => navigation.navigate('StaffProfile', { screen: 'StaffProfileHome' })}
+        />
+        <View style={styles.scroll}>
+          {loading ? (
+            <StaffDashboardSkeleton />
+          ) : error ? (
+            <ErrorState message={translateUi(error)} onRetry={load} />
+          ) : (
+            <>
+              <DashboardEntry delay={120}>
+                <StaffMetricsStrip
+                  active={metrics.active}
+                  capacity={`${metrics.occupancy}%`}
+                  capacityTone={capacityTone}
+                  vehicles={metrics.bookings}
+                />
+              </DashboardEntry>
+
+              <DashboardEntry delay={160}>
+                <GateControlPanel />
+              </DashboardEntry>
+
+              <StaffPrimaryActions
+                onLiveParking={() => navigation.navigate('LiveGrid')}
+                onScanQr={() => navigation.navigate('Manage', { screen: 'BookingScanner' })}
+                onSessions={() => navigation.navigate('Sessions')}
               />
-            </DashboardEntry>
 
-            <DashboardEntry delay={160}>
-              <GateControlPanel />
-            </DashboardEntry>
+              <StaffLiveStatus
+                available={metrics.available}
+                capacity={metrics.capacity}
+                capacityLabel={capacityLabel}
+                maintenance={metrics.maintenance}
+                reserved={metrics.reserved}
+                tone={capacityTone}
+              />
 
-            <StaffPrimaryActions
-              onLiveParking={() => navigation.navigate('LiveGrid')}
-              onScanQr={() => navigation.navigate('Manage', { screen: 'BookingScanner' })}
-              onSessions={() => navigation.navigate('Sessions')}
-            />
+              {metrics.blocked > 0 ? (
+                <StaffAlertRow count={metrics.blocked} onPress={() => navigation.navigate('Manage', { screen: 'Bookings' })} />
+              ) : null}
 
-            <StaffLiveStatus
-              available={metrics.available}
-              capacity={metrics.capacity}
-              capacityLabel={capacityLabel}
-              maintenance={metrics.maintenance}
-              reserved={metrics.reserved}
-              tone={capacityTone}
-            />
-
-            {metrics.blocked > 0 ? (
-              <StaffAlertRow count={metrics.blocked} onPress={() => navigation.navigate('Manage', { screen: 'Bookings' })} />
-            ) : null}
-
-            <DashboardEntry delay={metrics.blocked > 0 ? 650 : 520} style={styles.activityBlock}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>{t('recentActivity')}</Text>
-                <Text numberOfLines={1} style={styles.sectionMeta}>
-                  {metrics.avgMinutes ? `${metrics.avgMinutes} ${t('minAverage')}` : t('noCompletedSessions')}
-                </Text>
-              </View>
-              <View style={styles.activityList}>
-                {recentBookings.length ? recentBookings.map((booking) => (
-                  <StaffRecentActivityRow
-                    key={booking._id}
-                    meta={booking.status}
-                    subtitle={`${booking.parkingSlot || 'No space'} / ${booking.userId?.fullName || booking.userId?.email || 'Customer'}`}
-                    title={booking.licensePlate}
-                    tone={booking.status?.toUpperCase() === 'CANCELLED' ? 'danger' : 'brand'}
-                    onPress={() => navigation.navigate('Manage', { screen: 'Bookings' })}
-                  />
-                )) : (
-                  <EmptyRecentActivity />
-                )}
-              </View>
-            </DashboardEntry>
-          </>
-        )}
+              <DashboardEntry delay={metrics.blocked > 0 ? 650 : 520} style={styles.activityBlock}>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>{t('recentActivity')}</Text>
+                  <Text numberOfLines={1} style={styles.sectionMeta}>
+                    {metrics.avgMinutes ? `${metrics.avgMinutes} ${t('minAverage')}` : t('noCompletedSessions')}
+                  </Text>
+                </View>
+                <View style={styles.activityList}>
+                  {recentBookings.length ? recentBookings.map((booking) => (
+                    <StaffRecentActivityRow
+                      key={booking._id}
+                      meta={booking.status}
+                      subtitle={`${booking.parkingSlot || 'No space'} / ${booking.userId?.fullName || booking.userId?.email || 'Customer'}`}
+                      title={booking.licensePlate}
+                      tone={booking.status?.toUpperCase() === 'CANCELLED' ? 'danger' : 'brand'}
+                      onPress={() => navigation.navigate('Manage', { screen: 'Bookings' })}
+                    />
+                  )) : (
+                    <EmptyRecentActivity />
+                  )}
+                </View>
+              </DashboardEntry>
+            </>
+          )}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -214,16 +214,10 @@ export default function StaffDashboardScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   activityBlock: { gap: SPACING.sm },
   activityList: { borderTopColor: COLORS.border, borderTopWidth: StyleSheet.hairlineWidth },
-  blockLabel: {
-    color: COLORS.textMuted,
-    fontSize: FONT_SIZES.xs,
-    fontWeight: '700',
-    letterSpacing: 0.9,
-    marginBottom: SPACING.sm,
-    textTransform: 'uppercase',
-  },
   safe: { backgroundColor: COLORS.background, flex: 1 },
-  scroll: { gap: SPACING.lg, padding: SPACING.lg },
+  // Keep the viewport full-height; AI clearance belongs to the scrollable content.
+  contentViewport: { flex: 1 },
+  scroll: { gap: SPACING.lg, paddingHorizontal: SPACING.lg, paddingTop: SPACING.sm },
   sectionHeader: {
     flexWrap: 'wrap',
     gap: SPACING.sm,

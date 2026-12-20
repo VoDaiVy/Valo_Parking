@@ -28,7 +28,7 @@ const gateStates = {
 };
 
 let latestBarrierState = { ...gateStates.ENTRY_1 };
-let currentLaneMode = 'STANDARD'; // 'STANDARD' | 'PEAK_ENTRY' (2 Cổng Vào) | 'PEAK_EXIT' (2 Cổng Ra)
+let currentLaneMode = 'STANDARD'; // 'STANDARD' | 'SWAPPED' (1 Ra - 1 Vào) | 'PEAK_ENTRY' (2 Cổng Vào) | 'PEAK_EXIT' (2 Cổng Ra)
 
 const getGateState = (gateName = 'ENTRY_1') => {
   const normGate = (gateName || 'ENTRY_1').toUpperCase();
@@ -207,7 +207,7 @@ router.get('/lane-mode', softProtect, (req, res) => {
 router.post('/lane-mode', softProtect, (req, res) => {
   const { mode = 'STANDARD' } = req.body || {};
   const upper = String(mode).trim().toUpperCase();
-  if (['STANDARD', 'PEAK_ENTRY', 'PEAK_EXIT'].includes(upper)) {
+  if (['STANDARD', 'SWAPPED', 'PEAK_ENTRY', 'PEAK_EXIT'].includes(upper)) {
     currentLaneMode = upper;
     const io = req.app.get('io');
     if (io) {
@@ -216,7 +216,7 @@ router.post('/lane-mode', softProtect, (req, res) => {
     console.log(`[BACKEND IOT] 🔄 CHUYỂN CHẾ ĐỘ LÀN: ${currentLaneMode}`);
     return res.json({ success: true, mode: currentLaneMode });
   }
-  return res.status(400).json({ success: false, message: 'Invalid lane mode. Use STANDARD, PEAK_ENTRY, or PEAK_EXIT.' });
+  return res.status(400).json({ success: false, message: 'Invalid lane mode. Use STANDARD, SWAPPED, PEAK_ENTRY, or PEAK_EXIT.' });
 });
 
 // API chuyên dụng lấy công suất bãi xe (Dùng cho Bảng hiển thị LCD ngoài cổng & Kiosk)
@@ -932,6 +932,8 @@ router.post('/gm65-smart-route', protect, authorize('staff', 'admin'), async (re
 
     if (currentLaneMode === 'STANDARD') {
       targetGate = direction === 'CHECK_OUT' ? 'EXIT_1' : 'ENTRY_1';
+    } else if (currentLaneMode === 'SWAPPED') {
+      targetGate = direction === 'CHECK_OUT' ? 'ENTRY_1' : 'EXIT_1';
     } else if (
       (currentLaneMode === 'PEAK_ENTRY' && direction === 'CHECK_IN') ||
       (currentLaneMode === 'PEAK_EXIT' && direction === 'CHECK_OUT')

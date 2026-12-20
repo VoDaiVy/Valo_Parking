@@ -15,6 +15,7 @@ import {
   rotateImageBase64,
 } from '../../utils/cameraLaneCapture';
 import { useQrScannerListener } from '../../hooks/useQrScannerListener';
+import { useGateCameraConfig } from '../../hooks/useGateCameraConfig';
 
 const SCAN_ATTEMPTS = 20;
 const SCAN_RETRY_DELAY_MS = 800;
@@ -39,8 +40,11 @@ const plateFingerprint = (plate) => {
   return `${clean.slice(0, 4)}-${clean.slice(-4)}`;
 };
 
-export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
+export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyArrivalHandled, onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
   const socket = useSocket();
+  const { cameraConfig } = useGateCameraConfig();
+  const cameraConfigRef = useRef(cameraConfig);
+  const targetGateRef = useRef(targetGate);
   const [remoteFrame, setRemoteFrame] = useState(null);
   const remoteFrameRef = useRef(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -57,6 +61,28 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   const [earlyArrivalModal, setEarlyArrivalModal] = useState(null);
   const [isConfirmingEarly, setIsConfirmingEarly] = useState(false);
   const cancelledEarlyPlateRef = useRef({ plate: '', until: 0 });
+  useEffect(() => {
+    cameraConfigRef.current = cameraConfig;
+  }, [cameraConfig]);
+
+  useEffect(() => {
+    targetGateRef.current = targetGate;
+  }, [targetGate]);
+
+  useEffect(() => {
+    if (!syncedEarlyArrival?.verifyData?.upcomingBookingTooEarly?.requiresConfirmation) return;
+    onSyncedEarlyArrivalHandled?.();
+    const plate = normalizeLicensePlate(syncedEarlyArrival.licensePlate);
+    if (cancelledEarlyPlateRef.current.plate === plate && Date.now() < cancelledEarlyPlateRef.current.until) return;
+    setEarlyArrivalModal({
+      plate: syncedEarlyArrival.licensePlate,
+      phone: syncedEarlyArrival.verifyData.phone || '',
+      imageBase64: syncedEarlyArrival.entryImageBase64 || null,
+      qrPayload: syncedEarlyArrival.qrPayload || null,
+      verifyData: syncedEarlyArrival.verifyData,
+      earlyContext: syncedEarlyArrival.verifyData.upcomingBookingTooEarly,
+    });
+  }, [syncedEarlyArrival, onSyncedEarlyArrivalHandled]);
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -259,7 +285,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
 
   const buildScanImageBase64 = async () => {
     const cameraLane = targetGate === 'EXIT_1' ? 'exit' : 'entry';
-    return captureVideoLaneBase64(videoRef.current, canvasRef.current, cameraLane);
+    return captureVideoLaneBase64(videoRef.current, canvasRef.current, cameraLane, cameraConfigRef.current, 'entry');
   };
 
   const formatVietnamesePlate = (plate) => {
@@ -759,10 +785,11 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       if (!remote && !hasLocal) return;
 
       motionProbeBusyRef.current = true;
+      const localLane = targetGateRef.current === 'EXIT_1' ? 'exit' : 'entry';
       try {
         const sig = remote
           ? await computeDataUrlMotionSignature(remote)
-          : computeLaneFrameSignature(videoRef.current, 'full');
+          : computeLaneFrameSignature(videoRef.current, localLane, cameraConfigRef.current);
 
         if (!sig) return;
 
@@ -781,7 +808,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
           const settledRemote = remoteFrameRef.current;
           const settledSig = settledRemote
             ? await computeDataUrlMotionSignature(settledRemote)
-            : (videoRef.current?.videoWidth ? computeLaneFrameSignature(videoRef.current, 'full') : null);
+            : (videoRef.current?.videoWidth ? computeLaneFrameSignature(videoRef.current, localLane, cameraConfigRef.current) : null);
           motionSigRef.current = settledSig || sig;
         } else {
           motionSigRef.current = sig;
@@ -1148,22 +1175,12 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         });
         return;
       }
-      const fallbackMode = ctx.canSwapFullWindow ? 'SWAP_BOOKING_SLOT' : 'TEMP_SLOT_MOVE';
-      updateFormData({
-        step3Mode: 'policy',
-        qrPayload: earlyArrivalModal.qrPayload || null,
-        licensePlate: earlyArrivalModal.plate,
-        phone: earlyArrivalModal.phone || '',
-        entryImageBase64: earlyArrivalModal.imageBase64 || null,
-        bookingId: ctx.bookingId || null,
-        upcomingBookingTooEarly: { ...ctx, bookedSlotAvailableNow: false },
-        earlyCheckInAccepted: true,
-        earlyCheckInMode: fallbackMode,
-        selectedSlot: null,
-        floorId: null,
+      // A failed entry request does not prove that the booked slot is occupied.
+      // Keep the confirmation visible and show the actual backend failure.
+      setInlineNotice({
+        title: 'Check-in Error',
+        message: entryData.message || 'Unable to check in. Please try again or contact staff.',
       });
-      setEarlyArrivalModal(null);
-      onStart(2);
     } catch (err) {
       console.error('Early check-in confirm error:', err);
       setInlineNotice({
@@ -1177,7 +1194,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
   };
 
   return (
-    <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
+    <div className="kiosk-welcome relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden font-sans">
       {/* Background Image */}
       <div
         className="absolute inset-0 z-0 bg-cover bg-center blur-sm scale-105 opacity-90"
@@ -1185,21 +1202,21 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
       ></div>
 
       {/* Main Card */}
-      <div className="relative z-10 bg-white/95 backdrop-blur-md w-[85%] max-w-[1000px] rounded-[32px] shadow-[0_30px_60px_rgba(0,0,0,0.3)] p-16 flex flex-col items-center">
+      <div className="relative z-10 bg-white/95 backdrop-blur-md w-[calc(100%-2rem)] sm:w-[85%] max-w-[1000px] rounded-[32px] shadow-[0_30px_60px_rgba(0,0,0,0.3)] p-5 sm:p-8 lg:p-16 flex flex-col items-center">
 
-        <div className="absolute top-5 right-0 w-44">
+        <div className="relative self-end w-28 mb-2 sm:mb-0 sm:absolute sm:top-5 sm:right-0 sm:w-44">
           <img src={logoImage} alt="Valo Parking" className="w-full h-auto object-contain" />
         </div>
 
-        <div className="w-full text-left mt-8 mb-10">
-          <h2 className="text-4xl font-extrabold text-[#0f172a] tracking-tight mb-2">WELCOME TO</h2>
+        <div className="w-full text-left mt-2 sm:mt-8 mb-6 sm:mb-10">
+          <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0f172a] tracking-tight mb-2">WELCOME TO</h2>
           <h1
-            className="text-[100px] font-black tracking-tight leading-none text-[#FFEB00]"
+            className="text-[clamp(2.5rem,8vw,100px)] font-black tracking-tight leading-none text-[#FFEB00]"
             style={{ textShadow: '2px 4px 10px rgba(0,0,0,0.3), 1px 1px 0px #0f172a' }}
           >
             VALO PARKING
           </h1>
-          <p className="text-2xl font-bold text-gray-600 mt-6 tracking-wide">
+          <p className="text-base sm:text-2xl font-bold text-gray-600 mt-6 tracking-wide">
             Fast, Secure, and Fully Automated Experience
           </p>
         </div>
@@ -1207,7 +1224,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         <button
           onClick={() => handleStart(false)}
           disabled={isScanning}
-          className="mt-12 bg-[#FFEB00] hover:bg-[#FFE000] text-[#0f172a] font-black text-3xl px-16 py-6 rounded-full flex items-center gap-4 transition-all shadow-[0_15px_30px_rgba(255,235,0,0.4)] border border-[#F2D600] group min-w-[400px] justify-center hover:shadow-[0_20px_40px_rgba(255,235,0,0.6)] active:scale-95 active:shadow-md cursor-pointer"
+          className="mt-6 sm:mt-12 bg-[#FFEB00] hover:bg-[#FFE000] text-[#0f172a] font-black text-xl sm:text-3xl px-5 sm:px-16 py-4 sm:py-6 rounded-full flex items-center gap-4 transition-all shadow-[0_15px_30px_rgba(255,235,0,0.4)] border border-[#F2D600] group w-full min-w-0 sm:w-auto sm:min-w-[400px] max-w-full justify-center hover:shadow-[0_20px_40px_rgba(255,235,0,0.6)] active:scale-95 active:shadow-md cursor-pointer"
         >
           {isScanning ? 'Scanning...' : 'Click to start'}
           {isScanning ? (
@@ -1298,7 +1315,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
         const feeFormatted = Number(ctx.earlyFeeAmount || 0).toLocaleString('vi-VN');
         const canUseBookedSlot = Boolean(ctx.bookedSlotAvailableNow);
         const bookedSlotCode = ctx.parkingSlot || ctx.slotCode;
-        const minutesUntilGraceOpen = Math.max(0, Number(ctx.earlyMinutes || 0) - 15);
+        const minutesUntilGraceOpen = Math.max(0, Number(ctx.earlyMinutes || 0) - Number(ctx.graceMinutes ?? 15));
 
         return (
           <div className="fixed inset-0 z-[1060] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 select-none">
@@ -1315,7 +1332,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
                 Vehicle <span className="font-black text-amber-300">{earlyArrivalModal.plate}</span> has a booking at{' '}
                 <span className="font-bold text-white">{startTimeStr}</span> (slot{' '}
                 <span className="font-bold text-white">{bookedSlotCode}</span>).
-                {ctx.tier === 'OVER_60M' && (
+                {ctx.requiresConfirmation && (
                   <> Booking check-in opens at <span className="font-bold text-amber-300">{graceTimeStr}</span> (in {minutesUntilGraceOpen} min).</>
                 )}
               </p>
@@ -1324,7 +1341,7 @@ export default function KioskWelcome({ onStart, updateFormData, onDirectFastPass
                 <div className="flex items-center justify-between">
                   <span className="text-slate-400">Early arrival surcharge:</span>
                   <span className="font-black text-amber-300 text-base">
-                    {feeFormatted} VND ({ctx.surchargePercent}%)
+                    {feeFormatted} VND {ctx.feeType !== 'fixed' && `(${ctx.surchargePercent}%)`}
                   </span>
                 </div>
                 <p className="text-slate-300 text-xs leading-relaxed">

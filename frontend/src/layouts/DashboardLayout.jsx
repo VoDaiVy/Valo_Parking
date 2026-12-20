@@ -22,9 +22,12 @@ import { StaffCameraProvider, useStaffCamera } from '../contexts/StaffCameraCont
 import { scopeAdminTypography } from './adminTypography';
 import '../styles/adminTypography.css';
 import '../styles/adminScrolling.css';
+import '../styles/adminResponsive.css';
+import '../styles/adminFilterMenus.css';
 import { scopeStaffTypography } from './staffTypography';
 import '../styles/staffTypography.css';
 import '../styles/staffPanel.css';
+import './customerDashboard.css';
 import LanguageSwitch from '../i18n/components/LanguageSwitch';
 import { useLanguage } from '../i18n/hooks/useLanguage';
 import {
@@ -51,6 +54,8 @@ import {
   ArrowLeftRight,
   // Common
   Bell,
+  Video,
+  VideoOff,
   LogOut,
   Menu,
   ChevronDown,
@@ -251,7 +256,7 @@ function DashboardLayoutInner() {
   const copilotContentRef = useRef(null);
   const navigate = useNavigate();
   const [user, setUser] = useState(() => getStoredUser() || {});
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 768);
   const [staffDrawerOpen, setStaffDrawerOpen] = useState(false);
   const staffDrawerRef = useRef(null);
   const staffMenuRef = useRef(null);
@@ -435,13 +440,15 @@ function DashboardLayoutInner() {
   };
 
   return (
-    <div className={`${densityClass} staff-dashboard-shell h-screen overflow-hidden bg-gray-100 dark:bg-[#0D0D0D] flex font-sans transition-colors duration-300`}>
+    <div data-customer-collapsed={role === 'customer' ? collapsed : undefined} className={`${role === 'customer' ? 'customer-dashboard-shell' : ''} ${densityClass} staff-dashboard-shell h-screen overflow-hidden bg-gray-100 dark:bg-[#0D0D0D] flex font-sans transition-colors duration-300`}>
       {role === "customer" && <NotificationDetailModal notification={selectedNotification} onClose={() => { closeNotification(); notifRef.current?.querySelector("button")?.focus(); }} contextRole="customer" />}
       {/* ══════════ SIDEBAR ══════════ */}
-      {role === 'staff' && staffDrawerOpen && <button type="button" className="staff-drawer-backdrop" aria-label="Close navigation" onClick={() => setStaffDrawerOpen(false)} />}
+      {(role === 'staff' || role === 'admin') && staffDrawerOpen && <button type="button" className="staff-drawer-backdrop" aria-label="Close navigation" onClick={() => setStaffDrawerOpen(false)} />}
+      {role === 'customer' && !collapsed && <button type="button" className="customer-nav-backdrop hidden" aria-label="Close navigation" onClick={() => setCollapsed(true)} />}
       <aside
         ref={staffDrawerRef}
-        data-drawer-open={role === 'staff' ? staffDrawerOpen : undefined}
+        id="dashboard-navigation"
+        data-drawer-open={role === 'staff' || role === 'admin' ? staffDrawerOpen : undefined}
         className={`
           ${collapsed ? "w-[4.5rem]" : "w-60"}
           staff-dashboard-sidebar ${role === 'staff' && !collapsed ? 'staff-sidebar-expanded' : ''}
@@ -458,7 +465,7 @@ function DashboardLayoutInner() {
             alt="Valo Parking"
             className="w-9 h-9 object-contain shrink-0"
           />
-          {(!collapsed || (role === 'staff' && staffDrawerOpen)) && (
+          {(!collapsed || staffDrawerOpen) && (
             <div className="overflow-hidden leading-none">
               <p
                 className="
@@ -477,7 +484,7 @@ function DashboardLayoutInner() {
         </div>
 
         {/* Nav */}
-        <nav className="flex-1 py-4 px-2 space-y-0.5 overflow-y-auto overflow-x-hidden">
+        <nav className={`flex-1 py-4 px-2 space-y-0.5 overflow-y-auto overflow-x-hidden ${role === 'customer' ? 'scrollbar-hidden' : ''}`}>
           {navItems.map((item) => {
             const isAccountNav = item.to === '/admin/accounts';
             const label = t(NAV_LABEL_KEYS[item.label] || item.label, { defaultValue: item.label });
@@ -487,7 +494,8 @@ function DashboardLayoutInner() {
               to={item.to}
               id={item.to === '/staff/gate' ? 'sidebar-nav-gate' : undefined}
               onClick={() => {
-                if (role === 'staff') setStaffDrawerOpen(false);
+                setStaffDrawerOpen(false);
+                if (role === 'customer' && window.innerWidth < 768) setCollapsed(true);
                 if (isAccountNav) dismissViolationSidebar();
               }}
               aria-label={role === 'staff' ? label : undefined}
@@ -508,7 +516,7 @@ function DashboardLayoutInner() {
                   <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)] animate-pulse" />
                 )}
               </span>
-              {(!collapsed || (role === 'staff' && staffDrawerOpen)) && (
+              {(!collapsed || staffDrawerOpen) && (
                 <span className="staff-shell-nav-label truncate flex-1">{label}</span>
               )}
               {!collapsed && isAccountNav && violationSidebarCount > 0 && (
@@ -549,9 +557,10 @@ function DashboardLayoutInner() {
           <button
             ref={staffMenuRef}
             className="lg:hidden text-gray-500 hover:text-gray-900 dark:hover:text-white"
-            onClick={() => role === 'staff' ? setStaffDrawerOpen((open) => !open) : setCollapsed((c) => !c)}
-            aria-label={role === 'staff' ? 'Open navigation' : undefined}
-            aria-expanded={role === 'staff' ? staffDrawerOpen : undefined}
+            onClick={() => role === 'staff' || role === 'admin' ? setStaffDrawerOpen((open) => !open) : setCollapsed((c) => !c)}
+            aria-label="Toggle navigation"
+            aria-controls="dashboard-navigation"
+            aria-expanded={role === 'customer' ? !collapsed : staffDrawerOpen}
           >
             <Menu size={20} />
           </button>
@@ -560,7 +569,7 @@ function DashboardLayoutInner() {
 
           {/* Right zone */}
           <div className="staff-shell-toolbar flex items-center gap-3">
-            <LanguageSwitch variant="dark" size="sm" className="staff-shell-control" />
+            {role !== 'staff' && <LanguageSwitch variant="dark" size="sm" className="staff-shell-control" />}
 
             {/* Role badge */}
             <div
@@ -572,21 +581,29 @@ function DashboardLayoutInner() {
               </span>
             </div>
 
+            {role === 'staff' && <LanguageSwitch variant="dark" size="sm" className="staff-shell-control staff-topbar-language" showChevron />}
+
             {/* Gate Camera Toggle Button (Staff only) */}
             {role === 'staff' && (
               <button
                 type="button"
                 onClick={() => staffCamera?.toggleGateCameras?.()}
-                className={`staff-shell-control flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
+                className={`staff-shell-control staff-topbar-camera flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
                   staffCamera?.hasLiveCameras
                     ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/25'
                     : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
                 }`}
                 title={staffCamera?.hasLiveCameras ? "Gate Camera is Live (Click to turn off & lock Kiosk)" : "Gate Camera is Off (Click to turn on & unlock Kiosk)"}
                 aria-label="Toggle Gate Camera"
+                role="switch"
+                aria-checked={Boolean(staffCamera?.hasLiveCameras)}
               >
-                <span className={`w-2 h-2 rounded-full ${staffCamera?.hasLiveCameras ? 'bg-emerald-400 animate-pulse' : 'bg-gray-500'}`} />
-                <span className="hidden md:inline">{staffCamera?.hasLiveCameras ? 'Camera Live' : 'Camera Off'}</span>
+                {staffCamera?.hasLiveCameras ? <Video size={16} aria-hidden="true" /> : <VideoOff size={16} aria-hidden="true" />}
+                <span>Camera</span>
+                <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${staffCamera?.hasLiveCameras ? 'bg-emerald-500' : 'bg-zinc-600'}`}>
+                  <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform duration-200 ${staffCamera?.hasLiveCameras ? 'translate-x-4' : 'translate-x-0'}`} />
+                </span>
+                <span className="w-6 text-left">{staffCamera?.hasLiveCameras ? 'ON' : 'OFF'}</span>
               </button>
             )}
 
@@ -602,6 +619,8 @@ function DashboardLayoutInner() {
                 <span className="hidden sm:inline">Report Issue</span>
               </button>
             )}
+
+            {role === 'staff' && <span className="staff-topbar-divider" aria-hidden="true" />}
 
             {/* Logout */}
             <button

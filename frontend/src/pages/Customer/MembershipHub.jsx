@@ -95,14 +95,14 @@ export default function MembershipHub() {
           title={t('membershipHub.title')}
           description={t('membershipHub.description')}
           action={<div className="flex gap-2"><button type="button" onClick={refreshMembership} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 text-sm text-white hover:bg-white/10"><RefreshCw size={17} />{t('common.refresh')}</button><button type="button" onClick={() => setHistoryOpen(true)} aria-haspopup="dialog" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10"><History size={17} aria-hidden="true" />{t('membershipHub.history')}</button></div>}
-          className="border-b border-white/10 pb-6"
+          className="pb-2"
         />
 
         {historyOpen && <MembershipHistoryDrawer onClose={() => setHistoryOpen(false)} />}
         <nav
           role="tablist"
           aria-label={t('membershipHub.sections')}
-          className="mt-6 grid rounded-2xl border border-white/10 bg-[#151515] p-1.5 sm:inline-grid sm:grid-cols-2"
+          className="mt-6 flex gap-4 border-b border-white/10 sm:gap-6"
         >
           {TABS.map((tab) => {
             const Icon = tab.icon;
@@ -119,10 +119,10 @@ export default function MembershipHub() {
                 tabIndex={selected ? 0 : -1}
                 onClick={() => changeTab(tab.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
-                className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-black transition ${
+                className={`inline-flex min-h-12 items-center justify-center gap-2 border-b-2 px-1 text-sm font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#E8B63E] ${
                   selected
-                    ? "bg-[#DCA11D] text-[#16130B]"
-                    : "text-white/45 hover:bg-white/5 hover:text-white/80"
+                    ? "border-[#E8B63E] text-[#E8B63E]"
+                    : "border-transparent text-white/65 hover:text-white"
                 }`}
               >
                 <Icon size={16} />

@@ -53,7 +53,7 @@ function BookingDropdown({ label, value, onChange, options }) {
           <span>{options.find((option) => option.value === value)?.label}</span>
           <ChevronDown size={16} aria-hidden="true" />
         </ListboxButton>
-        <ListboxOptions anchor="bottom start" className="booking-dropdown-menu">
+        <ListboxOptions modal={false} anchor="bottom start" className="booking-dropdown-menu">
           {options.map((option) => (
             <ListboxOption key={option.value} value={option.value} className="booking-dropdown-option">
               {({ selected }) => (
@@ -600,7 +600,7 @@ export default function BookingPage() {
       </div>
 
       {linkedBookingId && !activeFeedbackBooking && <p role="alert" className="mt-4 text-rose-300">{t('myBookings.theLinkedBookingIsUnavailable')}</p>}
-      {activeFeedbackBooking && <BookingFeedbackModal key={activeFeedbackBooking._id} booking={activeFeedbackBooking} refreshKey={feedbackLocation.key} onClose={closeFeedback} onSubmitted={() => loadData(true)} />}
+      {activeFeedbackBooking && <BookingFeedbackModal key={activeFeedbackBooking._id} booking={activeFeedbackBooking} floorLabel={getBookingFloorLabel(activeFeedbackBooking, floorsById)} refreshKey={feedbackLocation.key} onClose={closeFeedback} onSubmitted={() => loadData(true)} />}
       {dialog?.type === 'extend' && (
         <ExtendParkingDialog
           key={dialog.booking._id}

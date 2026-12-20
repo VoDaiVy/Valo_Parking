@@ -1,0 +1,116 @@
+/* Customer only: retain the existing desktop shell and collapse state. */
+.customer-dashboard-shell > .staff-dashboard-main {
+  min-width: 0;
+  min-height: 0;
+}
+
+@media (max-width: 1279px) {
+  .customer-dashboard-shell {
+    height: 100dvh;
+    overflow: visible;
+  }
+
+  .customer-dashboard-shell > .staff-dashboard-main {
+    overflow: visible;
+  }
+
+  .customer-dashboard-shell .staff-dashboard-topbar {
+    position: relative;
+    z-index: 50;
+    height: auto;
+    min-height: 4.375rem;
+    gap: 12px;
+    padding: 12px 16px;
+  }
+
+  .customer-dashboard-shell .staff-shell-toolbar {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .customer-dashboard-shell .staff-shell-toolbar > *,
+  .customer-dashboard-shell .staff-dashboard-topbar > button {
+    flex-shrink: 0;
+  }
+
+  .customer-dashboard-shell .staff-shell-role-badge {
+    white-space: nowrap;
+  }
+
+  .customer-dashboard-shell .dashboard-page-content {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1279px) {
+  .customer-dashboard-shell[data-customer-collapsed="false"] > .staff-dashboard-sidebar {
+    width: clamp(12rem, 22vw, 15rem);
+  }
+
+  .customer-dashboard-shell[data-customer-collapsed="false"] > .staff-dashboard-sidebar > div:first-child {
+    padding-inline: 12px;
+    gap: 8px;
+  }
+
+  .customer-dashboard-shell[data-customer-collapsed="false"] .staff-dashboard-sidebar > div:first-child p:first-child {
+    font-size: 12px;
+    letter-spacing: .12em;
+  }
+}
+
+@media (max-width: 767px) {
+  /* Grid places the overlay below the header even when its controls wrap. */
+  .customer-dashboard-shell {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .customer-dashboard-shell > .staff-dashboard-main {
+    display: contents;
+  }
+
+  .customer-dashboard-shell .staff-dashboard-topbar {
+    grid-area: 1 / 1;
+  }
+
+  .customer-dashboard-shell .dashboard-page-content {
+    grid-area: 2 / 1;
+  }
+
+  .customer-dashboard-shell > .staff-dashboard-sidebar {
+    position: absolute;
+    grid-area: 2 / 1;
+    inset: 0 auto 0 0;
+    width: min(15rem, calc(100vw - 3rem));
+    max-height: 100%;
+    box-shadow: 12px 0 32px #0003;
+    transition: transform 300ms ease-in-out, visibility 300ms;
+  }
+
+  .customer-dashboard-shell[data-customer-collapsed="true"] > .staff-dashboard-sidebar {
+    transform: translateX(calc(-100% - 2rem));
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .customer-dashboard-shell .staff-shell-toolbar > .relative {
+    position: static;
+  }
+
+  .customer-dashboard-shell .customer-notification-dropdown {
+    /* Override the existing fixed mobile dropdown so a wrapped header fits. */
+    position: absolute !important;
+    top: calc(100% + 8px) !important;
+    left: 12px !important;
+    right: 12px !important;
+    width: auto !important;
+    max-height: min(400px, calc(100dvh - 130px)) !important;
+  }
+}

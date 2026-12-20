@@ -105,6 +105,12 @@ const slotAuditLogSchema = new mongoose.Schema(
       ref: 'Session',
       default: null,
     },
+    notificationSummary: {
+      notifiedAt: { type: Date, default: null },
+      notifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      notifierName: { type: String, default: null },
+      channels: { type: mongoose.Schema.Types.Mixed, default: null },
+    },
   },
   {
     timestamps: true,

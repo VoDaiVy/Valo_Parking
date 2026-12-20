@@ -1,10 +1,9 @@
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
   Animated,
-  Easing,
   Modal,
   Pressable,
   RefreshControl,
@@ -12,6 +11,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,16 +22,16 @@ import {
   type ParkingSlotInspection,
 } from '@/components/booking/ParkingMap2D';
 import { EmptyState, ErrorState } from '@/components/common';
+import { AppSheet } from '@/components/common/AppSheet';
 import {
+  AnimatedPressable,
   MetricStrip,
-  OperationalMetric,
-  StaffHeader,
-  StatusStrip,
 } from '@/components/staff';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { sessionsService } from '@/services/api/sessions';
 import { parkingFloorService } from '@/services/ParkingFloorService';
 import type { ParkingFloor, Slot } from '@/types/booking.types';
+import { resolveParkingSlotStatus } from '@/utils/parkingSlotStatus';
 
 interface ActiveSession {
   _id: string;
@@ -74,41 +74,57 @@ const getLayoutElements = (floor: ParkingFloor | null) => {
   }
 };
 
-function LiveActiveBadge({ count }: { count: number }) {
-  const { t: translateUi } = useLanguage();
-  const pulse = useRef(new Animated.Value(0)).current;
-
+function FloorDropdown({ floors, selected, sessions, onSelect }: {
+  floors: ParkingFloor[]; selected: ParkingFloor | null; sessions: ActiveSession[];
+  onSelect: (floor: ParkingFloor) => void;
+}) {
+  const { t } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const progress = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          duration: 1100,
-          easing: Easing.out(Easing.quad),
-          toValue: 1,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulse, {
-          duration: 1100,
-          easing: Easing.in(Easing.quad),
-          toValue: 0,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulse]);
-
-  const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.7] });
-  const opacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.36, 0] });
-
+    const animation = Animated.timing(progress, { toValue: open ? 1 : 0, duration: 200, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [open, progress]);
   return (
-    <View style={styles.liveBadge}>
-      <View style={styles.liveDotWrap}>
-        <Animated.View style={[styles.liveDotHalo, { opacity, transform: [{ scale }] }]} />
-        <View style={styles.liveDot} />
-      </View>
-      <Text style={styles.liveBadgeText}>{count} {" "}{translateUi("active")}</Text>
+    <View style={styles.floorPicker}>
+      <AnimatedPressable accessibilityRole="button" accessibilityState={{ expanded: open }} disabled={!floors.length} onPress={() => setOpen(true)}>
+        <View style={styles.floorPickerButton}>
+          <Ionicons name="layers-outline" size={18} color={COLORS.goldLight} />
+          <Text style={styles.floorPickerText}>{selected?.name ?? t('No parking floors')}</Text>
+          <Animated.View style={{ transform: [{ rotate: progress.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }] }}>
+            <Ionicons name="chevron-down" size={16} color={COLORS.goldLight} />
+          </Animated.View>
+        </View>
+      </AnimatedPressable>
+      <AppSheet visible={open} title={t('Current floor')} onClose={() => setOpen(false)}>
+        {floors.map((floor) => {
+          const id = getFloorId(floor);
+          const active = selected && getFloorId(selected) === id;
+          const count = sessions.filter((session) => getSessionFloorId(session) === id).length;
+          return (
+            <AnimatedPressable key={id} accessibilityState={{ selected: Boolean(active) }} onPress={() => { onSelect(floor); setOpen(false); }}>
+              <View style={styles.floorOption}>
+                <Text style={[styles.floorPickerText, active && { color: COLORS.goldLight }]}>{floor.name}</Text>
+                <Text style={styles.floorOptionCount}>{count} {t('active')}</Text>
+                <Ionicons name={active ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={active ? COLORS.goldLight : COLORS.textMuted} />
+              </View>
+            </AnimatedPressable>
+          );
+        })}
+      </AppSheet>
+    </View>
+  );
+}
+
+function MonitorMetric({ icon, label, value, color }: {
+  icon: ComponentProps<typeof Ionicons>['name']; label: string; value: string | number; color: string;
+}) {
+  return (
+    <View style={styles.monitorMetric}>
+      <Ionicons name={icon} size={15} color={color} />
+      <Text style={styles.monitorMetricLabel}>{label}</Text>
+      <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.monitorMetricValue, { color }]}>{value}</Text>
     </View>
   );
 }
@@ -124,6 +140,8 @@ export default function LiveGridScreen() {
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [search, setSearch] = useState('');
 
   const handleInspectSlot = useCallback((nextSlot: ParkingSlotInspection) => {
     setSelectedSlot((currentSlot) => {
@@ -245,6 +263,13 @@ export default function LiveGridScreen() {
     () => getLayoutElements(selectedFloor),
     [selectedFloor],
   );
+  const visibleSessions = useMemo(() => {
+    const normalize = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const query = normalize(search);
+    return floorSessions.filter((session) => !query
+      || normalize(session.licensePlate).includes(query)
+      || normalize(session.parkingSlot ?? '').includes(query));
+  }, [floorSessions, search]);
   const layoutSlotCount = useMemo(
     () =>
       layoutElements.filter((element: { type?: string }) =>
@@ -273,55 +298,6 @@ export default function LiveGridScreen() {
     <SafeAreaView edges={['top']} style={styles.safe}>
       <StatusBar barStyle="light-content" />
 
-      <StaffHeader
-        eyebrow="Live parking"
-        title={translateUi("Floor monitor")}
-        right={<LiveActiveBadge count={activeSessions.length} />}
-      />
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.floorTabs}
-        style={styles.floorTabScroll}
-      >
-        {floors.map((floor) => {
-          const floorId = getFloorId(floor);
-          const active = selectedFloorId === floorId;
-          const count = activeSessions.filter(
-            (session) => getSessionFloorId(session) === floorId,
-          ).length;
-
-          return (
-            <Pressable
-              key={floorId}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              style={({ pressed }) => [
-                styles.floorTab,
-                active && styles.floorTabActive,
-                pressed && styles.pressed,
-              ]}
-              onPress={() => setSelectedFloor(floor)}
-            >
-              <Text
-                style={[
-                  styles.floorTabText,
-                  active && styles.floorTabTextActive,
-                ]}
-              >
-                {floor.name}
-              </Text>
-              {count > 0 ? (
-                <View style={styles.floorBadge}>
-                  <Text style={styles.floorBadgeText}>{count}</Text>
-                </View>
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={
@@ -334,6 +310,41 @@ export default function LiveGridScreen() {
         }
         showsVerticalScrollIndicator={false}
       >
+        <View style={styles.header}>
+          <View style={styles.headerLine}>
+          <Text style={styles.title}>{translateUi('Floor monitor')}</Text>
+          <AnimatedPressable accessibilityLabel={translateUi('Search')} onPress={() => {
+            if (searchOpen) setSearch('');
+            setSearchOpen((open) => !open);
+          }}>
+            <View style={styles.iconButton}><Ionicons name="search-outline" size={21} color={COLORS.goldLight} /></View>
+          </AnimatedPressable>
+          </View>
+          {searchOpen ? (
+            <View style={styles.searchRow}>
+              <Ionicons name="search-outline" size={18} color={COLORS.textMuted} />
+              <TextInput
+                autoFocus
+                accessibilityLabel={translateUi('Search by license plate or space')}
+                placeholder={translateUi('Search plates or spaces…')}
+                placeholderTextColor={COLORS.textMuted}
+                value={search}
+                onChangeText={setSearch}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                returnKeyType="search"
+                style={styles.searchInput}
+              />
+              {search ? <AnimatedPressable accessibilityLabel={translateUi('Clear search')} onPress={() => setSearch('')}>
+                <View style={styles.iconButton}><Ionicons name="close-circle-outline" size={19} color={COLORS.textMuted} /></View>
+              </AnimatedPressable> : null}
+              <AnimatedPressable accessibilityLabel={translateUi('Close')} onPress={() => { setSearchOpen(false); setSearch(''); }}>
+                <View style={styles.iconButton}><Ionicons name="close-outline" size={21} color={COLORS.textSecondary} /></View>
+              </AnimatedPressable>
+            </View>
+          ) : null}
+        </View>
+        <FloorDropdown floors={floors} selected={selectedFloor} sessions={activeSessions} onSelect={setSelectedFloor} />
         {loading ? (
           <View style={styles.loadingWrap}>
             <ActivityIndicator color={COLORS.staffBlue} size="large" />
@@ -356,19 +367,15 @@ export default function LiveGridScreen() {
         ) : (
           <>
             <MetricStrip style={styles.liveMetricStrip}>
-              <OperationalMetric icon="speedometer-outline" value={`${occupancy}%`} label={translateUi("Occupied")} tone={occupancy >= 90 ? 'danger' : occupancy >= 80 ? 'warning' : 'info'} />
-              <OperationalMetric icon="checkmark-circle-outline" value={String(availableCount)} label={translateUi("Available")} tone="success" />
-              <OperationalMetric icon="bookmark-outline" value={String(reservedCount)} label={translateUi("Reserved")} tone="warning" />
-              <OperationalMetric icon="construct-outline" value={String(maintenanceCount)} label={translateUi("Repair")} tone={maintenanceCount > 0 ? 'danger' : 'muted'} />
+              <MonitorMetric icon="speedometer-outline" value={`${occupancy}%`} label={translateUi('Occupied')} color={occupancy >= 90 ? COLORS.error : occupancy >= 80 ? COLORS.warning : COLORS.staffBlue} />
+              <MonitorMetric icon="checkmark-circle-outline" value={availableCount} label={translateUi('Available')} color={COLORS.success} />
+              <MonitorMetric icon="bookmark-outline" value={reservedCount} label={translateUi('Reserved')} color={COLORS.goldLight} />
+              <MonitorMetric icon="construct-outline" value={maintenanceCount} label={translateUi('Maintenance')} color={maintenanceCount > 0 ? COLORS.error : COLORS.textMuted} />
             </MetricStrip>
 
             <View style={styles.floorStatus}>
-              <StatusStrip
-                icon="layers-outline"
-                label={selectedFloor.name}
-                value={`${capacity} spaces · ${floorSessions.length} active vehicles`}
-                tone={occupancy >= 90 ? 'danger' : occupancy >= 80 ? 'warning' : 'success'}
-              />
+              <Ionicons name="layers-outline" size={16} color={COLORS.goldLight} />
+              <Text style={styles.floorStatusText}>{selectedFloor.name} · {capacity} {translateUi('spaces')} · {floorSessions.length} {translateUi('active')}</Text>
             </View>
 
             <View style={styles.mapCard}>
@@ -431,21 +438,21 @@ export default function LiveGridScreen() {
             ) : null}
 
             <View style={styles.sectionHeader}>
-              <View>
+              <View style={styles.sectionCopy}>
                 <Text style={styles.sectionTitle}>
                   {" "}{translateUi("Vehicles on")}{" "}{selectedFloor.name}
                 </Text>
                 <Text style={styles.sectionSubtitle}>
                   {floorSessions.length === 0
                     ? 'This floor is currently clear'
-                    : `${floorSessions.length} active parking ${
-                        floorSessions.length === 1 ? 'session' : 'sessions'
+                    : `${visibleSessions.length} active parking ${
+                        visibleSessions.length === 1 ? 'session' : 'sessions'
                       }`}
                 </Text>
               </View>
               <View style={styles.vehicleCount}>
                 <Text style={styles.vehicleCountText}>
-                  {floorSessions.length}
+                  {visibleSessions.length}
                 </Text>
               </View>
             </View>
@@ -460,10 +467,19 @@ export default function LiveGridScreen() {
                 <Text style={styles.clearStateText}>
                   {" "}{translateUi("All spaces are ready for incoming vehicles.")}{" "}</Text>
               </View>
+            ) : visibleSessions.length === 0 ? (
+              <EmptyState icon="search-outline" title={translateUi('No sessions found')} message={translateUi('No sessions match the current filter.')} accentColor={COLORS.goldLight} />
             ) : (
               <View style={styles.sessionList}>
-                {floorSessions.map((session) => (
-                  <SessionSlotCard key={session._id} session={session} />
+                {visibleSessions.map((session) => (
+                  <SessionSlotCard key={session._id} session={session}
+                    slot={floorSlots.find((slot) => [slot.slotNumber, slot.slotCode, slot.code].includes(session.parkingSlot))}
+                    onPress={() => handleInspectSlot({
+                    slotCode: session.parkingSlot ?? '---',
+                    status: 'occupied',
+                    dbSlot: floorSlots.find((slot) => [slot.slotNumber, slot.slotCode, slot.code].includes(session.parkingSlot)),
+                    session,
+                  })} />
                 ))}
               </View>
             )}
@@ -474,7 +490,21 @@ export default function LiveGridScreen() {
   );
 }
 
-function SessionSlotCard({ session }: { session: ActiveSession }) {
+function SessionSlotCard({ session, slot, onPress }: { session: ActiveSession; slot?: Slot; onPress: () => void }) {
+  const status = resolveParkingSlotStatus({
+    hasAvailableSlot: slot?.status === 'available',
+    isMaintenance: slot?.status === 'maintenance',
+    isOccupied: !session.status || session.status.toLowerCase() === 'active' || slot?.status === 'occupied',
+    isHeld: false,
+    isReserved: slot?.status === 'reserved' || Boolean(slot?.reservedFor),
+  });
+  const accent = {
+    occupied: COLORS.error,
+    available: COLORS.success,
+    reserved: COLORS.goldLight,
+    held: COLORS.warning,
+    maintenance: COLORS.textMuted,
+  }[status];
   const elapsed = Math.max(
     0,
     Math.floor(
@@ -485,12 +515,13 @@ function SessionSlotCard({ session }: { session: ActiveSession }) {
   const mins = elapsed % 60;
 
   return (
+    <AnimatedPressable onPress={onPress}>
     <View style={styles.slotCard}>
       <View style={styles.slotIcon}>
-        <Ionicons name="car-sport" size={18} color="#FF7A7A" />
+        <Ionicons name="car-sport" size={18} color={accent} />
       </View>
       <View style={styles.slotCardBody}>
-        <Text style={styles.slotCardCode}>{session.parkingSlot ?? '---'}</Text>
+        <Text style={[styles.slotCardCode, { color: accent }]}>{session.parkingSlot ?? '---'}</Text>
         <Text style={styles.slotCardPlate}>{session.licensePlate}</Text>
       </View>
       <View style={styles.durationChip}>
@@ -499,7 +530,9 @@ function SessionSlotCard({ session }: { session: ActiveSession }) {
           {mins}m
         </Text>
       </View>
+      <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
     </View>
+    </AnimatedPressable>
   );
 }
 
@@ -794,18 +827,23 @@ function formatVehicleType(value?: string) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.background },
   header: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingBottom: SPACING.sm,
+    gap: SPACING.xs,
+    paddingBottom: SPACING.md,
     paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.md,
+    paddingTop: SPACING.sm,
   },
+  headerLine: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, borderBottomWidth: 1, borderColor: COLORS.border, marginTop: SPACING.xs },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 44, color: COLORS.textPrimary, fontSize: FONT_SIZES.sm },
   title: {
+    minWidth: 150,
+    flexGrow: 1,
+    flexShrink: 1,
     color: COLORS.textPrimary,
     fontSize: FONT_SIZES.xxl,
-    fontWeight: '800',
-    letterSpacing: -0.5,
+    fontWeight: '700',
+    lineHeight: 30,
   },
   subtitle: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, marginTop: 2 },
   statChip: {
@@ -823,14 +861,9 @@ const styles = StyleSheet.create({
   statChipText: { color: '#7EE8A2', fontSize: FONT_SIZES.xs, fontWeight: '700' },
   liveBadge: {
     alignItems: 'center',
-    backgroundColor: 'rgba(76,175,80,0.12)',
-    borderColor: 'rgba(76,175,80,0.32)',
-    borderRadius: RADIUS.round,
-    borderWidth: 1,
     flexDirection: 'row',
     gap: 7,
-    minHeight: 44,
-    paddingHorizontal: SPACING.md,
+    minHeight: 32,
   },
   liveBadgeText: {
     color: COLORS.success,
@@ -854,6 +887,11 @@ const styles = StyleSheet.create({
     width: 22,
   },
   floorTabScroll: { flexGrow: 0, height: 46, marginBottom: SPACING.sm, marginTop: SPACING.xs, maxHeight: 46 },
+  floorPicker: { alignSelf: 'flex-start', maxWidth: '100%', paddingHorizontal: SPACING.lg, paddingBottom: SPACING.sm },
+  floorPickerButton: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minHeight: 44, paddingHorizontal: 12, paddingVertical: SPACING.sm, borderWidth: 1, borderColor: COLORS.borderLight, borderRadius: RADIUS.md, backgroundColor: COLORS.surface },
+  floorPickerText: { flexShrink: 1, color: COLORS.textPrimary, fontSize: FONT_SIZES.sm, fontWeight: '600', lineHeight: 20 },
+  floorOption: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minHeight: 48, paddingVertical: SPACING.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.border },
+  floorOptionCount: { marginLeft: 'auto', color: COLORS.textMuted, fontSize: FONT_SIZES.xs },
   floorTabs: {
     alignItems: 'center',
     gap: SPACING.sm,
@@ -899,11 +937,19 @@ const styles = StyleSheet.create({
   liveMetricStrip: {
     marginHorizontal: SPACING.lg,
     marginTop: SPACING.sm,
+    flexWrap: 'nowrap',
   },
+  monitorMetric: { flex: 1, minWidth: 0, alignItems: 'center', gap: 3, paddingHorizontal: 2, paddingVertical: SPACING.sm },
+  monitorMetricLabel: { color: COLORS.textMuted, fontSize: 10, lineHeight: 14, minHeight: 14, textAlign: 'center' },
+  monitorMetricValue: { fontSize: FONT_SIZES.xl, fontWeight: '700' },
   floorStatus: {
     marginHorizontal: SPACING.lg,
-    marginTop: SPACING.md,
+    marginTop: SPACING.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
   },
+  floorStatusText: { flex: 1, color: COLORS.textMuted, fontSize: FONT_SIZES.xs, lineHeight: 18 },
   loadingWrap: { alignItems: 'center', gap: SPACING.md, paddingTop: 80 },
   loadingText: { color: COLORS.textMuted, fontSize: FONT_SIZES.sm },
   mapCard: {
@@ -1144,54 +1190,53 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.lg,
+    paddingTop: SPACING.md,
+    gap: SPACING.sm,
   },
   sectionTitle: {
     color: COLORS.textPrimary,
     fontSize: FONT_SIZES.md,
     fontWeight: '700',
   },
-  sectionSubtitle: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, marginTop: 3 },
+  sectionCopy: { flex: 1, minWidth: 0 },
+  sectionSubtitle: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, marginTop: 3, lineHeight: 18 },
   vehicleCount: {
     alignItems: 'center',
-    backgroundColor: 'rgba(96,180,255,0.12)',
+    backgroundColor: COLORS.goldTint,
     borderRadius: RADIUS.sm,
     height: 32,
     justifyContent: 'center',
     minWidth: 32,
   },
-  vehicleCountText: { color: COLORS.staffBlue, fontSize: FONT_SIZES.sm, fontWeight: '800' },
-  sessionList: { gap: SPACING.sm, paddingHorizontal: SPACING.lg, paddingTop: SPACING.md },
+  vehicleCountText: { color: COLORS.goldLight, fontSize: FONT_SIZES.sm, fontWeight: '700' },
+  sessionList: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.sm },
   slotCard: {
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
+    borderBottomColor: COLORS.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    padding: SPACING.sm,
+    paddingVertical: SPACING.sm,
+    gap: SPACING.sm,
   },
   slotIcon: {
     alignItems: 'center',
-    backgroundColor: 'rgba(255,107,107,0.1)',
     borderRadius: RADIUS.sm,
     height: 38,
     justifyContent: 'center',
     width: 38,
   },
-  slotCardBody: { flex: 1, marginLeft: SPACING.sm },
-  slotCardCode: { color: COLORS.staffBlue, fontSize: FONT_SIZES.sm, fontWeight: '800' },
+  slotCardBody: { flex: 1, minWidth: 0 },
+  slotCardCode: { color: COLORS.goldLight, fontSize: FONT_SIZES.sm, fontWeight: '700' },
   slotCardPlate: {
     color: COLORS.textPrimary,
     fontSize: FONT_SIZES.xs,
     fontWeight: '600',
-    letterSpacing: 1,
+    letterSpacing: 0.4,
     marginTop: 2,
   },
   durationChip: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: RADIUS.sm,
-    paddingHorizontal: 9,
+    flexShrink: 1,
+    paddingHorizontal: SPACING.xs,
     paddingVertical: 6,
   },
   slotCardTime: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs },

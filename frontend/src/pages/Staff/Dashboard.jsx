@@ -92,11 +92,17 @@ export default function StaffDashboard() {
 
   // Lắng nghe trạng thái độc lập của từng Barrier real-time từ Socket + Polling
   useEffect(() => {
+    let barrierInFlight = false;
     const fetchBarrierStatus = async () => {
+      if (barrierInFlight) return;
+      barrierInFlight = true;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4000);
       try {
         const token = localStorage.getItem('accessToken');
         const res = await fetch(`${API_BASE}/iot/barrier-status`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: controller.signal,
         });
         const data = await res.json();
         if (data.success && data.gates) {
@@ -107,6 +113,9 @@ export default function StaffDashboard() {
         }
       } catch {
         // bỏ qua lỗi mạng
+      } finally {
+        clearTimeout(timeoutId);
+        barrierInFlight = false;
       }
     };
 
@@ -263,7 +272,7 @@ export default function StaffDashboard() {
         getAdminPlatformRevenueStatistics('all'),
       ]);
       
-      const sessionsRes = await getAllSessions();
+      const sessionsRes = await getAllSessions({ excludeImages: true });
 
       const floorSourceSucceeded = Boolean(
         floorsRes.ok && floorsRes.data?.success

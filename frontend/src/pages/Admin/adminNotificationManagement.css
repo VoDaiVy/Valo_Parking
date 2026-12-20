@@ -141,3 +141,47 @@ body:has(.admin-notification-workspace) .snm-priority-menu [data-priority="SYSTE
 .admin-notification-page .snm-admin-header-refresh:disabled { opacity: .5; cursor: wait; }
 .admin-notification-page .snm-admin-header-refresh:focus-visible { outline: 2px solid #e8d5ad; outline-offset: 2px; }
 @media (max-width: 639px) { .admin-notification-page .snm-admin-header-refresh { width: 44px; height: 44px; } }
+
+/* Admin issue inbox: continuous rows, light dividers and a quiet selection. */
+.admin-notification-workspace .snm-issue-reports > .grid { gap: 20px; }
+.admin-notification-workspace .snm-issue-reports > .grid > div:first-child { border-block: 1px solid #ffffff14; }
+.admin-notification-workspace .snm-issue-reports > .grid > div:first-child > button { display: block; margin: 0; padding: 12px; border: 0; border-bottom: 1px solid #ffffff0f; border-radius: 0; background: transparent; box-shadow: none; }
+.admin-notification-workspace .snm-issue-reports > .grid > div:first-child > button:hover { background: #c6a76e0a; }
+.admin-notification-workspace .snm-issue-reports > .grid > div:first-child > button[aria-pressed="true"] { background: #c6a76e14; box-shadow: inset 2px 0 #c6a76e; }
+.admin-notification-workspace .snm-issue-reports article { padding: 0 0 0 20px; border: 0; border-left: 1px solid #ffffff14; border-radius: 0; background: transparent; }
+.admin-notification-workspace .snm-issue-reports article header { padding-bottom: 10px; border-bottom: 1px solid #ffffff14; font-size: 14px; }
+.admin-notification-workspace .snm-issue-reports article > div[aria-label] > div { margin: 0; padding: 12px 0; border-radius: 0; border-bottom: 1px solid #ffffff0d; background: transparent; }
+.admin-notification-workspace .snm-issue-reports article p { line-height: 1.65; }
+.admin-notification-workspace .snm-issue-reports article form { padding-top: 12px; border-top: 1px solid #ffffff14; }
+.admin-notification-workspace .snm-issue-reports article form label { display: block; color: #e8dcc4; font-size: 13px; }
+.admin-notification-workspace .snm-issue-reports article textarea { background: #151412; border-color: #c6a76e40; font-size: 13px; }
+.admin-notification-workspace .snm-issue-reports article form > div:last-child { justify-content: flex-end; }
+@media (max-width: 767px) { .admin-notification-workspace .snm-issue-reports article { padding: 16px 0 0; border-left: 0; border-top: 1px solid #ffffff14; } }
+
+/* Admin issue pagination stays outside the scrolling report rows. */
+.admin-notification-workspace .snm-issue-reports > .grid > div:first-child {
+  display: flex; flex-direction: column; min-height: 0; max-height: min(450px, calc(100dvh - 330px)); overflow: visible; border: 0;
+}
+.admin-notification-workspace .admin-issue-rows { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; border-top: 1px solid #ffffff14; }
+.admin-notification-workspace .admin-issue-rows > button {
+  display: block; width: 100%; margin: 0; padding: 7px 10px; height: auto; min-height: 0;
+  border: 0; border-bottom: 1px solid #ffffff0f; border-radius: 0; background: transparent; text-align: left; box-shadow: none;
+  transform: none; overflow: visible;
+}
+.admin-notification-workspace .admin-issue-rows > button > div { line-height: 18px; min-height: 18px; overflow: visible; }
+.admin-notification-workspace .admin-issue-rows > button > p { margin-top: 2px; font-size: 13px; line-height: 18px; }
+.admin-notification-workspace .admin-issue-rows > button > span { margin-top: 2px; font-size: 11px; line-height: 16px; }
+.admin-notification-workspace .admin-issue-rows > button:hover { background: #c6a76e0a; }
+.admin-notification-workspace .admin-issue-rows > button[aria-pressed="true"] { background: #c6a76e14; box-shadow: inset 2px 0 #c6a76e; }
+.admin-notification-workspace .admin-issue-pagination {
+  flex: 0 0 auto; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 10px; margin: 0; padding: 8px 0; border-top: 1px solid #ffffff14; background: #080808; font-size: 12px;
+}
+.admin-notification-workspace .admin-issue-pagination > span { white-space: nowrap; }
+.admin-notification-workspace .admin-issue-pagination > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-left: auto; }
+.admin-notification-workspace .admin-issue-pagination button { min-width: 28px; height: 30px; min-height: 30px; padding: 0 7px; border: 0; border-radius: 7px; }
+.admin-notification-workspace .admin-issue-pagination button[aria-current="page"] { color: #111; background: #e8d5ad; font-weight: 600; }
+@media (max-width: 1100px) {
+  .admin-notification-workspace .snm-issue-reports > .grid > div:first-child { max-height: none; }
+  .admin-notification-workspace .admin-issue-rows { max-height: 360px; }
+}

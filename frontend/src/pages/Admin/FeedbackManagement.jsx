@@ -237,7 +237,7 @@ export default function FeedbackManagement() {
                         <p>
                           {item.userId?.username ||
                             item.user?.username ||
-                            t('adminFeedback.deletedCustomer')}
+                            t('adminPresentation.valoUser')}
                         </p>
                       </td>
                       <td className="whitespace-nowrap p-4 text-yellow-300">
@@ -287,39 +287,49 @@ export default function FeedbackManagement() {
           e.preventDefault();
           close();
         }}
-        className="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-2xl border border-white/15 bg-[#111111] p-6 text-white backdrop:bg-black/75"
+        className="admin-feedback-dialog text-white backdrop:bg-black/75"
       >
-        <div className="flex items-center justify-between gap-3">
+        <header className="feedback-detail-header">
           <h2 id="admin-feedback-title" className="text-xl font-bold">{t('adminFeedback.feedbackDetails')}</h2>
           <button
             type="button"
             disabled={saving}
             onClick={close}
-            className={inputClass}
-          >{t('adminFeedback.close')}</button>
-        </div>
+            className="feedback-detail-dismiss"
+            aria-label={t('adminFeedback.close')}
+          ><X size={18} aria-hidden="true" /></button>
+        </header>
+        <div className="feedback-detail-body">
         {selected && (
           <>
-            <p className="mt-4 text-lg text-yellow-300">
-              {selected.rating}/5 ★
-            </p>
-            <p className="mt-3 whitespace-pre-wrap break-words">
+            <div className="feedback-detail-meta">
+              <div><span className="feedback-detail-label">{t('subscriptionUi.customer')}</span><p>{selected.userId?.username || selected.user?.username || t('adminPresentation.valoUser')}</p></div>
+              <div><span className="feedback-detail-label">{t('adminPresentation.createdAt')}</span><p>{date(selected.createdAt, locale)}</p></div>
+              <div><span className="feedback-detail-label">{t('adminFeedback.feedbackStatusLabel')}</span><p className={`feedback-status ${selected.reply ? 'is-replied' : 'is-pending'}`}>{selected.reply ? t('adminFeedback.responded') : t('adminFeedback.awaitingResponse')}</p></div>
+            </div>
+            <div className="feedback-detail-rating-row">
+            <div className="feedback-detail-rating" aria-label={`${selected.rating}/5`}>
+              {Array.from({ length: 5 }, (_, index) => <Star key={index} size={19} aria-hidden="true" fill={index < selected.rating ? 'currentColor' : 'none'} className={index < selected.rating ? '' : 'text-white/20'} />)}
+              <span>{selected.rating}/5</span>
+            </div>
+              <div><span className="feedback-detail-label">{t('adminPresentation.category')}</span><p>{selected.categories?.map(categoryLabel).join(' \u00b7 ') || '\u2014'}</p></div>
+            </div>
+            <p className="feedback-detail-comment whitespace-pre-wrap break-words">
               {selected.comment || t('adminFeedback.noWrittenComment')}
             </p>
-            <p className="mt-2 text-xs text-white/50">
-              {selected.categories?.map(categoryLabel).join(" · ")} · {date(selected.createdAt, locale)}
-            </p>
-            <p className="mt-2 break-all text-xs text-white/50">{t('adminFeedback.booking')}{" "}
-              {selected.bookingId && typeof selected.bookingId === "object"
-                ? entityId(selected.bookingId)
-                : selected.bookingId || t('adminFeedback.deletedBooking')}
-            </p>
             {selected.bookingId && typeof selected.bookingId === "object" && (
-              <p className="mt-2 text-sm text-white/60">
-                {selected.bookingId.licensePlate} · {t('adminFeedback.slot')}{' '}
-                {selected.bookingId.parkingSlot} · {t('adminFeedback.bookingStatus.' + selected.bookingId.status, { defaultValue: selected.bookingId.status })}
-              </p>
+              <section className="feedback-booking-section">
+              <h3>{t('adminFeedback.bookingInformation', { defaultValue: 'Booking Information' })}</h3>
+              <div className="feedback-detail-meta feedback-booking-meta">
+                <div><span className="feedback-detail-label">{t('sessionManagementUi.licensePlate')}</span><p>{selected.bookingId.licensePlate || '\u2014'}</p></div>
+                <div><span className="feedback-detail-label">{t('subscriptionUi.parkingSpace')}</span><p>{selected.bookingId.parkingSlot || '\u2014'}</p></div>
+                <div><span className="feedback-detail-label">{t('adminFeedback.bookingStatusLabel')}</span><p>{t('adminFeedback.bookingStatus.' + selected.bookingId.status, { defaultValue: selected.bookingId.status })}</p></div>
+              </div>
+              </section>
             )}
+            <p className="feedback-detail-booking">{t('adminFeedback.booking')}{' '}
+              {selected.bookingId && typeof selected.bookingId === 'object' ? entityId(selected.bookingId) : selected.bookingId || t('adminFeedback.deletedBooking')}
+            </p>
             {replyError && (
               <p role="alert" className="mt-4 text-sm text-rose-300">
                 {replyError}
@@ -341,11 +351,10 @@ export default function FeedbackManagement() {
                 className="mt-4 underline"
               >{t('adminFeedback.retryLoadingDetails')}</button>
             ) : !selected.userId || !selected.bookingId ? (
-              <section className="mt-5 border-t border-white/10 pt-4">
-                <p className="text-sm text-amber-200">{t('adminFeedback.thisFeedbackIsReadOnlyBecauseItsCustomerOrBookingWasDeleted')}</p>
+              <section className="feedback-readonly-section">
                 {selected.reply && (
                   <>
-                    <h3 className="mt-4 font-bold">{t('adminFeedback.valoParkingResponse')}</h3>
+                    <h3 className="feedback-response-heading"><MessageSquare size={15} aria-hidden="true" />{t('adminFeedback.valoParkingResponse')}{(selected.reply?.updatedAt || selected.reply?.repliedAt) && <time className="feedback-current-response-time">{date(selected.reply.updatedAt || selected.reply.repliedAt, locale)}</time>}</h3>
                     <p className="mt-2 whitespace-pre-wrap break-words text-sm">
                       {selected.reply.content}
                     </p>
@@ -355,11 +364,11 @@ export default function FeedbackManagement() {
             ) : (
               <form
                 onSubmit={save}
-                className="mt-6 border-t border-white/10 pt-5"
+                className="feedback-response-form mt-4 border-t border-white/10 pt-4"
               >
-                <h3 className="font-bold">{t('adminFeedback.officialResponseValoParking')}</h3>
+                <h3 className="feedback-response-heading"><MessageSquare size={15} aria-hidden="true" />{t('adminFeedback.officialResponseValoParking')}{(selected.reply?.updatedAt || selected.reply?.repliedAt) && <time className="feedback-current-response-time">{date(selected.reply.updatedAt || selected.reply.repliedAt, locale)}</time>}</h3>
                 {selected.reply && (
-                  <div className="mt-3 rounded-lg bg-white/5 p-3">
+                  <div className="feedback-published-response">
                     <p className="text-xs text-white/50">{t('adminFeedback.currentPublishedResponse')}</p>
                     <p className="mt-2 whitespace-pre-wrap break-words text-sm">
                       {selected.reply.content}
@@ -372,7 +381,7 @@ export default function FeedbackManagement() {
                 <label className="mt-3 block text-sm">{t('adminFeedback.response')}<textarea
                     required
                     maxLength={2000}
-                    rows={5}
+                    rows={3}
                     value={reply}
                     onChange={(e) => setReply(e.target.value)}
                     className={`${inputClass} mt-2 w-full`}
@@ -383,7 +392,7 @@ export default function FeedbackManagement() {
                 </p>
                 <button
                   disabled={saving || conflict || !reply.trim()}
-                  className="mt-4 rounded-xl bg-yellow-300 px-4 py-3 text-sm font-bold text-black disabled:opacity-40"
+                  className="feedback-response-send mt-3 rounded-lg bg-yellow-300 px-4 py-2 text-sm font-bold text-black disabled:opacity-40"
                 >
                   {saving
                     ? t('adminFeedback.saving')
@@ -393,23 +402,11 @@ export default function FeedbackManagement() {
                 </button>
               </form>
             )}
-            {selected.replyHistory?.length > 0 && (
-              <details className="mt-5 border-t border-white/10 pt-4">
-                <summary className="cursor-pointer text-sm text-white/60">{t('adminFeedback.internalResponseHistory')}</summary>
-                {selected.replyHistory.map((entry, index) => (
-                  <div key={index} className="mt-3 rounded-lg bg-white/5 p-3">
-                    <p className="text-xs text-white/40">
-                      {t('adminFeedback.revision', { revision: entry.revision })} · {date(entry.changedAt, locale)}
-                    </p>
-                    <p className="mt-2 whitespace-pre-wrap break-words text-sm">
-                      {entry.content}
-                    </p>
-                  </div>
-                ))}
-              </details>
-            )}
+
           </>
         )}
+        </div>
+        <footer className="feedback-detail-footer"><button type="button" disabled={saving} onClick={close} className="feedback-detail-close">{t('adminFeedback.close')}</button></footer>
       </dialog>
     </div>
   );

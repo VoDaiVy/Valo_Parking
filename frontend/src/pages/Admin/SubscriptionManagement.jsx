@@ -1,3 +1,5 @@
+import StaffMembershipDetails from '../Staff/components/StaffMembershipDetails';
+import { staffCustomer, staffVehicleText, staffVehicles } from '../Staff/components/staffMembershipDisplay';
 import AnimatedNumber from '../../components/AnimatedNumber';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -7,6 +9,7 @@ import {
   Clock3,
   Crown,
   Filter,
+  Eye,
   Globe2,
   Car,
   ParkingCircle,
@@ -26,6 +29,8 @@ import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
 import AdminSelect from '../../components/Admin/AdminSelect';
 import '../Staff/components/staffManagement.css';
 import '../Staff/components/staffSubscriptionsPagination.css';
+import '../Staff/components/staffMembershipDetails.css';
+import '../Staff/components/managementActions.css';
 import { getPaginationPages } from '../Staff/sessionPagination.js';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import SubscriptionDeepLink from './SubscriptionDeepLink.jsx';
@@ -174,23 +179,30 @@ function MembershipRow({ sub, index, cardRef, isAdmin, onOpen }) {
   const packageType = sub.ticketPackage?.type || '';
   const displayUser = getDisplayUser(sub, t);
   const vehicles = displayUser?.vehicles || [];
-  const vehicleText = vehicles.length ? t('subscriptionUi.vehicleCount', { count: vehicles.length }) : t('subscriptionUi.noVehicleShort');
+  const staffUser = staffCustomer(displayUser, t);
+  const registeredVehicles = staffVehicles(displayUser) || [];
+  const vehicleText = isAdmin ? (vehicles.length ? t('subscriptionUi.vehicleCount', { count: vehicles.length }) : t('subscriptionUi.noVehicleShort')) : staffVehicleText(displayUser, t);
 
   if (isAdmin) return <tr ref={cardRef} data-package-type={packageType} className="admin-vip-row" onClick={() => onOpen(sub)}>
-    <td><button type="button" className="vip-open flex w-full items-center gap-3 text-left" onClick={(event) => { event.stopPropagation(); onOpen(sub); }} aria-label={t('subscriptionUi.viewVehicles', { name: displayUser?.username || t('subscriptionUi.unknownUser') })}>
-      <span className="min-w-0"><span className="block truncate text-white" title={displayUser?.username}>{displayUser?.username || t('subscriptionUi.unknownUser')}</span><span className="vip-secondary block truncate" title={displayUser?.email}>{displayUser?.email || t('subscriptionUi.noEmailShort')}</span></span>
+    <td data-label={t('subscriptionUi.customer')}><button type="button" className="vip-open flex w-full items-center gap-3 text-left" onClick={(event) => { event.stopPropagation(); onOpen(sub); }} aria-label={t('subscriptionUi.viewVehicles', { name: displayUser?.username || t('adminPresentation.valoUser') })}>
+      <span className="min-w-0"><span className="block truncate text-white" title={displayUser?.username}>{displayUser?.username || t('adminPresentation.valoUser')}</span><span className="vip-secondary block truncate" title={displayUser?.email}>{displayUser?.email || t('adminPresentation.accountUnavailable')}</span></span>
     </button></td>
-    <td><p className="truncate text-white" title={sub.ticketPackage?.name}>{sub.ticketPackage?.name || t('subscriptionUi.unknownPackage')}</p>{packageType && <span className={`vip-type inline-flex rounded-full border px-2 py-0.5 ${getPackageClass(packageType)}`}>{t(`adminPages.ticketUi.types.${packageType}`, { defaultValue: titleCase(packageType) })}</span>}</td>
-    <td><div className="flex flex-wrap gap-1">{sub.slots?.length ? sub.slots.map((slot) => <SlotBadge key={`${slot.floorId?._id || slot.floorId}-${slot.slotCode}`} slot={slot} />) : <SlotBadge />}</div></td>
-    <td><p className="text-[#e8d5ad]">{formatCurrency(sub.amount, language)}</p>{sub.paymentStatus && <p className="vip-secondary">{t(`walletPage.statuses.${sub.paymentStatus}`, { defaultValue: titleCase(sub.paymentStatus) })}</p>}</td>
-    <td><p>{formatDate(sub.validFrom, t('subscriptionUi.unavailable'), language)} - {formatDate(sub.expireAt, t('subscriptionUi.unavailable'), language)}</p>{remaining !== null && remaining >= 0 && <p className="vip-secondary">{remaining === 0 ? t('subscriptionUi.expiresToday') : t('subscriptionUi.daysLeft', { count: remaining })}</p>}</td>
-    <td><StatusBadge status={sub.status} /></td>
-    <td className="vip-vehicles"><div className="vip-vehicle-list">{vehicles.length ? vehicles.map((plate, index) => <span key={`${plate}-${index}`}>{plate}</span>) : <span>{vehicleText}</span>}</div></td>
+    <td data-label={t('subscriptionUi.package')}><p className="truncate text-white" title={sub.ticketPackage?.name}>{sub.ticketPackage?.name || t('subscriptionUi.unknownPackage')}</p>{packageType && <span className={`vip-type inline-flex rounded-full border px-2 py-0.5 ${getPackageClass(packageType)}`}>{t(`adminPages.ticketUi.types.${packageType}`, { defaultValue: titleCase(packageType) })}</span>}</td>
+    <td data-label={t('subscriptionUi.vipSlot')}><div className="flex flex-wrap gap-1">{sub.slots?.length ? sub.slots.map((slot) => <SlotBadge key={`${slot.floorId?._id || slot.floorId}-${slot.slotCode}`} slot={slot} />) : <SlotBadge />}</div></td>
+    <td data-label={t('subscriptionUi.amount')}><p className="text-[#e8d5ad]">{formatCurrency(sub.amount, language)}</p>{sub.paymentStatus && <p className="vip-secondary">{t(`walletPage.statuses.${sub.paymentStatus}`, { defaultValue: titleCase(sub.paymentStatus) })}</p>}</td>
+    <td data-label={t('subscriptionUi.period')}><p>{formatDate(sub.validFrom, t('subscriptionUi.unavailable'), language)} - {formatDate(sub.expireAt, t('subscriptionUi.unavailable'), language)}</p>{remaining !== null && remaining >= 0 && <p className="vip-secondary">{remaining === 0 ? t('subscriptionUi.expiresToday') : t('subscriptionUi.daysLeft', { count: remaining })}</p>}</td>
+    <td data-label={t('subscriptionUi.status')}><StatusBadge status={sub.status} /></td>
+    <td data-label={t('subscriptionUi.customerVehicles')} className="vip-vehicles"><div className="vip-vehicle-list">{vehicles.length ? vehicles.map((plate, index) => <span key={`${plate}-${index}`}>{plate}</span>) : <span>{vehicleText}</span>}</div></td>
+    <td data-label={t('staffCustomer.actions')} className="management-actions-cell vip-actions-cell"><button type="button" className="vip-details-action" aria-label={t('staffMembershipDetails.openDetails', { name: sub.ticketPackage?.name || t('subscriptionUi.unknownPackage') })} aria-haspopup="dialog" title={t('staffPackageDetails.viewDetails')} onClick={(event) => { event.stopPropagation(); onOpen(sub); }}><Eye size={19} aria-hidden="true" /></button></td>
   </tr>;
 
   return (
     <article
       ref={cardRef}
+      role="button" tabIndex={0} aria-haspopup="dialog"
+      aria-label={t('staffMembershipDetails.openDetails', { name: sub.ticketPackage?.name || t('subscriptionUi.unknownPackage') })}
+      onClick={() => onOpen(sub)}
+      onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(sub); } }}
       className="g3-membership-row group relative overflow-hidden rounded-2xl border border-white/10 bg-[#10141d]/80 transition duration-200 hover:-translate-y-0.5 hover:border-white/20 hover:bg-[#141a25] motion-reduce:transform-none motion-reduce:transition-none"
       style={{ animationDelay: `${index * 35}ms` }}
     >
@@ -202,14 +214,11 @@ function MembershipRow({ sub, index, cardRef, isAdmin, onOpen }) {
               <UserRound size={17} />
             </div>
             <div className="min-w-0">
-      <h3 className="truncate text-sm font-black text-white sm:text-base">{displayUser?.username || t('subscriptionUi.unknownUser')}</h3>
-              <p className="mt-0.5 truncate text-xs font-semibold text-slate-400">{displayUser?.email || t('subscriptionUi.noEmailShort')}</p>
+      <h3 className="truncate text-sm font-black text-white sm:text-base">{staffUser.name}</h3>
+              <p className="mt-0.5 truncate text-xs font-semibold text-slate-400">{staffUser.email}</p>
             </div>
           </div>
-          <button type="button" onClick={() => onOpen(sub)} className="mt-2 inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300" aria-label={t('subscriptionUi.viewVehicles', { name: displayUser?.username || t('subscriptionUi.unknownUser') })}>
-            <Car size={14} />
-            {vehicleText}<ChevronRight size={13} />
-          </button>
+          <span className={`staff-vip-vehicle-summary ${registeredVehicles.length ? 'has-vehicles' : ''}`}><Car size={14} aria-hidden="true" />{vehicleText}{registeredVehicles.length > 0 && <ChevronRight size={13} aria-hidden="true" />}</span>
         </div>
 
         <div className="flex items-start justify-between gap-3 md:block">
@@ -248,7 +257,7 @@ function MembershipRow({ sub, index, cardRef, isAdmin, onOpen }) {
           <div className="text-right text-xs font-semibold text-slate-400 md:text-left">
             <p>{formatDate(sub.validFrom, t('subscriptionUi.unavailable'), language)}</p>
             <p className="mt-1 text-slate-500">{t('subscriptionUi.to')} {formatDate(sub.expireAt, t('subscriptionUi.unavailable'), language)}</p>
-            {remaining !== null && remaining >= 0 && (
+            {!['cancelled', 'expired'].includes(sub.status) && remaining !== null && remaining >= 0 && (
               <p className={`mt-1 ${remaining <= 30 ? 'text-amber-300' : 'text-slate-500'}`}>
                 {remaining === 0 ? t('subscriptionUi.expiresToday') : t('subscriptionUi.daysLeft', { count: remaining })}
               </p>
@@ -260,6 +269,7 @@ function MembershipRow({ sub, index, cardRef, isAdmin, onOpen }) {
           <span className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-500 md:hidden">{t('subscriptionUi.status')}</span>
           <StatusBadge status={sub.status} />
         </div>
+        <div className="staff-vip-actions"><button type="button" title={t('staffPackageDetails.viewDetails')} aria-label={t('staffMembershipDetails.openDetails', { name: sub.ticketPackage?.name || t('subscriptionUi.unknownPackage') })} aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); onOpen(sub); }}><Eye size={19} aria-hidden="true" /></button></div>
       </div>
     </article>
   );
@@ -511,10 +521,11 @@ export default function SubscriptionManagement() {
   }, [subscriptions, pendingTransfers.length, isAdmin]);
 
   const [staffPage, setStaffPage] = useState(1);
+  const [staffPageSize, setStaffPageSize] = useState(3);
   const staffRowsRef = useRef(null);
-  const staffTotalPages = Math.max(1, Math.ceil(filteredSubscriptions.length / 6));
+  const staffTotalPages = Math.max(1, Math.ceil(filteredSubscriptions.length / staffPageSize));
   const staffCurrentPage = Math.min(staffPage, staffTotalPages);
-  const staffVisibleSubscriptions = filteredSubscriptions.slice((staffCurrentPage - 1) * 6, staffCurrentPage * 6);
+  const staffVisibleSubscriptions = filteredSubscriptions.slice((staffCurrentPage - 1) * staffPageSize, staffCurrentPage * staffPageSize);
   useEffect(() => {
     if (isAdmin || staffPage <= staffTotalPages) return;
     const timer = setTimeout(() => setStaffPage(staffTotalPages), 0);
@@ -526,10 +537,10 @@ export default function SubscriptionManagement() {
 
   const [adminPage, setAdminPage] = useState(null);
   const [detailMembership, setDetailMembership] = useState(null);
-  const adminTotalPages = Math.max(1, Math.ceil(visibleSubscriptions.length / 10));
+  const adminTotalPages = Math.max(1, Math.ceil(visibleSubscriptions.length / 6));
   const linkedIndex = verifiedLinkedId ? visibleSubscriptions.findIndex((sub) => sub._id === verifiedLinkedId) : -1;
-  const adminCurrentPage = Math.min(adminPage ?? (linkedIndex >= 0 ? Math.floor(linkedIndex / 10) + 1 : 1), adminTotalPages);
-  const adminVisibleSubscriptions = visibleSubscriptions.slice((adminCurrentPage - 1) * 10, adminCurrentPage * 10);
+  const adminCurrentPage = Math.min(adminPage ?? (linkedIndex >= 0 ? Math.floor(linkedIndex / 6) + 1 : 1), adminTotalPages);
+  const adminVisibleSubscriptions = visibleSubscriptions.slice((adminCurrentPage - 1) * 6, adminCurrentPage * 6);
   const adminRowsRef = useRef(null);
   useEffect(() => {
     if (!isAdmin) return undefined;
@@ -630,7 +641,7 @@ export default function SubscriptionManagement() {
             value={statusFilter}
             onChange={(value) => { setStatusFilter(value); if (!isAdmin) setStaffPage(1); else setAdminPage(1); }}
             options={[
-              { value: 'all', label: t('subscriptionUi.allStatuses') },
+              { value: 'all', label: t(isAdmin ? 'subscriptionUi.allStatuses' : 'staffMembershipDetails.allStatuses') },
               ...statusOptions.map((status) => ({ value: status, label: t(`subscriptionStatus.${status}`, { defaultValue: titleCase(status) }) })),
             ]}
             icon={Filter}
@@ -697,6 +708,7 @@ export default function SubscriptionManagement() {
             <span>{t('subscriptionUi.amount')}</span>
             <span>{t('subscriptionUi.period')}</span>
             <span>{t('subscriptionUi.status')}</span>
+            <span className="staff-vip-actions-heading">{t('staffCustomer.actions')}</span>
           </div>}
 
           <div className={isAdmin ? 'admin-vip-scroll' : 'staff-membership-scroll'} ref={isAdmin ? adminRowsRef : staffRowsRef} tabIndex={isAdmin ? 0 : undefined} role={isAdmin ? 'region' : undefined} aria-label={isAdmin ? t('subscriptionUi.membershipList') : undefined}>
@@ -733,8 +745,8 @@ export default function SubscriptionManagement() {
               )}
             </div>
           ) : (
-            isAdmin ? <table className="admin-vip-table">
-              <thead><tr>{[t('subscriptionUi.customer'), t('subscriptionUi.package'), t('subscriptionUi.vipSlot'), t('subscriptionUi.amount'), t('subscriptionUi.period'), t('subscriptionUi.status'), t('subscriptionUi.customerVehicles')].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+            isAdmin ? <table className="admin-responsive-table admin-vip-table">
+              <thead><tr>{[t('subscriptionUi.customer'), t('subscriptionUi.package'), t('subscriptionUi.vipSlot'), t('subscriptionUi.amount'), t('subscriptionUi.period'), t('subscriptionUi.status'), t('subscriptionUi.customerVehicles')].map((label) => <th scope="col" key={label}>{label}</th>)}<th scope="col" className="management-actions-heading vip-actions-heading">{t('staffCustomer.actions')}</th></tr></thead>
               <tbody>{adminVisibleSubscriptions.map((sub, index) => <MembershipRow key={sub._id} sub={sub} index={index} isAdmin onOpen={setDetailMembership} cardRef={sub._id === verifiedLinkedId ? cardRef : undefined} />)}</tbody>
             </table> : <div className="g3-membership-rows space-y-2">
               {(isAdmin ? visibleSubscriptions : staffVisibleSubscriptions).map((sub, index) => (
@@ -768,7 +780,7 @@ export default function SubscriptionManagement() {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/5 text-gray-400"><UserRound size={20} aria-hidden="true" /></span>
-                      <div className="min-w-0"><p className="break-words text-sm font-semibold">{getDisplayUser(detailMembership, t)?.username || t('subscriptionUi.unknownUser')}</p><p className="mt-0.5 break-all text-xs text-gray-400">{getDisplayUser(detailMembership, t)?.email || t('subscriptionUi.noEmail')}</p></div>
+                      <div className="min-w-0"><p className="break-words text-sm font-semibold">{getDisplayUser(detailMembership, t)?.username || t('adminPresentation.valoUser')}</p><p className="mt-0.5 break-all text-xs text-gray-400">{getDisplayUser(detailMembership, t)?.email || t('adminPresentation.accountUnavailable')}</p></div>
                     </div>
                     <StatusBadge status={detailMembership.status} />
                   </div>
@@ -795,46 +807,13 @@ export default function SubscriptionManagement() {
             </div>
           </div>
         </Dialog>}
-        {detailMembership && !isAdmin && <Dialog open onClose={() => setDetailMembership(null)} className="relative z-[80]">
-          <div className="fixed inset-0 bg-black/75 backdrop-blur-sm" aria-hidden="true" />
-          <div className="fixed inset-0 overflow-y-auto p-4 sm:p-8">
-            <div className="flex min-h-full items-center justify-center">
-              <DialogPanel className="w-full max-w-2xl overflow-hidden rounded-3xl border border-emerald-300/20 bg-[#0d1418] text-white shadow-2xl">
-                <div className="flex items-start justify-between gap-4 border-b border-white/10 bg-gradient-to-br from-emerald-400/10 to-transparent p-6">
-                  <div><p className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-300"><Crown size={15} /> {t('subscriptionUiExtra.badge', { defaultValue: 'VIP Subscriptions' })}</p><DialogTitle className="text-2xl font-bold">{detailMembership.ticketPackage?.name || t('subscriptionUi.unknownPackage')}</DialogTitle><div className="mt-3"><StatusBadge status={detailMembership.status} /></div></div>
-                  <button type="button" autoFocus onClick={() => setDetailMembership(null)} className="rounded-xl border border-white/10 p-2.5 text-slate-400 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300" aria-label={t('subscriptionUi.close')}><X size={20} /></button>
-                </div>
-                <div className="space-y-6 p-6">
-                  <div className="flex items-center gap-3"><span className="rounded-xl bg-white/5 p-3 text-slate-400"><UserRound size={22} /></span><div className="min-w-0"><p className="break-words font-bold">{getDisplayUser(detailMembership, t)?.username || t('subscriptionUi.unknownUser')}</p><p className="break-all text-sm text-slate-400">{getDisplayUser(detailMembership, t)?.email || t('subscriptionUi.noEmail')}</p></div></div>
-                  <section className="rounded-2xl border border-emerald-300/20 bg-emerald-300/[0.04] p-4" aria-label={t('subscriptionUi.customerVehicles')}>
-                    <h3 className="flex items-center gap-2 font-bold text-emerald-200"><Car size={19} /> {t('subscriptionUi.registeredPlates')} <span className="ml-auto rounded-full bg-emerald-300/10 px-2.5 py-0.5 text-sm">{getDisplayUser(detailMembership, t)?.vehicles?.length || 0}</span></h3>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-400">{t('subscriptionUi.customerVehicles')}</p>
-                    <div className="mt-4 grid gap-3 sm:grid-cols-2">{(getDisplayUser(detailMembership, t)?.vehicles || []).map((plate, index) => <div key={`${plate}-${index}`} className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#101c21] p-3"><Car size={20} className="shrink-0 text-emerald-300" /><span className="break-all font-mono text-lg font-bold tracking-wider">{plate}</span></div>)}</div>
-                    {!getDisplayUser(detailMembership, t)?.vehicles?.length && <p className="py-4 text-sm text-slate-400">{t('subscriptionUi.noVehicle')}</p>}
-                    {detailMembership.currentOwners?.length > 1 && <div className="mt-3 space-y-2 border-t border-white/10 pt-3">{detailMembership.currentOwners.map((owner, index) => <p key={owner._id || index} className="break-words text-xs text-slate-400">{owner.username || owner.email || t('subscriptionUi.unknownCustomer')}: {owner.vehicles?.join(', ') || t('subscriptionUi.noVehicleShort')}</p>)}</div>}
-                  </section>
-                  <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
-                    {[
-                      [t('subscriptionUi.package'), t(`adminPages.ticketUi.types.${detailMembership.ticketPackage?.type}`, { defaultValue: titleCase(detailMembership.ticketPackage?.type) })],
-                      [t('subscriptionUi.vipSlot'), detailMembership.slots?.map((slot) => `${slot.floorId?.name || t('subscriptionUi.floor')} ${slot.slotCode}`).join(', ') || t('subscriptionUi.notAssigned')],
-                      [t('subscriptionUi.amount'), formatCurrency(detailMembership.amount, language)],
-                      [t('walletPage.status'), t(`walletPage.statuses.${detailMembership.paymentStatus}`, { defaultValue: titleCase(detailMembership.paymentStatus) })],
-                      [t('subscriptionDetails.validFrom'), formatDate(detailMembership.validFrom, t('subscriptionUi.unavailable'), language)],
-                      [t('subscriptionDetails.expiresAt'), formatDate(detailMembership.expireAt, t('subscriptionUi.unavailable'), language)],
-                    ].map(([label, value]) => <div key={label} className="rounded-xl border border-white/5 bg-white/[0.02] p-3"><dt className="text-xs text-slate-400">{label}</dt><dd className="mt-1.5 break-words font-semibold">{value}</dd></div>)}
-                  </dl>
-                </div>
-              </DialogPanel>
-            </div>
-          </div>
-        </Dialog>}
+        {detailMembership && !isAdmin && <StaffMembershipDetails sub={detailMembership} user={getDisplayUser(detailMembership, t)} onClose={() => setDetailMembership(null)} formatDate={formatDate} formatCurrency={formatCurrency} remaining={daysUntil(detailMembership.expireAt)} StatusBadge={StatusBadge} />}
         {!isAdmin && <nav className="staff-membership-pagination g3-pagination" aria-label={t('subscriptionPagination.pages')}>
           <span>{loading || subscriptionError ? t('subscriptionUi.subscriptionUnavailable') : t('subscriptionPagination.pageSummary', { current: staffCurrentPage, total: staffTotalPages, count: filteredSubscriptions.length })}</span>
           <div className="staff-membership-page-controls">
+            <AdminSelect value={staffPageSize} onChange={(value) => { setStaffPageSize(value); setStaffPage(1); }} options={[3, 5, 10].map(value => ({ value, label: t('staffTicketPackages.perPage', { count: value }) }))} icon={null} ariaLabel={t('staffTicketPackages.pageSize')} menuAnchor="top end" menuClassName="staff-vip-pagination-menu" />
             <button type="button" data-nav="prev" aria-label={t('subscriptionPagination.previousPage')} disabled={loading || Boolean(subscriptionError) || staffCurrentPage === 1} onClick={() => setStaffPage(staffCurrentPage - 1)}><ChevronLeft size={15} aria-hidden="true" />{t('subscriptionPagination.previous')}</button>
-            {!loading && !subscriptionError && getPaginationPages(staffCurrentPage, staffTotalPages).map(page => typeof page === 'number'
-              ? <button type="button" key={page} aria-current={page === staffCurrentPage ? 'page' : undefined} onClick={() => setStaffPage(page)}>{page}</button>
-              : <span key={page} aria-hidden="true">...</span>)}
+            <span aria-current="page">{staffCurrentPage} / {staffTotalPages}</span>
             <button type="button" data-nav="next" aria-label={t('subscriptionPagination.nextPage')} disabled={loading || Boolean(subscriptionError) || staffCurrentPage === staffTotalPages} onClick={() => setStaffPage(staffCurrentPage + 1)}>{t('subscriptionPagination.next')}<ChevronRight size={15} aria-hidden="true" /></button>
           </div>
         </nav>}
