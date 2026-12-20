@@ -482,7 +482,8 @@ async function checkVIPSubscriptions(app) {
             status: { $in: ['active', 'transfer_locked'] }, expireAt: { $gt: now },
           }).session(transaction);
           if (!remaining) {
-            await Subscription.updateOne({ _id: updated.sourceSubscriptionId,
+            await Subscription.updateOne({
+              _id: updated.sourceSubscriptionId,
               status: 'active', expireAt: { $lte: now },
             }, { $set: { status: 'expired' } }, { session: transaction });
           }
@@ -542,7 +543,8 @@ async function checkVIPSubscriptions(app) {
 
           for (const selected of expiringSubscription.slots) {
             const slotCode = String(selected.slotCode).trim().toUpperCase();
-            const slot = await Slot.findOne({ floorID: selected.floorId, slotNumber: slotCode,
+            const slot = await Slot.findOne({
+              floorID: selected.floorId, slotNumber: slotCode,
               reservedFor: expiringSubscription.user, reservedByEntitlementId: null,
               $or: [{ reservedBySubscriptionId: expiringSubscription._id }, { reservedBySubscriptionId: null }],
             }).session(transaction);
@@ -551,16 +553,19 @@ async function checkVIPSubscriptions(app) {
               // Historical shared slots may lack a subscription reference. Only
               // infer ownership from this source's slot list when no live right
               // claims it; never clear a newer same-owner reservation.
-              const entitlementClaim = await MembershipSlotEntitlement.exists({ floorId: selected.floorId, slotCode,
+              const entitlementClaim = await MembershipSlotEntitlement.exists({
+                floorId: selected.floorId, slotCode,
                 status: { $in: ['active', 'transfer_locked'] }, expireAt: { $gt: now },
               }).session(transaction);
-              const subscriptionClaim = await Subscription.exists({ _id: { $ne: sub._id },
+              const subscriptionClaim = await Subscription.exists({
+                _id: { $ne: sub._id },
                 status: 'active', paymentStatus: 'paid', expireAt: { $gt: now },
                 slots: { $elemMatch: { floorId: selected.floorId, slotCode } },
               }).session(transaction);
               if (entitlementClaim || subscriptionClaim) continue;
             }
-            await Slot.updateOne({ _id: slot._id, reservedFor: expiringSubscription.user,
+            await Slot.updateOne({
+              _id: slot._id, reservedFor: expiringSubscription.user,
               reservedByEntitlementId: null,
               reservedBySubscriptionId: slot.reservedBySubscriptionId || null,
               $or: [{ reservedUntil: { $lte: now } }, { reservedUntil: null }],
@@ -629,6 +634,35 @@ function checkBookingWalletPayments(app) {
     console.error('[ParkingScheduler] Booking wallet payment check failed:', error.message));
 }
 
+async function checkPendingEarlyMoves(app) {
+  try {
+    const now = new Date();
+    const pendingSessions = await Session.find({
+      status: 'active',
+      'earlyCheckIn.pendingMoveToSlot': { $ne: null },
+      'earlyCheckIn.pendingMoveAt': { $lte: now },
+      'earlyCheckIn.moveNotifiedAt': null,
+    }).lean();
+
+    for (const sess of pendingSessions) {
+      await Session.updateOne(
+        { _id: sess._id, 'earlyCheckIn.moveNotifiedAt': null },
+        { $set: { 'earlyCheckIn.moveNotifiedAt': now } }
+      );
+      if (sess.userId) {
+        const moveMsg = `Đã đến giờ mở phiên Booking! Vui lòng di chuyển xe ${sess.licensePlate} từ ô tạm ${sess.parkingSlot} sang ô Booking ${sess.earlyCheckIn.pendingMoveToSlot} để tránh vi phạm.`;
+        notifTriggers.sendDirectUserNotification?.(app, sess.userId, {
+          title: 'Đến giờ dời xe sang ô Booking',
+          message: moveMsg,
+          type: 'BOOKING_MOVE_NOW',
+        }).catch(() => { });
+      }
+    }
+  } catch (err) {
+    console.error('[ParkingScheduler] Lỗi checkPendingEarlyMoves:', err.message);
+  }
+}
+
 async function checkExpiredHolds(app) {
   try {
     const BookingHold = require('../models/BookingHold');
@@ -665,6 +699,142 @@ async function checkExpiredHolds(app) {
     }
   } catch (err) {
     console.error('[ParkingScheduler] Lỗi checkExpiredHolds:', err.message);
+  }
+}
+
+/**
+ * Watchdog: Upgrade stale CHECKED_IN_PENDING_PARK -> OVERDUE_TRANSIT
+ * and stale EXITING_TO_GATE -> OVERDUE_EXIT every scheduler tick (30-60s),
+ * emitting Socket.IO updates even when the AI Camera modal is closed.
+ */
+async function checkOverdueSlotTransits(app) {
+  try {
+    const Slot = require('../models/Slot');
+    const SlotAuditLog = require('../models/SlotAuditLog');
+    const now = new Date();
+    const transitMins = Math.max(1, Number(process.env.TRANSIT_TIMEOUT_MINUTES) || 3);
+    const exitMins = Math.max(1, Number(process.env.EXIT_TIMEOUT_MINUTES) || 3);
+    const transitTimeoutMs = transitMins * 60 * 1000;
+    const exitTimeoutMs = exitMins * 60 * 1000;
+
+    const candidates = await Slot.find({
+      'aiObservation.violationType': { $in: ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'] },
+    }).lean();
+
+    if (!candidates || candidates.length === 0) return;
+
+    const sessionIds = candidates
+      .map((s) => s.aiObservation?.sessionId)
+      .filter(Boolean);
+
+    const activeSessions = sessionIds.length > 0
+      ? await Session.find({ _id: { $in: sessionIds } }).select('_id licensePlate parkingSlot status checkInTime').lean()
+      : [];
+    const sessionMap = new Map(activeSessions.map((s) => [String(s._id), s]));
+
+    let changedCount = 0;
+
+    for (const slot of candidates) {
+      const obs = slot.aiObservation || {};
+      const vType = obs.violationType;
+      const sess = obs.sessionId ? sessionMap.get(String(obs.sessionId)) : null;
+
+      // If session is no longer active (completed/cancelled), clean up stale transit state
+      if (obs.sessionId && (!sess || sess.status !== 'active')) {
+        await Slot.updateOne(
+          { _id: slot._id },
+          {
+            $set: {
+              status: slot.status === 'maintenance' ? 'maintenance' : 'available',
+              'aiObservation.occupied': false,
+              'aiObservation.violationType': null,
+              'aiObservation.isViolation': false,
+              'aiObservation.violationMessage': null,
+              'aiObservation.sessionId': null,
+              'aiObservation.exitingSince': null,
+              'aiObservation.overdueSince': null,
+            },
+          }
+        );
+        changedCount += 1;
+        continue;
+      }
+
+      if (vType === 'CHECKED_IN_PENDING_PARK' && sess) {
+        const refTime = sess.checkInTime ? new Date(sess.checkInTime).getTime() : 0;
+        if (refTime > 0 && (now.getTime() - refTime) > transitTimeoutMs) {
+          const checkInStr = new Date(sess.checkInTime).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+          const msg = `Vehicle ${sess.licensePlate} checked in at ${checkInStr} and has not arrived at slot ${slot.slotNumber} for over ${transitMins} min!`;
+          await Slot.updateOne(
+            { _id: slot._id },
+            {
+              $set: {
+                'aiObservation.violationType': 'OVERDUE_TRANSIT',
+                'aiObservation.isViolation': true,
+                'aiObservation.overdueSince': now,
+                'aiObservation.violationMessage': msg,
+              },
+            }
+          );
+          await SlotAuditLog.create({
+            slotId: slot._id,
+            slotCode: slot.slotNumber,
+            floorId: slot.floorID,
+            changeType: 'WARNING_ISSUED',
+            violationType: 'OVERDUE_TRANSIT',
+            detectedPlate: sess.licensePlate,
+            expectedSlot: slot.slotNumber,
+            expectedPlate: sess.licensePlate,
+            violationMessage: msg,
+            status: 'PENDING',
+            sessionId: sess._id,
+          });
+          changedCount += 1;
+        }
+      } else if (vType === 'EXITING_TO_GATE' && sess) {
+        const exitRef = obs.exitingSince || obs.lastScannedAt;
+        const exitMs = exitRef ? new Date(exitRef).getTime() : 0;
+        if (exitMs > 0 && (now.getTime() - exitMs) > exitTimeoutMs) {
+          const leftStr = new Date(exitMs).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+          const msg = `Vehicle ${sess.licensePlate} left slot ${slot.slotNumber} at ${leftStr} (over ${exitMins} min ago) and has not checked out at exit gate!`;
+          await Slot.updateOne(
+            { _id: slot._id },
+            {
+              $set: {
+                'aiObservation.violationType': 'OVERDUE_EXIT',
+                'aiObservation.isViolation': true,
+                'aiObservation.overdueSince': now,
+                'aiObservation.violationMessage': msg,
+              },
+            }
+          );
+          await SlotAuditLog.create({
+            slotId: slot._id,
+            slotCode: slot.slotNumber,
+            floorId: slot.floorID,
+            changeType: 'WARNING_ISSUED',
+            violationType: 'OVERDUE_EXIT',
+            detectedPlate: sess.licensePlate,
+            expectedSlot: slot.slotNumber,
+            expectedPlate: sess.licensePlate,
+            violationMessage: msg,
+            status: 'PENDING',
+            sessionId: sess._id,
+          });
+          changedCount += 1;
+        }
+      }
+    }
+
+    if (changedCount > 0 && app) {
+      const io = app.get('io');
+      if (io) {
+        io.emit('parking:slots_updated', { source: 'scheduler_overdue_watchdog', count: changedCount });
+      }
+      console.log(`[ParkingScheduler] Updated ${changedCount} overdue transit/exit slot(s).`);
+    }
+  } catch (err) {
+    console.error('[ParkingScheduler] checkOverdueSlotTransits error:', err.message);
   }
 }
 
@@ -726,6 +896,9 @@ function startScheduler(app) {
     checkExpiredHolds(app).catch((err) =>
       console.error('[ParkingScheduler] Interval checkExpiredHolds error:', err.message)
     );
+    checkPendingEarlyMoves(app).catch((err) =>
+      console.error('[ParkingScheduler] Interval checkPendingEarlyMoves error:', err.message)
+    );
     checkExpiredMembershipTransfers().catch((err) =>
       console.error('[ParkingScheduler] Transfer hold interval error:', err.message)
     );
@@ -734,6 +907,9 @@ function startScheduler(app) {
     );
     checkVIPSubscriptions(app).catch((err) =>
       console.error('[ParkingScheduler] VIP subscription interval error:', err.message)
+    );
+    checkOverdueSlotTransits(app).catch((err) =>
+      console.error('[ParkingScheduler] Overdue transit watchdog error:', err.message)
     );
     const abuseDetectionService = require('./abuseDetectionService');
     abuseDetectionService.scanAndAutoBlockAbuse(app).catch((err) =>
@@ -770,10 +946,12 @@ module.exports = {
   checkActiveSessions,
   checkBookings,
   checkExpiredHolds,
+  checkPendingEarlyMoves,
   checkExpiredContracts,
   checkExpiredMembershipTransfers,
   checkVIPSubscriptions,
   checkPendingSubscriptions,
+  checkOverdueSlotTransits,
   getUpcomingMilestone,
   LOW_BALANCE_THRESHOLD,
 };

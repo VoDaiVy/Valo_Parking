@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Slot = require('../models/Slot');
+const SlotMaintenanceLog = require('../models/SlotMaintenanceLog');
 const Booking = require('../models/Booking');
 const Session = require('../models/Session');
 const Vehicle = require('../models/Vehicle');
@@ -95,7 +96,8 @@ function mergeIntervals(rows) {
   return merged;
 }
 
-function prepareOccupancy({ now, capacitySlots, maintenance, sessions, bookings, floorId, vehicleType = 'car' }) {
+function prepareOccupancy({ now, capacitySlots, maintenance, sessions, bookings, floorId, vehicleType = 'car',
+  capacityBreakdown: suppliedBreakdown, scope = null }) {
   const today = targetDateTime(bangkokDateParts(now).date, 0).getTime();
   const physicalKeys = new Set(capacitySlots.map(row => slotKey(row.floorId, row.slotCode)));
   const maintained = new Set(maintenance.map(row => slotKey(row.floorID, row.slotNumber)).filter(key => physicalKeys.has(key)));
@@ -180,7 +182,16 @@ function prepareOccupancy({ now, capacitySlots, maintenance, sessions, bookings,
 
   return {
     today, intervals, reserved, historyFor, unsupportedActiveSessions,
-    totalCapacity: capacity, totalPhysicalCapacity: physicalKeys.size, maintenanceSlotsCount: maintained.size,
+    totalCapacity: capacity,
+    totalPhysicalCapacity: suppliedBreakdown?.physicalCompatible ?? physicalKeys.size,
+    maintenanceSlotsCount: maintained.size,
+    capacityBreakdown: {
+      physicalCompatible: suppliedBreakdown?.physicalCompatible ?? physicalKeys.size,
+      dedicatedOrReserved: suppliedBreakdown?.dedicatedOrReserved ?? 0,
+      maintenance: maintained.size,
+      eligible: capacity,
+    },
+    scope,
   };
 }
 
@@ -237,7 +248,7 @@ function buildUncertainty(predicted, possible, unresolvedActiveVehicles, capacit
 
 function buildDailyOccupancyForecast({ start, now, selectedHour, forecastHorizonHours, ...inputs }) {
   const prepared = prepareOccupancy({ now, ...inputs });
-  const { today, totalCapacity, totalPhysicalCapacity, maintenanceSlotsCount, reserved } = prepared;
+  const { today, totalCapacity, totalPhysicalCapacity, maintenanceSlotsCount, capacityBreakdown, scope, reserved } = prepared;
   const localDate = bangkokDateParts(start).date;
   const { hasHistory, dayCount, sessionCount } = prepared.historyFor(+start);
   const hourlyForecast = buildHours(+start, now, prepared);
@@ -255,6 +266,7 @@ function buildDailyOccupancyForecast({ start, now, selectedHour, forecastHorizon
     ...buildForecastHorizonMetadata({ date: localDate, hour: selectedHour, now, horizonHours: forecastHorizonHours }),
     timeframe: 'day', date: localDate, dayOfWeekName: weekdayFormatter.format(start),
     isToday: +start === today, totalCapacity, totalPhysicalCapacity, maintenanceSlotsCount,
+    capacityBreakdown, scope,
     selectedHour, selectedIndex: selectedHour, selectedForecast: selected, selectedItem: selected,
     peakWindows, hourlyForecast, items: hourlyForecast,
     dataQuality: {
@@ -278,13 +290,24 @@ async function getOccupancyInputs({ start, end, floorId, vehicleType, now }) {
   const scope = floorId ? { floorId } : {};
   // Reuse the published hourly inventory and the same dedicated-space exclusions as booking.
   const { getGeneralBookableSlots } = require('../controllers/bookingController');
-  const [inventory, maintenance, sessions] = await Promise.all([
-    getGeneralBookableSlots(),
-    Slot.find({ ...(floorId ? { floorID: floorId } : {}), retired: { $ne: true }, status: 'maintenance' }).select('floorID slotNumber').lean(),
+  const [inventoryResult, slotDocuments, maintenanceLogs, sessions] = await Promise.all([
+    getGeneralBookableSlots({ start, end, includeBreakdown: true }),
+    Slot.find({ ...(floorId ? { floorID: floorId } : {}), retired: { $ne: true } })
+      .select('_id floorID slotNumber status').lean(),
+    SlotMaintenanceLog.find({
+      startTime: { $lt: end },
+      $or: [{ endTime: { $gt: start } }, { endTime: null }, { endTime: { $exists: false } }],
+    }).select('slotID').lean(),
     Session.find({ ...scope, checkInTime: { $lt: end }, $or: [
       { status: 'completed', checkOutTime: { $gt: since } }, { status: 'active' },
     ] }).select('vehicleId licensePlate entryIdempotencyKey floorId vehicleType status type bookingId checkInTime checkOutTime').lean(),
   ]);
+  // Maintenance is evaluated against the requested forecast interval, not only
+  // against the slot's status at the time this request happens.
+  const maintainedIds = new Set(maintenanceLogs.map(row => String(row.slotID)));
+  const requestedIntervalIncludesNow = start <= now && now < end;
+  const maintenance = slotDocuments.filter(row => maintainedIds.has(String(row._id))
+    || (requestedIntervalIncludesNow && row.status === 'maintenance'));
   const bookings = await Booking.find({ ...scope, status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] }, $or: [
     { scheduledStart: { $lt: end }, scheduledEnd: { $gt: start } },
     { _id: { $in: sessions.filter(row => row.status === 'active' && row.bookingId).map(row => row.bookingId) } },
@@ -307,12 +330,32 @@ async function getOccupancyInputs({ start, end, floorId, vehicleType, now }) {
       || (normalizeLicensePlate(row.licensePlate) && normalizeLicensePlate(vehicle.licensePlate) === normalizeLicensePlate(row.licensePlate)));
     row.vehicleType = linked?.vehicleType || vehicle?.vehicleType;
   }
-  const capacitySlots = inventory.filter(row => {
+  const inventory = inventoryResult.generalSlots;
+  const isCompatible = row => {
     const type = String(row.slotType).toLowerCase();
     return vehicleType !== 'motorcycle' && (!floorId || String(row.floorId) === String(floorId))
       && (type === 'slot' || (['all', 'electric_car'].includes(vehicleType) && type === 'slot-ev'));
-  });
-  return { capacitySlots, maintenance, sessions, bookings, floorId, vehicleType };
+  };
+  const physicalCompatibleSlots = inventoryResult.allSlots.filter(isCompatible);
+  const capacitySlots = inventory.filter(isCompatible);
+  const generalKeys = new Set(capacitySlots.map(row => slotKey(row.floorId, row.slotCode)));
+  const physicalKeys = new Set(physicalCompatibleSlots.map(row => slotKey(row.floorId, row.slotCode)));
+  const scopedInventory = inventoryResult.allSlots.filter(row => !floorId || String(row.floorId) === String(floorId));
+  const floorNames = [...new Set(scopedInventory.map(row => row.floorName).filter(Boolean))];
+  return {
+    capacitySlots, maintenance, sessions, bookings, floorId, vehicleType,
+    capacityBreakdown: {
+      physicalCompatible: physicalKeys.size,
+      dedicatedOrReserved: [...physicalKeys].filter(key => !generalKeys.has(key)).length,
+    },
+    scope: {
+      floorId: floorId ? String(floorId) : null,
+      floorName: floorId ? floorNames[0] || null : null,
+      vehicleType,
+      start: start.toISOString(),
+      end: end.toISOString(),
+    },
+  };
 }
 
 async function getDailyOccupancyForecast({ date, hour, selectedIndex, floorId, vehicleType, forecastHorizonHours, now = new Date() }) {
@@ -354,10 +397,11 @@ function buildPeriodOccupancyForecast({ date, timeframe, now, selectedIndex, ...
   const selected = selectedIndex == null ? NaN : Number(selectedIndex);
   const index = Number.isInteger(selected) && items[selected]
     ? selected : items.findIndex(item => item.date === date);
-  const { totalCapacity, totalPhysicalCapacity, maintenanceSlotsCount } = prepared;
+  const { totalCapacity, totalPhysicalCapacity, maintenanceSlotsCount, capacityBreakdown, scope } = prepared;
   return {
     timeframe, date, startDate: items[0].date, endDate: items.at(-1).date,
     totalCapacity, totalPhysicalCapacity, maintenanceSlotsCount,
+    capacityBreakdown, scope,
     selectedIndex: index, selectedItem: items[index], items, dailyForecast: items,
     dataQuality: { dataSource: 'daily_occupancy', usesFallbackBaseline: false, countingUnit: 'vehicles',
       holdsIncluded: false, unsupportedActiveSessions: prepared.unsupportedActiveSessions },

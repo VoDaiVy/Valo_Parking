@@ -123,7 +123,10 @@ export default function SlotCameraMonitorModal({
   currentFloorId,
   activeSessions = [],
   onCheckoutSlot,
-  onSlotStatusUpdate
+  onSlotStatusUpdate,
+  keepAliveInBackground = false,
+  onAutoScanChange = null,
+  captureSnapshotRef = null,
 }) {
   const [selectedFloorId, setSelectedFloorId] = useState(currentFloorId || (floors[0]?._id ?? null));
   const [mode, setMode] = useState('monitor'); // 'monitor' | 'calibrate'
@@ -451,7 +454,19 @@ export default function SlotCameraMonitorModal({
   const [activeAiEngine, setActiveAiEngine] = useState('');
   const [lastScanDuration, setLastScanDuration] = useState(null);
   const [isAutoDetecting, setIsAutoDetecting] = useState(false);
-  const [autoScanEnabled, setAutoScanEnabled] = useState(false); // Mặc định tắt để không tự quét khi chưa sẵn sàng
+  const [autoScanEnabled, setAutoScanEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('valo_parking_lot_auto_scan') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('valo_parking_lot_auto_scan', String(autoScanEnabled));
+    } catch {}
+    if (onAutoScanChange) onAutoScanChange(autoScanEnabled);
+  }, [autoScanEnabled, onAutoScanChange]);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [showGridOverlay, setShowGridOverlay] = useState(true); // Mặc định hiển thị lưới ô đỗ để người dùng luôn thấy khung viền ô đỗ
   const [cameraMisalignedWarning, setCameraMisalignedWarning] = useState(null);
@@ -622,36 +637,52 @@ export default function SlotCameraMonitorModal({
     toast.success(`Camera angle set to ${nextRotation}°. Canonical slot order preserved.`);
   }, [cameraRotation, activeFloor, generateFloorLayoutGrid]);
 
-  // Load cameras with persistent memory (Tự động nhớ camera USB/C270 đã chọn)
+  // Load cameras with persistent dedicated Parking Lot memory (separated from Gate Control cameras)
   useEffect(() => {
     async function loadCameras() {
       try {
+        if (!navigator.mediaDevices?.enumerateDevices) return;
         const devices = await navigator.mediaDevices.enumerateDevices();
         const videoDevices = devices.filter((d) => d.kind === 'videoinput');
         setAvailableCameras(videoDevices);
         if (videoDevices.length > 0) {
-          const savedCamId = localStorage.getItem('valo_selected_camera_id');
-          const matchedSaved = videoDevices.find((d) => d.deviceId === savedCamId);
+          const savedLotCamId =
+            localStorage.getItem('valo_parking_lot_camera_id') ||
+            localStorage.getItem('valo_selected_camera_id');
+          const matchedSaved = videoDevices.find((d) => d.deviceId === savedLotCamId);
           if (matchedSaved) {
             setSelectedCameraId(matchedSaved.deviceId);
           } else if (!selectedCameraId) {
-            // Ưu tiên chọn camera rời ngoài (USB / C270 / Logitech) thay vì camera laptop FaceTime
-            const externalCam = videoDevices.find(
-              (d) =>
-                !d.label.toLowerCase().includes('facetime') &&
-                !d.label.toLowerCase().includes('built-in')
-            );
-            setSelectedCameraId(externalCam ? externalCam.deviceId : videoDevices[0].deviceId);
+            // Avoid Gate Control's saved camera when 2 separate webcams are present
+            let gateCamIds = new Set();
+            try {
+              const gateCfgRaw = localStorage.getItem('valo_gate_camera_config');
+              if (gateCfgRaw) {
+                const gc = JSON.parse(gateCfgRaw);
+                if (gc?.entryDeviceId) gateCamIds.add(gc.entryDeviceId);
+                if (gc?.exitDeviceId) gateCamIds.add(gc.exitDeviceId);
+              }
+            } catch {}
+            const externalCam =
+              videoDevices.find(
+                (d) =>
+                  !gateCamIds.has(d.deviceId) &&
+                  !d.label.toLowerCase().includes('facetime') &&
+                  !d.label.toLowerCase().includes('built-in')
+              ) ||
+              videoDevices.find((d) => !gateCamIds.has(d.deviceId)) ||
+              videoDevices[0];
+            setSelectedCameraId(externalCam.deviceId);
           }
         }
       } catch (err) {
         console.error('Failed to enumerate cameras:', err);
       }
     }
-    if (isOpen) {
+    if (isOpen || (keepAliveInBackground && autoScanEnabled)) {
       loadCameras();
     }
-  }, [isOpen, selectedCameraId]);
+  }, [isOpen, keepAliveInBackground, autoScanEnabled, selectedCameraId]);
 
   // Start Camera Stream
   const startCamera = useCallback(async () => {
@@ -690,8 +721,10 @@ export default function SlotCameraMonitorModal({
     }
   }, [selectedCameraId]);
 
+  const cameraActive = isOpen || (keepAliveInBackground && autoScanEnabled);
+
   useEffect(() => {
-    if (isOpen) {
+    if (cameraActive) {
       startCamera();
     } else {
       if (streamRef.current) {
@@ -709,7 +742,7 @@ export default function SlotCameraMonitorModal({
         clearInterval(autoScanTimerRef.current);
       }
     };
-  }, [isOpen, startCamera]);
+  }, [cameraActive, startCamera]);
 
   // Nudge / Move All Slots
   const handleGlobalMove = (dx, dy) => {
@@ -1183,9 +1216,74 @@ export default function SlotCameraMonitorModal({
     }
   }, [activeFloor, captureAndScanSlots, onSlotStatusUpdate, playAlertSound, reassigningSlot]);
 
-  // Auto scan interval: 8 seconds for lightweight background execution
+  // Expose slot snapshot capture for external Staff Confirm Parked / Still Parked actions
+  const captureSingleSlotEvidence = useCallback((targetSlotCode) => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return null;
+    try {
+      const MAX_W = 1280;
+      const MAX_H = 720;
+      const swapDims = cameraRotation === 90 || cameraRotation === 270;
+      const srcW = swapDims ? video.videoHeight : video.videoWidth;
+      const srcH = swapDims ? video.videoWidth : video.videoHeight;
+      const scale = Math.min(1, MAX_W / srcW, MAX_H / srcH);
+      const outW = Math.round(video.videoWidth * scale);
+      const outH = Math.round(video.videoHeight * scale);
+      const offscreen = document.createElement('canvas');
+      renderOrientedCanvas(
+        offscreen,
+        video,
+        { sx: 0, sy: 0, sw: video.videoWidth, sh: video.videoHeight },
+        outW,
+        outH,
+        cameraRotation
+      );
+      const codeUpper = String(targetSlotCode || '').trim().toUpperCase();
+      const matchedRoi = (slotRois || []).find((s) => String(s.slotCode || '').trim().toUpperCase() === codeUpper);
+      if (matchedRoi?.polygon && matchedRoi.polygon.length >= 3) {
+        const xs = matchedRoi.polygon.map((p) => p[0]);
+        const ys = matchedRoi.polygon.map((p) => p[1]);
+        let minX = Math.min(...xs);
+        let maxX = Math.max(...xs);
+        let minY = Math.min(...ys);
+        let maxY = Math.max(...ys);
+        const padX = (maxX - minX) * 0.20;
+        const padY = (maxY - minY) * 0.20;
+        minX = Math.max(0, minX - padX);
+        maxX = Math.min(1, maxX + padX);
+        minY = Math.max(0, minY - padY);
+        maxY = Math.min(1, maxY + padY);
+        const sx = minX * offscreen.width;
+        const sy = minY * offscreen.height;
+        const sW = (maxX - minX) * offscreen.width;
+        const sH = (maxY - minY) * offscreen.height;
+        if (sW > 10 && sH > 10) {
+          const cropCanvas = document.createElement('canvas');
+          cropCanvas.width = 280;
+          cropCanvas.height = Math.round(280 * (sH / sW)) || 180;
+          const ctx = cropCanvas.getContext('2d');
+          ctx.drawImage(offscreen, sx, sy, sW, sH, 0, 0, cropCanvas.width, cropCanvas.height);
+          return cropCanvas.toDataURL('image/jpeg', 0.80);
+        }
+      }
+      return offscreen.toDataURL('image/jpeg', 0.72);
+    } catch {
+      return null;
+    }
+  }, [cameraRotation, slotRois]);
+
   useEffect(() => {
-    if (isOpen && autoScanEnabled && mode === 'monitor') {
+    if (captureSnapshotRef) {
+      captureSnapshotRef.current = captureSingleSlotEvidence;
+    }
+    return () => {
+      if (captureSnapshotRef) captureSnapshotRef.current = null;
+    };
+  }, [captureSnapshotRef, captureSingleSlotEvidence]);
+
+  // Auto scan interval: 8 seconds for lightweight background execution (continues when modal hidden if autoScanEnabled)
+  useEffect(() => {
+    if ((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor') {
       autoScanTimerRef.current = setInterval(() => {
         captureAndScanSlots();
       }, 8000);
@@ -1195,7 +1293,7 @@ export default function SlotCameraMonitorModal({
     return () => {
       if (autoScanTimerRef.current) clearInterval(autoScanTimerRef.current);
     };
-  }, [isOpen, autoScanEnabled, mode, captureAndScanSlots]);
+  }, [isOpen, keepAliveInBackground, autoScanEnabled, mode, captureAndScanSlots]);
 
   const hasScanned = Boolean(scanResults && scanResults.length > 0);
 
@@ -1662,6 +1760,7 @@ export default function SlotCameraMonitorModal({
   }, [mode, boardCorners, toScreenCoords, slotRois, resolveSlotStatus, selectedSlotIndex, activeCornerIndex, activeHandleIndex, showGridOverlay]);
 
   useEffect(() => {
+    if (!isOpen) return;
     let animId;
     const render = () => {
       drawOverlay();
@@ -1669,7 +1768,7 @@ export default function SlotCameraMonitorModal({
     };
     render();
     return () => cancelAnimationFrame(animId);
-  }, [drawOverlay]);
+  }, [isOpen, drawOverlay]);
 
   // Interactive Dragging on Calibrate & Selecting Slots
   const handleMouseDown = (e) => {
@@ -1754,10 +1853,10 @@ export default function SlotCameraMonitorModal({
     setActiveHandleIndex(null);
   };
 
-  if (!isOpen) return null;
+  if (!isOpen && !(keepAliveInBackground && autoScanEnabled)) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6 animate-in fade-in duration-200">
+    <div className={isOpen ? 'fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6 animate-in fade-in duration-200' : 'hidden'}>
       <div className="w-full max-w-7xl h-[92vh] bg-[#0c0f14] border border-white/10 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-gray-100 font-sans">
 
         {/* Top Navigation Bar */}
@@ -1863,6 +1962,7 @@ export default function SlotCameraMonitorModal({
                 onChange={(e) => {
                   setSelectedCameraId(e.target.value);
                   try {
+                    localStorage.setItem('valo_parking_lot_camera_id', e.target.value);
                     localStorage.setItem('valo_selected_camera_id', e.target.value);
                   } catch (err) {}
                 }}

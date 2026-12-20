@@ -1,4 +1,4 @@
-const { describe, test } = require('node:test');
+const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
 
@@ -12,6 +12,7 @@ process.env.SESSION_QR_SECRET = process.env.SESSION_QR_SECRET || 'test-session-q
 
 const Session = require('../models/Session');
 const Booking = require('../models/Booking');
+const Policy = require('../models/Policy');
 const Vehicle = require('../models/Vehicle');
 const User = require('../models/User');
 const UserDetail = require('../models/UserDetail');
@@ -27,6 +28,8 @@ const SlotMaintenanceLog = require('../models/SlotMaintenanceLog');
 const pricingEngine = require('../services/pricingEngine');
 const packageParking = require('../services/packageParkingService');
 const bookingRefundService = require('../services/bookingRefundService');
+const earlyCheckInService = require('../services/earlyCheckInService');
+const parkingPassService = require('../services/parkingPassService');
 const walletService = require('../services/walletService');
 const { buildBookingQrPayload } = require('../services/bookingQrService');
 const { buildAccountMembershipQrPayload } = require('../services/membershipQrService');
@@ -84,6 +87,9 @@ function stubMany(pairs) {
 }
 
 describe('Kiosk Check-in / Check-out Parity Fixes', { concurrency: false }, () => {
+  const originalPolicyFindOne = Policy.findOne;
+  before(() => { Policy.findOne = () => queryable(null); });
+  after(() => { Policy.findOne = originalPolicyFindOne; });
   test('verifyPlate flags reallocation for PAID booking whose slot is physically occupied and nulls assignedSlot', async () => {
     const floorId = oid('507f1f77bcf86cd799439021');
     const bookingId = oid('507f1f77bcf86cd799439022');
@@ -286,13 +292,16 @@ describe('Kiosk Check-in / Check-out Parity Fixes', { concurrency: false }, () =
     }
   });
 
-  test('kioskVerifyQr rejects already-active and >30m early Booking QRs with explicit error codes', async () => {
+  test('kioskVerifyQr rejects active booking QRs and returns confirmation context for early bookings', async () => {
     const bookingActiveId = oid('507f1f77bcf86cd799439041');
     const bookingEarlyId = oid('507f1f77bcf86cd799439042');
     const qrActive = buildBookingQrPayload({ _id: bookingActiveId });
     const qrEarly = buildBookingQrPayload({ _id: bookingEarlyId });
+    const earlyContext = { bookingId: bookingEarlyId, requiresConfirmation: true, earlyMinutes: 120, earlyFeeAmount: 20000 };
 
     const restore = stubMany([
+      [earlyCheckInService, 'findEarlyCheckInContext', async () => earlyContext],
+      [parkingPassService, 'resolveParkingCredential', async () => { throw new Error('Legacy booking QR'); }],
       [Booking, 'findById', (id) => {
         if (String(id) === String(bookingActiveId)) {
           return queryable({ _id: bookingActiveId, status: 'ACTIVE', licensePlate: '51A11111' });
@@ -314,8 +323,8 @@ describe('Kiosk Check-in / Check-out Parity Fixes', { concurrency: false }, () =
 
       const resEarly = createRes();
       await sessionController.kioskVerifyQr({ body: { qrPayload: qrEarly } }, resEarly);
-      assert.equal(resEarly.state.statusCode, 400);
-      assert.equal(resEarly.state.body.code, 'BOOKING_TOO_EARLY');
+      assert.equal(resEarly.state.statusCode, 200);
+      assert.deepEqual(resEarly.state.body.upcomingBookingTooEarly, earlyContext);
     } finally {
       restore();
     }

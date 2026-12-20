@@ -15,9 +15,13 @@ const {
   clearAllViolations,
   getDriverContactInfo,
   sendViolationEmail,
+  confirmSlotParked,
+  cancelHangingSession,
+  resolveOverdueExit,
 } = require('../controllers/aiController');
 const { protect, authorize } = require('../middlewares/authMiddleware');
 const aiBookingController = require('../controllers/aiBookingController');
+const violationNotificationController = require('../controllers/violationNotificationController');
 
 router.post('/booking/interpret', protect, authorize('customer'), aiBookingController.interpret);
 router.post('/booking/localize', protect, authorize('customer'), aiBookingController.localizeReply);
@@ -72,6 +76,8 @@ router.get('/aruco-markers-sheet', protect, authorize('staff', 'admin'), downloa
 // @desc    Get global parking lot violation logs
 // @access  Public / Staff
 router.get('/violation-logs', protect, authorize('staff', 'admin'), getViolationLogs);
+router.get('/violation-logs/:id/recipient', protect, authorize('staff', 'admin'), violationNotificationController.getRecipient);
+router.post('/violation-logs/:id/notify', protect, authorize('staff', 'admin'), violationNotificationController.notify);
 
 // @route   GET /api/ai/violation-logs/:id/evidence
 // @desc    Lazy-load snapshot images for a single violation log
@@ -102,5 +108,20 @@ router.get('/driver-contact', protect, authorize('staff', 'admin'), getDriverCon
 // @desc    Send urgent violation warning email to vehicle driver
 // @access  Public / Staff
 router.post('/send-warning-email', protect, authorize('staff', 'admin'), sendViolationEmail);
+
+// @route   POST /api/ai/confirm-parked
+// @desc    Staff confirms vehicle parked at actual slot with optional camera snapshot
+// @access  Staff / Admin
+router.post('/confirm-parked', protect, authorize('staff', 'admin'), confirmSlotParked);
+
+// @route   POST /api/ai/cancel-hanging-session
+// @desc    Staff cancels a hanging IN_TRANSIT / OVERDUE_TRANSIT session (logged to Gate History)
+// @access  Staff / Admin
+router.post('/cancel-hanging-session', protect, authorize('staff', 'admin'), cancelHangingSession);
+
+// @route   POST /api/ai/resolve-overdue-exit
+// @desc    Staff resolves an OVERDUE_EXIT slot (STILL_PARKED or FORCE_CHECKOUT)
+// @access  Staff / Admin
+router.post('/resolve-overdue-exit', protect, authorize('staff', 'admin'), resolveOverdueExit);
 
 module.exports = router;

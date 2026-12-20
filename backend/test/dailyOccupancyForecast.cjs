@@ -43,6 +43,9 @@ test('history ignores current inventory, reassignment and maintenance; capacity 
     maintenance: [{ floorID: 'f', slotNumber: 'A' }, { floorID: 'f', slotNumber: 'A' }] });
   assert.equal(result.totalPhysicalCapacity, 3);
   assert.equal(result.totalCapacity, 2);
+  assert.deepEqual(result.capacityBreakdown, {
+    physicalCompatible: 3, dedicatedOrReserved: 0, maintenance: 1, eligible: 2,
+  });
   assert.equal(result.items[10].predictedVehicles, normal.items[10].predictedVehicles);
   assert.equal(result.items[10].predictedVehicles, 1);
   assert.equal(result.dataQuality.historicalDayCount, 3);
@@ -159,7 +162,7 @@ test('database inputs select identities, resolve booking type and preserve capac
   const controllerPath = require.resolve('../src/controllers/bookingController');
   const original = require.cache[controllerPath];
   const state = mongoose.connection.readyState;
-  const names = ['Slot', 'Session', 'Booking', 'Vehicle'];
+  const names = ['Slot', 'SlotMaintenanceLog', 'Session', 'Booking', 'Vehicle'];
   const models = names.map(name => require(`../src/models/${name}`));
   const finds = models.map(model => model.find);
   const floorId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -167,11 +170,17 @@ test('database inputs select identities, resolve booking type and preserve capac
   try {
     mongoose.connection.readyState = 1;
     require.cache[controllerPath] = { id: controllerPath, filename: controllerPath, loaded: true,
-      exports: { getGeneralBookableSlots: async () => [
-        { floorId, slotCode: 'A', slotType: 'slot' }, { floorId, slotCode: 'B', slotType: 'slot-ev' },
-        { floorId: 'bbbbbbbbbbbbbbbbbbbbbbbb', slotCode: 'C', slotType: 'slot' },
-        { floorId, slotCode: 'D', slotType: 'slot-vip' },
-      ] } };
+      exports: { getGeneralBookableSlots: async options => {
+        seen.inventoryOptions = options;
+        const allSlots = [
+          { floorId, floorName: 'Floor 1', slotCode: 'A', slotType: 'slot' },
+          { floorId, floorName: 'Floor 1', slotCode: 'B', slotType: 'slot-ev' },
+          { floorId, floorName: 'Floor 1', slotCode: 'E', slotType: 'slot' },
+          { floorId: 'bbbbbbbbbbbbbbbbbbbbbbbb', floorName: 'Floor 2', slotCode: 'C', slotType: 'slot' },
+          { floorId, floorName: 'Floor 1', slotCode: 'D', slotType: 'slot-vip' },
+        ];
+        return { allSlots, generalSlots: allSlots.filter(slot => slot.slotCode !== 'E'), dedicatedKeys: new Set() };
+      } } };
     models.forEach((model, i) => { model.find = query => ({ select: projection => ({ lean: async () => {
       seen[names[i]] = { query, projection };
       if (names[i] === 'Session') return [session('CAR', 8, null, { _id: 's', floorId, status: 'active', bookingId: null })];
@@ -184,13 +193,24 @@ test('database inputs select identities, resolve booking type and preserve capac
       const result = await service.getDailyOccupancyForecast({ now, vehicleType, floorId });
       assert.equal(result.totalCapacity, capacity);
       assert.equal(result.items[10].predictedVehicles, demand);
+      assert.equal(result.scope.floorName, 'Floor 1');
+      assert.equal(result.capacityBreakdown.dedicatedOrReserved, vehicleType === 'motorcycle' ? 0 : 1);
     }
+    const floor2 = await service.getDailyOccupancyForecast({ now, vehicleType: 'car', floorId: 'bbbbbbbbbbbbbbbbbbbbbbbb' });
+    assert.equal(floor2.totalCapacity, 1);
+    assert.equal(floor2.items[10].predictedVehicles, 0);
+    assert.equal(floor2.scope.floorName, 'Floor 2');
+    assert.equal(seen.inventoryOptions.includeBreakdown, true);
+    assert.ok(seen.inventoryOptions.start instanceof Date);
+    assert.ok(seen.inventoryOptions.end instanceof Date);
+    assert.ok(seen.SlotMaintenanceLog.query.startTime.$lt instanceof Date);
+    assert.ok(seen.SlotMaintenanceLog.query.$or.some(condition => condition.endTime?.$gt instanceof Date));
     assert.match(seen.Session.projection, /vehicleId/);
     assert.match(seen.Session.projection, /licensePlate/);
     assert.match(seen.Session.projection, /vehicleType/);
-    assert.equal(seen.Session.query.floorId, floorId);
+    assert.equal(seen.Session.query.floorId, 'bbbbbbbbbbbbbbbbbbbbbbbb');
     assert.deepEqual(seen.Booking.query.$or[1]._id.$in, []);
-    models[1].find = () => { throw new Error('DB failed'); };
+    models[2].find = () => { throw new Error('DB failed'); };
     await assert.rejects(service.getDailyOccupancyForecast({ now }), /DB failed/);
   } finally {
     models.forEach((model, i) => { model.find = finds[i]; });

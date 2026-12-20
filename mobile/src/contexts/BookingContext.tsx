@@ -8,8 +8,10 @@ import serviceService from '@/services/ServiceService';
 import { walletService } from '@/services/api/wallet';
 import type {
   BookingMembershipPolicy,
+  BookingExtensionConfirmRequest,
+  BookingExtensionQuote,
+  BookingExtensionQuoteRequest,
   CreateBookingRequest,
-  ModifyBookingTimeRequest,
 } from '@/types/api.types';
 import type {
   AvailableSlot,
@@ -43,7 +45,8 @@ interface BookingContextValue {
   checkInBooking: (bookingId: string) => Promise<void>;
   checkOutBooking: (bookingId: string) => Promise<void>;
   cancelBooking: (bookingId: string) => Promise<void>;
-  extendBooking: (bookingId: string, data: ModifyBookingTimeRequest) => Promise<void>;
+  quoteBookingExtension: (bookingId: string, data: BookingExtensionQuoteRequest) => Promise<BookingExtensionQuote>;
+  extendBooking: (bookingId: string, data: BookingExtensionConfirmRequest) => Promise<void>;
   updateBookingVehicle: (bookingId: string, vehicleId: string) => Promise<void>;
   getBookingById: (bookingId: string) => Booking | undefined;
   fetchParkingFloors: () => Promise<void>;
@@ -213,7 +216,7 @@ export const BookingProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const extendBooking = useCallback(
-    async (bookingId: string, data: ModifyBookingTimeRequest) => {
+    async (bookingId: string, data: BookingExtensionConfirmRequest) => {
       setIsLoading(true);
       setError('');
       try {
@@ -232,6 +235,15 @@ export const BookingProvider = ({ children }: { children: ReactNode }) => {
     },
     [fetchWalletBalance],
   );
+
+  const quoteBookingExtension = useCallback(async (
+    bookingId: string,
+    data: BookingExtensionQuoteRequest,
+  ) => {
+    const response = await bookingService.quoteBookingExtension(bookingId, data);
+    if (!response.data) throw new Error('Extension quote was empty.');
+    return response.data;
+  }, []);
 
   const updateBookingVehicle = useCallback(async (bookingId: string, vehicleId: string) => {
     setIsLoading(true);
@@ -309,6 +321,7 @@ export const BookingProvider = ({ children }: { children: ReactNode }) => {
       checkInBooking,
       checkOutBooking,
       cancelBooking,
+      quoteBookingExtension,
       extendBooking,
       updateBookingVehicle,
       getBookingById,
@@ -334,6 +347,7 @@ export const BookingProvider = ({ children }: { children: ReactNode }) => {
       checkInBooking,
       checkOutBooking,
       cancelBooking,
+      quoteBookingExtension,
       extendBooking,
       updateBookingVehicle,
       getBookingById,

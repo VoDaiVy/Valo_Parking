@@ -8,6 +8,8 @@
   padding: 20px;
   background: rgb(17 24 39 / 60%);
   backdrop-filter: blur(10px);
+  overscroll-behavior: contain;
+  touch-action: none;
 }
 
 .booking-confirmation-dialog {
@@ -23,6 +25,8 @@
   background: linear-gradient(135deg, #fff 78%, #f0fdfa);
   color: #111827;
   box-shadow: 0 30px 90px rgb(16 185 129 / 18%);
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 
 .booking-confirmation-dialog::before {

@@ -111,6 +111,7 @@ export default function ParkingMap() {
   const [showForecastModal, setShowForecastModal] = useState(false);
   const forecastCloseRef = useRef(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
+  const currentFloor = floors.find((floor) => floor._id === currentFloorId);
   const totalSlots = liveData.length;
   const availableSlotsCount = liveData.filter(s => s.availabilityReason === 'available').length;
   const maintenanceSlotsCount = liveData.filter(s => s.availabilityReason === 'maintenance').length;
@@ -332,7 +333,7 @@ export default function ParkingMap() {
                 <div>
                   <h3 id="parking-map-forecast-title" className="font-extrabold text-gray-900 dark:text-white text-base">{t('map.forecastTitle')}</h3>
                   <p className="text-[11px] font-semibold text-gray-400">
-                    {t('map.forecastOverview')}
+                    {t('map.forecastOverviewFloor', { floor: currentFloor?.name || t('map.selectFloor') })}
                   </p>
                 </div>
               </div>
@@ -347,7 +348,7 @@ export default function ParkingMap() {
               </button>
             </div>
             <div className="scrollbar-hidden min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6" tabIndex={0}>
-              <AIBusynessForecast vehicleType="all" />
+              <AIBusynessForecast vehicleType="car" floorId={currentFloorId} floorName={currentFloor?.name} />
             </div>
           </div>
         </div>

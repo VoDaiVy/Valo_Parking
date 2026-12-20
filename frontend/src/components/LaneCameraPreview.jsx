@@ -13,6 +13,7 @@ import {
 export default function LaneCameraPreview({
   videoRef,
   lane = 'full',
+  role = null,
   cameraConfig = DEFAULT_CAMERA_CONFIG,
   rotation: customRotation,
   rotate180 = false,
@@ -39,7 +40,7 @@ export default function LaneCameraPreview({
         const vw = video.videoWidth;
         const vh = video.videoHeight;
 
-        const transform = resolveLaneTransform(lane, cameraConfig);
+        const transform = resolveLaneTransform(lane, cameraConfig, role);
         const rect = getSourceRectForSide(
           vw,
           vh,
@@ -65,7 +66,7 @@ export default function LaneCameraPreview({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [videoRef, lane, cameraConfig, customRotation, rotate180, active]);
+  }, [videoRef, lane, role, cameraConfig, customRotation, rotate180, active]);
 
   return <canvas ref={displayCanvasRef} className={className} />;
 }
