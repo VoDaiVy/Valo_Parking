@@ -9,7 +9,7 @@ const barrierAuditLogSchema = new mongoose.Schema(
     },
     action: {
       type: String,
-      enum: ['open', 'hold', 'close'],
+      enum: ['open', 'hold', 'close', 'cancel_session', 'force_checkout', 'resolve_exit'],
       default: 'open',
     },
     reason: {

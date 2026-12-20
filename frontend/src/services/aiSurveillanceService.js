@@ -88,6 +88,33 @@ export const clearAllViolationsApi = async (floorId = null) => {
   return res.json();
 };
 
+export const confirmSlotParkedApi = async (payload) => {
+  const res = await fetch(`${API_BASE}/ai/confirm-parked`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return res.json().catch(() => ({ success: false, message: `HTTP ${res.status}` }));
+};
+
+export const cancelHangingSessionApi = async (payload) => {
+  const res = await fetch(`${API_BASE}/ai/cancel-hanging-session`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return res.json().catch(() => ({ success: false, message: `HTTP ${res.status}` }));
+};
+
+export const resolveOverdueExitApi = async (payload) => {
+  const res = await fetch(`${API_BASE}/ai/resolve-overdue-exit`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return res.json().catch(() => ({ success: false, message: `HTTP ${res.status}` }));
+};
+
 export const getDriverContactInfoApi = async (plate, slotCode) => {
   const query = new URLSearchParams();
   if (plate) query.append('plate', plate);
