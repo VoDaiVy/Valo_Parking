@@ -45,7 +45,7 @@ export default function AIBusynessForecast({ selectedDate, selectedHour, vehicle
     const value = number(arrivals ? point.realDbSessions : point.busynessScore);
     return value === null ? t('forecast.unknown') : arrivals ? String(value) : `${value}%`;
   };
-  const capacity = number(data?.totalCapacity);
+  const capacity = number(active?.totalCapacity) ?? number(data?.totalCapacity);
   const vehicles = number(active?.predictedVehicles);
   const available = active?.dataKind === 'estimated' ? number(active?.estimatedAvailableSlots) : null;
   const unresolved = number(active?.uncertainty?.unresolvedActiveVehicles) ?? 0;
@@ -59,11 +59,12 @@ export default function AIBusynessForecast({ selectedDate, selectedHour, vehicle
     : active?.dataKind === 'known_only' ? 'knownOccupancy' : 'predictedVehicles';
   const occupancyLabel = active?.dataKind === 'recorded' ? 'observedOccupancy'
     : active?.dataKind === 'known_only' ? 'knownOccupancyRate' : 'estimatedOccupancy';
-  const noCapacity = !arrivals && capacity === 0;
+  const noCapacity = !arrivals && points.length > 0 && points.every(point =>
+    (number(point?.totalCapacity) ?? number(data?.totalCapacity)) === 0);
   const scopeFloor = data?.scope?.floorName || floorName || t('forecast.allFloors');
   const scopeVehicle = t(`forecast.vehicle_${data?.scope?.vehicleType || vehicleType}`);
   const scopeDate = selectedDate || data?.date;
-  const breakdown = data?.capacityBreakdown;
+  const breakdown = active?.capacityBreakdown || data?.capacityBreakdown;
   const tickIndices = isRange ? (timeframe === 'week' ? [0, 3, 6] : [0, 7, 14, 21, points.length - 1]) : [0, 6, 12, 18, 23];
 
   useEffect(() => {

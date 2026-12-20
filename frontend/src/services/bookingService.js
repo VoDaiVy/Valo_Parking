@@ -93,31 +93,11 @@ export const quoteBulkBooking = (payload) =>
     body: JSON.stringify(payload),
   });
 
-export const createBulkBookingHolds = (payload) =>
-  apiFetch('/bookings/bulk/holds', {
-    method: 'POST',
-    headers: authHeader(),
-    body: JSON.stringify(payload),
-  });
-
-export const releaseBulkBookingHolds = (holdIds) =>
-  apiFetch('/bookings/bulk/holds', {
-    method: 'DELETE',
-    headers: authHeader(),
-    body: JSON.stringify({ holdIds }),
-  });
-
 export const createBulkBooking = (payload) =>
   apiFetch('/bookings/bulk', {
     method: 'POST',
     headers: authHeader(),
     body: JSON.stringify(payload),
-  });
-
-export const getBookingOrder = (orderId) =>
-  apiFetch(`/bookings/orders/${orderId}`, {
-    method: 'GET',
-    headers: authHeader(),
   });
 
 export const getMyBookings = ({ includeParkingStatus = false } = {}) =>

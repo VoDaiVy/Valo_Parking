@@ -51,6 +51,37 @@ test('history ignores current inventory, reassignment and maintenance; capacity 
   assert.equal(result.dataQuality.historicalDayCount, 3);
 });
 
+test('maintenance capacity follows its time window instead of removing a slot for the whole day or month', () => {
+  const result = daily({
+    maintenance: [{
+      floorID: 'f',
+      slotNumber: 'A',
+      startTime: at(8),
+      endTime: at(9),
+    }],
+  });
+  assert.equal(result.items[8].totalCapacity, 2);
+  assert.equal(result.items[8].maintenanceSlotsCount, 1);
+  assert.equal(result.items[9].totalCapacity, 3);
+  assert.equal(result.items[9].maintenanceSlotsCount, 0);
+  assert.equal(result.totalCapacity, 3);
+  assert.equal(result.capacityBreakdown.maintenance, 0);
+
+  const month = service.buildPeriodOccupancyForecast({
+    ...inputs,
+    maintenance: [{
+      floorID: 'f',
+      slotNumber: 'A',
+      startTime: at(8),
+      endTime: at(9),
+    }],
+    date: '2026-11-24',
+    timeframe: 'month',
+  });
+  assert.equal(month.totalCapacity, 3);
+  assert.ok(month.items.every(item => item.totalCapacity > 0));
+});
+
 test('history filters actual floor and actual vehicle type, never inferred slot type', () => {
   const sessions = [...history(), ...history({ licensePlate: 'EV', vehicleType: 'electric_car' }),
     ...history({ licensePlate: 'MOTO', vehicleType: 'motorcycle' }), ...history({ licensePlate: 'F2', floorId: 'g' })];

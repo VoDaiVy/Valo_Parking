@@ -122,9 +122,13 @@ const vehicleBookingOverlapError = ({ booking, licensePlate, userId, vehicleId }
 
 const resolveCheckoutVehicle = async ({ userId, vehicleId, licensePlate, session = null }) => {
   if (vehicleId) {
-    const vehicle = await withSession(Vehicle.findOne({ _id: vehicleId, owner: userId }), session);
+    const vehicle = await withSession(Vehicle.findOne({
+      _id: vehicleId,
+      owner: userId,
+      status: 'approved',
+    }), session);
     if (!vehicle) {
-      throw Object.assign(new Error('Không tìm thấy xe hợp lệ trong tài khoản của bạn.'), {
+      throw Object.assign(new Error('Không tìm thấy xe đã duyệt hợp lệ trong tài khoản của bạn.'), {
         code: 'BOOKING_VEHICLE_NOT_OWNED',
         statusCode: 400,
       });
@@ -144,6 +148,13 @@ const resolveCheckoutVehicle = async ({ userId, vehicleId, licensePlate, session
   if (registeredVehicle && !sameObjectId(registeredVehicle.owner, userId)) {
     throw Object.assign(new Error(`Biển số ${normalized} đã thuộc một tài khoản khác. Vui lòng chọn xe của bạn hoặc nhập biển số chưa được đăng ký.`), {
       code: 'BOOKING_VEHICLE_OWNED_BY_ANOTHER_USER',
+      statusCode: 400,
+    });
+  }
+
+  if (registeredVehicle && registeredVehicle.status !== 'approved') {
+    throw Object.assign(new Error(`Xe ${normalized} chưa được duyệt để đặt chỗ.`), {
+      code: 'BOOKING_VEHICLE_NOT_APPROVED',
       statusCode: 400,
     });
   }
@@ -590,7 +601,11 @@ exports.getAvailableSlotsForRange = getAvailableSlotsForRange;
 
 const resolveLicensePlate = async (userId, { vehicleId, licensePlate }) => {
   if (vehicleId) {
-    const vehicle = await Vehicle.findOne({ _id: vehicleId, owner: userId }).lean();
+    const vehicle = await Vehicle.findOne({
+      _id: vehicleId,
+      owner: userId,
+      status: 'approved',
+    }).lean();
     if (!vehicle) {
       throw Object.assign(new Error('Không tìm thấy xe'), { statusCode: 404 });
     }
@@ -604,15 +619,22 @@ const resolveLicensePlate = async (userId, { vehicleId, licensePlate }) => {
   if (!isValidCarLicensePlate(plate)) {
     throw Object.assign(new Error(`Biển số ${plate} không hợp lệ. Vui lòng dùng biển ô tô, ví dụ 43A12345.`), { statusCode: 400 });
   }
+  const registeredVehicle = await Vehicle.findOne({ licensePlate: plate })
+    .select('owner status')
+    .lean();
+  if (registeredVehicle && !sameObjectId(registeredVehicle.owner, userId)) {
+    throw Object.assign(new Error(`Biển số ${plate} đã thuộc một tài khoản khác.`), {
+      code: 'BOOKING_VEHICLE_OWNED_BY_ANOTHER_USER',
+      statusCode: 409,
+    });
+  }
+  if (registeredVehicle && registeredVehicle.status !== 'approved') {
+    throw Object.assign(new Error(`Xe ${plate} chưa được duyệt để đặt chỗ.`), {
+      code: 'BOOKING_VEHICLE_NOT_APPROVED',
+      statusCode: 400,
+    });
+  }
   return plate;
-};
-
-const getSessionExpectedEndTime = (session) => {
-  const start = new Date(session.checkInTime);
-  if (Number.isNaN(start.getTime())) return null;
-
-  const expectedHours = Math.max(Number(session.expectedDurationHours || 1), 1);
-  return new Date(start.getTime() + expectedHours * 60 * 60 * 1000);
 };
 
 const findVehicleUsageConflict = async ({ licensePlate, start, end }) => {
@@ -641,18 +663,13 @@ const findVehicleUsageConflict = async ({ licensePlate, start, end }) => {
     };
   }
 
-  const overlappingSession = activeSessions.find((session) => {
-    const sessionStart = new Date(session.checkInTime);
-    const sessionEnd = getSessionExpectedEndTime(session);
-    if (Number.isNaN(sessionStart.getTime()) || !sessionEnd) return false;
-    return sessionStart < end && sessionEnd > start;
-  });
-
-  if (overlappingSession) {
+  // Expected duration is only an estimate. Preflight must match final commit:
+  // any active session means the vehicle has not physically checked out yet.
+  if (activeSessions.length > 0) {
     return {
       type: 'session',
-      message: 'Xe này đang có lịch đỗ trùng khung giờ. Vui lòng chọn thời gian muộn hơn.',
-      conflict: overlappingSession,
+      message: 'Xe này đang ở trong bãi và chưa check-out. Chưa thể tạo booking mới.',
+      conflict: activeSessions[0],
     };
   }
 
@@ -952,15 +969,26 @@ exports.createBooking = async (req, res, next) => {
     });
 
     // 3. Kiểm tra chồng lấn Booking của chính chiếc xe này
-    const overlappingBooking = await Booking.findOne({
+    const overlappingBooking = await Booking.findOne(buildVehicleBookingOverlapQuery({
       vehicleId,
-      status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] },
-      scheduledStart: { $lt: end },
-      scheduledEnd: { $gt: start },
-    });
+      licensePlate: vehicle.licensePlate,
+      start,
+      end,
+    }));
 
     if (overlappingBooking) {
-      return res.status(400).json({ success: false, message: 'This vehicle already has an overlapping booking' });
+      const overlapError = vehicleBookingOverlapError({
+        booking: overlappingBooking,
+        licensePlate: vehicle.licensePlate,
+        userId,
+        vehicleId,
+      });
+      return res.status(overlapError.statusCode).json({
+        success: false,
+        code: overlapError.code,
+        message: overlapError.message,
+        data: overlapError.data,
+      });
     }
 
     // 3.0. Kiểm tra xe có đang ở trong bãi không
@@ -2747,7 +2775,6 @@ exports.createBookingHold = async (req, res, next) => {
       reallocateBookingId,
       bookingSource,
     } = req.body;
-    const isAiQuickRequest = bookingSource === 'AI_QUICK';
     if (!floorId || !slotCode || !startTime || !endTime) {
       return res.status(400).json({ success: false, message: 'Please provide floorId, slotCode, startTime, endTime' });
     }
@@ -2781,6 +2808,26 @@ exports.createBookingHold = async (req, res, next) => {
 
     const normalizedPlate = licensePlate ? licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() : '';
     const isKioskHoldRequest = /^KIOSK_/i.test(String(bookingSource || '').trim());
+    const holdBlockingStatuses = isKioskHoldRequest
+      ? ['PAID', 'PAUSED']
+      : BOOKING_STATUSES_THAT_BLOCK_SLOT;
+
+    // Kiosk holds retain their existing entry policy. Authenticated web and AI
+    // bookings must share the same ownership/approval checks before a hold is made.
+    if (req.user && !isKioskHoldRequest && normalizedPlate) {
+      try {
+        await resolveCheckoutVehicle({
+          userId: req.user._id,
+          licensePlate: normalizedPlate,
+        });
+      } catch (vehicleError) {
+        return res.status(vehicleError.statusCode || 400).json({
+          success: false,
+          message: vehicleError.message,
+          ...(vehicleError.code ? { code: vehicleError.code } : {}),
+        });
+      }
+    }
 
     await assertPublishedSlot(floorId, slotCode);
     const BookingHold = require('../models/BookingHold');
@@ -2858,7 +2905,7 @@ exports.createBookingHold = async (req, res, next) => {
     const overlappingBooking = await Booking.findOne({
       floorId,
       parkingSlot: slotCode,
-      status: { $in: ['PAID', 'PAUSED'] },
+      status: { $in: holdBlockingStatuses },
       scheduledStart: { $lt: end },
       scheduledEnd: { $gt: start }
     });
@@ -2868,17 +2915,6 @@ exports.createBookingHold = async (req, res, next) => {
     }
 
     if (normalizedPlate) {
-      if (isAiQuickRequest && req.user) {
-        try {
-          await resolveCheckoutVehicle({ userId: req.user._id, licensePlate: normalizedPlate });
-        } catch (vehicleError) {
-          return res.status(vehicleError.statusCode || 400).json({
-            success: false,
-            message: vehicleError.message,
-            ...(vehicleError.code ? { code: vehicleError.code } : {}),
-          });
-        }
-      }
       let excludedReallocateId = null;
       if (reallocateBookingId && bookingSource === 'KIOSK_REALLOCATION') {
         const reallocateBooking = await Booking.findById(reallocateBookingId).select('licensePlate status');
@@ -2896,7 +2932,7 @@ exports.createBookingHold = async (req, res, next) => {
 
       const vehicleOverlapQuery = {
         licensePlate: normalizedPlate,
-        status: { $in: ['PAID', 'PAUSED'] },
+        status: { $in: holdBlockingStatuses },
         scheduledStart: { $lt: end },
         scheduledEnd: { $gt: start }
       };
@@ -2914,7 +2950,6 @@ exports.createBookingHold = async (req, res, next) => {
           Session,
           licensePlate: normalizedPlate,
           start,
-          isAiQuickRequest,
         });
       } catch (lotErr) {
         return res.status(lotErr.statusCode || 400).json({
@@ -3154,7 +3189,6 @@ exports.quoteBulkBooking = async (req, res, next) => {
       throw new Error('Giỏ hàng trống');
     }
 
-    const Vehicle = require('../models/Vehicle');
     const Service = require('../models/Service');
     const Booking = require('../models/Booking');
     const pricingEngine = require('../services/pricingEngine');
@@ -3178,24 +3212,7 @@ exports.quoteBulkBooking = async (req, res, next) => {
       try {
         await assertPublishedSlot(floorId, parkingSlot);
         const { start, end } = validateBookingTimeRange(scheduledStart, scheduledEnd);
-        let vehicle;
-        if (isAiQuickRequest) {
-          vehicle = await resolveCheckoutVehicle({ userId, vehicleId, licensePlate });
-        } else if (vehicleId) {
-          vehicle = await Vehicle.findOne({ _id: vehicleId, owner: userId });
-        } else if (licensePlate) {
-          if (!isValidCarLicensePlate(licensePlate)) {
-            throw new Error(`Biển số ${licensePlate} không hợp lệ. Vui lòng dùng biển ô tô, ví dụ 43A12345.`);
-          }
-          const normalized = normalizeLicensePlate(licensePlate);
-          const foundVehicle = await Vehicle.findOne({ licensePlate: normalized, owner: userId });
-          if (!foundVehicle && await findForeignVipPlateRestriction({ userId, licensePlate: normalized })) {
-            throw Object.assign(new Error(`Biển số ${normalized} thuộc xe VIP của tài khoản khác. Vui lòng đọc hoặc nhập biển số xe khác.`), {
-              code: 'VIP_BOOKING_RESTRICTED',
-            });
-          }
-          vehicle = foundVehicle || { _id: null, licensePlate: normalized };
-        }
+        const vehicle = await resolveCheckoutVehicle({ userId, vehicleId, licensePlate });
         if (!vehicle) throw new Error(`Không tìm thấy xe hợp lệ cho ô đỗ ${parkingSlot}`);
 
         await authorizeSlotReservation({
@@ -3243,9 +3260,8 @@ exports.quoteBulkBooking = async (req, res, next) => {
         // Check if vehicle is currently inside the parking lot
         await assertVehicleNotInLot({
           Session: require('../models/Session'),
-          licensePlate: vehicle.licensePlate || normalized,
+          licensePlate: vehicle.licensePlate || normalizeLicensePlate(licensePlate),
           start,
-          isAiQuickRequest,
         });
 
         // Check slot occupation
@@ -3375,7 +3391,6 @@ async function executeBulkBooking({ body, user, app }, { preparePayment, payment
     const Booking = require('../models/Booking');
     const BookingService = require('../models/BookingService');
     const BookingHold = require('../models/BookingHold');
-    const Vehicle = require('../models/Vehicle');
     const Service = require('../models/Service');
     const pricingEngine = require('../services/pricingEngine');
     const walletService = require('../services/walletService');
@@ -3438,24 +3453,7 @@ async function executeBulkBooking({ body, user, app }, { preparePayment, payment
       await assertPublishedSlot(floorId, parkingSlot, session);
       const { start, end } = validateBookingTimeRange(scheduledStart, scheduledEnd);
 
-      let vehicle;
-      if (isAiQuickRequest) {
-        vehicle = await resolveCheckoutVehicle({ userId, vehicleId, licensePlate, session });
-      } else if (vehicleId) {
-        vehicle = await Vehicle.findOne({ _id: vehicleId, owner: userId }).session(session);
-      } else if (licensePlate) {
-        if (!isValidCarLicensePlate(licensePlate)) {
-          throw new Error(`Biển số ${licensePlate} không hợp lệ. Vui lòng dùng biển ô tô, ví dụ 43A12345.`);
-        }
-        const normalized = normalizeLicensePlate(licensePlate);
-        if (await findForeignVipPlateRestriction({ userId, licensePlate: normalized, session })) {
-          throw Object.assign(new Error(`Biển số ${normalized} thuộc xe VIP của tài khoản khác. Vui lòng đọc hoặc nhập biển số xe khác.`), {
-            code: 'VIP_BOOKING_RESTRICTED', statusCode: 400,
-          });
-        }
-        const foundVehicle = await Vehicle.findOne({ licensePlate: normalized, owner: userId }).session(session);
-        vehicle = foundVehicle || { _id: null, licensePlate: normalized };
-      }
+      const vehicle = await resolveCheckoutVehicle({ userId, vehicleId, licensePlate, session });
       if (!vehicle) throw new Error(`Không tìm thấy xe hợp lệ cho ô đỗ ${parkingSlot}`);
 
       const normalizedItemPlate = normalizeLicensePlate(vehicle.licensePlate || licensePlate || '');
@@ -3532,7 +3530,6 @@ async function executeBulkBooking({ body, user, app }, { preparePayment, payment
         licensePlate: vehicle.licensePlate || normalizedItemPlate,
         start,
         session,
-        isAiQuickRequest,
       });
 
       await assertBookingSlotAvailable({
