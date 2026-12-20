@@ -608,7 +608,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
         <Route element={<KioskLayout />}>
           <Route
             path="step1"
-            element={<KioskStep1 formData={formData} updateFormData={updateFormData} onNext={handleNext} onEarlyArrival={handleEarlyArrival} />}
+            element={<KioskStep1 formData={formData} updateFormData={updateFormData} onNext={handleNext} onEarlyArrival={handleEarlyArrival} basePath={basePath} />}
           />
           <Route
             path="step2"

@@ -75,6 +75,34 @@ test('IoT commands require staff/admin while barrier status remains readable', (
   ));
 });
 
+test('IoT lane-mode accepts STANDARD, SWAPPED, PEAK_ENTRY, and PEAK_EXIT', () => {
+  const result = loadRoute('../routes/iotRoutes');
+  const laneModePost = result.registrations.find(({ method, path }) => method === 'post' && path === '/lane-mode');
+  assert.ok(laneModePost);
+  const handler = laneModePost.handlers[laneModePost.handlers.length - 1];
+
+  const makeRes = () => {
+    const out = { statusCode: 200, body: null };
+    return {
+      status(code) { out.statusCode = code; return this; },
+      json(payload) { out.body = payload; return out; },
+      _out: out,
+    };
+  };
+
+  for (const mode of ['STANDARD', 'SWAPPED', 'PEAK_ENTRY', 'PEAK_EXIT']) {
+    const res = makeRes();
+    handler({ body: { mode }, app: { get: () => null } }, res);
+    assert.equal(res._out.statusCode, 200);
+    assert.equal(res._out.body.success, true);
+    assert.equal(res._out.body.mode, mode);
+  }
+
+  const invalidRes = makeRes();
+  handler({ body: { mode: 'INVALID_MODE' }, app: { get: () => null } }, invalidRes);
+  assert.equal(invalidRes._out.statusCode, 400);
+});
+
 test('UserDetail normalizes Vietnamese phone numbers at the data boundary', () => {
   const UserDetail = require('../models/UserDetail');
   const detail = new UserDetail({ phone: '+84 905 414 132' });

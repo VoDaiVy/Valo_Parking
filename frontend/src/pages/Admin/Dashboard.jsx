@@ -559,7 +559,7 @@ export default function AdminDashboard() {
   const fetchOperation = useCallback(async () => {
     setOperationLoading(true);
     try {
-      const response = await getAllSessions({ cache: 'no-store' });
+      const response = await getAllSessions({ cache: 'no-store', excludeImages: true });
       if (!response.ok || !response.data?.success || !Array.isArray(response.data.data)) {
         throw new Error(t('adminDashboardExtra.parkingLoadError', { defaultValue: 'Parking sessions could not be loaded.' }));
       }

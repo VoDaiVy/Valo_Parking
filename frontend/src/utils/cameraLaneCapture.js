@@ -164,8 +164,8 @@ export function captureVideoLaneBase64(video, canvas, lane = 'full', cameraConfi
 /**
  * Crop & orient an uploaded data URL image to the target lane when using a shared dual-lane photo.
  */
-export function cropImageDataUrlForLane(dataUrl, lane = 'full', cameraConfig = DEFAULT_CAMERA_CONFIG) {
-  const { side, rotation, splitRatio, laneOverlap } = resolveLaneTransform(lane, cameraConfig);
+export function cropImageDataUrlForLane(dataUrl, lane = 'full', cameraConfig = DEFAULT_CAMERA_CONFIG, activeRole = null) {
+  const { side, rotation, splitRatio, laneOverlap } = resolveLaneTransform(lane, cameraConfig, activeRole);
   if (!dataUrl || (side === 'full' && rotation === 0)) return Promise.resolve(dataUrl);
 
   return new Promise((resolve) => {

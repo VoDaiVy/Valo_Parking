@@ -647,6 +647,11 @@ public:
   void setMode(GateDirection newDir, GateRole newRole) {
     direction = newDir;
     role = newRole;
+    clearDetectionStart = 0;
+    obstacleDebounceStart = 0;
+    if (direction == DIRECTION_FORWARD) {
+      carHasEntered = false;
+    }
     Serial.printf("🔄 [ESP32 MODE SET] %s >> ROLE: %s | DIRECTION: %s (CamBien "
                   "%s Barrier)\n",
                   name.c_str(),
@@ -1375,9 +1380,9 @@ void loop() {
       continue;
     }
 
-    // 🔄 LỆNH ĐỔI CHẾ ĐỘ LÀN ĐẢO CHIỀU CAO ĐIỂM (TIDAL REVERSIBLE LANES):
-    // MODE|PEAK_ENTRY (2 Cổng Vào) | MODE|PEAK_EXIT (2 Cổng Ra) | MODE|STANDARD
-    // (1 Vào - 1 Ra)
+    // 🔄 LỆNH ĐỔI CHẾ ĐỘ LÀN ĐẢO CHIỀU (TIDAL REVERSIBLE LANES):
+    // MODE|PEAK_ENTRY (2 Cổng Vào) | MODE|PEAK_EXIT (2 Cổng Ra)
+    // MODE|SWAPPED (1 Ra - 1 Vào đảo chiều) | MODE|STANDARD (1 Vào - 1 Ra chuẩn)
     if (command.startsWith("MODE|") || command.startsWith("SET_MODE|")) {
       int pipe = command.indexOf('|');
       String subMode = command.substring(pipe + 1);
@@ -1398,6 +1403,16 @@ void loop() {
             ROLE_EXIT); // Cổng Phải đổi sang làn Ra (Cảm biến trước rào)
         Serial.println("✅ [ESP32 MODE] >> DUAL-EXIT ACTIVE (Cả 2 Cổng Ra)! "
                        "Cổng Phải đổi sang REVERSE.");
+      } else if (subMode == "SWAPPED" || subMode == "REVERSED" ||
+                 subMode == "1OUT_1IN") {
+        entryGate.setMode(
+            DIRECTION_REVERSE,
+            ROLE_EXIT); // Cổng Trái đổi sang làn Ra (Cảm biến trước rào)
+        exitGate.setMode(
+            DIRECTION_REVERSE,
+            ROLE_ENTRY); // Cổng Phải đổi sang làn Vào (Cảm biến trước rào)
+        Serial.println("✅ [ESP32 MODE] >> SWAPPED MODE (1 OUT / 1 IN - Cả 2 "
+                       "Cổng Đảo Ngược REVERSE) ACTIVE!");
       } else if (subMode == "STANDARD" || subMode == "NORMAL") {
         entryGate.setMode(DIRECTION_FORWARD, ROLE_ENTRY);
         exitGate.setMode(DIRECTION_FORWARD, ROLE_EXIT);
