@@ -23,6 +23,7 @@ import { scopeAdminTypography } from './adminTypography';
 import '../styles/adminTypography.css';
 import '../styles/adminScrolling.css';
 import '../styles/adminResponsive.css';
+import '../styles/adminFilterMenus.css';
 import { scopeStaffTypography } from './staffTypography';
 import '../styles/staffTypography.css';
 import '../styles/staffPanel.css';

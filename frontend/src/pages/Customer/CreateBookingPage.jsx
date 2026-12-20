@@ -274,7 +274,7 @@ const CustomDatePicker = ({ value, minDate, onChange }) => {
   };
 
   return (
-    <div className="relative h-full flex-1" ref={dropdownRef}>
+    <div className="booking-date-picker relative h-full min-w-0 flex-[1.15]" ref={dropdownRef}>
       <button
         type="button"
         aria-expanded={isOpen}
@@ -416,7 +416,7 @@ const CustomTimePicker = ({ value, onChange, options, minTime }) => {
   }, [isOpen]);
 
   return (
-    <div className="relative h-full" ref={dropdownRef}>
+    <div className="booking-time-picker relative h-full min-w-0 flex-1" ref={dropdownRef}>
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
@@ -614,7 +614,7 @@ const CustomVoucherPicker = ({ value, vouchers, onChange }) => {
   };
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className="booking-voucher-picker relative" ref={dropdownRef}>
       <button
         type="button"
         aria-expanded={isOpen}
@@ -1978,6 +1978,62 @@ export default function CreateBookingPage() {
         .time-scrollbar::-webkit-scrollbar-thumb:hover {
           background-color: #d1d5db;
         }
+        @media (max-width: 639px) {
+          .booking-editor {
+            min-width: 0;
+            overflow-wrap: anywhere;
+          }
+          .booking-editor .booking-date-time {
+            height: auto;
+            flex-wrap: wrap;
+          }
+          .booking-date-time > .booking-date-picker {
+            flex: 1.15 0 148px;
+            height: 44px;
+          }
+          .booking-date-time > .booking-time-picker {
+            flex: 1 0 100px;
+            height: 44px;
+          }
+          .booking-time-picker > button {
+            width: 100%;
+          }
+          .booking-date-picker [role="dialog"] {
+            width: min(292px, calc(100vw - 82px));
+          }
+          .booking-date-picker .grid-cols-7 > button {
+            max-width: 100%;
+          }
+          .booking-services .flex,
+          .booking-summary > .flex,
+          .booking-voucher-picker .flex {
+            min-width: 0;
+            flex-wrap: wrap;
+            gap: 8px;
+          }
+          .booking-services button > .flex {
+            flex: 1 1 120px;
+            flex-wrap: nowrap;
+          }
+          .booking-services button > .flex > div:last-child {
+            min-width: 0;
+          }
+          .booking-summary > .flex > span {
+            min-width: 0;
+            max-width: 100%;
+          }
+          .booking-summary > .flex > span:last-child {
+            margin-left: auto;
+            text-align: right;
+          }
+          .booking-summary svg {
+            flex-shrink: 0;
+          }
+          .booking-voucher-picker .truncate {
+            white-space: normal;
+            overflow: visible;
+          }
+        }
       `}} />
       <div className="max-w-[1400px] mx-auto w-full flex-1 flex flex-col">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-4">
@@ -2032,14 +2088,14 @@ export default function CreateBookingPage() {
           mapActiveHolds={visibleActiveHolds}
           bookingRestriction={profile?.bookingRestriction}
         /> : <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 flex-1 lg:min-h-0">
-          <section className="xl:col-span-4 flex flex-col gap-4 xl:overflow-y-auto time-scrollbar xl:pr-2 pb-4 h-full">
-            <div ref={bookingEditorRef} className="rounded-3xl bg-white border border-gray-200 p-4 shadow-sm shrink-0 scroll-mt-28">
+          <section className="min-w-0 xl:col-span-4 flex flex-col gap-4 xl:overflow-y-auto time-scrollbar xl:pr-2 pb-4 h-full">
+            <div ref={bookingEditorRef} className="booking-editor rounded-3xl bg-white border border-gray-200 p-4 shadow-sm shrink-0 scroll-mt-28">
               <h2 className="text-lg font-black mb-3 text-gray-900">{t('booking.details')}</h2>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4">
                 <div className="block">
                   <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold mb-1.5 block">{t('booking.startTime')}</span>
-                  <div className="flex min-w-0 gap-2 h-11">
+                  <div className="booking-date-time flex min-w-0 gap-2 h-11">
                     <CustomDatePicker
                       value={startDate}
                       minDate={todayDateStr}
@@ -2055,7 +2111,7 @@ export default function CreateBookingPage() {
                 </div>
                 <div className="block">
                   <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold mb-1.5 block">{t('booking.endTime')}</span>
-                  <div className="flex min-w-0 gap-2 h-11">
+                  <div className="booking-date-time flex min-w-0 gap-2 h-11">
                     <CustomDatePicker
                       value={endDate}
                       minDate={startDate}
@@ -2129,7 +2185,7 @@ export default function CreateBookingPage() {
                 )}
               </div>
 
-              <div className="mt-4">
+              <div className="booking-services mt-4">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold">{t('booking.extraServices')}</span>
                   <span className="text-xs font-black text-gray-900">{formatMoney(serviceTotal)}</span>
@@ -2197,7 +2253,7 @@ export default function CreateBookingPage() {
                 )}
               </div>
 
-              <div className="mt-4 rounded-2xl border border-gray-100 bg-gray-50 p-3 space-y-2 shadow-inner">
+              <div className="booking-summary mt-4 rounded-2xl border border-gray-100 bg-gray-50 p-3 space-y-2 shadow-inner">
                 {lastAddedItem && (
                   <p className="text-xs font-bold text-emerald-700">{t('booking.lastAddedSummary', { slot: lastAddedItem.slotCode })}</p>
                 )}

@@ -405,7 +405,7 @@ export default function SessionManagement() {
         ) : (
           <>
             <div className="g3-table-scroll overflow-x-auto [scrollbar-color:rgba(255,213,85,.24)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#d7b94a]/25">
-              <table className="w-full border-collapse text-left text-sm whitespace-nowrap">
+              <table className="admin-responsive-table w-full border-collapse text-left text-sm whitespace-nowrap">
               <thead className="bg-[#14120c]">
                 <tr>
                   <th className="border-b border-[#ffd555]/20 px-4 py-3 text-[10px] font-black uppercase tracking-[0.1em] text-[#d7b94a]">{t('sessionManagementUi.licensePlate', { defaultValue: 'License Plate' })}</th>
@@ -420,9 +420,9 @@ export default function SessionManagement() {
                 <tbody>
                 {pagination.items.map(session => (
                   <tr key={session._id} id={`session-row-${String(session._id).toLowerCase()}`} className="g3-data-row border-b border-white/[0.06] transition-colors duration-200 last:border-b-0 hover:bg-white/[0.025]">
-                    <td className="g3-plate px-4 py-3 font-black tracking-[0.02em] text-white">{session.licensePlate}</td>
-                    <td className="px-4 py-3 font-medium text-slate-400">{session.phone || '-'}</td>
-                    <td className="px-4 py-3">
+                    <td data-label={t('sessionManagementUi.licensePlate', { defaultValue: 'License Plate' })} className="g3-plate px-4 py-3 font-black tracking-[0.02em] text-white">{session.licensePlate}</td>
+                    <td data-label={t('sessionManagementUi.phone', { defaultValue: 'Phone' })} className="px-4 py-3 font-medium text-slate-400">{session.phone || '-'}</td>
+                    <td data-label={t('sessionManagementUi.status', { defaultValue: 'Status' })} className="px-4 py-3">
                       <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-[0.08em] ${
                         session.status === 'active' ? 'border-blue-400/20 bg-blue-500/10 text-blue-300' :
                         session.status === 'completed' ? 'border-emerald-400/20 bg-emerald-500/10 text-emerald-300' :
@@ -432,10 +432,10 @@ export default function SessionManagement() {
                         {t(`sessionManagementUi.${session.status}`, { defaultValue: session.status })}
                       </span>
                     </td>
-                    <td className="px-4 py-3 font-medium tabular-nums text-slate-400">{formatDate(session.checkInTime)}</td>
-                    <td className="px-4 py-3 font-medium tabular-nums text-slate-400">{formatDate(session.checkOutTime)}</td>
-                    <td className="g3-price px-4 py-3 font-black tabular-nums text-[#d7b94a]">{formatPrice(session.totalPrice)}</td>
-                    <td className="px-4 py-3 text-right">
+                    <td data-label={t('sessionManagementUi.checkIn', { defaultValue: 'Check In' })} className="px-4 py-3 font-medium tabular-nums text-slate-400">{formatDate(session.checkInTime)}</td>
+                    <td data-label={t('sessionManagementUi.checkOut', { defaultValue: 'Check Out' })} className="px-4 py-3 font-medium tabular-nums text-slate-400">{formatDate(session.checkOutTime)}</td>
+                    <td data-label={t('sessionManagementUi.price', { defaultValue: 'Price' })} className="g3-price px-4 py-3 font-black tabular-nums text-[#d7b94a]">{formatPrice(session.totalPrice)}</td>
+                    <td data-label={t('sessionManagementUi.actions', { defaultValue: 'Actions' })} className="px-4 py-3 text-right">
                       <button
                         onClick={() => selectManualSession(session)}
                         className="g3-action inline-flex items-center gap-1.5 rounded-lg border border-[#ffd555]/15 bg-[#ffd555]/[0.04] px-3 py-1.5 text-xs font-black text-[#e4c957] transition-all duration-200 hover:border-[#ffd555]/35 hover:bg-[#ffd555]/10 hover:text-[#ffe58a] focus:outline-none focus:ring-2 focus:ring-[#ffd555]/30 active:scale-[0.98]"
