@@ -2131,6 +2131,21 @@ exports.updateServiceRequest = async (req, res, next) => {
     await request.save({ session });
     await session.commitTransaction();
     emitBookingChanged(req.app, booking, { serviceRequestId: request._id, serviceStatus: request.status });
+    if (action === 'start' || action === 'complete') {
+      const notify = action === 'start'
+        ? notifTriggers.notifyServiceStarted
+        : notifTriggers.notifyServiceCompleted;
+      void notify(req.app, booking.userId, {
+        serviceRequestId: request._id.toString(),
+        bookingId: booking._id.toString(),
+        serviceName: request.serviceName,
+        slotInfo: [booking.parkingSlot, booking.floor].filter(Boolean).join(' - '),
+        licensePlate: booking.licensePlate,
+        amount: request.price,
+        estimatedCompletionAt: request.estimatedCompletionAt,
+        completedAt: request.completedAt,
+      });
+    }
     return res.json({ success: true, data: request });
   } catch (error) { await session.abortTransaction(); return next(error); }
   finally { await session.endSession(); }

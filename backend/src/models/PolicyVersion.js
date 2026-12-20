@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const { BOOKING_LIMIT_FIELDS } = require('../utils/bookingCreationLimits');
 
 const POLICY_VERSION_STATUSES = ['draft', 'published'];
-const IMMUTABLE_FIELDS = ['title', 'summary', 'content', 'effectiveDate', 'changeNote', 'bookingCancellationLimit', 'bookingBanDays', 'bookingCreationLimits', 'versionNumber', 'policyId'];
+const IMMUTABLE_FIELDS = ['title', 'summary', 'content', 'effectiveDate', 'changeNote', 'bookingCancellationLimit', 'bookingBanDays', 'bookingCreationLimits', 'violationWindowMinutes', 'penaltyType', 'penaltyValue', 'repeatThreshold', 'escalationLevel', 'versionNumber', 'policyId'];
 const bookingCreationLimitsSchema = new mongoose.Schema(
   Object.fromEntries(Object.entries(BOOKING_LIMIT_FIELDS).map(([key, { max }]) => [
     key, { type: Number, required: true, min: 1, max, validate: Number.isInteger },
@@ -77,6 +77,11 @@ const policyVersionSchema = new mongoose.Schema(
       },
     },
     bookingCreationLimits: { type: bookingCreationLimitsSchema, default: null },
+    violationWindowMinutes: { type: Number, default: null, min: 1, max: 10080, validate: { validator: (value) => value == null || Number.isInteger(value), message: 'Violation window must be a whole number of minutes' } },
+    penaltyType: { type: String, enum: ['warning', 'fee', 'suspend', 'ban', 'voucher_revoke'], default: null },
+    penaltyValue: { type: Number, default: null, min: 0 },
+    repeatThreshold: { type: Number, default: 1, min: 1, max: 100, validate: Number.isInteger },
+    escalationLevel: { type: Number, default: 1, min: 1, max: 10, validate: Number.isInteger },
     publishedAt: {
       type: Date,
       default: null,

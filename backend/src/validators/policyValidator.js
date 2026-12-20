@@ -1,5 +1,5 @@
 const { body, query } = require('express-validator');
-const { POLICY_CATEGORIES } = require('../models/Policy');
+const { POLICY_CATEGORIES, POLICY_TYPES, VIOLATION_CATEGORIES, VIOLATION_SEVERITIES } = require('../models/Policy');
 const { BOOKING_LIMIT_FIELDS } = require('../utils/bookingCreationLimits');
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -42,6 +42,9 @@ const policyMetadataValidator = [
     .optional()
     .isIn(POLICY_CATEGORIES)
     .withMessage('Invalid policy category'),
+  body('policyType').optional().isIn(POLICY_TYPES).withMessage('Invalid policy type'),
+  body('violationCategory').optional({ nullable: true }).isIn(VIOLATION_CATEGORIES).withMessage('Invalid violation category'),
+  body('violationSeverity').optional({ nullable: true }).isIn(VIOLATION_SEVERITIES).withMessage('Invalid violation severity'),
   body('description')
     .optional()
     .isLength({ max: 500 })
@@ -89,6 +92,11 @@ const policyVersionValidator = [
     .withMessage('bookingCancellationLimit must be a whole number from 1 to 1000'),
   bookingBanDaysValidator(),
   ...bookingCreationLimitsValidators(),
+  body('violationWindowMinutes').optional({ nullable: true }).isInt({ min: 1, max: 10080 }).withMessage('violationWindowMinutes must be a whole number from 1 to 10080'),
+  body('penaltyType').optional({ nullable: true }).isIn(['warning', 'fee', 'suspend', 'ban', 'voucher_revoke']).withMessage('Invalid penalty type'),
+  body('penaltyValue').optional({ nullable: true }).isFloat({ min: 0 }).withMessage('penaltyValue must be zero or greater'),
+  body('repeatThreshold').optional().isInt({ min: 1, max: 100 }).withMessage('repeatThreshold must be a whole number from 1 to 100'),
+  body('escalationLevel').optional().isInt({ min: 1, max: 10 }).withMessage('escalationLevel must be a whole number from 1 to 10'),
   optionalRefundRuleValidator(),
 ];
 
@@ -124,6 +132,11 @@ const createPolicyValidator = [
     .withMessage('bookingCancellationLimit must be a whole number from 1 to 1000'),
   bookingBanDaysValidator(),
   ...bookingCreationLimitsValidators(),
+  body('violationWindowMinutes').optional({ nullable: true }).isInt({ min: 1, max: 10080 }).withMessage('violationWindowMinutes must be a whole number from 1 to 10080'),
+  body('penaltyType').optional({ nullable: true }).isIn(['warning', 'fee', 'suspend', 'ban', 'voucher_revoke']).withMessage('Invalid penalty type'),
+  body('penaltyValue').optional({ nullable: true }).isFloat({ min: 0 }).withMessage('penaltyValue must be zero or greater'),
+  body('repeatThreshold').optional().isInt({ min: 1, max: 100 }).withMessage('repeatThreshold must be a whole number from 1 to 100'),
+  body('escalationLevel').optional().isInt({ min: 1, max: 10 }).withMessage('escalationLevel must be a whole number from 1 to 10'),
   optionalRefundRuleValidator(),
 ];
 

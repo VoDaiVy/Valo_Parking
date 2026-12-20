@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Clock3, Loader2, RefreshCw, XCircle, Wrench } from 'lucide-react';
+import { CheckCircle2, Clock3, Eye, Loader2, RefreshCw, X, XCircle, Wrench } from 'lucide-react';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
 import { getServiceRequests, updateServiceRequest } from '../../services/bookingService';
 
 const money = (value, language) => `${Number(value || 0).toLocaleString(language === 'vi' ? 'vi-VN' : 'en-GB')} VND`;
+const photoUrl = (photo) => (typeof photo === 'string' ? photo : photo?.url || photo?.secure_url || '');
 
 const getRequestProgress = (request, now = new Date()) => {
   if (request.status === 'done') return { percent: 100, tone: 'emerald', stage: 3 };
@@ -26,6 +27,7 @@ export default function ServiceRequests() {
   const [error, setError] = useState('');
   const [progressNow, setProgressNow] = useState(() => new Date());
   const [evidenceDialog, setEvidenceDialog] = useState(null);
+  const [serviceDetailDialog, setServiceDetailDialog] = useState(null);
   const [evidenceError, setEvidenceError] = useState('');
   const evidenceInputRef = useRef(null);
 
@@ -131,8 +133,26 @@ export default function ServiceRequests() {
         <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.02] p-3"><div className="flex items-center justify-between gap-3 text-xs"><span className="font-bold text-white/70">{t('staffServiceRequests.progress')}</span><span className={progress.tone === 'rose' ? 'text-rose-300' : progress.tone === 'amber' ? 'text-amber-200' : 'text-emerald-300'}>{progress.tone === 'rose' ? t('staffServiceRequests.stage.cancelled') : `${progress.percent}%`}</span></div><div className="mt-3 grid grid-cols-3 gap-2">{['requested', 'processing', 'completed'].map((stage, index) => <div key={stage} className="space-y-1"><div className={`h-2 rounded-full ${progress.stage >= index + 1 ? 'bg-emerald-400' : 'bg-white/10'}`} /><div className={`text-[10px] font-bold ${progress.stage >= index + 1 ? 'text-emerald-300' : 'text-white/35'}`}>{t(`staffServiceRequests.stage.${stage}`)}</div></div>)}</div><div className="mt-1.5 text-[11px] text-white/45">{progress.eta && current === 'in_progress' ? t('staffServiceRequests.estimatedCompletion', { time: progress.eta.toLocaleTimeString(language === 'vi' ? 'vi-VN' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) }) : bookingEnded ? t('staffServiceRequests.bookingEnded') : current === 'pending' ? t('staffServiceRequests.waitingForStart') : current === 'done' && request.completedAt ? t('staffServiceRequests.completedAt', { time: new Date(request.completedAt).toLocaleTimeString(language === 'vi' ? 'vi-VN' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) }) : ''}</div></div>
         {current === 'pending' && <div className="mt-4 flex flex-wrap gap-2"><button type="button" disabled={busyId === request._id || bookingEnded} onClick={() => openEvidenceDialog(request, 'start')} className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-3 py-2 text-xs font-black text-black disabled:cursor-not-allowed disabled:opacity-40"><Clock3 size={14} />{bookingEnded ? t('staffServiceRequests.startDisabled') : t('staffServiceRequests.startAction')}</button><button type="button" disabled={busyId === request._id} onClick={() => process(request, 'reject')} className="inline-flex items-center gap-2 rounded-xl border border-rose-400/30 px-3 py-2 text-xs font-bold text-rose-200 disabled:opacity-40"><XCircle size={14} />{t('staffServiceRequests.rejectRefund')}</button></div>}
         {current === 'in_progress' && <button type="button" disabled={busyId === request._id} onClick={() => openEvidenceDialog(request, 'complete')} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-3 py-2 text-xs font-black text-black disabled:opacity-40"><CheckCircle2 size={14} />{t('staffServiceRequests.completeAction')}</button>}
+        {current === 'done' && <button type="button" onClick={() => setServiceDetailDialog(request)} className="mt-4 inline-flex items-center gap-2 rounded-xl border border-cyan-300/30 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-300/10"><Eye size={14} />{t('staffServiceRequests.viewDetails')}</button>}
       </div>;
     })}</div>}
+    {serviceDetailDialog && (() => {
+      const booking = serviceDetailDialog.bookingId || {};
+      const user = booking.userId || {};
+      const locale = language === 'vi' ? 'vi-VN' : 'en-GB';
+      const pre = photoUrl(serviceDetailDialog.preServicePhoto);
+      const after = photoUrl(serviceDetailDialog.afterServicePhoto);
+      const date = (value) => value ? new Date(value).toLocaleString(locale) : '-';
+      const photoPanel = (title, url, evidence) => <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3"><div className="mb-2 text-sm font-bold text-white/80">{title}</div>{url ? <img src={url} alt={t('staffServiceRequests.details.photoAlt', { type: title })} className="h-48 w-full rounded-lg bg-black/30 object-cover" /> : <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-white/10 text-sm text-white/35">{t('staffServiceRequests.details.photoUnavailable')}</div>}<div className="mt-2 text-[11px] text-white/40">{evidence?.uploadedAt ? t('staffServiceRequests.details.uploadedAt', { time: date(evidence.uploadedAt) }) : ''}</div></div>;
+      return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-labelledby="service-detail-title">
+        <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-cyan-300/25 bg-[#101519] p-5 shadow-2xl">
+          <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">{t('staffServiceRequests.details.eyebrow')}</p><h2 id="service-detail-title" className="mt-1 text-xl font-black">{serviceDetailDialog.serviceName}</h2></div><button type="button" onClick={() => setServiceDetailDialog(null)} aria-label={t('staffServiceRequests.details.close')} className="rounded-lg p-2 text-white/50 hover:bg-white/5 hover:text-white"><X size={18} /></button></div>
+          <div className="mt-5 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">{[[t('staffServiceRequests.details.customer'), user.username || user.email || '-'], [t('staffServiceRequests.details.licensePlate'), booking.licensePlate || '-'], [t('staffServiceRequests.details.parkingSlot'), booking.parkingSlot || '-'], [t('staffServiceRequests.details.price'), money(serviceDetailDialog.price, language)], [t('staffServiceRequests.details.duration'), t('servicesPage.minutes', { value: serviceDetailDialog.timeCost || 0 })], [t('staffServiceRequests.details.paymentMethod'), serviceDetailDialog.paymentMethod === 'vietqr' ? t('staffServiceRequests.details.vietqr') : t('staffServiceRequests.details.wallet')], [t('staffServiceRequests.details.requestedAt'), date(serviceDetailDialog.requestedAt || serviceDetailDialog.createdAt)], [t('staffServiceRequests.details.startedAt'), date(serviceDetailDialog.startedAt)], [t('staffServiceRequests.details.completedAt'), date(serviceDetailDialog.completedAt)]].map(([label, value]) => <div key={label} className="rounded-lg border border-white/10 bg-white/[0.02] p-3"><div className="text-[11px] font-bold uppercase tracking-wide text-white/40">{label}</div><div className="mt-1 break-words font-semibold text-white/85">{value}</div></div>)}</div>
+          <div className="mt-5 grid gap-3 md:grid-cols-2">{photoPanel(t('staffServiceRequests.details.prePhoto'), pre, serviceDetailDialog.preServicePhoto)}{photoPanel(t('staffServiceRequests.details.afterPhoto'), after, serviceDetailDialog.afterServicePhoto)}</div>
+          <div className="mt-5 flex justify-end"><button type="button" onClick={() => setServiceDetailDialog(null)} className="rounded-xl border border-white/10 px-4 py-2 text-sm font-bold text-white/70 hover:bg-white/5">{t('staffServiceRequests.details.close')}</button></div>
+        </div>
+      </div>;
+    })()}
     {evidenceDialog && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-labelledby="evidence-dialog-title">
       <div className="w-full max-w-lg rounded-2xl border border-emerald-300/25 bg-[#101519] p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">{t('staffServiceRequests.evidence.eyebrow')}</p><h2 id="evidence-dialog-title" className="mt-1 text-xl font-black">{t(`staffServiceRequests.evidence.${evidenceDialog.action === 'start' ? 'preTitle' : 'afterTitle'}`)}</h2><p className="mt-1 text-sm text-white/55">{t(`staffServiceRequests.evidence.${evidenceDialog.action === 'start' ? 'preHint' : 'afterHint'}`)}</p></div><button type="button" onClick={closeEvidenceDialog} className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-bold text-white/60 hover:bg-white/5">{t('staffServiceRequests.evidence.cancel')}</button></div>

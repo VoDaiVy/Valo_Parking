@@ -1,0 +1,39 @@
+{
+  "voucherUi": {
+    "sendStepRecipients": "1. Chọn người nhận",
+    "sendStepSettings": "2. Thiết lập voucher",
+    "sendStepReview": "3. Kiểm tra & gửi",
+    "nextStep": "Bước tiếp theo",
+    "previousStep": "Bước trước",
+    "reviewRecipients": "Người nhận",
+    "reviewVoucher": "Voucher",
+    "reviewExpiry": "Hạn sử dụng",
+    "benefitPreview": "Xem trước ưu đãi"
+  },
+  "policyUi": {
+    "violation": {
+      "rulesTitle": "Quy tắc xử lý vi phạm",
+      "rulesHint": "Xác định khoảng thời gian, mức độ và hình thức xử lý để không bỏ sót trường hợp vi phạm.",
+      "policyType": "Loại chính sách",
+      "policyTypes": { "general": "Chính sách chung", "violation": "Chính sách vi phạm" },
+      "category": "Nhóm vi phạm",
+      "selectCategory": "Chọn nhóm vi phạm",
+      "categories": { "late_checkout": "Trả xe muộn", "no_show": "Không đến nhận chỗ", "damage": "Hư hỏng xe hoặc cơ sở", "unsafe_behavior": "Hành vi không an toàn", "payment_abuse": "Lạm dụng thanh toán", "other": "Khác" },
+      "severity": "Mức độ",
+      "selectSeverity": "Chọn mức độ",
+      "severities": { "low": "Nhẹ", "medium": "Trung bình", "high": "Nặng", "critical": "Nghiêm trọng" },
+      "windowMinutes": "Khoảng thời gian vi phạm (phút)",
+      "penaltyType": "Hình thức xử lý",
+      "penalties": { "warning": "Cảnh cáo", "fee": "Thu phí", "suspend": "Tạm khóa tài khoản", "ban": "Khóa tài khoản", "voucher_revoke": "Thu hồi voucher" },
+      "penaltyValue": "Giá trị phạt",
+      "repeatThreshold": "Số lần lặp trước khi tăng mức",
+      "escalationLevel": "Cấp độ tăng mức",
+      "required": "Hãy chọn nhóm, mức độ và hình thức xử lý trước khi lưu.",
+      "windowError": "Khoảng thời gian phải là số nguyên từ 1 đến 10.080 phút.",
+      "repeatError": "Số lần lặp phải là số nguyên từ 1 đến 100.",
+      "escalationError": "Cấp độ tăng mức phải là số nguyên từ 1 đến 10.",
+      "penaltyValueError": "Giá trị phạt không được âm.",
+      "metadataTitle": "Phân loại vi phạm"
+    }
+  }
+}

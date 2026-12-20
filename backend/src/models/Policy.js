@@ -3,6 +3,9 @@ const { BOOKING_LIMIT_CATEGORY } = require('../utils/bookingCreationLimits');
 
 const POLICY_CATEGORIES = ['terms', 'privacy', 'refund', 'booking', BOOKING_LIMIT_CATEGORY, 'parking_rules', 'safety', 'other'];
 const POLICY_STATUSES = ['draft', 'published', 'archived'];
+const POLICY_TYPES = ['general', 'violation'];
+const VIOLATION_CATEGORIES = ['late_checkout', 'no_show', 'damage', 'unsafe_behavior', 'payment_abuse', 'other'];
+const VIOLATION_SEVERITIES = ['low', 'medium', 'high', 'critical'];
 
 const normalizeSlug = (value = '') =>
   String(value)
@@ -32,6 +35,9 @@ const policySchema = new mongoose.Schema(
       enum: POLICY_CATEGORIES,
       default: 'other',
     },
+    policyType: { type: String, enum: POLICY_TYPES, default: 'general' },
+    violationCategory: { type: String, enum: VIOLATION_CATEGORIES, default: null },
+    violationSeverity: { type: String, enum: VIOLATION_SEVERITIES, default: null },
     description: {
       type: String,
       trim: true,
@@ -123,4 +129,7 @@ policySchema.index(
 module.exports = mongoose.model('Policy', policySchema);
 module.exports.POLICY_CATEGORIES = POLICY_CATEGORIES;
 module.exports.POLICY_STATUSES = POLICY_STATUSES;
+module.exports.POLICY_TYPES = POLICY_TYPES;
+module.exports.VIOLATION_CATEGORIES = VIOLATION_CATEGORIES;
+module.exports.VIOLATION_SEVERITIES = VIOLATION_SEVERITIES;
 module.exports.normalizeSlug = normalizeSlug;

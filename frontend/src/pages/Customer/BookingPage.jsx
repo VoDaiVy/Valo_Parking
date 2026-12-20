@@ -732,7 +732,7 @@ export default function BookingPage() {
                           </span>
                         )}
                     {booking.services?.length > 0 && (
-                      <div className="mt-4 space-y-3">
+                      <div className="booking-services mt-4 w-full min-w-0 space-y-3">
                         <div className="text-xs text-yellow-400/70 font-medium">
                           {t('myBookings.services')} {booking.services.map((service) => service.serviceName).join(', ')}
                         </div>
@@ -743,7 +743,7 @@ export default function BookingPage() {
                             const rawEta = progress.eta || (service.estimatedCompletionAt ? new Date(service.estimatedCompletionAt) : null);
                             const eta = rawEta && !Number.isNaN(rawEta.getTime()) ? rawEta : null;
                             const barColor = progress.tone === 'rose' ? 'bg-rose-400' : progress.tone === 'amber' ? 'bg-amber-300' : 'bg-emerald-400';
-                            return <div key={service._id || `${service.serviceId}-${service.serviceName}`} className="rounded-xl border border-white/10 bg-white/[0.025] px-3 py-2.5">
+                            return <div key={service._id || `${service.serviceId}-${service.serviceName}`} className="w-full min-w-0 rounded-xl border border-white/10 bg-white/[0.025] px-3 py-2.5">
                               <div className="flex items-center justify-between gap-3 text-xs">
                                 <span className="font-bold text-white/80">{service.serviceName}</span>
                                 <span className={progress.tone === 'rose' ? 'text-rose-300' : progress.tone === 'amber' ? 'text-amber-200' : 'text-emerald-300'}>{t(statusKey, { defaultValue: service.status || 'pending' })}</span>
@@ -915,7 +915,7 @@ export default function BookingPage() {
             ) : serviceDialog.services.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/10 p-8 text-center text-white/45">{t('myBookings.noAdditionalServices')}</div>
             ) : (
-              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              <div className="scrollbar-hidden space-y-2 max-h-72 overflow-y-auto pr-1">
                 {serviceDialog.services.map((service) => {
                   const selected = selectedServiceIds.includes(service._id);
                   return (

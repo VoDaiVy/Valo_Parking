@@ -25,6 +25,7 @@ import '../styles/staffTypography.css';
 import '../styles/staffPanel.css';
 import LanguageSwitch from '../i18n/components/LanguageSwitch';
 import { useLanguage } from '../i18n/hooks/useLanguage';
+import { useStaffCamera } from '../contexts/StaffCameraContext';
 import {
   LayoutDashboard,
   Users,
@@ -280,6 +281,10 @@ export default function DashboardLayout() {
     useNotifications({ contextRole: user?.role });
 
   const role = user?.role;
+  // Shared camera state is used by the Staff shell's gate-camera toggle.
+  // The provider is mounted at the app root, so this remains a no-op for
+  // customer/admin sessions while preventing a Staff-only runtime crash.
+  const staffCamera = useStaffCamera();
   const { selectedNotification, openNotification, closeNotification } = useNotificationDetails(markAsRead, {
     walletCreditUserId: role === 'customer' ? user._id || user.id : undefined,
   });

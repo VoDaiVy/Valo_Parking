@@ -2,6 +2,7 @@ import { MEMBERSHIP_SERVICES_ENABLED } from './config/features.js';
 import { useLayoutEffect } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation, matchPath } from "react-router-dom";
 import { SocketProvider } from "./contexts/SocketProvider";
+import { StaffCameraProvider } from "./contexts/StaffCameraContext";
 
 // Layouts
 import MainLayout from "./layouts/MainLayout";
@@ -111,10 +112,11 @@ function RedirectLegacyMembershipMarketplace() {
 export default function App() {
   return (
     <SocketProvider>
-      <BrowserRouter>
-        <CrossTabAuthSync />
-        <GuestPageScrollbar />
-        <Routes>
+      <StaffCameraProvider>
+        <BrowserRouter>
+          <CrossTabAuthSync />
+          <GuestPageScrollbar />
+          <Routes>
           {/* ── Standalone Kiosk app ── */}
           <Route path="/kiosk/*" element={<KioskFlow assignedGate="ENTRY_1" basePath="/kiosk" />} />
           <Route path="/kiosk-out/*" element={<KioskOutFlow assignedGate="EXIT_1" basePath="/kiosk-out" />} />
@@ -275,8 +277,9 @@ export default function App() {
 
           {/* ── 403 ── */}
           <Route path="/unauthorized" element={<UnauthorizedPage />} />
-        </Routes>
-      </BrowserRouter>
+          </Routes>
+        </BrowserRouter>
+      </StaffCameraProvider>
     </SocketProvider>
   );
 }
