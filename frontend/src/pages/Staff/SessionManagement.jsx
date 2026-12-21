@@ -26,6 +26,7 @@ export default function SessionManagement() {
   const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [dateScope, setDateScope] = useState('today'); // 'today' | '7d' | '30d' | 'all'
   const [timeFilter, setTimeFilter] = useState({ mode: 'all', value: '', from: '', to: '' });
   const updateTimeFilter = (patch) => { setTimeFilter(previous => ({ ...previous, ...patch })); setCurrentPage(1); };
   const invalidTimeRange = timeFilter.mode === 'range' && timeFilter.from && timeFilter.to && timeFilter.from > timeFilter.to;
@@ -38,7 +39,7 @@ export default function SessionManagement() {
   const [verification, setVerification] = useState({ status: 'idle' });
   const [verificationAttempt, setVerificationAttempt] = useState(0);
   const [rowFocus, setRowFocus] = useState(null);
-  const verifier = useMemo(() => createSessionVerification(() => getAllSessions({ cache: 'no-store' }), (result) => {
+  const verifier = useMemo(() => createSessionVerification(() => getAllSessions({ cache: 'no-store', date: dateScope === 'all' ? '' : dateScope }), (result) => {
     setVerification(result);
     if (result.sessions) {
       setSessions(result.sessions);
@@ -68,7 +69,7 @@ export default function SessionManagement() {
   const fetchSessions = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await getAllSessions();
+      const response = await getAllSessions({ date: dateScope === 'all' ? '' : dateScope });
       if (response.ok && response.data?.success) {
         setSessions(response.data.data || []);
         setCurrentPage(1);
@@ -82,7 +83,7 @@ export default function SessionManagement() {
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, dateScope]);
 
   useEffect(() => {
     if (adminDeepLink) return;
@@ -283,6 +284,23 @@ export default function SessionManagement() {
             </label>
 
             <div className="g3-session-sort-status grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-center">
+              <StaffDropdown
+                value={dateScope}
+                onChange={(value) => {
+                  setDateScope(value);
+                  setCurrentPage(1);
+                }}
+                options={[
+                  ['today', 'Today Only'],
+                  ['7d', 'Last 7 Days'],
+                  ['30d', 'Last 30 Days'],
+                  ['all', 'All History'],
+                ]}
+                ariaLabel="Filter sessions by date scope"
+                className="w-full sm:min-w-36"
+                buttonClassName="text-xs font-black uppercase tracking-[0.08em]"
+              />
+
               <StaffDropdown
                 value={statusFilter}
                 onChange={(value) => {

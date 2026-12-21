@@ -1074,11 +1074,13 @@ If isParkingLotScene is false:
       const Session = require('../models/Session');
       const Vehicle = require('../models/Vehicle');
       const Booking = require('../models/Booking');
+      const BookingHold = require('../models/BookingHold');
       const MembershipSlotEntitlement = require('../models/MembershipSlotEntitlement');
       const Slot = require('../models/Slot');
       const SlotAuditLog = require('../models/SlotAuditLog');
       const ParkingFloor = require('../models/ParkingFloor');
       const SlotMaintenanceLog = require('../models/SlotMaintenanceLog');
+      const { resolveScannedSlotStatuses } = require('../utils/slotScanResolver');
 
       let targetFloorId = currentFloor?.id;
       if (!targetFloorId && selectedFloorNumber) {
@@ -1091,14 +1093,29 @@ If isParkingLotScene is false:
         if (floorDoc) targetFloorId = floorDoc._id;
       }
 
-      const [activeSessions, allVehicles, allBookings, activeVipEntitlements, existingSlots] = await Promise.all([
+      const nowDate = new Date();
+      const [activeSessions, allVehicles, allBookings, activeHolds, activeVipEntitlements, existingSlots] = await Promise.all([
         Session.find({ status: 'active', ...(targetFloorId ? { floorId: targetFloorId } : {}) })
           .select('licensePlate parkingSlot userId checkInTime floorId earlyCheckIn').populate('userId', 'fullName phone').lean().catch(() => []),
         Vehicle.find().select('licensePlate brand color owner userId').lean().catch(() => []),
-        Booking.find().select('licensePlate parkingSlot status').lean().catch(() => []),
+        Booking.find({
+          ...(targetFloorId ? { floorId: targetFloorId } : {}),
+          $or: [
+            { status: { $in: ['ACTIVE', 'PAUSED', 'active', 'paused'] } },
+            {
+              status: { $in: ['PAID', 'CONFIRMED', 'CHECKED_IN', 'paid', 'confirmed', 'checked_in'] },
+              scheduledEnd: { $gt: nowDate },
+            },
+          ],
+        }).select('licensePlate parkingSlot status scheduledStart scheduledEnd floorId').lean().catch(() => []),
+        BookingHold.find({
+          status: 'active',
+          expiresAt: { $gt: nowDate },
+          ...(targetFloorId ? { floorId: targetFloorId } : {}),
+        }).select('floorId slotCode licensePlate startTime endTime expiresAt bookingSource').lean().catch(() => []),
         MembershipSlotEntitlement.find({
           status: { $in: ['active', 'transfer_locked'] },
-          expireAt: { $gt: new Date() }
+          expireAt: { $gt: nowDate }
         })
           .select('slotCode floorId ownerId expireAt')
           .populate('ownerId', 'username email fullName phone')
@@ -1106,41 +1123,32 @@ If isParkingLotScene is false:
           .catch(() => []),
         targetFloorId
           ? Slot.find({ floorID: targetFloorId })
-            .select('slotNumber status floorID aiObservation.occupied aiObservation.detectedPlate aiObservation.isViolation aiObservation.violationType aiObservation.sessionId aiObservation.expectedSlot aiObservation.expectedPlate')
+            .select('slotNumber status floorID subscriptionType maintenanceReason reservedUntil reservedFor aiObservation.occupied aiObservation.detectedPlate aiObservation.isViolation aiObservation.violationType aiObservation.sessionId aiObservation.expectedSlot aiObservation.expectedPlate aiObservation.exitingSince')
             .lean()
             .catch(() => [])
           : Promise.resolve([]),
       ]);
       const existingSlotMap = new Map(existingSlots.map((slot) => [slot.slotNumber?.toUpperCase(), slot]));
+      const existingSlotIds = existingSlots.map((s) => s._id);
+      const activeMaintLogs = existingSlotIds.length > 0
+        ? await SlotMaintenanceLog.find({
+          slotID: { $in: existingSlotIds },
+          $or: [{ endTime: { $gte: nowDate } }, { endTime: null }]
+        }).select('slotID').lean().catch(() => [])
+        : [];
+      const maintenanceSlotSet = new Set(activeMaintLogs.map((m) => String(m.slotID)));
 
-      const sessionBySlot = new Map();
-      const sessionByPlate = new Map();
-      const vipEntitlementBySlot = new Map();
       const knownPlates = new Set();
 
-      activeVipEntitlements.forEach((ent) => {
-        if (ent.slotCode) {
-          vipEntitlementBySlot.set(String(ent.slotCode).trim().toUpperCase(), ent);
-        }
-      });
-
       activeSessions.forEach((s) => {
-        if (s.parkingSlot) {
-          const raw = String(s.parkingSlot).trim().toUpperCase();
-          sessionBySlot.set(raw, s);
-          const parts = raw.split(/[-–—\s]+/);
-          const shortCode = parts[parts.length - 1];
-          if (shortCode) sessionBySlot.set(shortCode, s);
-        }
         if (s.licensePlate) {
-          const norm = s.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
-          sessionByPlate.set(norm, s);
           knownPlates.add(s.licensePlate.trim());
         }
       });
 
       allVehicles.forEach((v) => v.licensePlate && knownPlates.add(v.licensePlate.trim()));
       allBookings.forEach((b) => b.licensePlate && knownPlates.add(b.licensePlate.trim()));
+      activeHolds.forEach((h) => h.licensePlate && knownPlates.add(h.licensePlate.trim()));
 
       const defaultDemoPlates = [
         '43B-204.08', '11A-123.45', '78A-987.31', '77C-143.99', '99A-280.96',
@@ -1267,224 +1275,22 @@ If isParkingLotScene is false:
       const exitTimeoutMs = Math.max(1, Number(process.env.EXIT_TIMEOUT_MINUTES) || 3) * 60 * 1000;
 
       const pendingEarlyMoveWrites = [];
-      const enrichedSlots = normalizedScannedSlots.map((slot) => {
-        const slotCodeUpper = slot.slotCode?.toUpperCase();
-        const expectedSession = sessionBySlot.get(slotCodeUpper) || null;
-        const expectedPlate = expectedSession?.licensePlate || null;
-
-        let isViolation = false;
-        let violationType = null;
-        let expectedSlot = expectedSession?.parkingSlot || null;
-        let matchedSession = expectedSession;
-        let violationMessage = null;
-
-        if (slot.occupied && slot.plate) {
-          const normDetected = slot.plate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
-          const actualSession = sessionByPlate.get(normDetected);
-          const actualBooking = allBookings.find(b => b.licensePlate && b.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() === normDetected);
-
-          const vipEntitlement = vipEntitlementBySlot.get(slotCodeUpper);
-
-          if (slot.occupiedByOverlap) {
-            isViolation = true;
-            violationType = 'DOUBLE_PARKING_VIOLATION';
-            expectedSlot = slot.primarySlot || actualSession?.parkingSlot || null;
-            matchedSession = actualSession || expectedSession || null;
-            violationMessage = `Vehicle ${slot.plate} parked in ${slot.primarySlot || 'adjacent slot'} is encroaching into slot ${slot.slotCode}!`;
-          } else if (actualSession) {
-            matchedSession = actualSession;
-            const assignedSlotUpper = actualSession.parkingSlot?.toUpperCase();
-            const pendingTargetUpper = actualSession.earlyCheckIn?.pendingMoveToSlot?.toUpperCase();
-            const pendingMoveAtMs = actualSession.earlyCheckIn?.pendingMoveAt
-              ? new Date(actualSession.earlyCheckIn.pendingMoveAt).getTime()
-              : 0;
-            if (
-              pendingTargetUpper &&
-              pendingTargetUpper === slotCodeUpper &&
-              (!pendingMoveAtMs || Date.now() >= pendingMoveAtMs - 5 * 60 * 1000)
-            ) {
-              const oldTempSlot = actualSession.parkingSlot;
-              const oldTempFloorId = actualSession.floorId;
-              pendingEarlyMoveWrites.push(
-                Session.updateOne(
-                  { _id: actualSession._id },
-                  {
-                    $set: {
-                      parkingSlot: slotCodeUpper,
-                      floorId: actualSession.earlyCheckIn?.pendingMoveToFloorId || actualSession.floorId,
-                      'earlyCheckIn.pendingMoveToSlot': null,
-                      'earlyCheckIn.pendingMoveToFloorId': null,
-                    },
-                  }
-                )
-              );
-              if (oldTempSlot && oldTempFloorId) {
-                pendingEarlyMoveWrites.push(
-                  Slot.updateOne(
-                    { floorID: oldTempFloorId, slotNumber: oldTempSlot.toUpperCase() },
-                    {
-                      $set: {
-                        status: 'available',
-                        'aiObservation.occupied': false,
-                        'aiObservation.sessionId': null,
-                        'aiObservation.violationType': null,
-                        'aiObservation.expectedSlot': null,
-                        'aiObservation.expectedPlate': null,
-                      },
-                    }
-                  )
-                );
-              }
-              actualSession.parkingSlot = slotCodeUpper;
-              isViolation = false;
-              violationType = null;
-              expectedSlot = slotCodeUpper;
-              violationMessage = null;
-            } else if (assignedSlotUpper && assignedSlotUpper !== slotCodeUpper) {
-              isViolation = true;
-              violationType = 'WRONG_SLOT_VIOLATION';
-              expectedSlot = actualSession.parkingSlot;
-              violationMessage = `Vehicle ${slot.plate} is assigned to slot ${actualSession.parkingSlot}, but parked in wrong slot ${slot.slotCode}!`;
-            }
-          } else if (actualBooking) {
-            const bookedSlotUpper = actualBooking.parkingSlot?.toUpperCase();
-            if (bookedSlotUpper && bookedSlotUpper !== slotCodeUpper) {
-              isViolation = true;
-              violationType = 'WRONG_SLOT_VIOLATION';
-              expectedSlot = actualBooking.parkingSlot;
-              violationMessage = `Vehicle ${slot.plate} reserved slot ${actualBooking.parkingSlot}, but parked in wrong slot ${slot.slotCode}!`;
-            } else if (bookedSlotUpper === slotCodeUpper) {
-              // Valid reserved parking
-              isViolation = false;
-              expectedSlot = actualBooking.parkingSlot;
-            }
-          } else if (vipEntitlement) {
-            // Dedicated VIP slot
-            const ownerIdStr = String(vipEntitlement.ownerId?._id || vipEntitlement.ownerId || '');
-            const isOwnerVehicle = allVehicles.some((v) =>
-              (String(v.owner || v.userId || '') === ownerIdStr) &&
-              (v.licensePlate && v.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase() === normDetected)
-            );
-            if (isOwnerVehicle) {
-              // Valid parking by VIP owner
-              isViolation = false;
-              violationType = null;
-              violationMessage = null;
-            } else {
-              // Unauthorized vehicle occupying a VIP slot!
-              isViolation = true;
-              violationType = 'UNAUTHORIZED_PARKING';
-              const ownerName = vipEntitlement.ownerId?.username || vipEntitlement.ownerId?.fullName || 'VIP member';
-              violationMessage = `Vehicle ${slot.plate} is not authorized and is occupying reserved VIP slot ${slot.slotCode} (Assigned to ${ownerName})!`;
-            }
-          } else {
-            // Vehicle has no active session and no booking
-            isViolation = true;
-            violationType = 'UNAUTHORIZED_PARKING';
-            violationMessage = `Vehicle ${slot.plate} parked at slot ${slot.slotCode} without an active gate check-in session!`;
-          }
-
-          if (expectedPlate && !slot.occupiedByOverlap) {
-            const normExpected = expectedPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
-            if (normDetected !== normExpected) {
-              isViolation = true;
-              violationType = 'WRONG_SLOT_VIOLATION';
-              const identity = require('../utils/violationObservationIdentity').observationIdentity(slot.plate, actualSession, actualBooking);
-              expectedSlot = identity.expectedSlot;
-              matchedSession = identity.session;
-              violationMessage = `Slot ${slot.slotCode} is registered for ${expectedPlate}, but vehicle ${slot.plate} was detected!`;
-            }
-          }
-        } else if (slot.occupied && !slot.plate) {
-          // Physical vehicle detected in slot even though OCR/plate text could not be decoded
-          if (expectedSession) {
-            matchedSession = expectedSession;
-            isViolation = false;
-          } else {
-            isViolation = true;
-            violationType = 'UNAUTHORIZED_PARKING';
-            violationMessage = `Vehicle detected at slot ${slot.slotCode} (license plate unreadable) without an active gate check-in session for this slot!`;
-          }
-        } else if (!slot.occupied) {
-          // Empty slot with active session:
-          // Rule: "1 Vehicle = 1 Primary Status at its actual parked location"
-          if (expectedSession) {
-            const normExpectedPlate = expectedSession.licensePlate
-              ? expectedSession.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
-              : '';
-            const spottedElsewhereSlot = normExpectedPlate
-              ? physicallyDetectedSlotByPlate.get(normExpectedPlate)
-              : null;
-            const spottedElsewhere = Boolean(spottedElsewhereSlot && spottedElsewhereSlot.toUpperCase() !== slotCodeUpper);
-            const previous = existingSlotMap.get(slotCodeUpper)?.aiObservation || {};
-            const previousPlate = previous.detectedPlate
-              ? previous.detectedPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
-              : '';
-            const sameSession = !previous.sessionId || String(previous.sessionId) === String(expectedSession._id);
-            const wasPreviouslyParked = Boolean(
-              (previous.occupied || ['EXITING_TO_GATE', 'OVERDUE_EXIT'].includes(previous.violationType)) &&
-              sameSession && (!previousPlate || previousPlate === normExpectedPlate)
-            );
-            expectedSlot = expectedSession.parkingSlot;
-            matchedSession = expectedSession;
-
-            if (spottedElsewhere) {
-              // Vehicle is physically parked in another slot (WRONG_SLOT_VIOLATION there),
-              // so keep the assigned slot calm as MISPLACED_HELD instead of pulsing IN TRANSIT.
-              isViolation = false;
-              violationType = 'MISPLACED_HELD';
-              violationMessage = `Reserved for ${expectedSession.licensePlate} (currently parked at slot ${spottedElsewhereSlot}).`;
-            } else if (wasPreviouslyParked) {
-              const exitRef = previous.exitingSince ? new Date(previous.exitingSince).getTime() : Date.now();
-              const isOverdueExit = (Date.now() - exitRef) > exitTimeoutMs;
-              if (isOverdueExit) {
-                isViolation = true;
-                violationType = 'OVERDUE_EXIT';
-                const leftStr = new Date(exitRef).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-                violationMessage = `Vehicle ${expectedSession.licensePlate} left slot ${slot.slotCode} at ${leftStr} and has not checked out at exit gate!`;
-              } else {
-                isViolation = false;
-                violationType = 'EXITING_TO_GATE';
-                violationMessage = `Vehicle ${expectedSession.licensePlate} left slot ${slot.slotCode} and is exiting toward checkout gate.`;
-              }
-            } else {
-              const checkInMs = expectedSession.checkInTime ? new Date(expectedSession.checkInTime).getTime() : Date.now();
-              const isOverdueTransit = (Date.now() - checkInMs) > transitTimeoutMs;
-              const checkInTimeStr = expectedSession.checkInTime
-                ? new Date(expectedSession.checkInTime).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
-                : '';
-              if (isOverdueTransit) {
-                isViolation = true;
-                violationType = 'OVERDUE_TRANSIT';
-                violationMessage = `Vehicle ${expectedSession.licensePlate} checked in${checkInTimeStr ? ` at ${checkInTimeStr}` : ''} and has not arrived at slot ${slot.slotCode}!`;
-              } else {
-                isViolation = false;
-                violationType = 'CHECKED_IN_PENDING_PARK';
-                violationMessage = `Vehicle ${expectedSession.licensePlate} checked in at gate${checkInTimeStr ? ` at ${checkInTimeStr}` : ''}; currently in transit to slot ${slot.slotCode}.`;
-              }
-            }
-          }
-        }
-
-        const isTransitStatus = ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE', 'MISPLACED_HELD'].includes(violationType);
-        const status = isViolation
-          ? (violationType || 'WRONG_SLOT_VIOLATION')
-          : isTransitStatus
-            ? violationType
-            : slot.occupied
-              ? 'OCCUPIED_VALID'
-              : 'AVAILABLE';
-
-        return {
-          ...slot,
-          status,
-          isViolation,
-          violationType,
-          violationMessage,
-          expectedSlot,
-          expectedPlate: expectedSession?.licensePlate || null,
-          session: matchedSession || null,
-        };
+      const enrichedSlots = resolveScannedSlotStatuses({
+        normalizedScannedSlots,
+        activeSessions,
+        allVehicles,
+        allBookings,
+        activeHolds,
+        activeVipEntitlements,
+        existingSlots,
+        maintenanceSlotSet,
+        physicallyDetectedSlotByPlate,
+        transitTimeoutMs,
+        exitTimeoutMs,
+        now: nowDate,
+        pendingEarlyMoveWrites,
+        SessionModel: Session,
+        SlotModel: Slot,
       });
 
       if (pendingEarlyMoveWrites.length > 0) {
@@ -1498,15 +1304,6 @@ If isParkingLotScene is false:
         if (targetFloorId) {
           const persistStartMs = Date.now();
           const slotMap = existingSlotMap;
-
-          const existingSlotIds = existingSlots.map(s => s._id);
-          const activeMaintLogs = existingSlotIds.length > 0
-            ? await SlotMaintenanceLog.find({
-              slotID: { $in: existingSlotIds },
-              $or: [{ endTime: { $gte: new Date() } }, { endTime: null }]
-            }).select('slotID').lean()
-            : [];
-          const maintenanceSlotSet = new Set(activeMaintLogs.map(m => String(m.slotID)));
 
           const dbWritePromises = [];
           const violationSnapshotQueue = [];
@@ -1526,9 +1323,10 @@ If isParkingLotScene is false:
 
             const isUnderMaintenance = Boolean(maintenanceSlotSet.has(String(slotDoc._id)) || slotDoc.status === 'maintenance');
             const holdsActiveReservation = Boolean(isTransitState || scanned.session || ['OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(newViolationType));
+            const hasLiveBooking = Boolean(scanned.status === 'BOOKED' && scanned.bookingInfo);
             const nextStatus = isUnderMaintenance
               ? 'maintenance'
-              : ((newOccupied || holdsActiveReservation) ? 'occupied' : (slotDoc.status === 'booked' ? 'booked' : 'available'));
+              : ((newOccupied || holdsActiveReservation) ? 'occupied' : (hasLiveBooking ? 'booked' : 'available'));
 
             // Smart Diffing: Persist whenever occupancy, plate, violation state/type, expected slot, or DB status drifts
             const occChanged = Boolean(currObs.occupied) !== newOccupied;

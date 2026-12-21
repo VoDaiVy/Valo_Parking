@@ -6,6 +6,7 @@ const {
   transitionBookingByQr,
   updateCustomerStatus,
   updateCustomer,
+  getOverviewSummary,
 } = require('../controllers/staffController');
 const {
   resolveMembershipQr,
@@ -16,6 +17,7 @@ const router = express.Router();
 
 router.use(protect, authorize('staff', 'admin'));
 
+router.get('/overview-summary', getOverviewSummary);
 router.post('/bookings/qr/resolve', resolveBookingQr);
 router.post('/bookings/:id/transition', transitionBookingByQr);
 router.post('/memberships/qr/resolve', resolveMembershipQr);

@@ -1397,6 +1397,9 @@ export default function ParkingLots() {
           floors={floors}
           currentFloorId={currentFloorId}
           activeSessions={activeSessions}
+          dbSlots={dbSlots}
+          activeBookings={activeBookings}
+          activeHolds={activeHolds}
           onSlotStatusUpdate={(results, floorId) => {
             if (!floorId) return;
             setFloorAiStatusesMap((prev) => {

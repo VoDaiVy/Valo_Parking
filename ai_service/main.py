@@ -2354,11 +2354,11 @@ async def scan_parking_slots(request: ScanSlotsRequest):
             cur_thumb = slot_thumbs.get(sc)
             prev = cache_snapshot.get(sc)
 
-            if prev and cur_thumb is not None and prev.get('thumb') is not None and (now - prev.get('timestamp', 0)) <= 10.0:
+            if prev and cur_thumb is not None and prev.get('thumb') is not None and (now - prev.get('timestamp', 0)) <= 30.0:
                 prev_res = prev.get('result', {})
                 if prev_res.get('occupied') and prev_res.get('plate'):
                     mad = float(np.mean(np.abs(cur_thumb - prev['thumb'])))
-                    if mad < 4.5:
+                    if mad < 7.5:
                         cached_results[sc] = dict(prev_res)
                         cache_hits += 1
                         continue
@@ -2404,13 +2404,13 @@ async def scan_parking_slots(request: ScanSlotsRequest):
                     res['confidence'] = ocr_conf
                     return res
 
-            # 3. Bảo toàn trạng thái CÓ XE dù OCR/biển số chưa đọc được ký tự (chỉ khi ô thực sự có vật thể xe)
+            # 3. Bảo toàn trạng thái CÓ XE dù OCR/biển số chưa đọc được ký tự (siết ngưỡng để không nhầm chữ A1..D5 trên nền đường)
             prof = fg_profiles.get(slot_code)
             has_vehicle_body = False
             if prof is not None:
-                has_vehicle_body = (prof['core_fg'] >= 0.32) or (prof.get('edge_frac', 0.0) >= 0.25 and prof.get('sat_vivid', 0.0) >= 0.15)
+                has_vehicle_body = (prof['core_fg'] >= 0.42) or (prof['core_fg'] >= 0.28 and prof.get('sat_vivid', 0.0) >= 0.18)
             else:
-                has_vehicle_body = (plate_info is not None and plate_info['yolo_conf'] >= 0.35)
+                has_vehicle_body = (plate_info is not None and plate_info['yolo_conf'] >= 0.45)
 
             if has_vehicle_body:
                 res['occupied'] = True
