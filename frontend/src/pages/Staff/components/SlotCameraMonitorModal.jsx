@@ -2720,22 +2720,22 @@ export default function SlotCameraMonitorModal({
                       key={slot.slotCode}
                       onClick={() => setSelectedSlotIndex(originalIndex !== -1 ? originalIndex : 0)}
                       className={`p-3 rounded-xl border transition cursor-pointer flex flex-col gap-2 ${isDoubleParking
-                        ? 'bg-orange-950/35 border-orange-500/55 hover:bg-orange-950/50 shadow-[0_0_12px_rgba(249,115,22,0.14)]'
-                        : isWrongSlot
-                          ? 'bg-rose-950/30 border-rose-500/50 hover:bg-rose-950/45 shadow-[0_0_12px_rgba(244,63,94,0.12)]'
-                          : (isUnauthorized || isOverdueTransit || isOverdueExit)
-                            ? 'bg-amber-950/30 border-amber-500/50 hover:bg-amber-950/45'
-                            : isMisplacedHeld
-                              ? 'bg-slate-800/60 border-slate-500/40 hover:bg-slate-800/80'
-                              : isPendingPark
-                                ? 'bg-purple-950/30 border-purple-500/50 hover:bg-purple-950/45'
-                                : isExiting
-                                  ? 'bg-cyan-950/30 border-cyan-500/50 hover:bg-cyan-950/45'
-                                  : isOccupied
-                                    ? 'bg-emerald-950/20 border-emerald-500/35 hover:bg-emerald-950/35'
-                                    : isSelected
-                                      ? 'bg-amber-400/10 border-amber-400/50'
-                                      : 'bg-white/5 border-white/5 hover:bg-white/10'
+                          ? 'bg-orange-950/35 border-orange-500/55 hover:bg-orange-950/50 shadow-[0_0_12px_rgba(249,115,22,0.14)]'
+                          : isWrongSlot
+                            ? 'bg-rose-950/30 border-rose-500/50 hover:bg-rose-950/45 shadow-[0_0_12px_rgba(244,63,94,0.12)]'
+                            : (isUnauthorized || isOverdueTransit || isOverdueExit)
+                              ? 'bg-amber-950/30 border-amber-500/50 hover:bg-amber-950/45'
+                              : isMisplacedHeld
+                                ? 'bg-slate-800/60 border-slate-500/40 hover:bg-slate-800/80'
+                                : isPendingPark
+                                  ? 'bg-purple-950/30 border-purple-500/50 hover:bg-purple-950/45'
+                                  : isExiting
+                                    ? 'bg-cyan-950/30 border-cyan-500/50 hover:bg-cyan-950/45'
+                                    : isOccupied
+                                      ? 'bg-emerald-950/20 border-emerald-500/35 hover:bg-emerald-950/35'
+                                      : isSelected
+                                        ? 'bg-amber-400/10 border-amber-400/50'
+                                        : 'bg-white/5 border-white/5 hover:bg-white/10'
                         }`}
                     >
                       {/* Card Header */}
@@ -2744,20 +2744,20 @@ export default function SlotCameraMonitorModal({
                           <span className="font-mono text-sm font-black text-white">{slot.slotCode}</span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${isDoubleParking
-                              ? 'bg-orange-500 text-white shadow-sm'
-                              : isWrongSlot
-                                ? 'bg-rose-500 text-white shadow-sm'
-                                : (isUnauthorized || isOverdueTransit || isOverdueExit)
-                                  ? 'bg-amber-500 text-black font-black'
-                                  : isMisplacedHeld
-                                    ? 'bg-slate-600 text-slate-100 font-bold'
-                                    : isPendingPark
-                                      ? 'bg-purple-500 text-white font-black animate-pulse'
-                                      : isExiting
-                                        ? 'bg-cyan-500 text-black font-black animate-pulse'
-                                        : isOccupied
-                                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold'
-                                          : 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold'
+                                ? 'bg-orange-500 text-white shadow-sm'
+                                : isWrongSlot
+                                  ? 'bg-rose-500 text-white shadow-sm'
+                                  : (isUnauthorized || isOverdueTransit || isOverdueExit)
+                                    ? 'bg-amber-500 text-black font-black'
+                                    : isMisplacedHeld
+                                      ? 'bg-slate-600 text-slate-100 font-bold'
+                                      : isPendingPark
+                                        ? 'bg-purple-500 text-white font-black animate-pulse'
+                                        : isExiting
+                                          ? 'bg-cyan-500 text-black font-black animate-pulse'
+                                          : isOccupied
+                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold'
+                                            : 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold'
                               }`}
                           >
                             {isDoubleParking
