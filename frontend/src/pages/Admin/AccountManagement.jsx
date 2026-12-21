@@ -627,7 +627,7 @@ export default function AccountManagement() {
                 <ChevronDown size={14} className="text-white/40" />
               </Menu.Button>
               <Transition as={Fragment} enter="transition ease-out duration-200" enterFrom="opacity-0 translate-y-1" enterTo="opacity-100 translate-y-0" leave="transition ease-in duration-150" leaveFrom="opacity-100 translate-y-0" leaveTo="opacity-0 translate-y-1">
-                <Menu.Items className="absolute left-0 mt-2 w-40 origin-top-left rounded-xl bg-[#111] border border-white/10 shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden">
+                <Menu.Items portal modal={false} anchor={{ to: 'bottom start', gap: 8, padding: 8 }} className="admin-filter-menu w-40 origin-top-left rounded-xl bg-[#111] border border-white/10 shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden">
                   <div className="p-1.5">
                     {['all', 'customer', 'staff', 'admin'].map(r => (
                       <Menu.Item key={r}>
@@ -653,7 +653,7 @@ export default function AccountManagement() {
                 <ChevronDown size={14} className="text-white/40" />
               </Menu.Button>
               <Transition as={Fragment} enter="transition ease-out duration-200" enterFrom="opacity-0 translate-y-1" enterTo="opacity-100 translate-y-0" leave="transition ease-in duration-150" leaveFrom="opacity-100 translate-y-0" leaveTo="opacity-0 translate-y-1">
-                <Menu.Items className="absolute left-0 mt-2 w-40 origin-top-left rounded-xl bg-[#111] border border-white/10 shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden">
+                <Menu.Items portal modal={false} anchor={{ to: 'bottom start', gap: 8, padding: 8 }} className="admin-filter-menu w-40 origin-top-left rounded-xl bg-[#111] border border-white/10 shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden">
                   <div className="p-1.5">
                     {['all', 'active', 'blocked'].map((v) => (
                       <Menu.Item key={v}>
@@ -679,7 +679,7 @@ export default function AccountManagement() {
                 <ChevronDown size={14} className="text-white/40" />
               </Menu.Button>
               <Transition as={Fragment} enter="transition ease-out duration-200" enterFrom="opacity-0 translate-y-1" enterTo="opacity-100 translate-y-0" leave="transition ease-in duration-150" leaveFrom="opacity-100 translate-y-0" leaveTo="opacity-0 translate-y-1">
-                <Menu.Items className="absolute left-0 mt-2 w-40 origin-top-left rounded-xl bg-[#111] border border-white/10 shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden">
+                <Menu.Items portal modal={false} anchor={{ to: 'bottom start', gap: 8, padding: 8 }} className="admin-filter-menu w-40 origin-top-left rounded-xl bg-[#111] border border-white/10 shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden">
                   <div className="p-1.5">
                     {[['newest','newestFirst'],['oldest','oldestFirst']].map(([v,key]) => (
                       <Menu.Item key={v}>
@@ -702,7 +702,7 @@ export default function AccountManagement() {
 
         {/* -- Table -- */}
         <div className="account-table-scroll flex-1 overflow-auto min-h-0" tabIndex={0} role="region" aria-label={t('accountManagementExtra.accountList', { defaultValue: 'Account list' })}>
-          <table className="w-full min-w-[1040px] border-collapse">
+          <table className="admin-responsive-table w-full min-w-[1040px] border-collapse">
             <thead className="sticky top-0 z-20">
               <tr className="bg-[#171717] border-b border-white/10">
                 <th className="w-6"></th>
@@ -742,7 +742,7 @@ export default function AccountManagement() {
                   <tr key={u._id} className={`account-row group border-b border-white/10 cursor-pointer hover:bg-[#171717] hover:-translate-y-[1px] hover:shadow-lg transition-all duration-200 ease-out ${isBlocked ? 'border-l-4 border-l-rose-500 bg-rose-950/20 hover:bg-rose-900/30' : isFlagged ? 'border-l-4 border-l-amber-500 bg-amber-950/15' : isActive ? 'bg-[#ffd555]/[0.04]' : 'even:bg-white/[0.01]'}`}
                     onClick={() => openPanel(u)}>
                     <td className="w-4"></td>
-                    <td className="px-4 py-3">
+                    <td data-label={t('accountManagement.columns.account')} className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <div className="relative flex-shrink-0">
                           {u.profile?.avatar
@@ -757,10 +757,10 @@ export default function AccountManagement() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-[13px] text-white/55 max-w-[180px] truncate">{u.email}</td>
-                    <td className="px-4 py-3 text-[13px] text-white/55">{u.profile?.phone || '-'}</td>
-                    <td className="px-4 py-3"><RoleBadge role={u.role} /></td>
-                    <td className="px-4 py-3">
+                    <td data-label={t('accountManagement.columns.email')} className="px-4 py-3 text-[13px] text-white/55 max-w-[180px] truncate">{u.email}</td>
+                    <td data-label={t('accountManagement.columns.phone')} className="px-4 py-3 text-[13px] text-white/55">{u.profile?.phone || '-'}</td>
+                    <td data-label={t('accountManagement.columns.role')} className="px-4 py-3"><RoleBadge role={u.role} /></td>
+                    <td data-label={t('accountManagement.columns.status')} className="px-4 py-3">
                       {isBlocked ? (
                         <div className="flex flex-col gap-1 items-start max-w-full min-w-0 overflow-hidden">
                           {restriction?.blocked && <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 border border-rose-500/60 text-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.35)] shrink-0">
@@ -834,8 +834,8 @@ export default function AccountManagement() {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-[12px] text-white/40 whitespace-nowrap">{formatDate(u.createdAt)}</td>
-                    <td className="management-actions-cell px-4 py-4" onClick={e => e.stopPropagation()}>
+                    <td data-label={t('accountManagement.columns.joinedDate')} className="px-4 py-3 text-[12px] text-white/40 whitespace-nowrap">{formatDate(u.createdAt)}</td>
+                    <td data-label={t('accountManagement.columns.actions')} className="management-actions-cell px-4 py-4" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-center">
                         <button onClick={(e) => { e.stopPropagation(); startEdit(u); }}
                           title={t('accountManagement.actions.editAccount')} className="w-8 h-8 hover:text-[#ffd555] text-[#ffd555]/70 flex items-center justify-center transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ffd555]/60">

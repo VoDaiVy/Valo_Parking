@@ -1735,7 +1735,7 @@ export default function GateControl() {
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4">
                     <span className="font-mono font-medium text-white/45">ENTRY_1</span>
                     <span aria-hidden="true" className="text-white/20">&middot;</span>
-                    {laneMode === 'PEAK_EXIT' ? (
+                    {leftRole === 'exit' ? (
                       <span className="text-sky-300 transition-colors duration-200">
                         Reversed to Exit
                       </span>
@@ -2096,7 +2096,7 @@ export default function GateControl() {
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4">
                     <span className="font-mono font-medium text-white/45">EXIT_1</span>
                     <span aria-hidden="true" className="text-white/20">&middot;</span>
-                    {laneMode === 'PEAK_ENTRY' ? (
+                    {rightRole === 'entry' ? (
                       <span className="text-emerald-300 transition-colors duration-200">
                         Reversed to Entry
                       </span>

@@ -1,7 +1,7 @@
 import { validDate, validTime } from './aiBookingValidation.js';
 import { isValidLicensePlate, normalizeLicensePlate } from './licensePlate.js';
 import { localizeAiBookingMessage } from './aiBookingMessages.js';
-import { findPreviousBookingForExtension } from './bookingContinuation.js';
+import { findNextBookingForPrepend, findPreviousBookingForExtension } from './bookingContinuation.js';
 import { MIN_BOOKING_DURATION_MINUTES, addBookingCalendarDays } from './bookingTimePolicy.js';
 
 export const MAX_AI_BOOKING_ITEMS = 5;
@@ -343,7 +343,11 @@ const bookingModificationPayload = (booking, edit) => {
     newStart: start.toISOString(),
     newEnd: end.toISOString(),
     bookingSource: 'AI_QUICK',
+    ...(edit?.expectedPreviousStart ? { expectedPreviousStart: edit.expectedPreviousStart } : {}),
     ...(edit?.expectedPreviousEnd ? { expectedPreviousEnd: edit.expectedPreviousEnd } : {}),
+    ...(edit?.operation ? { operation: edit.operation } : {}),
+    ...(edit?.adjacentStart ? { adjacentStart: edit.adjacentStart } : {}),
+    ...(edit?.adjacentEnd ? { adjacentEnd: edit.adjacentEnd } : {}),
   };
 };
 
@@ -370,8 +374,13 @@ export async function confirmAiExistingAction(intent, booking, edit, gateway, qu
     const payload = bookingModificationPayload(booking, edit);
     response = payload.expectedPreviousEnd
       ? await gateway.extendBooking(booking._id, {
+        newStart: payload.newStart,
         newEnd: payload.newEnd,
+        expectedPreviousStart: payload.expectedPreviousStart,
         expectedPreviousEnd: payload.expectedPreviousEnd,
+        operation: payload.operation,
+        adjacentStart: payload.adjacentStart,
+        adjacentEnd: payload.adjacentEnd,
         expectedExtraAmount: quote?.extraAmount,
         idempotencyKey: quote?.idempotencyKey,
       })
@@ -501,14 +510,17 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
     }
     const adjacentNotice = preflightBySourceIndex.get(request.sourceIndex)?.adjacentBookingNotice;
     const eligiblePrevious = findPreviousBookingForExtension(
-      sameVehicle,
-      request.vehicle.licensePlate,
-      start,
-      now
+      sameVehicle, request.vehicle.licensePlate, start, now
     );
-    const current = adjacentNotice?.relation === 'AFTER_EXISTING' && adjacentNotice.gapMinutes <= 15
-      && String(eligiblePrevious?._id) === String(adjacentNotice.existingBookingId)
-      ? eligiblePrevious
+    const eligibleNext = findNextBookingForPrepend(
+      sameVehicle, request.vehicle.licensePlate, end, now
+    );
+    const eligibleAdjacent = adjacentNotice?.relation === 'BEFORE_EXISTING'
+      ? eligibleNext
+      : eligiblePrevious;
+    const current = adjacentNotice?.gapMinutes === 0
+      && String(eligibleAdjacent?._id) === String(adjacentNotice.existingBookingId)
+      ? eligibleAdjacent
       : (!adjacentNotice ? eligiblePrevious : null);
     if (current) {
       const key = JSON.stringify([current._id, normalizePlate(current.licensePlate), start, end]);
@@ -517,7 +529,12 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
           multiVehicleContinuations.push({ request, current });
           continue;
         }
-        return { parkingContinuation: { booking: current, key, start, end, previousEnd: current.scheduledEnd } };
+        return { parkingContinuation: {
+          booking: current, key, start, end,
+          direction: adjacentNotice?.relation === 'BEFORE_EXISTING' ? 'PREPEND' : 'APPEND',
+          previousStart: current.scheduledStart,
+          previousEnd: current.scheduledEnd,
+        } };
       }
     }
     }
@@ -526,7 +543,7 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
       return {
         conflicts: [draft.__language === 'en'
           ? `Vehicle ${plates} has an existing or adjacent booking. Handle this vehicle separately first so you can explicitly choose to extend it or create a separate booking; the other vehicles have not been booked.`
-          : `Xe ${plates} đã có booking trùng hoặc liền kề. Hãy xử lý riêng xe này trước để chọn rõ gia hạn hay tạo booking riêng; các xe còn lại chưa được đặt.`],
+          : `Xe ${plates} đã có booking trùng hoặc liền kề. Hãy xử lý riêng xe này trước để chọn rõ nối giờ hay tạo booking riêng; các xe còn lại chưa được đặt.`],
         days,
       };
     }

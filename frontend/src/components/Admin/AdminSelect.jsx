@@ -1,4 +1,5 @@
 import { Fragment } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Menu, Transition } from '@headlessui/react';
 import { Check, ChevronDown, Layers3 } from 'lucide-react';
 
@@ -16,9 +17,13 @@ export default function AdminSelect({
   align = 'left',
   disabled = false,
 }) {
+  const isAdmin = useLocation().pathname.startsWith('/admin');
+  const anchor = isAdmin
+    ? { to: typeof menuAnchor === 'string' ? menuAnchor : `bottom ${align === 'right' ? 'end' : 'start'}`, gap: 8, padding: 8, ...(typeof menuAnchor === 'object' ? menuAnchor : {}) }
+    : menuAnchor;
   const selected = options.find((option) => option.value === value) || options[0];
   const menuAlign = align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left';
-  const menuPosition = menuAnchor ? '[--anchor-gap:8px]' : `absolute mt-2 min-w-full ${menuAlign}`;
+  const menuPosition = anchor ? '[--anchor-gap:8px]' : `absolute mt-2 min-w-full ${menuAlign}`;
   const itemHeight = 44;
   const maxMenuHeight = visibleItems ? itemHeight * visibleItems + 8 : undefined;
 
@@ -46,10 +51,11 @@ export default function AdminSelect({
         leaveTo="opacity-0 scale-95"
       >
         <Menu.Items
-          anchor={menuAnchor}
-          portal={Boolean(menuAnchor)}
-          className={`${menuPosition} z-50 overflow-hidden rounded-[14px] border border-white/10 bg-[#111111] py-1 shadow-2xl shadow-black/70 backdrop-blur-xl [scrollbar-color:rgba(255,255,255,.18)_transparent] [scrollbar-width:thin] focus:outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-button]:hidden [&::-webkit-scrollbar-button]:h-0 [&::-webkit-scrollbar-button]:w-0 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/15 hover:[&::-webkit-scrollbar-thumb]:bg-yellow-400/40 ${menuClassName}`}
-          style={menuAnchor ? { width: 'var(--button-width)', minWidth: 'var(--button-width)', maxWidth: 'calc(100vw - 24px)', maxHeight: `min(${maxMenuHeight || 272}px, var(--available-height))`, overflowY: 'auto' } : maxMenuHeight ? { maxHeight: maxMenuHeight, overflowY: 'auto' } : undefined}
+          anchor={anchor}
+          portal={Boolean(anchor)}
+          modal={isAdmin ? false : undefined}
+          className={`${isAdmin ? 'admin-filter-menu' : ''} ${menuPosition} z-50 overflow-hidden rounded-[14px] border border-white/10 bg-[#111111] py-1 shadow-2xl shadow-black/70 backdrop-blur-xl [scrollbar-color:rgba(255,255,255,.18)_transparent] [scrollbar-width:thin] focus:outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-button]:hidden [&::-webkit-scrollbar-button]:h-0 [&::-webkit-scrollbar-button]:w-0 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/15 hover:[&::-webkit-scrollbar-thumb]:bg-yellow-400/40 ${menuClassName}`}
+          style={anchor ? { width: isAdmin ? 'min(var(--button-width), calc(100vw - 16px))' : 'var(--button-width)', minWidth: isAdmin ? 'min(var(--button-width), calc(100vw - 16px))' : 'var(--button-width)', maxWidth: isAdmin ? 'calc(100vw - 16px)' : 'calc(100vw - 24px)', maxHeight: `min(${maxMenuHeight || 272}px, var(--available-height))`, overflowY: 'auto' } : maxMenuHeight ? { maxHeight: maxMenuHeight, overflowY: 'auto' } : undefined}
         >
           {options.map((option) => (
             <Menu.Item key={option.value} disabled={option.disabled}>

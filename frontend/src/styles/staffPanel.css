@@ -249,6 +249,19 @@ body[data-valo-typography="staff"] .staff-camera-dialog .from-amber-400 { backgr
     overflow-y: auto;
     z-index: 90;
   }
+  /* Keep the floor menu anchored inside the backdrop-filtered Live Monitor toolbar. */
+  body[data-valo-typography="staff"] .staff-live-responsive-toolbar .staff-dropdown [role="menu"] {
+    position: absolute;
+    inset: 100% auto auto 0;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    margin-top: 8px;
+  }
+  body[data-valo-typography="staff"] .staff-live-responsive-toolbar .staff-dropdown [role="menu"] button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   body[data-valo-typography="staff"] .staff-shell-toolbar > * { flex-shrink: 0; }
   body[data-valo-typography="staff"] .staff-shell-toolbar { max-width: calc(100% - 32px); }
   body[data-valo-typography="staff"] .staff-dashboard-shell .dashboard-page-content :is(.g3-pagination, .stp-pagination, .g3-header-line, .snm-message-heading, .staff-dash-section-heading) { flex-wrap: wrap; gap: 8px; }

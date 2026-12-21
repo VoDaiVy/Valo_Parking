@@ -767,6 +767,7 @@ If isParkingLotScene is false:
 
     let physicalCalibratedSlots = [];
     let detectedCorners = null;
+    let localAiError = null;
     const aiServiceUrl = (process.env.AI_SERVICE_URL || 'http://localhost:8000').trim().replace(/\/+$/, '');
 
     // Mode 1: Pure Gemini Vision or Force Deep Scan
@@ -827,7 +828,8 @@ If isParkingLotScene is false:
           usedModel = 'local_edge_alpr';
         }
       } catch (aiErr) {
-        console.warn('[AI Slot Scan] Local AI service error or offline:', aiErr.message);
+        localAiError = aiErr.message || 'AI Vision Service unreachable';
+        console.warn('[AI Slot Scan] Local AI service error or offline:', localAiError);
       }
     }
 
@@ -943,9 +945,30 @@ If isParkingLotScene is false:
       };
     });
 
-    // If camera is misaligned, or both engines returned 0 slots (cannot see physical parking lot):
-    if (scannedSlots.length === 0 || isSceneInvalid) {
+    // Distinguish AI service offline/unreachable from genuine camera misalignment
+    if (scannedSlots.length === 0 && !isSceneInvalid) {
+      if (localAiError) {
+        console.warn(`[AI Slot Scan] AI Vision Service unavailable: ${localAiError}`);
+        return res.status(503).json({
+          success: false,
+          aiServiceOffline: true,
+          message: `AI Vision Service (port 8000) is offline or unreachable (${localAiError}). Please ensure ai_service is running.`,
+          totalSlots: slots.length,
+          slots: [],
+          model: usedModel,
+        });
+      }
       console.warn(`[AI Slot Scan] Camera is misaligned or no physical slots visible: ${sceneInvalidReason}`);
+      return res.json({
+        success: true,
+        isCameraMisaligned: true,
+        warningMessage: sceneInvalidReason || 'Camera angle is misaligned or not facing the parking lot! Physical parking grid not detected.',
+        totalSlots: slots.length,
+        slots: [],
+        model: usedModel,
+      });
+    }
+    if (isSceneInvalid) {
       return res.json({
         success: true,
         isCameraMisaligned: true,
