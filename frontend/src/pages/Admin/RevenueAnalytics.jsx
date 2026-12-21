@@ -29,7 +29,6 @@ const MODE_OPTIONS = [
   { value: 'month', label: 'Month' },
   { value: 'quarter', label: 'Quarter' },
   { value: 'year', label: 'Months in Year' },
-  { value: 'years', label: 'By Year' },
   { value: 'custom', label: 'Date & time range' },
 ];
 
@@ -113,6 +112,15 @@ const getCurrentVietnamDate = () => {
   return { year: v.year, month: v.month };
 };
 
+const normalizeAvailableYears = (years, currentYear) => {
+  const normalized = Array.isArray(years)
+    ? [...new Set(years
+      .map(Number)
+      .filter(year => Number.isInteger(year) && year >= 2000 && year <= currentYear))].sort((a, b) => a - b)
+    : [];
+  return normalized.length ? normalized : [currentYear];
+};
+
 const statusTone = (status = '') => {
   const normalized = String(status).toUpperCase();
   if (normalized === 'COMPLETED') return { color: '#34D399', label: 'Completed' }; // emerald-400
@@ -172,6 +180,7 @@ export default function RevenueAnalytics() {
   const { year: vnYear, month: vnMonth } = getCurrentVietnamDate();
   const [mode, setMode] = useState('7d');
   const [selectedYear, setSelectedYear] = useState(vnYear);
+  const [availableYears, setAvailableYears] = useState(() => [vnYear]);
   const [selectedMonth, setSelectedMonth] = useState(vnMonth);
   const [selectedQuarter, setSelectedQuarter] = useState(Math.ceil(vnMonth / 3));
   const [customRange, setCustomRange] = useState({ from: '', to: '' });
@@ -184,8 +193,6 @@ export default function RevenueAnalytics() {
   const [error, setError] = useState('');
   const [updatedAt, setUpdatedAt] = useState(null);
   const reduceMotion = useReducedMotion();
-
-  const availableYears = Array.from({ length: 80 }, (_, index) => 2020 + index);
 
   useEffect(() => {
     let active = true;
@@ -210,6 +217,7 @@ export default function RevenueAnalytics() {
       if (!active) return;
       if (result?.ok && result.data?.success && result.data.data && typeof result.data.data === 'object') {
         setData(result.data.data);
+        setAvailableYears(normalizeAvailableYears(result.data.data.availableYears, vnYear));
         setUpdatedAt(new Date());
         setError('');
       } else {
@@ -225,7 +233,7 @@ export default function RevenueAnalytics() {
     });
 
     return () => { active = false; };
-  }, [mode, selectedYear, selectedMonth, selectedQuarter, refreshKey, transactionPage, customRange, validRange, t]);
+  }, [mode, selectedYear, selectedMonth, selectedQuarter, refreshKey, transactionPage, customRange, validRange, t, vnYear]);
 
   const report = inspectRevenueResponse(data);
   const summary = report.summary;

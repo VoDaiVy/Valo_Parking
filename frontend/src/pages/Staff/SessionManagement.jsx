@@ -529,7 +529,14 @@ export default function SessionManagement() {
       {/* Detail Modal */}
       {selectedSession && renderSessionLayer(
         <div className={`g4-session-details ${(selectedSession.packageContext || selectedSession.pricingBreakdown?.appliedEntitlement) ? (isAdminPage ? 'admin-session-details--coverage' : 'g4-session-details--coverage') : ''} fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm`}>
-          <div className="g4-session-dialog flex max-h-[calc(100dvh-2rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#ffd555]/15 bg-[#111111] text-white shadow-2xl">
+          <div
+            className="g4-session-dialog flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-2xl border border-[#ffd555]/15 bg-[#111111] text-white shadow-2xl"
+            style={{
+              maxWidth: isAdminPage
+                ? ((selectedSession.packageContext || selectedSession.pricingBreakdown?.appliedEntitlement) ? '1000px' : '850px')
+                : ((selectedSession.packageContext || selectedSession.pricingBreakdown?.appliedEntitlement) ? '1040px' : '760px'),
+            }}
+          >
             <div className="g4-session-header flex shrink-0 items-center justify-between border-b border-[#ffd555]/15 bg-[#14120c] p-6">
               <div>
                 <h3 className="g4-session-title text-xl font-bold text-[#ffd555]">{!isAdminPage && <Car size={21} aria-hidden="true" />}{t('sessionManagementUi.sessionDetails', { defaultValue: 'Session Details' })}</h3>
