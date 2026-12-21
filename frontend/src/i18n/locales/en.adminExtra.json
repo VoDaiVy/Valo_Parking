@@ -1,0 +1,39 @@
+{
+  "voucherUi": {
+    "sendStepRecipients": "1. Recipients",
+    "sendStepSettings": "2. Voucher settings",
+    "sendStepReview": "3. Review & send",
+    "nextStep": "Next step",
+    "previousStep": "Previous step",
+    "reviewRecipients": "Recipients",
+    "reviewVoucher": "Voucher",
+    "reviewExpiry": "Expires at",
+    "benefitPreview": "Benefit preview"
+  },
+  "policyUi": {
+    "violation": {
+      "rulesTitle": "Violation policy rules",
+      "rulesHint": "Define the violation window, severity and escalation so every case has a clear action.",
+      "policyType": "Policy type",
+      "policyTypes": { "general": "General policy", "violation": "Violation policy" },
+      "category": "Violation category",
+      "selectCategory": "Select a category",
+      "categories": { "late_checkout": "Late checkout", "no_show": "No-show", "damage": "Vehicle or facility damage", "unsafe_behavior": "Unsafe behavior", "payment_abuse": "Payment abuse", "other": "Other" },
+      "severity": "Severity",
+      "selectSeverity": "Select severity",
+      "severities": { "low": "Low", "medium": "Medium", "high": "High", "critical": "Critical" },
+      "windowMinutes": "Violation window (minutes)",
+      "penaltyType": "Penalty action",
+      "penalties": { "warning": "Warning", "fee": "Charge a fee", "suspend": "Suspend account", "ban": "Ban account", "voucher_revoke": "Revoke voucher" },
+      "penaltyValue": "Penalty value",
+      "repeatThreshold": "Repeat count before escalation",
+      "escalationLevel": "Escalation level",
+      "required": "Complete category, severity and penalty action before saving.",
+      "windowError": "Violation window must be an integer from 1 to 10,080 minutes.",
+      "repeatError": "Repeat threshold must be an integer from 1 to 100.",
+      "escalationError": "Escalation level must be an integer from 1 to 10.",
+      "penaltyValueError": "Penalty value cannot be negative.",
+      "metadataTitle": "Violation classification"
+    }
+  }
+}

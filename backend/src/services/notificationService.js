@@ -256,218 +256,231 @@ const NOTIFICATION_TEMPLATES = {
     type: 'BOOKING',
     priority: 'SUCCESS',
   },
-  BOOKING_EXTENDED: {
-    title: 'Booking times joined',
-    content: 'Your adjacent booking time at {slotInfo} was joined successfully. New time: {timeRange}.',
-    type: 'BOOKING',
-    priority: 'SUCCESS',
-  },
-  BOOKING_CANCELLED: {
-    title: 'Booking cancelled',
-    content: 'Your booking at {slotInfo} has been cancelled. {reason}',
-    type: 'BOOKING',
-    priority: 'WARNING',
-  },
-  BOOKING_CHECKIN_REMINDER: {
-    title: 'Check-in reminder',
-    content: 'Your booking at {slotInfo} will start in {minutes} minutes.',
+  SERVICE_STARTED: {
+    title: 'Your service has started',
+    content: '{serviceName} for {slotInfo} is now in progress. Estimated completion: {estimatedCompletion}.',
     type: 'BOOKING',
     priority: 'INFO',
   },
-  BOOKING_CHECKIN_EXPIRED: {
-    title: 'Check-in time expired',
-    content: 'You are more than 15 minutes late for your booking at {slotInfo}. You have 15 minutes left before it is cancelled.',
-    type: 'BOOKING',
-    priority: 'ERROR',
-  },
-  BOOKING_ENDING_SOON: {
-    title: 'Booking time is almost over',
-    content: 'Your booking at {slotInfo} has {minutes} minutes remaining. Extend it now if you need more time.',
-    type: 'BOOKING',
-    priority: 'WARNING',
-  },
-  BOOKING_TIME_EXPIRED: {
-    title: 'Booking time expired',
-    content: 'Your booking at {slotInfo} has reached its scheduled end time. Please check out or extend it to avoid overtime charges.',
-    type: 'BOOKING',
-    priority: 'ERROR',
-  },
-  BOOKING_NO_SHOW_CANCELLED: {
-    title: 'Booking cancelled due to no-show',
-    content: 'Your booking at {slotInfo} was cancelled because check-in was more than 30 minutes late.',
-    type: 'BOOKING',
-    priority: 'ERROR',
-  },
-  VIP_EXPIRING_SOON: {
-    title: 'VIP Pass expiring soon',
-    content: '{packageName} - {floorName} expires on {expireDate} (Vietnam time).',
-    type: 'SYSTEM',
-    priority: 'WARNING',
-  },
-  VIP_EXPIRED: {
-    title: 'VIP Pass expired',
-    content: '{packageName} - {floorName} expired on {expireDate} (Vietnam time).',
-    type: 'SYSTEM',
-    priority: 'WARNING',
-  },
-  TRANSFER_REQUEST_CREATED: {
-    title: 'Booking transfer request created',
-    content: 'Booking transfer request {transferId} has been created.',
-    type: 'BOOKING',
-    priority: 'INFO',
-  },
-  TRANSFER_APPROVED: {
-    title: 'Booking transfer approved',
-    content: 'Booking transfer request {transferId} has been approved.',
+  SERVICE_COMPLETED: {
+    title: 'Your service is complete',
+    content: '{serviceName} for {slotInfo} has been completed. Your vehicle is ready.',
     type: 'BOOKING',
     priority: 'SUCCESS',
-  },
-  TRANSFER_REJECTED: {
-    title: 'Booking transfer rejected',
-    content: 'Booking transfer request {transferId} was rejected. Reason: {reason}',
-    type: 'BOOKING',
-    priority: 'WARNING',
-  },
-  TRANSFER_COMPLETED: {
-    title: 'Booking transfer completed',
-    content: 'Booking transfer request {transferId} has been completed.',
-    type: 'BOOKING',
-    priority: 'SUCCESS',
-  },
-  MEMBERSHIP_TRANSFER_LISTED: {
-    title: 'New membership space available',
-    content: 'Membership space {slotCode} is available for {askingPrice} VND.',
-    type: 'SYSTEM',
-    priority: 'INFO',
-  },
-  MEMBERSHIP_TRANSFER_CLAIMED: {
-    title: 'Membership listing claimed',
-    content: 'Your membership space {slotCode} has been claimed by a buyer.',
-    type: 'SYSTEM',
-    priority: 'INFO',
-  },
-  MEMBERSHIP_TRANSFER_COMPLETED: {
-    title: 'Membership transfer completed',
-    content: 'Membership space {slotCode} has been transferred successfully.',
-    type: 'SYSTEM',
-    priority: 'SUCCESS',
-  },
-  CONTRACT_ACTIVATED: {
-    title: 'Contract activated',
-    content: 'Contract {contractCode} is now active for slot {slotCode}.',
-    type: 'BOOKING',
-    priority: 'SUCCESS',
-  },
-  CONTRACT_CANCELLED: {
-    title: 'Contract cancelled',
-    content: 'Contract {contractCode} has been cancelled. Reason: {reason}',
-    type: 'BOOKING',
-    priority: 'WARNING',
-  },
-  CONTRACT_EXPIRED: {
-    title: 'Contract expired',
-    content: 'Contract {contractCode} has expired.',
-    type: 'BOOKING',
-    priority: 'INFO',
   },
 
-  // PARKING
-  VEHICLE_ENTRY: {
-    title: 'Vehicle entry successful',
-    content: 'Vehicle {plate} has entered the parking lot. Slot: {slot}.',
-    type: 'PARKING',
-    priority: 'SUCCESS',
-  },
-  VEHICLE_EXIT: {
-    title: 'Vehicle exit successful',
-    content: 'Vehicle {plate} has exited the parking lot. Total fee: {totalCost} VND. Thank you!',
-    type: 'PARKING',
-    priority: 'SUCCESS',
-  },
-  PARKING_30MIN_WARNING: {
-    title: '30 minutes of parking remaining',
-    content: 'Your parking session has 30 minutes remaining. Prepare to extend if needed.',
-    type: 'PARKING',
-    priority: 'INFO',
-  },
-  PARKING_15MIN_WARNING: {
-    title: '15 minutes of parking remaining',
-    content: 'Your parking session has 15 minutes remaining. Please move your vehicle or extend the session.',
-    type: 'PARKING',
-    priority: 'WARNING',
-  },
-  PARKING_5MIN_WARNING: {
-    title: '5 minutes of parking remaining',
-    content: 'Your parking session is about to expire. Only 5 minutes remain.',
-    type: 'PARKING',
-    priority: 'ERROR',
-  },
-  PARKING_EXPIRED: {
-    title: 'Parking session expired',
-    content: 'Your parking session has expired. Please move your vehicle now to avoid extra fees.',
-    type: 'PARKING',
-    priority: 'ERROR',
-  },
-  PARKING_OVERTIME: {
-    title: 'Parking overtime',
-    content: 'Your vehicle is parked overtime. Extra fees will be charged according to policy.',
-    type: 'PARKING',
-    priority: 'ERROR',
-  },
-  PARKING_OVERTIME_REPEAT: {
-    title: 'Repeated parking overtime',
-    content: 'Your vehicle has exceeded the parking time multiple times. Please pay attention to the session time.',
-    type: 'PARKING',
-    priority: 'ERROR',
-  },
+    BOOKING_EXTENDED: {
+      title: 'Booking times joined',
+      content: 'Your adjacent booking time at {slotInfo} was joined successfully. New time: {timeRange}.',
+      type: 'BOOKING',
+      priority: 'SUCCESS',
+    },
+    BOOKING_CANCELLED: {
+      title: 'Booking cancelled',
+      content: 'Your booking at {slotInfo} has been cancelled. {reason}',
+      type: 'BOOKING',
+      priority: 'WARNING',
+    },
+    BOOKING_CHECKIN_REMINDER: {
+      title: 'Check-in reminder',
+      content: 'Your booking at {slotInfo} will start in {minutes} minutes.',
+      type: 'BOOKING',
+      priority: 'INFO',
+    },
+    BOOKING_CHECKIN_EXPIRED: {
+      title: 'Check-in time expired',
+      content: 'You are more than 15 minutes late for your booking at {slotInfo}. You have 15 minutes left before it is cancelled.',
+      type: 'BOOKING',
+      priority: 'ERROR',
+    },
+    BOOKING_ENDING_SOON: {
+      title: 'Booking time is almost over',
+      content: 'Your booking at {slotInfo} has {minutes} minutes remaining. Extend it now if you need more time.',
+      type: 'BOOKING',
+      priority: 'WARNING',
+    },
+    BOOKING_TIME_EXPIRED: {
+      title: 'Booking time expired',
+      content: 'Your booking at {slotInfo} has reached its scheduled end time. Please check out or extend it to avoid overtime charges.',
+      type: 'BOOKING',
+      priority: 'ERROR',
+    },
+    BOOKING_NO_SHOW_CANCELLED: {
+      title: 'Booking cancelled due to no-show',
+      content: 'Your booking at {slotInfo} was cancelled because check-in was more than 30 minutes late.',
+      type: 'BOOKING',
+      priority: 'ERROR',
+    },
+    VIP_EXPIRING_SOON: {
+      title: 'VIP Pass expiring soon',
+      content: '{packageName} - {floorName} expires on {expireDate} (Vietnam time).',
+      type: 'SYSTEM',
+      priority: 'WARNING',
+    },
+    VIP_EXPIRED: {
+      title: 'VIP Pass expired',
+      content: '{packageName} - {floorName} expired on {expireDate} (Vietnam time).',
+      type: 'SYSTEM',
+      priority: 'WARNING',
+    },
+    TRANSFER_REQUEST_CREATED: {
+      title: 'Booking transfer request created',
+      content: 'Booking transfer request {transferId} has been created.',
+      type: 'BOOKING',
+      priority: 'INFO',
+    },
+    TRANSFER_APPROVED: {
+      title: 'Booking transfer approved',
+      content: 'Booking transfer request {transferId} has been approved.',
+      type: 'BOOKING',
+      priority: 'SUCCESS',
+    },
+    TRANSFER_REJECTED: {
+      title: 'Booking transfer rejected',
+      content: 'Booking transfer request {transferId} was rejected. Reason: {reason}',
+      type: 'BOOKING',
+      priority: 'WARNING',
+    },
+    TRANSFER_COMPLETED: {
+      title: 'Booking transfer completed',
+      content: 'Booking transfer request {transferId} has been completed.',
+      type: 'BOOKING',
+      priority: 'SUCCESS',
+    },
+    MEMBERSHIP_TRANSFER_LISTED: {
+      title: 'New membership space available',
+      content: 'Membership space {slotCode} is available for {askingPrice} VND.',
+      type: 'SYSTEM',
+      priority: 'INFO',
+    },
+    MEMBERSHIP_TRANSFER_CLAIMED: {
+      title: 'Membership listing claimed',
+      content: 'Your membership space {slotCode} has been claimed by a buyer.',
+      type: 'SYSTEM',
+      priority: 'INFO',
+    },
+    MEMBERSHIP_TRANSFER_COMPLETED: {
+      title: 'Membership transfer completed',
+      content: 'Membership space {slotCode} has been transferred successfully.',
+      type: 'SYSTEM',
+      priority: 'SUCCESS',
+    },
+    CONTRACT_ACTIVATED: {
+      title: 'Contract activated',
+      content: 'Contract {contractCode} is now active for slot {slotCode}.',
+      type: 'BOOKING',
+      priority: 'SUCCESS',
+    },
+    CONTRACT_CANCELLED: {
+      title: 'Contract cancelled',
+      content: 'Contract {contractCode} has been cancelled. Reason: {reason}',
+      type: 'BOOKING',
+      priority: 'WARNING',
+    },
+    CONTRACT_EXPIRED: {
+      title: 'Contract expired',
+      content: 'Contract {contractCode} has expired.',
+      type: 'BOOKING',
+      priority: 'INFO',
+    },
 
-  // CAMERA
-  PLATE_RECOGNIZED: {
-    title: 'License plate recognized',
-    content: 'License plate {plate} was recognized successfully.',
-    type: 'CAMERA',
-    priority: 'SUCCESS',
-  },
-  PLATE_NOT_RECOGNIZED: {
-    title: 'License plate not recognized',
-    content: 'The system could not recognize the license plate. Please contact staff.',
-    type: 'CAMERA',
-    priority: 'WARNING',
-  },
-  PLATE_MISMATCH: {
-    title: 'License plate mismatch',
-    content: 'The detected plate ({detected}) does not match the registered data ({expected}).',
-    type: 'CAMERA',
-    priority: 'ERROR',
-  },
+    // PARKING
+    VEHICLE_ENTRY: {
+      title: 'Vehicle entry successful',
+      content: 'Vehicle {plate} has entered the parking lot. Slot: {slot}.',
+      type: 'PARKING',
+      priority: 'SUCCESS',
+    },
+    VEHICLE_EXIT: {
+      title: 'Vehicle exit successful',
+      content: 'Vehicle {plate} has exited the parking lot. Total fee: {totalCost} VND. Thank you!',
+      type: 'PARKING',
+      priority: 'SUCCESS',
+    },
+    PARKING_30MIN_WARNING: {
+      title: '30 minutes of parking remaining',
+      content: 'Your parking session has 30 minutes remaining. Prepare to extend if needed.',
+      type: 'PARKING',
+      priority: 'INFO',
+    },
+    PARKING_15MIN_WARNING: {
+      title: '15 minutes of parking remaining',
+      content: 'Your parking session has 15 minutes remaining. Please move your vehicle or extend the session.',
+      type: 'PARKING',
+      priority: 'WARNING',
+    },
+    PARKING_5MIN_WARNING: {
+      title: '5 minutes of parking remaining',
+      content: 'Your parking session is about to expire. Only 5 minutes remain.',
+      type: 'PARKING',
+      priority: 'ERROR',
+    },
+    PARKING_EXPIRED: {
+      title: 'Parking session expired',
+      content: 'Your parking session has expired. Please move your vehicle now to avoid extra fees.',
+      type: 'PARKING',
+      priority: 'ERROR',
+    },
+    PARKING_OVERTIME: {
+      title: 'Parking overtime',
+      content: 'Your vehicle is parked overtime. Extra fees will be charged according to policy.',
+      type: 'PARKING',
+      priority: 'ERROR',
+    },
+    PARKING_OVERTIME_REPEAT: {
+      title: 'Repeated parking overtime',
+      content: 'Your vehicle has exceeded the parking time multiple times. Please pay attention to the session time.',
+      type: 'PARKING',
+      priority: 'ERROR',
+    },
 
-  // SYSTEM
-  SYSTEM_MAINTENANCE: {
-    title: 'System maintenance',
-    content: 'The system will undergo maintenance. Some features may be temporarily unavailable.',
-    type: 'SYSTEM',
-    priority: 'WARNING',
-  },
-  SYSTEM_UPDATE: {
-    title: 'New version update',
-    content: 'The system has been updated to a new version with several improvements.',
-    type: 'SYSTEM',
-    priority: 'INFO',
-  },
-};
+    // CAMERA
+    PLATE_RECOGNIZED: {
+      title: 'License plate recognized',
+      content: 'License plate {plate} was recognized successfully.',
+      type: 'CAMERA',
+      priority: 'SUCCESS',
+    },
+    PLATE_NOT_RECOGNIZED: {
+      title: 'License plate not recognized',
+      content: 'The system could not recognize the license plate. Please contact staff.',
+      type: 'CAMERA',
+      priority: 'WARNING',
+    },
+    PLATE_MISMATCH: {
+      title: 'License plate mismatch',
+      content: 'The detected plate ({detected}) does not match the registered data ({expected}).',
+      type: 'CAMERA',
+      priority: 'ERROR',
+    },
 
-// ─── Helper: Fill template placeholders ─────────────────────────────────────────
-function fillTemplate(template, data = {}) {
-  let title = template.title;
-  let content = template.content;
+    // SYSTEM
+    SYSTEM_MAINTENANCE: {
+      title: 'System maintenance',
+      content: 'The system will undergo maintenance. Some features may be temporarily unavailable.',
+      type: 'SYSTEM',
+      priority: 'WARNING',
+    },
+    SYSTEM_UPDATE: {
+      title: 'New version update',
+      content: 'The system has been updated to a new version with several improvements.',
+      type: 'SYSTEM',
+      priority: 'INFO',
+    },
+  };
 
-  for (const [key, value] of Object.entries(data)) {
-    const placeholder = `{${key}}`;
-    title = title.replace(new RegExp(placeholder.replace(/[{}]/g, '\\$&'), 'g'), String(value));
-    content = content.replace(new RegExp(placeholder.replace(/[{}]/g, '\\$&'), 'g'), String(value));
-  }
+  // ─── Helper: Fill template placeholders ─────────────────────────────────────────
+  function fillTemplate(template, data = {}) {
+    let title = template.title;
+let content = template.content;
 
-  return { title, content, type: template.type, priority: template.priority };
+for (const [key, value] of Object.entries(data)) {
+  const placeholder = `{${key}}`;
+  title = title.replace(new RegExp(placeholder.replace(/[{}]/g, '\\$&'), 'g'), String(value));
+  content = content.replace(new RegExp(placeholder.replace(/[{}]/g, '\\$&'), 'g'), String(value));
+}
+
+return { title, content, type: template.type, priority: template.priority };
 }
 
 // ─── Create notification for a single user ──────────────────────────────────────
@@ -594,7 +607,7 @@ async function createAutoNotification(eventType, referenceId, userId, templateKe
       metadata: { eventType, referenceId, ...templateData },
     });
   } catch (error) {
-    await NotificationEventLog.deleteOne({ eventType, referenceId }).catch(() => {});
+    await NotificationEventLog.deleteOne({ eventType, referenceId }).catch(() => { });
     throw error;
   }
 
@@ -632,7 +645,7 @@ async function createBroadcastAutoNotification(eventType, referenceId, templateK
       metadata: { eventType, referenceId, ...templateData },
     });
   } catch (error) {
-    await NotificationEventLog.deleteOne({ eventType, referenceId }).catch(() => {});
+    await NotificationEventLog.deleteOne({ eventType, referenceId }).catch(() => { });
     throw error;
   }
 
@@ -681,7 +694,7 @@ async function createForUsersAutoNotification(
     );
     return { notification, userIds: normalizeUserIds(userIds) };
   } catch (error) {
-    await NotificationEventLog.deleteOne({ eventType, referenceId }).catch(() => {});
+    await NotificationEventLog.deleteOne({ eventType, referenceId }).catch(() => { });
     throw error;
   }
 }
@@ -713,7 +726,7 @@ async function getUserNotifications(userId, filters = {}) {
       },
     },
     { $unwind: '$notification' },
-  // Filter out revoked notifications
+    // Filter out revoked notifications
     { $match: { 'notification.isRevoked': false } },
   ];
 

@@ -23,6 +23,7 @@ import type {
   BookingServiceItem,
   BookingStatus,
   PaymentStatus,
+  Service,
 } from '@/types/booking.types';
 
 type UnknownRecord = Record<string, unknown>;
@@ -52,6 +53,18 @@ export interface BookingQrData {
   bookingStatus: string;
   payload: string | null;
   reason: string | null;
+}
+
+export interface AdditionalServicesQrData {
+  qrCode?: string;
+  checkoutUrl?: string;
+  orderCode?: string | number;
+  amount?: number;
+}
+
+export interface AdditionalServicesQrStatus {
+  status?: string;
+  data?: { status?: string };
 }
 
 const asRecord = (value: unknown): UnknownRecord | undefined =>
@@ -126,6 +139,7 @@ const normalizeServices = (value: unknown): BookingServiceItem[] => {
       serviceId: firstString(service, ['serviceId']) || undefined,
       name,
       price: firstNumber(service, ['price']),
+      timeCost: firstNumber(service, ['timeCost', 'durationMinutes', 'estimatedTimeMinutes'], 0) || undefined,
     }];
   });
 };
@@ -195,6 +209,22 @@ class BookingService {
 
   getBookingQr(bookingId: string) {
     return apiClient.get<APIResponse<BookingQrData>>(`/bookings/${bookingId}/qr`);
+  }
+
+  getServicesForBooking(bookingId: string) {
+    return apiClient.get<APIResponse<Service[]>>(`/bookings/${bookingId}/services`);
+  }
+
+  addServicesToBooking(bookingId: string, serviceIds: string[]) {
+    return apiClient.post<APIResponse<unknown>>(`/bookings/${bookingId}/services`, { serviceIds });
+  }
+
+  createAdditionalServicesQrPayment(bookingId: string, serviceIds: string[]) {
+    return apiClient.post<APIResponse<AdditionalServicesQrData>>(`/bookings/${bookingId}/services/qr`, { serviceIds });
+  }
+
+  getAdditionalServicesQrStatus(orderCode: string | number) {
+    return apiClient.get<APIResponse<AdditionalServicesQrStatus>>(`/bookings/service-payments/status/${encodeURIComponent(String(orderCode))}`);
   }
 
   getCancellationQuote(bookingId: string) {
