@@ -25,6 +25,7 @@ import {
   type BookingModalVariant,
 } from '@/components/booking/BookingActionModal';
 import { QRCodeDisplay } from '@/components/booking/QRCodeDisplay';
+import { AddServiceSheet } from '@/components/booking/AddServiceSheet';
 import { BookingFeedbackSection } from '@/components/booking/BookingFeedbackSection';
 import { BookingLocationSection } from '@/components/booking/BookingLocationSection';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
@@ -32,7 +33,8 @@ import { useBooking } from '@/hooks/useBooking';
 import { bookingService } from '@/services/BookingService';
 import type { BookingStackParamList } from '@/navigation/BookingStackNavigator';
 import { vehiclesService } from '@/services/api/vehicles';
-import type { BookingStatus, PaymentStatus } from '@/types/booking.types';
+import type { BookingStatus, PaymentStatus, Service } from '@/types/booking.types';
+import type { AdditionalServicesQrData } from '@/services/BookingService';
 import type { BookingExtensionQuote } from '@/types/api.types';
 import type { Vehicle } from '@/types/models';
 import { canExtendBookingBy, getBookingActionAvailability } from '@/utils/bookingActions';
@@ -135,6 +137,12 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
   const [qrPayload, setQrPayload] = useState<string | null>(null);
   const [qrLoading, setQrLoading] = useState(false);
   const [qrError, setQrError] = useState('');
+  const [addServiceVisible, setAddServiceVisible] = useState(false);
+  const [availableServices, setAvailableServices] = useState<Service[]>([]);
+  const [serviceLoading, setServiceLoading] = useState(false);
+  const [serviceSubmitting, setServiceSubmitting] = useState(false);
+  const [serviceQrPayment, setServiceQrPayment] = useState<AdditionalServicesQrData | null>(null);
+  const [serviceQrStatus, setServiceQrStatus] = useState('');
   const booking = getBookingById(route.params.bookingId);
 
   useFocusEffect(
@@ -405,6 +413,104 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
     }
   };
 
+  const canAddService = Boolean(
+    booking &&
+      booking.status === 'active' &&
+      new Date(booking.endTime).getTime() > Date.now(),
+  );
+
+  const openAddService = async () => {
+    if (!booking) return;
+    if (!canAddService) {
+      showFeedback('warning', 'Service unavailable', 'Services can only be added while the booking is active and has time remaining.');
+      return;
+    }
+    setAddServiceVisible(true);
+    setServiceLoading(true);
+    setServiceQrPayment(null);
+    setServiceQrStatus('');
+    try {
+      const response = await bookingService.getServicesForBooking(booking._id);
+      const services = Array.isArray(response.data) ? response.data : [];
+      const alreadyAdded = new Set(
+        (booking.services ?? []).map((service) => String(service.serviceId ?? service._id ?? '')),
+      );
+      setAvailableServices(
+        services.filter(
+          (service) =>
+            service.isActive !== false &&
+            service.status !== 'inactive' &&
+            !alreadyAdded.has(String(service._id ?? service.id ?? '')),
+        ),
+      );
+    } catch (error) {
+      setAddServiceVisible(false);
+      showFeedback('error', 'Unable to load services', error instanceof Error ? error.message : 'Unable to load available services.');
+    } finally {
+      setServiceLoading(false);
+    }
+  };
+
+  const handleWalletServices = async (serviceIds: string[]) => {
+    if (!booking || !serviceIds.length || !canAddService) return;
+    setServiceSubmitting(true);
+    try {
+      await bookingService.addServicesToBooking(booking._id, serviceIds);
+      await fetchBookings();
+      setAddServiceVisible(false);
+      showFeedback('success', 'Services added', 'The selected services were added and charged to your wallet.');
+    } catch (error) {
+      showFeedback('error', 'Unable to add services', error instanceof Error ? error.message : 'Unable to add services.');
+    } finally {
+      setServiceSubmitting(false);
+    }
+  };
+
+  const handleQrServices = async (serviceIds: string[]) => {
+    if (!booking || !serviceIds.length || !canAddService) return;
+    setServiceSubmitting(true);
+    try {
+      const response = await bookingService.createAdditionalServicesQrPayment(booking._id, serviceIds);
+      setServiceQrPayment(response.data ?? null);
+      setServiceQrStatus('QR payment created. Scan it with your banking app.');
+    } catch (error) {
+      showFeedback('error', 'Unable to create payment', error instanceof Error ? error.message : 'Unable to create QR payment.');
+    } finally {
+      setServiceSubmitting(false);
+    }
+  };
+
+  const handleCheckServiceQr = async () => {
+    if (!serviceQrPayment?.orderCode || serviceSubmitting) return;
+    setServiceSubmitting(true);
+    try {
+      const response = await bookingService.getAdditionalServicesQrStatus(serviceQrPayment.orderCode);
+      const status = String(response.data?.status ?? response.data?.data?.status ?? '').toUpperCase();
+      setServiceQrStatus(status || 'Payment is still pending.');
+      if (['PAID', 'SUCCESS', 'COMPLETED'].includes(status)) {
+        await fetchBookings();
+        setServiceQrPayment(null);
+        setAddServiceVisible(false);
+        showFeedback('success', 'Services added', 'Payment confirmed and the selected services were added.');
+      } else if (['CANCELLED', 'EXPIRED', 'FAILED'].includes(status)) {
+        setServiceQrPayment(null);
+        showFeedback('error', 'Payment unavailable', 'This QR payment has expired or was cancelled.');
+      }
+    } catch (error) {
+      showFeedback('error', 'Unable to check payment', error instanceof Error ? error.message : 'Unable to check QR payment status.');
+    } finally {
+      setServiceSubmitting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!addServiceVisible || !serviceQrPayment?.orderCode) return undefined;
+    const timer = setInterval(() => {
+      void handleCheckServiceQr();
+  }, 3000);
+    return () => clearInterval(timer);
+  }, [addServiceVisible, serviceQrPayment?.orderCode, serviceSubmitting]);
+
   if (!booking) {
     return (
       <SafeAreaView edges={['top']} style={styles.safe}>
@@ -593,7 +699,7 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
             />
           ) : null}
 
-          {canExtend || canCancel ? (
+          {canExtend || canCancel || canAddService ? (
             <View style={styles.managementRow}>
               {canExtend ? (
                 <TouchableOpacity
@@ -617,7 +723,18 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
                   <Text style={styles.cancelText}>{translateUi('Cancel booking')}</Text>
                 </TouchableOpacity>
               ) : null}
-            </View>
+              {canAddService ? (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                disabled={actionLoading || serviceSubmitting}
+                style={[styles.managementBtn, styles.addServiceBtn]}
+                onPress={() => void openAddService()}
+              >
+                <Ionicons name="add-circle-outline" size={19} color={COLORS.success} />
+                <Text style={styles.addServiceText}>{translateUi('Add service')}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
           ) : null}
 
           {canCheckIn || canCheckOut ? (
@@ -802,6 +919,25 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
         <Text style={styles.modalNote}>{translateUi('Any additional fee will be charged to your wallet after availability is verified.')}</Text>
       </AppSheet>
 
+      <AddServiceSheet
+        visible={addServiceVisible}
+        services={availableServices}
+        loading={serviceLoading}
+        submitting={serviceSubmitting}
+        bookingEndTime={booking.endTime}
+        qrPayment={serviceQrPayment}
+        qrStatus={serviceQrStatus}
+        onClose={() => {
+          if (!serviceSubmitting) {
+            setAddServiceVisible(false);
+            setServiceQrPayment(null);
+          }
+        }}
+        onWalletPay={handleWalletServices}
+        onQrPay={handleQrServices}
+        onCheckQrStatus={handleCheckServiceQr}
+      />
+
       <BookingActionModal
         destructive={actionDialog?.destructive}
         loading={actionLoading}
@@ -975,6 +1111,8 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     textAlign: 'center',
   },
+  addServiceBtn: { backgroundColor: 'rgba(76,175,80,0.1)', borderColor: COLORS.success },
+  addServiceText: { color: COLORS.success, fontSize: FONT_SIZES.md, lineHeight: 24, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
   checkInBtn: {
     alignItems: 'center',
     backgroundColor: 'rgba(96,180,255,0.12)',

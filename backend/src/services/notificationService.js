@@ -256,6 +256,16 @@ const NOTIFICATION_TEMPLATES = {
     type: 'BOOKING',
     priority: 'SUCCESS',
   },
+  SERVICE_STARTED: {
+    title: 'Your service has started',
+    content: '{serviceName} for {slotInfo} is now in progress. Estimated completion: {estimatedCompletion}.',
+    type: 'BOOKING',
+    priority: 'INFO',
+  },
+  SERVICE_COMPLETED: {
+    title: 'Your service is complete',
+    content: '{serviceName} for {slotInfo} has been completed. Your vehicle is ready.',
+
   BOOKING_EXTENDED: {
     title: 'Booking times joined',
     content: 'Your adjacent booking time at {slotInfo} was joined successfully. New time: {timeRange}.',

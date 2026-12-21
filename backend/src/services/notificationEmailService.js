@@ -17,6 +17,8 @@ const EVENT_TEMPLATE_MAP = {
   'wallet.payment_success': 'PAYMENT_SUCCESS',
   'booking.created': 'BOOKING_SUCCESS',
   'booking.cancelled': 'BOOKING_CANCELLED',
+  'booking.service_started': 'SERVICE_STARTED',
+  'booking.service_completed': 'SERVICE_COMPLETED',
   'parking.expired': 'PARKING_EXPIRED',
   'system.maintenance': 'SYSTEM_MAINTENANCE',
   'system.update': 'SYSTEM_UPDATE',
@@ -57,11 +59,15 @@ const getTemplatePayload = (eventKey, templateData = {}) => {
 
 const renderDetails = (templateData = {}) => {
   const rows = [
+    ['Service', templateData.serviceName || null],
+    ['License plate', templateData.licensePlate || null],
     ['Amount', templateData.amount ? `${templateData.amount} VND` : null],
     ['Balance', templateData.balance ? `${templateData.balance} VND` : null],
     ['Parking slot', templateData.slotInfo || templateData.slot || null],
     ['Reason', templateData.reason || null],
     ['Booking ID', templateData.bookingId || null],
+    ['Estimated completion', templateData.estimatedCompletion || null],
+    ['Completed at', templateData.completedAt || null],
   ].filter(([, value]) => value);
 
   if (!rows.length) return '';

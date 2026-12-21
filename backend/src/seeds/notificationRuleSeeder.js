@@ -227,6 +227,26 @@ const DEFAULT_RULES = [
     channels: ['In-app', 'Email'],
     throttleMinutes: 10,
   },
+  {
+    eventKey: 'booking.service_started',
+    group: 'Booking',
+    name: 'Service started',
+    description: 'When staff starts an additional parking service.',
+    priority: 'INFO',
+    enabled: true,
+    channels: ['In-app', 'Email'],
+    throttleMinutes: 0,
+  },
+  {
+    eventKey: 'booking.service_completed',
+    group: 'Booking',
+    name: 'Service completed',
+    description: 'When staff completes an additional parking service.',
+    priority: 'SUCCESS',
+    enabled: true,
+    channels: ['In-app', 'Email'],
+    throttleMinutes: 0,
+  },
 
   // ─── System ─────────────────────────────────────────
   {

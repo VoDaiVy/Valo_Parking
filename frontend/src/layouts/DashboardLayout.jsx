@@ -159,6 +159,7 @@ const NAV_CONFIG = {
       icon: <Ticket size={18} />,
       to: "/staff/tickets",
     },
+    { label: "Service requests", icon: <Wrench size={18} />, to: "/staff/service-requests" },
     ...(MEMBERSHIP_SERVICES_ENABLED ? [{ label: "Membership services", icon: <Wrench size={18} />, to: "/staff/membership-services" }] : []),
     {
       label: "Subscriptions",
@@ -241,6 +242,7 @@ const NAV_LABEL_KEYS = {
   'Ticket Packages': 'nav.ticketPackages',
   Subscriptions: 'nav.subscriptions',
   Services: 'nav.services',
+  'Service requests': 'staffNav.serviceRequests',
   'Membership services': 'staffNav.membershipServices',
   Policies: 'nav.policies',
   Vehicles: 'nav.vehicles',
