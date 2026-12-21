@@ -45,3 +45,12 @@ env/
 /mobile/**/__tests__/
 /mobile/**/*.test.*
 /mobile/**/*.spec.*
+
+# Local test suites (keep files on disk)
+tests/
+test/
+__tests__/
+*.test.*
+*.spec.*
+test_*.py
+*_test.py

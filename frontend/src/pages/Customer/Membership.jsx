@@ -1,3 +1,4 @@
+import CustomerPageHeader from '../../components/Customer/CustomerPageHeader';
 import { packageDescription, packageParkingBenefits } from '../../utils/ticketPackageDisplay';
 import { MEMBERSHIP_SERVICES_ENABLED } from '../../config/features.js';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
@@ -502,24 +503,8 @@ export default function Membership() {
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
       <Toaster position="top-right" />
-      {/* Header Banner */}
-      <div className="bg-[#181C23] text-white pt-28 pb-20 px-6 rounded-b-[32px] text-center relative overflow-hidden">
-        <div className="absolute inset-0 opacity-10 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-gold via-[#181C23] to-[#181C23]"></div>
-        <div className="relative z-10 max-w-4xl mx-auto">
-          <div className="flex justify-center gap-2 mb-3">
-            <div className="w-7 h-7 rounded-full bg-blue-500/20 flex items-center justify-center text-blue-400">
-              <span className="font-bold text-xs">★</span>
-            </div>
-            <div className="w-7 h-7 rounded-full bg-gold/20 flex items-center justify-center text-gold">
-              <Crown size={14} />
-            </div>
-            <div className="w-7 h-7 rounded-full bg-purple-500/20 flex items-center justify-center text-purple-400">
-              <Sparkles size={14} />
-            </div>
-          </div>
-          <h1 className="text-3xl md:text-4xl font-black mb-2 tracking-tight">{t('membershipPage.unlock2')} <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-gold">{t('membershipPage.premium')}</span></h1>
-          <p className="text-gray-400 text-sm md:text-base">{t('membershipPage.choosePlan')}</p>
-        </div>
+      <div className="bg-[#0D0D0D] px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+        <CustomerPageHeader icon={Crown} title={<>{t('membershipPage.unlock2')} {t('membershipPage.premium')}</>} description={t('membershipPage.choosePlan')} className="mx-auto max-w-6xl" />
       </div>
 
       {/* Cards */}
@@ -695,8 +680,8 @@ export default function Membership() {
               </button>
             </div>
             
-            <div className="flex-1 overflow-y-auto p-6 bg-gray-50 flex flex-col md:flex-row gap-6">
-              <div className="flex-1 rounded-2xl overflow-hidden border border-gray-200 shadow-sm relative min-h-[400px]">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-gray-50 flex flex-col lg:flex-row gap-6">
+              <div className="flex-1 shrink-0 rounded-2xl overflow-hidden border border-gray-200 shadow-sm relative min-h-[320px] sm:min-h-[400px]">
                 <ParkingMapViewer
                   floors={floors}
                   currentFloorId={currentFloorId}
@@ -712,7 +697,7 @@ export default function Membership() {
                 />
               </div>
               
-              <div className="w-full md:w-80 bg-white rounded-2xl border border-gray-200 p-6 shadow-sm flex flex-col">
+              <div className="w-full lg:w-80 shrink-0 bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 shadow-sm flex flex-col">
                 <div className="mb-6">
                   <label className="block text-xs font-black text-gray-400 uppercase tracking-widest mb-3">{t('membershipPage.parkingFloor')}</label>
                   <CustomFloorPicker

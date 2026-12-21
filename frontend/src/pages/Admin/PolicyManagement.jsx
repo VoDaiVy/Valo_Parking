@@ -1,3 +1,6 @@
+import ViolationRuleEditor from '../../components/policies/ViolationRuleEditor';
+import ViolationRuleSummary from '../../components/policies/ViolationRuleSummary';
+import { defaultViolationRule } from '../../utils/violationRule';
 import AnimatedNumber from '../../components/AnimatedNumber';
 import './adminPageConsistency.css';
 import './policyList.css';
@@ -44,6 +47,7 @@ import {
   validateBookingCancellationLimit,
 } from '../../services/policyService';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
+import { POLICY_SLUG_PATTERN, isValidPolicySlug, policyResponseMessage as responseMessage } from '../../utils/policyValidation';
 
 const categories = [
   ['terms', 'Terms'],
@@ -52,6 +56,7 @@ const categories = [
   ['booking', 'Booking'],
   ['booking_limits', 'Booking Limits'],
   ['early_arrival', 'Early booking arrival'],
+  ['parking_violation', 'Parking violations'],
   ['parking_rules', 'Parking rules'],
   ['safety', 'Safety'],
   ['other', 'Other'],
@@ -89,6 +94,7 @@ const emptyCreateForm = {
   bookingBanDays: DEFAULT_BOOKING_BAN_DAYS,
   bookingCreationLimits: DEFAULT_BOOKING_LIMITS,
   earlyArrivalRule: createDefaultEarlyArrivalRule(),
+  violationRule: defaultViolationRule(),
   summary: '',
   content: '',
   effectiveDate: '',
@@ -121,11 +127,6 @@ const toDateInputValue = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
 };
-
-const responseMessage = (res, fallback) =>
-  typeof res?.data?.message === 'string' && res.data.message.trim()
-    ? res.data.message
-    : fallback;
 
 const statusClass = (status) => {
   if (status === 'published') return 'border-emerald-500/20 bg-emerald-500/10 text-emerald-300';
@@ -324,6 +325,7 @@ export default function PolicyManagement() {
       bookingBanDays: nextDraft.bookingBanDays ?? DEFAULT_BOOKING_BAN_DAYS,
       bookingCreationLimits: nextDraft.bookingCreationLimits ?? DEFAULT_BOOKING_LIMITS,
       earlyArrivalRule: nextDraft.earlyArrivalRule || createDefaultEarlyArrivalRule(),
+      violationRule: nextDraft.violationRule || defaultViolationRule(),
       refundRule: policy.controlsBookingRefunds
         ? normalizeRefundRule(nextDraft.refundRule ?? nextDetail.refundRule)
         : null,
@@ -385,6 +387,10 @@ export default function PolicyManagement() {
 
   const handleCreate = async (event) => {
     event.preventDefault();
+    if (!isValidPolicySlug(createForm.slug)) {
+      setError(t('policyUi.createWorkspace.slugError'));
+      return;
+    }
     const ruleErrors = createForm.controlsBookingRefunds
       ? validateRefundRule(createForm.refundRule)
       : {};
@@ -408,6 +414,7 @@ export default function PolicyManagement() {
     setError('');
     const payload = {
       ...createForm,
+      slug: createForm.slug.trim(),
       bookingCancellationLimit: createForm.controlsBookingRestrictions ? createForm.bookingCancellationLimit : undefined,
       bookingBanDays: createForm.controlsBookingRestrictions ? createForm.bookingBanDays : undefined,
       bookingCreationLimits: createForm.category === 'booking_limits' ? createForm.bookingCreationLimits : undefined,
@@ -458,7 +465,7 @@ export default function PolicyManagement() {
       await fetchPolicies();
       await loadDetail(selectedPolicy._id);
     } else {
-      setError(res.data?.message || t('policyUi.errors.saveMetadata'));
+      setError(responseMessage(res, t('policyUi.errors.saveMetadata')));
     }
     setSaving(false);
   };
@@ -501,7 +508,7 @@ export default function PolicyManagement() {
       showToast(t('policyUi.toasts.draftSaved'));
       await loadDetail(selectedPolicy._id);
     } else {
-      setError(res.data?.message || t('policyUi.errors.saveDraft'));
+      setError(responseMessage(res, t('policyUi.errors.saveDraft')));
     }
     setSaving(false);
   };
@@ -521,6 +528,7 @@ export default function PolicyManagement() {
       summary: current.summary || '',
       content: current.content || '',
       effectiveDate: current.effectiveDate,
+      violationRule: selectedPolicy.category === 'parking_violation' ? current.violationRule || currentPublishedVersion?.violationRule || defaultViolationRule() : undefined,
       earlyArrivalRule: selectedPolicy.category === 'early_arrival' ? current.earlyArrivalRule || currentPublishedVersion?.earlyArrivalRule || createDefaultEarlyArrivalRule() : undefined,
       refundRule: selectedPolicy.controlsBookingRefunds
         ? normalizeRefundRule(current.refundRule || currentPublishedVersion?.refundRule)
@@ -1109,10 +1117,19 @@ function CreatePolicyWorkspace({
             <span className={labelClass}>{t('policyUi.createWorkspace.slugLabel')}</span>
             <input
               value={createForm.slug}
-              onChange={(event) => setCreateForm((current) => ({ ...current, slug: event.target.value }))}
+              onChange={(event) => {
+                setCreateForm((current) => ({ ...current, slug: event.target.value }));
+                setError('');
+              }}
+              onBlur={() => setCreateForm((current) => ({ ...current, slug: current.slug.trim() }))}
+              pattern={POLICY_SLUG_PATTERN}
+              title={t('policyUi.createWorkspace.slugError')}
+              aria-describedby="policy-create-slug-hint"
+              aria-invalid={!isValidPolicySlug(createForm.slug)}
               className={`${inputClass} rounded-[14px]`}
               placeholder={t('policyUi.createWorkspace.slugPlaceholder')}
             />
+            <span id="policy-create-slug-hint" className="mt-2 block text-xs font-normal leading-relaxed text-slate-400">{t('policyUi.createWorkspace.slugHint')}</span>
           </label>
           <label className="block">
             <span className={labelClass}>{t('policyUi.createWorkspace.categoryLabel')}</span>
@@ -1155,6 +1172,7 @@ function CreatePolicyWorkspace({
           </div>
         </div>
 
+        {createForm.category === 'parking_violation' && <ViolationRuleEditor value={createForm.violationRule} onChange={violationRule => setCreateForm(current => ({ ...current, violationRule }))} />}
         {createForm.category === 'early_arrival' && <EarlyArrivalRuleEditor value={createForm.earlyArrivalRule} onChange={(earlyArrivalRule) => setCreateForm((current) => ({ ...current, earlyArrivalRule }))} />}
         {createForm.category === 'booking_limits' && (
           <BookingCreationLimitFields values={createForm} setValues={setCreateForm} setError={setError} t={t} />
@@ -1428,6 +1446,7 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
         </div>
       )}
 
+      {selectedPolicy.category === 'parking_violation' && <ViolationRuleSummary value={selectedPolicy.currentVersion?.violationRule} />}
       {metadata && (
         <div className="policy-metadata mt-8 border-t border-white/[0.08] pt-7">
           <div className="policy-metadata-heading mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
@@ -1638,6 +1657,7 @@ function DraftPanel({
               placeholder={t('policyUi.draftPanel.changeNotePlaceholder')}
             />
           </label>
+          {selectedPolicy.category === 'parking_violation' && <ViolationRuleEditor value={draft.violationRule} onChange={violationRule => setDraft(current => ({ ...current, violationRule }))} />}
           {selectedPolicy.category === 'early_arrival' && <EarlyArrivalRuleEditor value={draft.earlyArrivalRule} onChange={(earlyArrivalRule) => setDraft((current) => ({ ...current, earlyArrivalRule }))} />}
           {selectedPolicy.category === 'booking_limits' && (
             <BookingCreationLimitFields values={draft} setValues={setDraft} setError={setError} t={t} />

@@ -4,6 +4,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useSocket } from '../../hooks/useSocket';
 import { getInternalReport, getInternalReports, updateInternalReport } from '../../services/notificationService';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
+import { getPaginationPages } from '../../pages/Staff/sessionPagination.js';
 
 const button = 'rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white hover:bg-white/10 disabled:opacity-50';
 const keyOf = value => String(value || '').toLowerCase();
@@ -15,6 +16,7 @@ export default function StaffIssueReports({ role, refreshVersion = 0 }) {
   const selected = params.get('incident') || '';
   const [status, setStatus] = useState('ACTIVE');
   const [page, setPage] = useState(1);
+  const [adminPagination, setAdminPagination] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [list, setList] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -54,7 +56,22 @@ export default function StaffIssueReports({ role, refreshVersion = 0 }) {
     if (id) next.set('incident', id); else next.delete('incident');
     return next;
   });
+  // Subdivide the existing API page locally; server pagination remains unchanged.
+  const adminTotalPages = Math.max(1, Math.ceil((list?.reports.length || 0) / 4));
+  const adminCurrentPage = adminPagination?.key === listKey ? Math.min(adminPagination.page, adminTotalPages) : 1;
+  const visibleReports = role === 'admin' ? list?.reports.slice((adminCurrentPage - 1) * 4, adminCurrentPage * 4) : list?.reports;
   const current = detail?.id === selected ? detail : null;
+  const reportItems = <>
+{list?.key !== listKey ? <p role="status" className="text-sm text-gray-400">{t('staffNotifications.issues.loading')}</p>
+            : list.error ? <p role="alert" className="text-sm text-red-300">{list.error}</p>
+              : list.reports.length ? visibleReports.map(report => (
+                <button key={report._id} type="button" onClick={() => select(report._id)} aria-pressed={selected === report._id} className={`w-full rounded-xl border p-3 text-left ${selected === report._id ? 'border-yellow-400/50 bg-yellow-400/10' : 'border-white/10 bg-white/5'}`}>
+                  <div className="flex flex-wrap justify-between gap-1 text-xs"><span className={report.priority === 'ERROR' ? 'font-bold text-rose-300' : 'text-gray-400'}>{priorityText(report.priority)}</span><span className="text-gray-400">{statusText(report.status)}</span></div>
+                  <p className="mt-1 line-clamp-2 text-sm font-semibold break-words">{report.content}</p>
+                  <span className="mt-1 block text-xs text-gray-400">{report.reporterName} · {timeLabel.format(new Date(report.updatedAt))}</span>
+                </button>
+              )) : <p className="text-sm text-gray-400">{t('staffNotifications.issues.noReports')}</p>}
+  </>;
   return (
     <section className="snm-issue-reports space-y-4 text-white" aria-label={t('staffNotifications.issues.aria')}>
       {state?.adminNotified === false && <p role="status" className="text-sm text-amber-300">{t('staffNotifications.issues.reportSavedNoAdmin')}</p>}
@@ -68,16 +85,22 @@ export default function StaffIssueReports({ role, refreshVersion = 0 }) {
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]">
         <div className="space-y-2">
-          {list?.key !== listKey ? <p role="status" className="text-sm text-gray-400">{t('staffNotifications.issues.loading')}</p>
-            : list.error ? <p role="alert" className="text-sm text-red-300">{list.error}</p>
-              : list.reports.length ? list.reports.map(report => (
-                <button key={report._id} type="button" onClick={() => select(report._id)} aria-pressed={selected === report._id} className={`w-full rounded-xl border p-3 text-left ${selected === report._id ? 'border-yellow-400/50 bg-yellow-400/10' : 'border-white/10 bg-white/5'}`}>
-                  <div className="flex flex-wrap justify-between gap-1 text-xs"><span className={report.priority === 'ERROR' ? 'font-bold text-rose-300' : 'text-gray-400'}>{priorityText(report.priority)}</span><span className="text-gray-400">{statusText(report.status)}</span></div>
-                  <p className="mt-1 line-clamp-2 text-sm font-semibold break-words">{report.content}</p>
-                  <span className="mt-1 block text-xs text-gray-400">{report.reporterName} · {timeLabel.format(new Date(report.updatedAt))}</span>
-                </button>
-              )) : <p className="text-sm text-gray-400">{t('staffNotifications.issues.noReports')}</p>}
-          {list?.key === listKey && (page > 1 || list.hasMore) && <div className="flex gap-2"><button type="button" disabled={page <= 1} className={button} onClick={() => setPage(page - 1)}>{t('staffNotifications.issues.previous')}</button><button type="button" disabled={!list.hasMore} className={button} onClick={() => setPage(page + 1)}>{t('common.next')}</button></div>}
+          {role === 'admin' ? <div className="admin-issue-rows">{reportItems}</div> : reportItems}
+          {role !== 'admin' && list?.key === listKey && (page > 1 || list.hasMore) && <div className="flex gap-2"><button type="button" disabled={page <= 1} className={button} onClick={() => setPage(page - 1)}>{t('staffNotifications.issues.previous')}</button><button type="button" disabled={!list.hasMore} className={button} onClick={() => setPage(page + 1)}>{t('common.next')}</button></div>}
+          {role === 'admin' && list?.key === listKey && !list.error && <nav className="anf-pagination admin-issue-pagination" aria-label={t('staffNotifications.feed.pagesAria')}>
+            <span>{language === 'vi' ? 'Trang' : 'Page'} {(page - 1) * 8 + adminCurrentPage} {language === 'vi' ? '/' : 'of'} {(page - 1) * 8 + adminTotalPages}{list.hasMore ? '+' : ''}</span>
+            <div>
+              <button type="button" disabled={page === 1 && adminCurrentPage === 1} onClick={() => {
+                if (adminCurrentPage > 1) setAdminPagination({ key: listKey, page: adminCurrentPage - 1 });
+                else { setAdminPagination({ key: `${status}:${page - 1}:${refresh}:${refreshVersion}`, page: 8 }); setPage(page - 1); }
+              }}>{t('subscriptionPagination.previous')}</button>
+              {getPaginationPages(adminCurrentPage, adminTotalPages).map(number => typeof number === 'number' ? <button key={number} type="button" aria-current={number === adminCurrentPage ? 'page' : undefined} onClick={() => setAdminPagination({ key: listKey, page: number })}>{(page - 1) * 8 + number}</button> : <span key={number} aria-hidden="true">...</span>)}
+              <button type="button" disabled={adminCurrentPage === adminTotalPages && !list.hasMore} onClick={() => {
+                if (adminCurrentPage < adminTotalPages) setAdminPagination({ key: listKey, page: adminCurrentPage + 1 });
+                else { setAdminPagination({ key: `${status}:${page + 1}:${refresh}:${refreshVersion}`, page: 1 }); setPage(page + 1); }
+              }}>{t('subscriptionPagination.next')}</button>
+            </div>
+          </nav>}
         </div>
         {selected ? current?.report ? <ReportThread key={selected} report={current.report} role={role} onUpdate={report => { setDetail({ id: selected, report, error: '' }); setRefresh(value => value + 1); }} /> : <p role={current?.error ? 'alert' : 'status'} className="text-sm text-gray-400">{current?.error || t('staffNotifications.issues.loading')}</p> : <p className="rounded-xl border border-white/10 p-5 text-sm text-gray-400">{t('staffNotifications.issues.selectDiscussion')}</p>}
       </div>

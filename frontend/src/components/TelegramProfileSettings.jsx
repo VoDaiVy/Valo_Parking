@@ -103,9 +103,9 @@ export default function TelegramProfileSettings({ phone, disabled = false }) {
   }
 
   return <section aria-label={t('telegramProfile.telegramParkingTickets')} className="mt-10 border-t border-yellow-500/20 pt-7 text-sm text-slate-200">
-    <div className="flex items-center gap-3">
+    <div className="flex min-w-0 items-center gap-3">
       <Send size={19} className="shrink-0 text-yellow-400" aria-hidden="true" />
-      <h3 className="text-xl font-bold text-[#ffdea8]">{t('telegramProfile.ticketsOnTelegram')}</h3>
+      <h3 className="min-w-0 break-words text-xl font-bold text-[#ffdea8]">{t('telegramProfile.ticketsOnTelegram')}</h3>
     </div>
     <p className="mt-3 leading-relaxed text-slate-300">{t('telegramProfile.receiveBookingDetailsYourParkingQr')}</p>
     {phone && <p className="mt-3 break-words text-slate-300">{t('telegramProfile.savedPhone')} <span className="font-semibold text-white">{phone}</span></p>}

@@ -15,7 +15,7 @@
 .history-label { display: flex; align-items: center; gap: 5px; color: #8ea9a2; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .history-total { color: #f7d76b; font-size: 13px; }
 .history-status { justify-self: start; }
-.history-status > span { box-shadow: none; }
+.history-status > span { box-shadow: none; white-space: nowrap; flex-wrap: nowrap; }
 .history-unknown-status { display: inline-block; padding: 4px 10px; border: 1px solid #f5c84c40; border-radius: 999px; color: #f7d76b; font-size: 12px; }
 .history-extras { grid-column: 1 / -1; }
 .history-extras:empty { display: none; }
@@ -38,7 +38,7 @@
 }
 .history-details { display: flex; align-items: center; justify-content: center; gap: 8px; grid-column: 1 / -1; min-height: 44px; padding: 6px 10px; border: 1px solid #f5c84c40; border-radius: 10px; color: #f7d76b; font-size: 12px; font-weight: 700; background: #f5c84c08; }
 .history-details:hover { background: #f5c84c18; border-color: #f5c84c; }
-.history-details img { width: 48px; height: 36px; object-fit: cover; border-radius: 5px; }
+.history-details svg { flex-shrink: 0; }
 .history-missing { color: #a9b6b0; font-size: 11px; }
 @media (min-width: 1024px) {
   .history-record { grid-template-columns: minmax(160px, 1.4fr) repeat(2, minmax(100px, .9fr)) minmax(70px, .65fr) minmax(95px, .85fr) minmax(100px, .85fr); }
@@ -54,7 +54,8 @@
 .history-record:has(.history-details:focus-visible) { outline: 2px solid #f7d76b; outline-offset: 3px; }
 .history-extras button, .history-extras a { position: relative; z-index: 2; }
 .history-details span { white-space: nowrap; }
-.history-dialog { width: 100%; max-width: 900px; max-height: 90dvh; overflow-y: auto; border: 1px solid #f5c84c30; border-radius: 20px; background: #101213; color: #f3f5f4; box-shadow: 0 24px 80px #0009; }
+.history-dialog { color-scheme: dark; scrollbar-width: thin; scrollbar-color: #625a42 #101213; overscroll-behavior: contain; overflow-x: hidden; width: 100%; max-width: 900px; max-height: 90dvh; overflow-y: auto; border: 1px solid #f5c84c30; border-radius: 20px; background: #101213; color: #f3f5f4; box-shadow: 0 24px 80px #0009; }
+.history-dialog-header > div { min-width: 0; overflow-wrap: anywhere; }
 .history-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 24px; border-bottom: 1px solid #ffffff10; }
 .history-dialog-body { padding: 24px; }
 .history-snapshots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
@@ -62,12 +63,22 @@
 .history-snapshot-title { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: #c7d2cd; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
 .history-snapshot-time { margin-bottom: 16px; }
 .history-snapshot-time p { font-size: 15px; }
-.history-snapshot-media { overflow: hidden; border-radius: 10px; background: #090b0c; }
-.history-snapshot-image { width: 100%; height: 240px; object-fit: contain; }
-.history-snapshot-empty { min-height: 120px; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 20px; color: #929d98; text-align: center; font-size: 13px; }
+.history-snapshot-media { aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: #090b0c; }
+.history-snapshot-image { display: block; width: 100%; height: 100%; object-fit: contain; }
+.history-snapshot-empty { width: 100%; height: 100%; min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 20px; color: #929d98; text-align: center; font-size: 13px; }
 .history-snapshot-empty svg { flex-shrink: 0; }
 @media (max-width: 639px) {
   .history-dialog-header, .history-dialog-body { padding: 20px; }
   .history-snapshots { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .history-snapshot-image { height: 200px; }
 }
+
+/* Keep native viewport chrome dark while Headless UI manages dialog scroll lock
+   and scrollbar compensation. Dropdowns use the non-modal My Bookings pattern. */
+html:has(.history-page) { color-scheme: dark; scrollbar-color: #625a42 #050505; }
+html:has(.history-page)::-webkit-scrollbar { width: 10px; background: #050505; }
+html:has(.history-page)::-webkit-scrollbar-thumb { background: #625a42; border: 2px solid #050505; border-radius: 8px; }
+.history-dialog::-webkit-scrollbar { width: 6px; }
+.history-dialog::-webkit-scrollbar-track { background: #101213; }
+.history-dialog::-webkit-scrollbar-thumb { background: #625a42; border-radius: 6px; }
+.history-details { min-width: 0; max-width: 100%; }
+.history-details span { white-space: normal; overflow-wrap: anywhere; }

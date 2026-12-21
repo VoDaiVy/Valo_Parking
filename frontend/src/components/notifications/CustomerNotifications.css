@@ -31,6 +31,8 @@
 .customer-notifications-page h1 { font-size: 26px; font-weight: 700; letter-spacing: -.025em; }
 .customer-notifications-page__header p { font-size: 13px; color: #596579; margin-top: 6px; }
 .customer-notifications-page__read-all { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 14px; border: 1px solid #e7d8b4; border-radius: 12px; color: #73520c; background: #fffcf5; font-size: 12px; font-weight: 600; }
+.customer-notifications-page__read-all { flex-shrink: 1; white-space: normal; }
+.customer-notifications-page__read-all svg { flex: 0 0 auto; }
 .customer-notifications-page__toolbar { display: flex; flex-wrap: wrap; gap: 16px; padding: 18px; border-bottom: 1px solid #edf0f3; }
 .customer-notifications-page__filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .customer-notifications-page__filters button { min-height: 36px; padding: 6px 12px; border-radius: 9px; font-size: 12px; font-weight: 600; color: #596579; }

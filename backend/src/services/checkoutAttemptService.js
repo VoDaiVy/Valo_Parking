@@ -4,12 +4,13 @@ const Session = require('../models/Session');
 const crypto = require('crypto');
 const CheckoutAttempt = require('../models/CheckoutAttempt');
 const payos = require('../config/payos');
+const violationCheckout = require('./checkoutViolationService');
 const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const fail = (message, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 const verifyProviderPayment = (attempt, provider) => {
   if (!['pending', 'paid'].includes(attempt.status) || !provider || provider.status !== 'PAID' || Number(provider.orderCode) !== attempt.orderCode || Number(provider.amount) !== attempt.amountDue || Number(provider.amountPaid) !== attempt.amountDue || Number(provider.amountRemaining || 0) !== 0) throw fail('Payment has not been verified for this checkout', 402);
 };
-const attemptResponse = (attempt) => ({ keepPaused: attempt.settlementQuote?.keepPaused, checkoutAttemptId: attempt._id, orderCode: attempt.orderCode, qrCode: attempt.qrCode, checkoutUrl: attempt.checkoutUrl, amountDue: attempt.amountDue, pricingBreakdown: attempt.pricingBreakdown });
+const attemptResponse = (attempt) => ({ keepPaused: attempt.settlementQuote?.keepPaused, checkoutAttemptId: attempt._id, orderCode: attempt.orderCode, qrCode: attempt.qrCode, checkoutUrl: attempt.checkoutUrl, amountDue: attempt.amountDue, amountToPay: attempt.amountDue, parkingAmountToPay: attempt.settlementQuote?.parkingAmountToPay ?? attempt.amountDue, violationAmount: attempt.settlementQuote?.violationQuote?.total || 0, violationCharges: attempt.settlementQuote?.violationQuote?.items || [], pricingBreakdown: attempt.pricingBreakdown });
 const provisionAttempt = async (attempt) => {
   const clientUrl = getPrimaryClientUrl();
   const payment = await ensurePaymentLink({ orderCode: attempt.orderCode, amount: attempt.amountDue, description: 'VALO Checkout', returnUrl: `${clientUrl}/kiosk/checkout-success`, cancelUrl: `${clientUrl}/kiosk/checkout-cancel`, expiredAt: Math.floor(attempt.expiresAt.getTime() / 1000) });
@@ -53,7 +54,13 @@ const createAttempt = async ({ sessionId, amountDue, quoteTime, pricingBreakdown
     const cancelled = terminalUnpaid ? { status: 'CANCELLED' } : await payos.paymentRequests.cancel(existing.orderCode);
     if (cancelled.status === 'PAID') throw fail('Payment completed during cancellation; verify the existing checkout');
     if (cancelled.status !== 'CANCELLED') throw fail('Old payment cancellation is not confirmed', 503);
-    await CheckoutAttempt.updateOne({ _id: existing._id, status: 'pending' }, { $set: { status: 'cancelled' } });
+    const releaseTransaction = await mongoose.startSession();
+    try {
+      await releaseTransaction.withTransaction(async () => {
+        await CheckoutAttempt.updateOne({ _id: existing._id, status: 'pending' }, { $set: { status: 'cancelled' } }, { session: releaseTransaction });
+        if (existing.pricingBreakdown?.violationQuote?.items?.length) await violationCheckout.releaseSessionViolations({ reservation: { kind: 'attempt', id: existing._id }, session: releaseTransaction });
+      });
+    } finally { await releaseTransaction.endSession(); }
   }
   const orderCode = generateOrderCode('checkout');
   let attempt;
@@ -62,8 +69,10 @@ const createAttempt = async ({ sessionId, amountDue, quoteTime, pricingBreakdown
     await transaction.withTransaction(async () => {
       const active = await Session.findOneAndUpdate({ _id: sessionId, status: 'active' }, { $inc: { checkoutQuoteVersion: 1 } }, { new: true, session: transaction });
       if (!active) throw fail('This parking session is already checked out.');
+      if (await require('../models/PaymentIntent').exists({ sessionId, purpose: 'KIOSK_CHECKOUT', status: { $in: ['CREATED', 'PENDING', 'PAID'] } }).session(transaction)) throw fail('A checkout receipt already exists. Reconcile it before creating a bank payment.');
       if (await CheckoutAttempt.exists({ sessionId, status: { $in: ['pending', 'paid'] } }).session(transaction)) throw fail('A bank payment is already being prepared. Retry the same checkout.');
       [attempt] = await CheckoutAttempt.create([{ sessionId, amountDue, orderCode, quoteTime, pricingBreakdown, settlementQuote, quoteVersion: active.checkoutQuoteVersion, expiresAt: new Date(Date.now() + 15 * 60000) }], { session: transaction });
+      if (pricingBreakdown?.violationQuote?.items?.length) await violationCheckout.reserveSessionViolations({ sessionId, quote: pricingBreakdown.violationQuote, reservation: { kind: 'attempt', id: attempt._id }, session: transaction });
     });
   }
   catch (err) {

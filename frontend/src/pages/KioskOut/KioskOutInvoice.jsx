@@ -1,5 +1,5 @@
 import { useCallback, useState, useEffect, useRef } from 'react';
-import { Camera, Clock, ChevronRight, AlertTriangle, Wallet, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { Camera, Clock, ChevronRight, AlertTriangle, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { QRCodeSVG as QRCode } from 'qrcode.react';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
@@ -9,6 +9,8 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
   const socket = useSocket();
   const [sessionData, setSessionData] = useState(initialSessionData);
   useEffect(() => {
+    // A new scan from the parent replaces the locally refreshed invoice.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (initialSessionData) setSessionData(initialSessionData);
   }, [initialSessionData]);
 
@@ -56,7 +58,6 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
   }, [socket, sessionData, onCheckoutSuccess]);
   const [checkoutError, setCheckoutError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
-
   const [isEarlyExitModalOpen, setIsEarlyExitModalOpen] = useState(false);
   const [earlyExitDecisionMade, setEarlyExitDecisionMade] = useState(false);
   const [paymentData, setPaymentData] = useState(null);
@@ -128,12 +129,20 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               detectedPlate: targetPlate,
               exitImageBase64: exitImage,
               gate: targetGate || 'EXIT_1',
+              keepPaused,
             })
           });
           const refreshed = await refreshRes.json();
           if (refreshed.success && refreshed.data) {
             currentData = refreshed.data;
             setSessionData(refreshed.data);
+            if (!paymentRef && Number(refreshed.data.amountToPay || 0) !== Number(sessionData?.amountToPay || 0)) {
+              const message = 'Checkout amount changed. Review the invoice before retrying.';
+              setPaymentError(message);
+              setCheckoutError(message);
+              setIsProcessing(false);
+              return;
+            }
           }
         } catch (e) {
           console.warn('Failed to refresh challenge token before checkout:', e);
@@ -160,6 +169,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
           paymentMethod,
           paymentIntentId,
           keepPaused,
+          expectedAmount: Number(currentData?.amountToPay || 0),
           checkoutToken: currentData?.checkoutToken,
           exitGate: targetGate || 'EXIT_1',
         })
@@ -174,6 +184,13 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
           onCheckoutSuccess();
         }
       } else {
+        if (res.status === 409 && data.data?.amountToPay != null) {
+          setSessionData(previous => ({ ...previous, ...data.data,
+            session: data.data.session || previous?.session,
+            checkoutToken: data.data.checkoutToken || previous?.checkoutToken,
+          }));
+          setPaymentData(null);
+        }
         const msg = data.message || 'Unable to complete checkout.';
         setPaymentError(msg);
         setCheckoutError(msg);
@@ -263,9 +280,8 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
     session,
     durationHours,
     expectedHours = session?.expectedDurationHours || 0,
-    amountToPay = Number(sessionData.amountToPay != null ? sessionData.amountToPay : (sessionData.totalPrice || 0)),
-    walletBalance = 0,
-    canAutoPay,
+    amountToPay: invoiceAmount = Number(sessionData.amountToPay != null ? sessionData.amountToPay : (sessionData.totalPrice || 0)),
+    canAutoPay: walletAvailable,
     isEarlyExit,
     remainingHours,
     bookingEnd,
@@ -275,6 +291,11 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
     violationDetails,
   } = sessionData;
 
+  const amountToPay = Number(paymentData?.amountDue ?? paymentData?.amountToPay ?? invoiceAmount);
+  const violationAmount = Number(paymentData?.violationAmount ?? sessionData.violationAmount ?? 0);
+  const violationCharges = paymentData?.violationCharges ?? sessionData.violationCharges ?? [];
+  const parkingAmountToPay = Number(paymentData?.parkingAmountToPay ?? sessionData.parkingAmountToPay ?? invoiceAmount);
+  const canAutoPay = Boolean(walletAvailable);
   const chooseEarlyExitAction = (paused) => {
     const effectivePaused = nextBookingHandoff ? false : paused;
     setEarlyExitDecisionMade(true);
@@ -317,7 +338,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
       /\.(png|jpe?g|webp|svg)(\?|$)/i.test(currentQr));
 
   return (
-    <div className="w-full h-full flex flex-col md:flex-row bg-[#0D0D0D]">
+    <div className="kiosk-invoice w-full h-full flex flex-col lg:flex-row bg-[#0D0D0D]">
 
       {/* LEFT: Dual Screen Camera View */}
       <div className="flex-1 bg-black flex flex-col border-r border-white/10">
@@ -352,7 +373,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
       </div>
 
       {/* RIGHT: Invoice & Payment */}
-      <div className="w-full md:w-[450px] bg-[#111] flex flex-col">
+      <div className="kiosk-invoice-payment w-full lg:w-[450px] lg:shrink-0 bg-[#111] flex flex-col">
         <div className="p-8 flex-1 overflow-y-auto">
           <h2 className="text-3xl font-black text-white mb-2">CHECKOUT</h2>
           <p className="text-gray-400 text-sm mb-8">Please review your parking details and complete payment.</p>
@@ -438,9 +459,10 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               )}
             </div>
 
+            {violationAmount > 0 && <div className="mt-4 space-y-2 text-sm text-amber-300"><p>Parking fee: {formatVND(parkingAmountToPay)}</p>{violationCharges.map(charge => <p key={charge.violationId}>{charge.title}{charge.calculationSnapshot?.rateBasisPoints ? ` (${charge.calculationSnapshot.rateBasisPoints / 100}% ? ${Number(charge.calculationSnapshot.parkingFeeBase?.amount || 0).toLocaleString()} VND)` : ""}: {formatVND(charge.amount)}</p>)}<p>{canAutoPay ? 'The booking or session account wallet will pay the parking fee and issued charges.' : 'Scan to pay or contact staff at the counter.'}</p></div>}
             <div className="mt-6 pt-6 border-t border-white/5 flex justify-between items-end">
               <span className="text-gray-400 text-sm font-semibold">TOTAL AMOUNT</span>
-              <span className="text-4xl font-black text-yellow-400">{formatVND(amountToPay)}</span>
+              <span className="text-4xl font-black text-yellow-400">{formatVND(paymentData?.amountToPay ?? amountToPay)}</span>
             </div>
           </div>
 

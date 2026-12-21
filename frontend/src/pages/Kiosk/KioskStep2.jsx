@@ -5,7 +5,7 @@ import { API_BASE } from '../../services/api';
 import { getAvailableBookingSlots, getActiveHolds, createBookingHold, releaseBookingHold } from '../../services/bookingService';
 import { useSocket } from '../../hooks/useSocket';
 
-export default function KioskStep2({ formData, updateFormData, onNext, onBack, isHoldingSlot = false }) {
+export default function KioskStep2({ formData, updateFormData, onNext, onBack, isHoldingSlot = false, targetGate = 'ENTRY_1' }) {
   const socket = useSocket();
   const [floors, setFloors] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
@@ -48,7 +48,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
         const ch = new BroadcastChannel('valo_slot_holds');
         ch.postMessage(payload);
         ch.close();
-      } catch (_) { }
+      } catch { /* Socket.IO also delivers hold updates. */ }
     }
   }, []);
 
@@ -124,7 +124,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
             handleRemoteHoldReleased(event.data);
           }
         };
-      } catch (_) { }
+      } catch { /* Socket.IO also delivers hold updates. */ }
     }
 
     const handleSlotsUpdated = () => {
@@ -390,6 +390,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
             endTime: endTime.toISOString(),
             ...(prevHold?.holdId ? { replaceHoldId: prevHold.holdId } : {}),
             clientRequestId,
+            entryGate: targetGate,
             ...(formData.isBookingReallocation && formData.bookingId
               ? { bookingSource: 'KIOSK_REALLOCATION', reallocateBookingId: formData.bookingId }
               : { bookingSource: 'KIOSK_WALK_IN' }),
@@ -694,7 +695,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
         {/* Side panel drawer for Booking Details - slides in smoothly without blackening the map */}
         <div className="absolute top-0 right-0 h-full z-50 overflow-hidden rounded-r-[32px] pointer-events-none">
           <div
-            className={`relative w-[380px] sm:w-[400px] h-full bg-white/95 backdrop-blur-md shadow-[-20px_0_40px_rgba(0,0,0,0.25)] border-l border-gray-100 flex flex-col transition-transform duration-300 ease-out pointer-events-auto
+            className={`relative w-[min(380px,100vw-2rem)] sm:w-[400px] h-full bg-white/95 backdrop-blur-md shadow-[-20px_0_40px_rgba(0,0,0,0.25)] border-l border-gray-100 flex flex-col transition-transform duration-300 ease-out pointer-events-auto
           ${formData.selectedSlot ? 'translate-x-0' : 'translate-x-full'}`}
           >
             <div className="flex justify-between items-center p-6 border-b border-gray-100">

@@ -90,7 +90,7 @@ export default function KioskExitFlow({ assignedGate = 'EXIT_1', basePath = '/ki
   };
 
   return (
-    <div className="w-screen h-[100dvh] overflow-hidden bg-[#0a0a0a] text-white selection:bg-gold/30 relative">
+    <div className="kiosk-app w-full h-dvh overflow-hidden bg-[#0a0a0a] text-white selection:bg-gold/30 relative">
       <Routes>
         <Route
           index

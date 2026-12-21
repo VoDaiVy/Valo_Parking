@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { LinearGradient } from 'expo-linear-gradient';
-import { format } from 'date-fns';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { format, isValid, parseISO } from 'date-fns';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -13,17 +13,18 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AnimatedPressable, StatusChip, StaggeredView } from '@/components/profile/ProfileUI';
-import { ErrorState } from '@/components/common';
+import { AnimatedPressable, StaggeredView } from '@/components/profile/ProfileUI';
+import { EmptyState, ErrorState } from '@/components/common';
+import { AppSheet } from '@/components/common/AppSheet';
 import { CustomerAmbientBackground } from '@/components/customer/CustomerAmbientBackground';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { useBooking } from '@/hooks/useBooking';
 import { useBookingCart } from '@/contexts/BookingCartContext';
-import { WorkflowChip, workflowStyles } from '@/components/common/WorkflowUI';
 import { useFocusEffect } from '@react-navigation/native';
 import type { CustomerTabParamList } from '@/navigation/CustomerNavigator';
 import type { Booking, BookingStatus, ParkingFloor } from '@/types/booking.types';
@@ -32,9 +33,10 @@ import { useLanguage } from '@/contexts/LanguageContext';
 
 type Props = { navigation: any };
 type FilterType = BookingStatus | 'all';
+const PAGE_SIZE = 4;
 
 const STATUS_CONFIG: Record<BookingStatus | 'all', { label: string; color: string; bg: string }> = {
-  all: { label: 'All', color: COLORS.textSecondary, bg: 'rgba(255,255,255,0.04)' },
+  all: { label: 'All', color: COLORS.goldLight, bg: 'rgba(226,186,75,0.12)' },
   pending: { label: 'Payment pending', color: COLORS.warning, bg: 'rgba(255,159,67,0.11)' },
   confirmed: { label: 'Confirmed', color: COLORS.staffBlue, bg: 'rgba(96,180,255,0.11)' },
   active: { label: 'Parked', color: COLORS.success, bg: 'rgba(76,175,80,0.11)' },
@@ -44,7 +46,16 @@ const STATUS_CONFIG: Record<BookingStatus | 'all', { label: string; color: strin
   expired: { label: 'Expired', color: COLORS.warning, bg: 'rgba(255,159,67,0.11)' },
 };
 
-const FILTERS: FilterType[] = ['all', 'pending', 'confirmed', 'active', 'paused', 'completed', 'cancelled', 'expired'];
+const FILTERS: FilterType[] = [
+  'all',
+  'pending',
+  'confirmed',
+  'active',
+  'paused',
+  'completed',
+  'cancelled',
+  'expired',
+];
 
 function getStatusConfig(status: BookingStatus) {
   return STATUS_CONFIG[status] ?? STATUS_CONFIG.all;
@@ -70,7 +81,12 @@ function getFloorLabel(floorId: Booking['floorId']) {
 function NewBookingButton({ compact, onPress }: { compact?: boolean; onPress: () => void }) {
   const { t: translateUi } = useLanguage();
   return (
-    <AnimatedPressable accessibilityLabel={translateUi("Create a new booking")} onPress={onPress} style={styles.newBtn} tint="rgba(226,186,75,0.08)">
+    <AnimatedPressable
+      accessibilityLabel={translateUi('Create a new booking')}
+      onPress={onPress}
+      style={styles.newBtn}
+      tint="rgba(226,186,75,0.08)"
+    >
       <LinearGradient
         colors={[COLORS.goldLight, COLORS.gold]}
         end={{ x: 1, y: 0 }}
@@ -78,7 +94,7 @@ function NewBookingButton({ compact, onPress }: { compact?: boolean; onPress: ()
         style={[styles.newBtnGrad, compact && styles.newBtnCompact]}
       >
         <Ionicons name="add" size={18} color={COLORS.textInverse} />
-        <Text numberOfLines={1} style={styles.newBtnText}>{translateUi("New booking")}</Text>
+        <Text style={styles.newBtnText}>{translateUi('Booking')}</Text>
       </LinearGradient>
     </AnimatedPressable>
   );
@@ -97,29 +113,67 @@ function FilterChip({
 }) {
   const { t: translateUi } = useLanguage();
   const config = STATUS_CONFIG[filterType];
+  const selection = useRef(new Animated.Value(active ? 1 : 0)).current;
+  useEffect(() => {
+    const animation = Animated.timing(selection, {
+      toValue: active ? 1 : 0,
+      duration: 220,
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [active, selection]);
 
   return (
-    <AnimatedPressable accessibilityLabel={`Filter ${config.label}`} onPress={onPress} style={styles.filterPress}>
-      <View
+    <AnimatedPressable
+      accessibilityLabel={`Filter ${config.label}`}
+      onPress={onPress}
+      style={styles.filterPress}
+    >
+      <Animated.View
         style={[
           styles.filterPill,
-          active
-            ? { backgroundColor: config.bg, borderColor: config.color }
-            : { backgroundColor: 'rgba(255,255,255,0.025)', borderColor: 'rgba(255,255,255,0.08)' },
+          {
+            backgroundColor: selection.interpolate({
+              inputRange: [0, 1],
+              outputRange: ['rgba(255,255,255,0.025)', config.bg],
+            }),
+            borderColor: selection.interpolate({
+              inputRange: [0, 1],
+              outputRange: ['rgba(255,255,255,0.08)', config.color],
+            }),
+          },
         ]}
       >
-        <Text style={[styles.filterText, { color: active ? config.color : COLORS.textMuted }]}>{translateUi(config.label)}</Text>
-        <View style={[styles.filterBadge, { backgroundColor: active ? config.color : 'rgba(255,255,255,0.08)' }]}>
-          <Text style={[styles.filterBadgeText, { color: active ? COLORS.background : COLORS.textMuted }]}>{count}</Text>
+        <Text style={[styles.filterText, { color: active ? config.color : COLORS.textMuted }]}>
+          {translateUi(config.label)}
+        </Text>
+        <View
+          style={[
+            styles.filterBadge,
+            { backgroundColor: active ? config.color : 'rgba(255,255,255,0.08)' },
+          ]}
+        >
+          <Text
+            style={[
+              styles.filterBadgeText,
+              { color: active ? COLORS.background : COLORS.textMuted },
+            ]}
+          >
+            {count}
+          </Text>
         </View>
-      </View>
+      </Animated.View>
     </AnimatedPressable>
   );
 }
 
 function EmptyBookings({ filter, onCreate }: { filter: FilterType; onCreate: () => void }) {
   const { t: translateUi } = useLanguage();
-  const title = filter === 'all' ? 'No bookings yet' : `No ${STATUS_CONFIG[filter].label.toLowerCase()} bookings`;
+  const title =
+    filter === 'all'
+      ? 'No bookings yet'
+      : `No ${STATUS_CONFIG[filter].label.toLowerCase()} bookings`;
 
   return (
     <StaggeredView delay={120} style={styles.empty}>
@@ -127,7 +181,9 @@ function EmptyBookings({ filter, onCreate }: { filter: FilterType; onCreate: () 
         <Ionicons name="calendar-outline" size={34} color={COLORS.gold} />
       </View>
       <Text style={styles.emptyTitle}>{title}</Text>
-      <Text style={styles.emptyText}>{translateUi("Create a booking to reserve your space before arrival.")}</Text>
+      <Text style={styles.emptyText}>
+        {translateUi('Create a booking to reserve your space before arrival.')}
+      </Text>
       <View style={styles.emptyButton}>
         <NewBookingButton compact onPress={onCreate} />
       </View>
@@ -154,8 +210,8 @@ function BookingRow({
 
   useEffect(() => {
     Animated.timing(entrance, {
-      delay: 90 + index * 55,
-      duration: 430,
+      delay: Math.min(index * 30, 120),
+      duration: 220,
       easing: Easing.out(Easing.cubic),
       toValue: 1,
       useNativeDriver: true,
@@ -195,63 +251,51 @@ function BookingRow({
         onPressOut={() => animateArrow(0)}
       >
         <View style={styles.bookingRow}>
-          <View style={[styles.timelineDot, { backgroundColor: statusConfig.color }]} />
+          <Ionicons name="car-sport-outline" size={21} color={statusConfig.color} />
           <View style={styles.bookingBody}>
-            <View style={styles.bookingTop}>
-              <View style={styles.bookingTimeBlock}>
-                <Text style={styles.bookingDate}>{startDate}</Text>
-                <Text style={styles.bookingTime}>{startTime} - {endTime}</Text>
-              </View>
-              <Animated.View
-                style={{
-                  opacity: entrance,
-                  transform: [
-                    {
-                      translateX: entrance.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [8, 0],
-                      }),
-                    },
-                  ],
-                }}
-              >
-                <Text numberOfLines={1} style={styles.amount}>{formatCurrency(booking.finalAmount ?? booking.prepaidAmount ?? 0)}</Text>
-              </Animated.View>
-            </View>
-
-            <Text numberOfLines={1} style={styles.slotCode}>{translateUi("Space")}{" "}{booking.slotCode}</Text>
-            <Text numberOfLines={1} style={styles.floorLabel}>{getFloorLabel(booking.floorId)}</Text>
-            {booking.status === 'completed' && (booking.feedbackSummary || booking.canSubmitFeedback) ? (
-              <Text style={[styles.floorLabel, { color: COLORS.gold }]}>
-                {booking.feedbackSummary
-                  ? `${translateUi('Reviewed')} · ${booking.feedbackSummary.rating}/5${booking.feedbackSummary.hasReply ? ` · ${translateUi('Reply available')}` : ''}`
-                  : translateUi('Rate your experience')}
-              </Text>
-            ) : null}
-
-            <View style={styles.bookingFooter}>
-              <StatusChip color={statusConfig.color} label={translateUi(statusConfig.label)} />
-              <View style={styles.platePill}>
-                <Ionicons name="car-outline" size={13} color={COLORS.textMuted} />
-                <Text numberOfLines={1} style={styles.plateText}>{booking.licensePlate}</Text>
-              </View>
-              <Animated.View
-                style={{
-                  marginLeft: 'auto',
-                  transform: [
-                    {
-                      translateX: arrow.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [0, 4],
-                      }),
-                    },
-                  ],
-                }}
-              >
-                <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
-              </Animated.View>
-            </View>
+            <Text style={styles.plateText}>{booking.licensePlate}</Text>
+            <Text style={styles.floorLabel}>
+              {translateUi('Space')} {booking.slotCode}
+              {' \u00b7 '}
+              {getFloorLabel(booking.floorId)}
+            </Text>
+            <Text style={styles.bookingDate}>{startDate}</Text>
+            <Text style={styles.bookingTime}>
+              {startTime} - {endTime}
+            </Text>
           </View>
+          <Animated.View
+            style={[
+              styles.bookingRight,
+              {
+                opacity: entrance,
+                transform: [
+                  { translateX: entrance.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) },
+                ],
+              },
+            ]}
+          >
+            <Text style={styles.amount}>
+              {formatCurrency(booking.finalAmount ?? booking.prepaidAmount ?? 0)}
+            </Text>
+            <View style={styles.bookingRightFooter}>
+              <View style={[styles.bookingStatus, { backgroundColor: statusConfig.bg }]}>
+                <View style={[styles.bookingStatusDot, { backgroundColor: statusConfig.color }]} />
+                <Text style={[styles.bookingStatusText, { color: statusConfig.color }]}>
+                  {translateUi(statusConfig.label)}
+                </Text>
+              </View>
+              <Animated.View
+                style={{
+                  transform: [
+                    { translateX: arrow.interpolate({ inputRange: [0, 1], outputRange: [0, 4] }) },
+                  ],
+                }}
+              >
+                <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
+              </Animated.View>
+            </View>
+          </Animated.View>
         </View>
       </AnimatedPressable>
       <View style={styles.rowDivider} />
@@ -265,21 +309,61 @@ export const BookingListScreen = ({ navigation }: Props) => {
   const { bookings, isLoading, error, fetchBookings } = useBooking();
   const { t } = useLanguage();
   const [filter, setFilter] = useState<FilterType>('all');
+  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [draftFrom, setDraftFrom] = useState('');
+  const [draftTo, setDraftTo] = useState('');
+  const [dateError, setDateError] = useState('');
+  const listRef = useRef<FlatList<Booking>>(null);
 
-  useFocusEffect(useCallback(() => {
-    void fetchBookings();
-  }, [fetchBookings]));
+  useFocusEffect(
+    useCallback(() => {
+      void fetchBookings();
+    }, [fetchBookings]),
+  );
 
-  const filtered = filter === 'all' ? bookings : bookings.filter((booking) => booking.status === filter);
+  const matchingBookings = useMemo(() => {
+    const normalize = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const needle = normalize(query);
+    return bookings.filter((booking) => {
+      const date = safeFormat(booking.startTime, 'yyyy-MM-dd');
+      return (
+        (!needle ||
+          normalize(booking.licensePlate ?? '').includes(needle) ||
+          normalize(booking.slotCode ?? '').includes(needle)) &&
+        (!fromDate || (date !== 'N/A' && date >= fromDate)) &&
+        (!toDate || (date !== 'N/A' && date <= toDate))
+      );
+    });
+  }, [bookings, query, fromDate, toDate]);
+  const filtered =
+    filter === 'all'
+      ? matchingBookings
+      : matchingBookings.filter((booking) => booking.status === filter);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageBookings = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const firstPage = Math.max(1, Math.min(currentPage - 2, totalPages - 4));
+  const pages = Array.from({ length: Math.min(5, totalPages) }, (_, index) => firstPage + index);
+  useEffect(() => { setPage(1); }, [query, filter, fromDate, toDate]);
+  useEffect(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [query, filter, fromDate, toDate, currentPage]);
 
   const countFor = useCallback(
     (filterType: FilterType) =>
-      filterType === 'all' ? bookings.length : bookings.filter((booking) => booking.status === filterType).length,
-    [bookings],
+      filterType === 'all'
+        ? matchingBookings.length
+        : matchingBookings.filter((booking) => booking.status === filterType).length,
+    [matchingBookings],
   );
 
   const openCreateBooking = useCallback(() => {
-    const tabNavigation = navigation.getParent?.() as BottomTabNavigationProp<CustomerTabParamList> | undefined;
+    const tabNavigation = navigation.getParent?.() as
+      BottomTabNavigationProp<CustomerTabParamList> | undefined;
 
     if (tabNavigation) {
       tabNavigation.navigate('Bookings', { screen: 'CreateBooking' });
@@ -297,15 +381,85 @@ export const BookingListScreen = ({ navigation }: Props) => {
       <StaggeredView delay={20} style={styles.header}>
         <View style={styles.headerCopy}>
           <Text style={styles.headerTitle}>{t('myBookings')}</Text>
-          <Text style={styles.headerSubtitle}>{translateUi("Manage your parking reservations")}</Text>
+          <Text style={styles.headerSubtitle}>
+            {translateUi('Manage your parking reservations')}
+          </Text>
         </View>
         <NewBookingButton onPress={openCreateBooking} />
       </StaggeredView>
 
-      <View style={[workflowStyles.row, { paddingHorizontal: 20, paddingBottom: 12 }]}>
-        <WorkflowChip onPress={() => navigation.getParent()?.navigate('Bookings', { screen: 'FindParking' })}>{translateUi("Parking map")}</WorkflowChip>
-        <WorkflowChip onPress={() => navigation.getParent()?.navigate('Bookings', { screen: 'BookingCart' })}>{translateUi("Booking cart (")}{cart.items.length})</WorkflowChip>
-        <WorkflowChip onPress={() => navigation.getParent()?.navigate('Bookings', { screen: 'BookingAssistant' })}>{translateUi("AI assistant")}</WorkflowChip>
+      <View style={styles.searchTools}>
+        <View style={styles.searchField}>
+          <Ionicons name="search-outline" size={18} color={COLORS.textMuted} />
+          <TextInput
+            accessibilityLabel={translateUi('Search by license plate or space')}
+            placeholder={translateUi('Search plates or spaces…')}
+            placeholderTextColor={COLORS.textMuted}
+            value={query}
+            onChangeText={setQuery}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            returnKeyType="search"
+            style={styles.searchInput}
+          />
+          {query ? (
+            <AnimatedPressable
+              accessibilityLabel={translateUi('Clear search')}
+              onPress={() => setQuery('')}
+            >
+              <View style={styles.iconButton}>
+                <Ionicons name="close-circle-outline" size={19} color={COLORS.textMuted} />
+              </View>
+            </AnimatedPressable>
+          ) : null}
+        </View>
+        <AnimatedPressable
+          accessibilityLabel={translateUi('Booking date')}
+          onPress={() => {
+            setDraftFrom(fromDate);
+            setDraftTo(toDate);
+            setDateError('');
+            setFilterOpen(true);
+          }}
+        >
+          <View
+            style={[styles.filterButton, Boolean(fromDate || toDate) && styles.filterButtonActive]}
+          >
+            <Ionicons
+              name="calendar-outline"
+              size={21}
+              color={fromDate || toDate ? COLORS.goldLight : COLORS.textSecondary}
+            />
+          </View>
+        </AnimatedPressable>
+      </View>
+      {fromDate || toDate ? (
+        <Text style={styles.dateSummary}>
+          {translateUi('Booking date')}: {fromDate || '—'} — {toDate || '—'}
+        </Text>
+      ) : null}
+      <View style={styles.utilityRow}>
+        <AnimatedPressable
+          onPress={() => navigation.getParent()?.navigate('Bookings', { screen: 'FindParking' })}
+          style={styles.utilityButton}
+        >
+          <View style={styles.utilityContent}>
+            <Ionicons name="map-outline" size={17} color={COLORS.goldLight} />
+            <Text style={styles.utilityText}>{translateUi('Parking map')}</Text>
+          </View>
+        </AnimatedPressable>
+        <AnimatedPressable
+          onPress={() => navigation.getParent()?.navigate('Bookings', { screen: 'BookingCart' })}
+          style={styles.utilityButton}
+        >
+          <View style={styles.utilityContent}>
+            <Ionicons name="cart-outline" size={17} color={COLORS.goldLight} />
+            <Text style={styles.utilityText}>
+              {translateUi('Booking cart (')}
+              {cart.items.length})
+            </Text>
+          </View>
+        </AnimatedPressable>
       </View>
 
       <ScrollView
@@ -330,16 +484,35 @@ export const BookingListScreen = ({ navigation }: Props) => {
       ) : isLoading && bookings.length === 0 ? (
         <View style={styles.loadingState}>
           <ActivityIndicator color={COLORS.gold} size="large" />
-          <Text style={styles.loadingText}>{translateUi("Loading bookings...")}</Text>
+          <Text style={styles.loadingText}>{translateUi('Loading bookings...')}</Text>
         </View>
       ) : (
         <FlatList
+          ref={listRef}
+          style={styles.bookingList}
           contentContainerStyle={styles.listContent}
-          data={filtered}
+          data={pageBookings}
           keyExtractor={(item) => item._id}
-          ListEmptyComponent={!isLoading ? <EmptyBookings filter={filter} onCreate={openCreateBooking} /> : undefined}
+          ListEmptyComponent={
+            !isLoading ? (
+              query || fromDate || toDate ? (
+                <EmptyState
+                  icon="search-outline"
+                  title={translateUi('No bookings found')}
+                  message={translateUi('Try a different search or status.')}
+                />
+              ) : (
+                <EmptyBookings filter={filter} onCreate={openCreateBooking} />
+              )
+            ) : undefined
+          }
           refreshControl={
-            <RefreshControl refreshing={isLoading} tintColor={COLORS.gold} colors={[COLORS.gold]} onRefresh={fetchBookings} />
+            <RefreshControl
+              refreshing={isLoading}
+              tintColor={COLORS.gold}
+              colors={[COLORS.gold]}
+              onRefresh={fetchBookings}
+            />
           }
           renderItem={({ item, index }) => (
             <BookingRow
@@ -349,8 +522,112 @@ export const BookingListScreen = ({ navigation }: Props) => {
             />
           )}
           showsVerticalScrollIndicator={false}
+          ListFooterComponent={filtered.length > 0 ? (
+            <View style={styles.pagination}>
+              <View style={styles.pageNavigation}>
+                <AnimatedPressable disabled={currentPage === 1} accessibilityLabel={translateUi('Previous page')} onPress={() => setPage(currentPage - 1)}>
+                  <View style={styles.pageButton}><Ionicons name="chevron-back" size={16} color={COLORS.textSecondary} /><Text style={styles.pageText}>{translateUi('Previous')}</Text></View>
+                </AnimatedPressable>
+                <Text style={styles.pageText}>{translateUi('Page')} <Text style={styles.currentPage}>{currentPage}</Text> / {totalPages}</Text>
+                <AnimatedPressable disabled={currentPage === totalPages} accessibilityLabel={translateUi('Next page')} onPress={() => setPage(currentPage + 1)}>
+                  <View style={styles.pageButton}><Text style={styles.pageText}>{translateUi('Next')}</Text><Ionicons name="chevron-forward" size={16} color={COLORS.textSecondary} /></View>
+                </AnimatedPressable>
+              </View>
+              <View style={styles.pageNumbers}>{pages.map((number) => (
+                <AnimatedPressable key={number} accessibilityLabel={`${translateUi('Page')} ${number}`} onPress={() => setPage(number)}>
+                  <View style={[styles.pageNumber, currentPage === number && styles.pageSelected]}><Text style={[styles.pageText, currentPage === number && styles.currentPage]}>{number}</Text></View>
+                </AnimatedPressable>
+              ))}</View>
+            </View>
+          ) : undefined}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
         />
       )}
+      <AppSheet
+        visible={filterOpen}
+        title={translateUi('Booking date')}
+        onClose={() => setFilterOpen(false)}
+      >
+        <Text style={styles.sheetLabel}>{translateUi('Booking date')}</Text>
+        <Text style={styles.sheetHint}>
+          {translateUi('Use YYYY-MM-DD. Dates refer to booking check-in.')}
+        </Text>
+        <View style={styles.dateFields}>
+          <View style={styles.dateField}>
+            <Text style={styles.sheetHint}>{translateUi('From date')}</Text>
+            <TextInput
+              accessibilityLabel={translateUi('From date')}
+              placeholder="YYYY-MM-DD"
+              placeholderTextColor={COLORS.textMuted}
+              value={draftFrom}
+              onChangeText={(value) => {
+                setDraftFrom(value);
+                setDateError('');
+              }}
+              style={styles.dateInput}
+              autoCorrect={false}
+              keyboardType="numbers-and-punctuation"
+            />
+          </View>
+          <View style={styles.dateField}>
+            <Text style={styles.sheetHint}>{translateUi('To date')}</Text>
+            <TextInput
+              accessibilityLabel={translateUi('To date')}
+              placeholder="YYYY-MM-DD"
+              placeholderTextColor={COLORS.textMuted}
+              value={draftTo}
+              onChangeText={(value) => {
+                setDraftTo(value);
+                setDateError('');
+              }}
+              style={styles.dateInput}
+              autoCorrect={false}
+              keyboardType="numbers-and-punctuation"
+            />
+          </View>
+        </View>
+        {dateError ? <Text style={styles.dateError}>{translateUi(dateError)}</Text> : null}
+        <View style={styles.dateFields}>
+          <AnimatedPressable
+            onPress={() => {
+              setFromDate('');
+              setToDate('');
+              setDraftFrom('');
+              setDraftTo('');
+              setDateError('');
+            }}
+            style={styles.utilityButton}
+          >
+            <View style={styles.utilityContent}>
+              <Text style={styles.utilityText}>{translateUi('Reset filters')}</Text>
+            </View>
+          </AnimatedPressable>
+          <AnimatedPressable
+            onPress={() => {
+              const from = draftFrom.trim();
+              const to = draftTo.trim();
+              const valid = (value: string) =>
+                !value ||
+                (/^\d{4}-\d{2}-\d{2}$/.test(value) &&
+                  isValid(parseISO(value)) &&
+                  format(parseISO(value), 'yyyy-MM-dd') === value);
+              if (!valid(from) || !valid(to) || (from && to && from > to)) {
+                setDateError('Enter a valid date range (YYYY-MM-DD).');
+                return;
+              }
+              setFromDate(from);
+              setToDate(to);
+              setFilterOpen(false);
+            }}
+            style={styles.applyButton}
+          >
+            <View style={styles.utilityContent}>
+              <Text style={styles.applyText}>{translateUi('Apply filters')}</Text>
+            </View>
+          </AnimatedPressable>
+        </View>
+      </AppSheet>
     </SafeAreaView>
   );
 };
@@ -361,16 +638,19 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   header: {
-    alignItems: 'flex-start',
+    alignItems: 'center',
     flexDirection: 'row',
-    gap: SPACING.md,
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
     justifyContent: 'space-between',
-    paddingBottom: SPACING.md,
+    paddingBottom: SPACING.sm,
     paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.lg,
+    paddingTop: SPACING.sm,
   },
   headerCopy: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 145,
     minWidth: 0,
   },
   headerTitle: {
@@ -382,14 +662,15 @@ const styles = StyleSheet.create({
   },
   headerSubtitle: {
     color: COLORS.textMuted,
-    fontSize: 14,
+    fontSize: 12,
+    lineHeight: 17,
     fontWeight: '500',
     marginTop: 3,
   },
   newBtn: {
     borderRadius: RADIUS.md,
-    maxWidth: 148,
-    minWidth: 118,
+    maxWidth: '100%',
+    flexShrink: 0,
   },
   newBtnGrad: {
     alignItems: 'center',
@@ -398,7 +679,8 @@ const styles = StyleSheet.create({
     gap: 6,
     minHeight: 46,
     justifyContent: 'center',
-    paddingHorizontal: SPACING.md,
+    paddingHorizontal: 12,
+    paddingVertical: SPACING.sm,
   },
   newBtnCompact: {
     minHeight: 46,
@@ -408,15 +690,17 @@ const styles = StyleSheet.create({
     color: COLORS.textInverse,
     flexShrink: 1,
     fontSize: FONT_SIZES.sm,
-    fontWeight: '900',
+    fontWeight: '700',
+    textAlign: 'center',
   },
   filterScroll: {
     flexGrow: 0,
+    flexShrink: 0,
   },
   filtersWrap: {
     alignItems: 'center',
     gap: SPACING.sm,
-    paddingBottom: 4,
+    paddingBottom: SPACING.sm,
     paddingHorizontal: SPACING.lg,
   },
   filterPress: {
@@ -449,17 +733,18 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   listContent: {
-    paddingBottom: 118,
+    paddingBottom: 140,
     paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.lg,
+    paddingTop: SPACING.sm,
   },
   bookingWrap: {
-    marginBottom: SPACING.xl,
+    marginBottom: 0,
   },
   bookingRow: {
+    alignItems: 'center',
     flexDirection: 'row',
-    gap: SPACING.md,
-    minHeight: 128,
+    gap: SPACING.sm,
+    minHeight: 80,
     paddingHorizontal: SPACING.xs,
     paddingVertical: SPACING.sm,
   },
@@ -470,8 +755,9 @@ const styles = StyleSheet.create({
     width: 10,
   },
   bookingBody: {
-    flex: 1,
+    flex: 1.2,
     minWidth: 0,
+    gap: 2,
   },
   bookingTop: {
     alignItems: 'flex-start',
@@ -487,44 +773,43 @@ const styles = StyleSheet.create({
   },
   bookingDate: {
     color: COLORS.textMuted,
-    fontSize: 13,
-    fontWeight: '800',
-    textTransform: 'uppercase',
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 2,
   },
   bookingTime: {
     color: COLORS.textPrimary,
-    fontSize: 18,
-    fontWeight: '700',
-    lineHeight: 24,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 18,
     fontVariant: ['tabular-nums'],
-    marginTop: 3,
   },
   amount: {
-    color: COLORS.gold,
-    fontSize: 18,
+    color: COLORS.goldLight,
+    fontSize: 14,
     fontWeight: '700',
-    lineHeight: 24,
+    lineHeight: 20,
     fontVariant: ['tabular-nums'],
     maxWidth: '100%',
     textAlign: 'right',
   },
   slotCode: {
     color: COLORS.textPrimary,
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '800',
-    marginTop: SPACING.md,
+    marginTop: SPACING.sm,
   },
   floorLabel: {
     color: COLORS.textMuted,
-    fontSize: 14,
-    marginTop: 4,
+    fontSize: 12,
+    lineHeight: 17,
   },
   bookingFooter: {
     alignItems: 'center',
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: SPACING.sm,
-    marginTop: SPACING.md,
+    marginTop: SPACING.sm,
   },
   platePill: {
     alignItems: 'center',
@@ -532,22 +817,41 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.round,
     flexDirection: 'row',
     gap: 5,
-    maxWidth: 120,
+    flexShrink: 1,
     paddingHorizontal: SPACING.sm,
     paddingVertical: 5,
   },
   plateText: {
-    color: COLORS.textSecondary,
-    flexShrink: 1,
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    color: COLORS.textPrimary,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '700',
+    letterSpacing: 0.3,
   },
+  bookingRight: { flex: 1, minWidth: 0, alignItems: 'flex-end', gap: 6 },
+  bookingRightFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+    maxWidth: '100%',
+  },
+  bookingStatus: {
+    flexDirection: 'row',
+    flexShrink: 1,
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: RADIUS.round,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  bookingStatusDot: { width: 5, height: 5, borderRadius: 3 },
+  bookingStatusText: { flexShrink: 1, fontSize: 11, lineHeight: 15, fontWeight: '600' },
   rowDivider: {
     backgroundColor: 'rgba(255,255,255,0.08)',
     height: StyleSheet.hairlineWidth,
-    marginLeft: 26,
-    marginTop: SPACING.sm,
+    marginLeft: 0,
+    marginTop: 0,
   },
   empty: {
     alignItems: 'center',
@@ -586,6 +890,109 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     padding: SPACING.xxl,
+  },
+  bookingList: { flex: 1 },
+  pagination: { gap: SPACING.sm, paddingTop: SPACING.md },
+  pageNavigation: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: SPACING.xs },
+  pageButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, paddingHorizontal: SPACING.xs },
+  pageText: { color: COLORS.textSecondary, fontSize: FONT_SIZES.xs },
+  currentPage: { color: COLORS.goldLight, fontWeight: '700' },
+  pageNumbers: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: SPACING.xs },
+  pageNumber: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: RADIUS.md, borderWidth: 1, borderColor: 'transparent' },
+  pageSelected: { backgroundColor: COLORS.goldTint, borderColor: COLORS.goldLight },
+  searchTools: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    marginBottom: SPACING.sm,
+  },
+  searchField: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surface,
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.sm,
+  },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  filterButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+  },
+  filterButtonActive: { borderColor: COLORS.goldLight, backgroundColor: COLORS.goldTint },
+  dateSummary: {
+    color: COLORS.goldLight,
+    fontSize: FONT_SIZES.xs,
+    lineHeight: 18,
+    marginHorizontal: SPACING.lg,
+    marginBottom: SPACING.sm,
+  },
+  utilityRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: SPACING.sm,
+  },
+  utilityButton: {
+    flex: 1,
+    minWidth: 0,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADIUS.md,
+  },
+  utilityContent: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  utilityText: {
+    flexShrink: 1,
+    color: COLORS.goldLight,
+    fontSize: FONT_SIZES.xs,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  sheetLabel: { color: COLORS.textPrimary, fontSize: FONT_SIZES.sm, fontWeight: '600' },
+  sheetHint: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, lineHeight: 18 },
+  dateFields: { flexDirection: 'row', gap: SPACING.sm },
+  dateField: { flex: 1, minWidth: 0, gap: 6 },
+  dateInput: {
+    color: COLORS.textPrimary,
+    fontSize: FONT_SIZES.sm,
+    paddingHorizontal: 10,
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+  },
+  dateError: { color: COLORS.error, fontSize: FONT_SIZES.xs, lineHeight: 18 },
+  applyButton: { flex: 1, minWidth: 0, borderRadius: RADIUS.md, backgroundColor: COLORS.goldLight },
+  applyText: {
+    color: COLORS.textInverse,
+    fontSize: FONT_SIZES.sm,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   loadingText: {
     color: COLORS.textMuted,

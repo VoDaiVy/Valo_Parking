@@ -28,11 +28,11 @@ import { sessionMetrics } from '../Staff/sessionMetrics.js';
 import { useTranslation } from 'react-i18next';
 
 const EMPTY_STATS = {
-  totalStaff: 0,
-  activeUsers: 0,
-  blockedUsers: 0,
-  parkingLots: 0,
-  pendingLots: 0,
+  totalStaff: null,
+  activeUsers: null,
+  blockedUsers: null,
+  parkingLots: null,
+  pendingLots: null,
   recentActions: [],
 };
 
@@ -284,7 +284,8 @@ function DashboardKpiItem({ icon, label, value, sub, tone = 'yellow', loading, d
     purple: 'bg-purple-500/10 text-purple-300',
     green: 'bg-green-500/10 text-green-300',
   }[tone];
-  const displayValue = useCountUp(value, { formatter });
+  const animatedValue = useCountUp(value, { formatter });
+  const displayValue = value == null ? '\u2014' : animatedValue;
 
   return (
     <div
@@ -399,7 +400,7 @@ function RevenueSummary({ finance, loading }) {
   );
 }
 
-function RecentAdminActivity({ actions = [], loading }) {
+function RecentAdminActivity({ actions = [], loading, error }) {
   const { t, i18n } = useTranslation();
   const visibleActions = actions.slice(0, 5);
 
@@ -412,6 +413,8 @@ function RecentAdminActivity({ actions = [], loading }) {
             <div key={item} className="h-12 animate-pulse rounded bg-white/5" />
           ))}
         </div>
+      ) : error ? (
+        <div role="alert" className="border-y border-dashed border-white/10 py-6 text-center text-sm font-medium text-slate-500">{t('adminDashboard.unavailable')}</div>
       ) : visibleActions.length > 0 ? (
         <div>
           {visibleActions.map((action, index) => {
@@ -550,6 +553,7 @@ export default function AdminDashboard() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [stats, setStats] = useState(EMPTY_STATS);
+  const [statsError, setStatsError] = useState(false);
   const [finance, setFinance] = useState(EMPTY_FINANCE_SUMMARY);
   const [loading, setLoading] = useState(true);
   const [financeLoading, setFinanceLoading] = useState(true);
@@ -571,11 +575,10 @@ export default function AdminDashboard() {
     }
   }, [t]);
 
-  const fetchStats = useCallback(async ({ refresh = false } = {}) => {
+  const fetchStats = useCallback(async () => {
+    setStatsError(false);
+    setLoading(true);
     try {
-      if (!refresh) {
-        setLoading(true);
-      }
 
       const token = localStorage.getItem('accessToken');
       const res = await fetch(`${API_BASE}/admin/overview`, {
@@ -584,11 +587,16 @@ export default function AdminDashboard() {
         },
       });
       const data = await res.json();
-      if (data.success) {
-        setStats({ ...EMPTY_STATS, ...data.data });
+      if (!res.ok || !data?.success || !data.data
+        || !['totalStaff', 'activeUsers', 'blockedUsers', 'parkingLots', 'pendingLots'].every(key => Number.isFinite(data.data[key]) && data.data[key] >= 0)
+        || !Array.isArray(data.data.recentActions)) {
+        throw new Error('Invalid admin overview response');
       }
+      setStats(data.data);
     } catch (error) {
       console.error('Failed to fetch admin overview', error);
+      setStats(EMPTY_STATS);
+      setStatsError(true);
     } finally {
       setLoading(false);
     }
@@ -649,7 +657,7 @@ export default function AdminDashboard() {
       label: t('adminDashboard.totalStaff'),
       value: stats.totalStaff,
       formatter: (value) => Math.round(value).toLocaleString('vi-VN'),
-      sub: t('adminDashboard.managedUsers'),
+      sub: statsError ? t('adminDashboard.unavailable') : stats.totalStaff == null ? t('common.loading') : t('adminDashboard.managedUsers'),
       tone: 'yellow',
     },
     {
@@ -657,7 +665,7 @@ export default function AdminDashboard() {
       label: t('adminDashboard.activeUsers'),
       value: stats.activeUsers,
       formatter: (value) => Math.round(value).toLocaleString('vi-VN'),
-      sub: stats.blockedUsers > 0 ? t('adminDashboard.blockedUsers', { count: stats.blockedUsers }) : t('adminDashboard.allUsersActive'),
+      sub: statsError ? t('adminDashboard.unavailable') : stats.blockedUsers == null ? t('common.loading') : stats.blockedUsers > 0 ? t('adminDashboard.blockedUsers', { count: stats.blockedUsers }) : t('adminDashboard.allUsersActive'),
       tone: 'blue',
     },
     {
@@ -665,7 +673,7 @@ export default function AdminDashboard() {
       label: t('adminDashboard.parkingLots'),
       value: stats.parkingLots,
       formatter: (value) => Math.round(value).toLocaleString('vi-VN'),
-      sub: stats.pendingLots > 0 ? t('adminDashboard.lotsPending', { count: stats.pendingLots }) : t('adminDashboard.fullyOperational'),
+      sub: statsError ? t('adminDashboard.unavailable') : stats.pendingLots == null ? t('common.loading') : stats.pendingLots > 0 ? t('adminDashboard.lotsPending', { count: stats.pendingLots }) : t('adminDashboard.fullyOperational'),
       tone: 'purple',
     },
     {
@@ -676,7 +684,7 @@ export default function AdminDashboard() {
       sub: finance.error ? t('adminDashboard.unavailable') : getRevenueTrend(finance, t).percentLabel,
       tone: 'green',
     },
-  ], [finance, stats, t]);
+  ], [finance, stats, statsError, t]);
 
   return (
     <DashboardShell>
@@ -693,7 +701,7 @@ export default function AdminDashboard() {
       </div>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(340px,5fr)]">
         <div className="min-w-0">
-          <RecentAdminActivity actions={stats.recentActions} loading={loading} />
+          <RecentAdminActivity actions={stats.recentActions} loading={loading} error={statsError} />
         </div>
         <div className="min-w-0">
           <AdminQuickActions navigate={navigate} />

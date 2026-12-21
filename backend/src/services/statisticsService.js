@@ -443,12 +443,13 @@ const calculatePlatformRevenueTotal = ({
   serviceRevenue = 0,
   membershipTransferFeeRevenue = 0,
   parkingRevenue = 0,
+  violationRevenue = 0,
 }) =>
   Number(vipRevenue || 0) +
   Number(bookingRevenue || 0) +
   Number(serviceRevenue || 0) +
   Number(membershipTransferFeeRevenue || 0) +
-  Number(parkingRevenue || 0);
+  Number(parkingRevenue || 0) + Number(violationRevenue || 0);
 
 /* ── Enhanced platform revenue (mode-based, single source of truth) ──── */
 
@@ -464,6 +465,7 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
     [SubscriptionRenewal, { status: 'paid' }, { $ifNull: ['$paidAt', '$createdAt'] }],
     [MembershipEntitlementRenewal, { status: 'paid' }, { $ifNull: ['$paidAt', '$createdAt'] }],
     [WalletTransaction, { type: 'TRANSFER_FEE', status: 'COMPLETED' }, '$createdAt'],
+    [Revenue, { type: 'VIOLATION', sourceModel: 'Violation' }, '$createdAt'],
   ].map(([Model, match, date]) => Model.aggregate([
     { $match: match }, { $group: { _id: null, earliest: { $min: date } } },
   ])));
@@ -496,16 +498,19 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
   ]);
   const bookingIds = bookings.map(booking => booking._id);
   const canQueryParkingRevenue = mongoose.connection.readyState === 1 || Boolean(Revenue.find?.mock);
-  const [financial, serviceRows, parkingRevenueRows] = await Promise.all([
+  const [financial, serviceRows, parkingRevenueRows, violationRevenueRows] = await Promise.all([
     getBookingFinancialSummaryMap(bookings, { excludeModificationRefunds: true }),
     bookingIds.length ? BookingService.aggregate([{ $match: { bookingId: { $in: bookingIds }, status: 'done' } },
       { $group: { _id: '$bookingId', amount: { $sum: '$price' } } }]) : [],
     canQueryParkingRevenue
       ? Revenue.find({ type: 'PARKING', sourceModel: 'Session', createdAt: range }).select('amount createdAt').lean()
       : Promise.resolve([]),
+    canQueryParkingRevenue
+      ? Revenue.find({ type: 'VIOLATION', sourceModel: 'Violation', createdAt: range }).select('amount createdAt sourceId metadata paymentIntentId walletTransactionId').lean()
+      : Promise.resolve([]),
   ]);
   const services = new Map(serviceRows.map(row => [String(row._id), Number(row.amount)]));
-  const zero = () => ({ totalRevenue: 0, bookingRevenue: 0, serviceRevenue: 0, packageRevenue: 0, membershipTransferFees: 0, parkingRevenue: 0, refunds: 0 });
+  const zero = () => ({ totalRevenue: 0, bookingRevenue: 0, serviceRevenue: 0, packageRevenue: 0, membershipTransferFees: 0, parkingRevenue: 0, violationRevenue: 0, refunds: 0 });
   const trend = generateBucketLabels(startDate, endDate, granularity).map(label => ({ period: label, ...zero() }));
   const buckets = new Map(trend.map(row => [row.period, row]));
   let serviceBookingCount = 0;
@@ -522,6 +527,13 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
     if (bucket) bucket.parkingRevenue += Number(rev.amount) || 0;
   }
   const packageMap = new Map();
+  for (const rev of violationRevenueRows) {
+    const bucket = buckets.get(bucketKey(rev.createdAt));
+    if (bucket) {
+      bucket.violationRevenue += Number(rev.amount) || 0;
+      if (rev.amount < 0) bucket.refunds += -rev.amount;
+    }
+  }
   for (const payment of packagePayments) {
     buckets.get(bucketKey(payment.paidAt)).packageRevenue += payment.amount;
     const key = payment.packageId ? String(payment.packageId) : null;
@@ -534,7 +546,7 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
   const summary = zero();
   for (const row of trend) {
     // Refunds already reduced their source; subtracting them here would double count.
-    row.totalRevenue = row.bookingRevenue + row.serviceRevenue + row.packageRevenue + row.membershipTransferFees + row.parkingRevenue;
+    row.totalRevenue = row.bookingRevenue + row.serviceRevenue + row.packageRevenue + row.membershipTransferFees + row.parkingRevenue + row.violationRevenue;
     for (const key of Object.keys(summary)) summary[key] += row[key];
   }
   summary.sourceCompositionTotal = summary.totalRevenue;
@@ -551,6 +563,8 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
   const exits = new Map(exitRows.map(row => [row._id, row.count]));
   const traffic = generateBucketLabels(startDate, endDate, trafficGranularity).map(label => ({ period: label, entries: entries.get(label) || 0, exits: exits.get(label) || 0 }));
   const { recentTransactions, transactionPagination } = paginateRevenueTransactions([
+    ...violationRevenueRows.map(row => ({ id: String(row._id), paidAt: row.createdAt, type: row.amount < 0 ? 'VIOLATION_REFUND' : 'VIOLATION', reference: row.sourceId,
+      description: row.amount < 0 ? 'Violation refund' : 'Parking violation payment', amount: row.amount, status: 'COMPLETED', paymentMethod: row.metadata?.paymentMethod || (row.walletTransactionId || row.metadata?.walletTransactionId ? 'wallet' : 'recorded') })),
     ...paymentRecords.map(row => ({ id: String(row._id), paidAt: row.createdAt, type: row.type, reference: row.refSourceId,
       description: row.description || row.refSource, amount: row.amount, status: row.status, paymentMethod: 'wallet' })),
     ...packagePayments.map(row => ({ id: row.id, paidAt: row.paidAt, type: row.kind === 'purchase' ? 'PACKAGE_PURCHASE' : 'PACKAGE_RENEWAL', reference: row.reference,
@@ -569,16 +583,17 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
     packageBreakdown, recentTransactions, transactionPagination,
     availableYears: Array.from({ length: currentYear - firstYear + 1 }, (_, index) => firstYear + index),
     reportingNotes: {
-      revenue: 'Net finalized booking income, completed services, paid packages, transfer fees and parking sessions. Refunds are already deducted from their booking cohort.',
+      revenue: 'Net finalized booking income, completed services, paid packages, transfer fees, parking sessions and net paid violation income. Refunds are already deducted from their booking cohort.',
       bookingDate: 'completedAt, then cancelledAt, then legacy updatedAt',
       packageDate: 'Payment timestamp; legacy records without a payment timestamp use createdAt.',
-      transactions: 'Paginated recorded booking wallet payments/refunds, package payments and transfer fees, by payment date. This payment activity is distinct from finalized revenue.',
+      transactions: 'Paginated recorded booking wallet payments/refunds, package payments and transfer fees, by payment date. Violation payments/refunds are included once from their revenue ledger. This payment activity is distinct from finalized revenue.',
     },
     vip: { revenue: summary.packageRevenue, transactionCount: packagePayments.length, purchaseRevenue: sumAmounts(purchases), renewalRevenue: sumAmounts(renewals) },
     booking: { revenue: summary.bookingRevenue, completedCount: bookings.filter(row => row.status === 'COMPLETED').length, finalizedCount: bookings.length },
     service: { revenue: summary.serviceRevenue, completedBookingCount: serviceBookingCount },
     membershipTransferFeesDetail: { revenue: summary.membershipTransferFees, transactionCount: fees.length },
     parking: { revenue: summary.parkingRevenue, transactionCount: parkingRevenueRows.length },
+    violation: { revenue: summary.violationRevenue, transactionCount: violationRevenueRows.filter(row => row.amount > 0).length },
     totalRevenue: summary.totalRevenue,
   };
 };
@@ -633,6 +648,9 @@ const getAdminPlatformRevenueStatisticsLegacy = async (filters = {}) => {
     sourceModel: 'Session',
     ...buildCreatedAtMatch(period),
   });
+  const violationRevenueSummary = await aggregatePaidAmount(Revenue, {
+    type: 'VIOLATION', sourceModel: 'Violation', ...buildCreatedAtMatch(period),
+  });
 
   const bookingIds = completedBookings.map((booking) => booking._id);
   const [financialSummaries, completedServiceRows] = await Promise.all([
@@ -676,6 +694,7 @@ const getAdminPlatformRevenueStatisticsLegacy = async (filters = {}) => {
     serviceRevenue: bookingRevenueResult.serviceRevenue,
     membershipTransferFeeRevenue: membershipTransferFees.amount,
     parkingRevenue: parkingRevenueSummary.amount,
+    violationRevenue: violationRevenueSummary.amount,
   });
 
   return {
@@ -705,6 +724,7 @@ const getAdminPlatformRevenueStatisticsLegacy = async (filters = {}) => {
       revenue: parkingRevenueSummary.amount,
       transactionCount: parkingRevenueSummary.count,
     },
+    violation: { revenue: violationRevenueSummary.amount, transactionCount: violationRevenueSummary.count },
     totalRevenue,
   };
 };

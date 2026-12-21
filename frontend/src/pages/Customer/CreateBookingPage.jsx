@@ -307,7 +307,7 @@ const CustomDatePicker = ({ value, minDate, onChange }) => {
         <div
           role="dialog"
           aria-label={t('booking.chooseDate')}
-          className="absolute left-0 top-full z-[60] mt-2 w-[292px] rounded-3xl border border-gray-100 bg-white p-4 shadow-2xl animate-in fade-in zoom-in-95 duration-100"
+          className="absolute left-0 top-full z-[60] mt-2 w-[min(292px,calc(100vw-64px))] rounded-3xl border border-gray-100 bg-white p-4 shadow-2xl animate-in fade-in zoom-in-95 duration-100"
         >
           <div className="mb-4 flex items-center justify-between">
             <div>
@@ -2199,7 +2199,7 @@ export default function CreateBookingPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4">
                 <div className="block">
                   <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold mb-1.5 block">{t('booking.startTime')}</span>
-                  <div className="flex gap-2 h-11">
+                  <div className="flex min-w-0 gap-2 h-11">
                     <CustomDatePicker
                       value={startDate}
                       minDate={todayDateStr}
@@ -2215,7 +2215,7 @@ export default function CreateBookingPage() {
                 </div>
                 <div className="block">
                   <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold mb-1.5 block">{t('booking.endTime')}</span>
-                  <div className="flex gap-2 h-11">
+                  <div className="flex min-w-0 gap-2 h-11">
                     <CustomDatePicker
                       value={endDate}
                       minDate={startDate}

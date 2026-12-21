@@ -13,6 +13,7 @@ import {
 import { apiFetch } from '../../services/api';
 import './components/staffManagement.css';
 import './components/staffCustomerManagement.css';
+import './components/managementActions.css';
 import {
   getOperationalViewState,
   getResponseAvailability,
@@ -559,7 +560,7 @@ export default function AccountManagement() {
                     <span className="text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">{t(`staffCustomer.${labelKey}`)}</span>
                   </th>
                 ))}
-                <th className="px-4 py-4 text-center text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">{t('staffCustomer.actions')}</th>
+                <th className="management-actions-heading px-4 py-4 text-center text-[11px] font-bold uppercase tracking-widest text-[#ffd555]/70">{t('staffCustomer.actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -608,7 +609,7 @@ export default function AccountManagement() {
                     <td className="px-4 py-3" data-role={u.role}><RoleBadge role={u.role} /></td>
                     <td className="px-4 py-3"><StatusBadge status={u.status} /></td>
                     <td className="px-4 py-3 text-[12px] text-white/35">{formatDate(u.createdAt)}</td>
-                    <td className="px-4 py-4" onClick={e => e.stopPropagation()}>
+                    <td className="management-actions-cell px-4 py-4" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-center">
                         <button onClick={(e) => { e.stopPropagation(); startEdit(u); }}
                           title={t('staffCustomer.editAccount')} aria-label={t('staffCustomer.editAccount')} className="g3-edit">
@@ -665,7 +666,7 @@ export default function AccountManagement() {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className="fixed inset-y-0 right-0 z-50 w-[440px] flex flex-col bg-[#1B2027] border-l border-white/[0.05] shadow-2xl"
+              className="fixed inset-y-0 right-0 z-50 w-[440px] max-w-full flex flex-col bg-[#1B2027] border-l border-white/[0.05] shadow-2xl"
             >
               {/* Panel Header */}
               <div className="flex items-center justify-between px-6 py-5 border-b border-white/[0.05] flex-shrink-0">

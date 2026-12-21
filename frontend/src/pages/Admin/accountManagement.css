@@ -63,3 +63,33 @@ body:has(.account-detail-backdrop),
 body[data-valo-typography="admin"] .admin-account-management:has(.account-detail-backdrop) :is(.account-main, .account-table-scroll) {
   overflow: hidden;
 }
+
+/* Native Restriction Duration only; match the User Role trigger dimensions. */
+body[data-valo-typography="admin"] .admin-account-management section[aria-label="Booking activity"] select {
+  color-scheme: dark;
+  background-color: #000;
+  color: #fff;
+  border: 1px solid rgb(255 255 255 / .1);
+  border-radius: 12px;
+  height: 42px;
+  min-height: 42px;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 20px;
+  outline: none;
+  box-shadow: none;
+}
+body[data-valo-typography="admin"] .admin-account-management section[aria-label="Booking activity"] select:focus {
+  border-color: rgb(255 255 255 / .2);
+  outline: none;
+  box-shadow: none;
+}
+body[data-valo-typography="admin"] .admin-account-management section[aria-label="Booking activity"] select:focus-visible {
+  outline: 1px solid #c6a76e80;
+  outline-offset: 2px;
+}
+/* Native popup option styling is honored only where the browser/OS allows it. */
+body[data-valo-typography="admin"] .admin-account-management section[aria-label="Booking activity"] select option { background: #111; color: #d4d4d4; }
+body[data-valo-typography="admin"] .admin-account-management section[aria-label="Booking activity"] select option:hover { background: #202020; }
+body[data-valo-typography="admin"] .admin-account-management section[aria-label="Booking activity"] select option:checked { background: #27231c; color: #e8d5ad; }
+body[data-valo-typography="admin"] .admin-account-management section[aria-label="Booking activity"] select:disabled { opacity: .5; }

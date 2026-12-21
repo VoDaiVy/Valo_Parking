@@ -1236,5 +1236,20 @@
   "Renewal window": "Thời điểm gia hạn",
   "{count} days before expiry": "{count} ngày trước khi hết hạn",
   "Included services": "Dịch vụ đi kèm",
-  "{count} uses per space": "{count} lượt mỗi ô đỗ"
+  "{count} uses per space": "{count} lượt mỗi ô đỗ",
+  "Inactive": "Ngừng hoạt động",
+  "Inactive · No available spaces": "Ngừng hoạt động · Hết chỗ khả dụng",
+  "Inactive · Paused by admin": "Ngừng hoạt động · Quản trị viên tạm dừng",
+  "No ticket packages match the current filter.": "Không có gói vé khớp bộ lọc hiện tại.",
+  "No blocked customers": "Không có khách hàng bị chặn",
+  "Booking filters": "Bộ lọc đặt chỗ",
+  "Booking date": "Ngày đặt chỗ",
+  "Use YYYY-MM-DD. Dates refer to booking check-in.": "Nhập YYYY-MM-DD, lọc theo ngày bắt đầu đặt chỗ.",
+  "From date": "Từ ngày",
+  "To date": "Đến ngày",
+  "Reset filters": "Đặt lại bộ lọc",
+  "Apply filters": "Áp dụng bộ lọc",
+  "Enter a valid date range (YYYY-MM-DD).": "Nhập khoảng ngày hợp lệ (YYYY-MM-DD).",
+  "Submit review": "Gửi đánh giá",
+  "Review submitted": "Đã gửi đánh giá"
 }

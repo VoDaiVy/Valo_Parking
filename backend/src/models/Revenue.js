@@ -11,7 +11,15 @@ const revenueSchema = new mongoose.Schema(
     amount: {
       type: Number,
       required: [true, 'Amount is required'],
-      min: [0, 'Amount cannot be negative'],
+      validate: {
+        validator(value) {
+          return Number.isFinite(value) && (value >= 0 || (
+            this.type === 'VIOLATION' && this.sourceModel === 'Violation'
+            && this.metadata?.violationRefund === true && this.metadata?.refundOfRevenue
+          ));
+        },
+        message: 'Negative revenue requires an audited violation refund reference',
+      },
       index: true,
     },
     sourceId: {
@@ -55,6 +63,10 @@ const revenueSchema = new mongoose.Schema(
 revenueSchema.index({ type: 1, createdAt: -1 });
 revenueSchema.index({ userId: 1, type: 1, createdAt: -1 });
 revenueSchema.index({ sourceModel: 1, sourceId: 1 });
+revenueSchema.index(
+  { sourceId: 1, 'metadata.violationRefund': 1 },
+  { unique: true, partialFilterExpression: { type: 'VIOLATION', 'metadata.violationRefund': true } }
+);
 revenueSchema.index(
   { type: 1, sourceModel: 1, sourceId: 1 },
   { unique: true, partialFilterExpression: { type: 'PARKING', sourceModel: 'Session' } }

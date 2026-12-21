@@ -767,6 +767,9 @@ export default function Navbar({ inFlow = false }) {
 
               <button
                 id="nav-mobile-toggle"
+                aria-label={mobileOpen ? 'Close navigation' : 'Open navigation'}
+                aria-expanded={mobileOpen}
+                aria-controls="mobile-navigation"
                 onClick={() => setMobileOpen((o) => !o)}
                 className="lg:hidden w-10 h-10 rounded-xl flex items-center justify-center text-gray-600 hover:text-gray-900 hover:bg-black/[0.04] transition-all duration-200"
               >
@@ -788,7 +791,10 @@ export default function Navbar({ inFlow = false }) {
       </nav>
 
       <div
-        className={`fixed inset-0 z-40 transition-all duration-500 ${mobileOpen ? "pointer-events-auto" : "pointer-events-none"
+        id="mobile-navigation"
+        inert={!mobileOpen}
+        aria-hidden={!mobileOpen}
+        className={`fixed inset-0 z-[60] transition-all duration-500 ${mobileOpen ? "pointer-events-auto" : "pointer-events-none"
           }`}
       >
         <div
@@ -799,7 +805,7 @@ export default function Navbar({ inFlow = false }) {
 
         {/* Panel */}
         <div
-          className={`absolute top-0 right-0 w-[300px] h-full bg-white/95 backdrop-blur-2xl shadow-2xl transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${mobileOpen ? "translate-x-0" : "translate-x-full"
+          className={`absolute top-0 right-0 flex w-[300px] max-w-full h-full flex-col overflow-y-auto bg-white/95 backdrop-blur-2xl shadow-2xl transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${mobileOpen ? "translate-x-0" : "translate-x-full"
             }`}
         >
           {/* Close */}
@@ -812,6 +818,7 @@ export default function Navbar({ inFlow = false }) {
             </div>
             <button
               onClick={() => setMobileOpen(false)}
+              aria-label="Close navigation"
               className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-gray-100 transition-colors"
             >
               <X size={18} className="text-gray-500" />
@@ -850,7 +857,7 @@ export default function Navbar({ inFlow = false }) {
 
           {/* Mobile auth */}
           {!user && (
-            <div className="absolute bottom-0 left-0 right-0 p-5 border-t border-gray-100 bg-white/80 backdrop-blur-xl space-y-2">
+            <div className="mt-auto p-5 border-t border-gray-100 bg-white/80 backdrop-blur-xl space-y-2">
               <Link
                 to="/login"
                 onClick={() => setMobileOpen(false)}
@@ -870,7 +877,7 @@ export default function Navbar({ inFlow = false }) {
 
           {/* Mobile user card */}
           {user && (
-            <div className="absolute bottom-0 left-0 right-0 p-4 border-t border-gray-100 bg-white/80 backdrop-blur-xl">
+            <div className="mt-auto p-4 border-t border-gray-100 bg-white/80 backdrop-blur-xl">
               <div className="flex items-center gap-3 mb-3">
                 <div
                   className={`w-10 h-10 rounded-xl overflow-hidden ${user.avatar ? "" : "bg-[#050505] border border-gold/20"} flex items-center justify-center shadow-md`}
