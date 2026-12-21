@@ -242,73 +242,163 @@ export function StaffCameraProvider({ children }) {
       const actionLabel = data.direction === 'CHECK_OUT' ? 'Check-Out' : 'Check-In';
       toast.success(`GM65 → ${actionLabel} at ${gateLabel}${data.licensePlate ? ` (${data.licensePlate})` : ''}`, { id: toastId });
 
-      // Kiểm tra trạng thái IoT Bridge/ESP32: nếu IoT hoạt động thì tự động check-in & mở barrier (kể cả khi Kiosk tắt),
-      // còn nếu IoT offline thì giữ nguyên để Staff tự check-in / mở cổng bằng tay hoặc mobile.
-      if (data.direction === 'CHECK_IN' && data.licensePlate) {
-        const targetGate = data.targetGate || 'ENTRY_1';
-        const capturedImg = frames[targetGate] || null;
+      if (data.ambiguousDualLane) {
+        toast('AI offline in 2-lane mode — Staff please verify lane and open barrier manually.', {
+          id: `gm65-dual-ambiguous-${Date.now()}`,
+          icon: '⚠️',
+          duration: 5000,
+        });
+        return;
+      }
+
+      const targetGate = data.targetGate || (data.direction === 'CHECK_OUT' ? 'EXIT_1' : 'ENTRY_1');
+      const capturedImg = frames[targetGate] || null;
+
+      // Kiểm tra trạng thái IoT Bridge/ESP32: nếu IoT hoạt động thì tự động xử lý dự phòng khi Kiosk tắt (kể cả khi AI lỗi),
+      // còn nếu IoT offline thì giữ nguyên để Staff tự xử lý trên Gate Control / Mobile.
+      if (data.direction === 'CHECK_IN') {
         setTimeout(async () => {
           try {
-            const [barrierRes, verifyRes] = await Promise.all([
+            if (activeKioskGatesRef.current[targetGate]) return;
+            const [barrierRes, qrVerifyRes] = await Promise.all([
               apiFetch(`/iot/barrier-status?gate=${targetGate}`),
-              apiFetch('/sessions/verify-plate', {
+              apiFetch('/sessions/kiosk-verify-qr', {
                 method: 'POST',
-                body: JSON.stringify({ licensePlate: data.licensePlate }),
+                body: JSON.stringify({ qrPayload, entryImageBase64: capturedImg, gate: targetGate }),
               }),
             ]);
             const espStatus = barrierRes.data?.espStatus || {};
             const isIotActive = Boolean(espStatus.espOnline || espStatus.bridgeOnline);
             if (!isIotActive) {
-              toast(`IoT Barrier offline — Staff please check in ${data.licensePlate} manually.`, {
-                id: `gm65-iot-offline-${data.licensePlate}`,
+              toast(`IoT Barrier offline — Staff please check in ${data.licensePlate || 'vehicle'} manually.`, {
+                id: `gm65-iot-offline-${data.licensePlate || 'in'}`,
                 icon: '⚠️',
               });
               return;
             }
 
+            const qrData = qrVerifyRes.data || {};
+            if (!qrVerifyRes.ok || !qrData.success) return;
+            if (qrData.requiresVehicleSelection) {
+              toast('VIP QR has multiple vehicles & AI offline — Staff please select vehicle on Gate Control.', {
+                id: `gm65-vip-multi-${targetGate}`,
+                icon: '🚗',
+                duration: 5000,
+              });
+              return;
+            }
+            if (qrData.isPlateMatched === false) return;
+
+            const plateToCheck = qrData.licensePlate || data.licensePlate;
+            if (!plateToCheck) return;
+
+            const verifyRes = await apiFetch('/sessions/verify-plate', {
+              method: 'POST',
+              body: JSON.stringify({ licensePlate: plateToCheck, gate: targetGate }),
+            });
             const v = verifyRes.data?.data;
             if (!verifyRes.ok || !v || v.isActive) return;
 
             if (v.upcomingBookingTooEarly?.requiresConfirmation) {
               toast(
-                `Xe ${data.licensePlate} đến sớm ${v.upcomingBookingTooEarly.earlyMinutes}p (Booking ${v.upcomingBookingTooEarly.parkingSlot}) — Staff vui lòng xác nhận vào sớm trên Gate Control.`,
-                { id: `gm65-early-${data.licensePlate}`, icon: '⏳' }
+                `Xe ${plateToCheck} đến sớm ${v.upcomingBookingTooEarly.earlyMinutes}p (Booking ${v.upcomingBookingTooEarly.parkingSlot}) — Staff vui lòng xác nhận vào sớm trên Gate Control.`,
+                { id: `gm65-early-${plateToCheck}`, icon: '⏳' }
               );
               return;
             }
 
-            if ((v.hasPreBooking || v.isMonthly) && v.assignedSlot && v.assignedFloorId && !v.requiresSlotReallocation) {
+            const resolvedSlot = v.assignedSlot || v.vipAvailableSlots?.[0]?.slotCode || null;
+            const resolvedFloorId = v.assignedFloorId || v.vipAvailableSlots?.[0]?.floorId || null;
+            if ((v.hasPreBooking || v.isMonthly) && resolvedSlot && resolvedFloorId && !v.requiresSlotReallocation) {
               const entryRes = await apiFetch('/sessions/kiosk-entry', {
                 method: 'POST',
                 headers: {
                   ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                  'Idempotency-Key': `gm65-fallback:${targetGate}:${data.licensePlate}:${Math.floor(Date.now() / 10000)}`,
+                  'Idempotency-Key': `gm65-fallback:${targetGate}:${plateToCheck}:${Math.floor(Date.now() / 10000)}`,
                 },
                 body: JSON.stringify({
                   qrPayload,
-                  licensePlate: data.licensePlate,
-                  phone: v.phone || '',
-                  parkingSlot: v.assignedSlot,
-                  floorId: v.assignedFloorId,
+                  licensePlate: plateToCheck,
+                  phone: v.phone || qrData.phone || '',
+                  parkingSlot: resolvedSlot,
+                  floorId: resolvedFloorId,
                   durationHours: v.bookingDurationHours || 1,
-                  bookingId: v.bookingId || null,
+                  bookingId: v.bookingId || qrData.bookingId || null,
                   bookingMode: v.bookingMode || 'hourly',
                   ticketPackageId: v.bookingTicketPackageId || v.pricingPackage?._id || null,
                   isAutoReallocated: Boolean(v.slotAutoReallocated),
+                  aiFallbackMode: Boolean(qrData.aiFallbackMode),
+                  entrySource: qrData.aiFallbackMode ? 'GM65_QR_AI_FALLBACK' : 'GM65_QR',
                   entryGate: targetGate,
                   entryImageBase64: capturedImg,
                 }),
               });
               if (entryRes.ok && entryRes.data?.success) {
-                toast.success(`GM65 Auto Check-in: ${data.licensePlate} → Slot ${v.assignedSlot} (${gateLabel} opened)`, {
-                  id: `gm65-checkin-${data.licensePlate}`,
+                toast.success(`GM65 Auto Check-in: ${plateToCheck} → Slot ${resolvedSlot} (${gateLabel} opened)`, {
+                  id: `gm65-checkin-${plateToCheck}`,
                 });
               }
             }
           } catch {
             // ignore fallback error
           }
-        }, 900);
+        }, 1200);
+      } else if (data.direction === 'CHECK_OUT') {
+        setTimeout(async () => {
+          try {
+            if (activeKioskGatesRef.current[targetGate]) return;
+            const barrierRes = await apiFetch(`/iot/barrier-status?gate=${targetGate}`);
+            const espStatus = barrierRes.data?.espStatus || {};
+            const isIotActive = Boolean(espStatus.espOnline || espStatus.bridgeOnline);
+            if (!isIotActive) {
+              toast(`IoT Barrier offline — Staff please check out ${data.licensePlate || 'vehicle'} manually.`, {
+                id: `gm65-iot-offline-out-${data.licensePlate || 'out'}`,
+                icon: '⚠️',
+              });
+              return;
+            }
+
+            const exitScanRes = await apiFetch('/sessions/kiosk-exit-scan', {
+              method: 'POST',
+              body: JSON.stringify({
+                qrPayload,
+                exitImageBase64: capturedImg,
+                gate: targetGate,
+              }),
+            });
+            const scanPayload = exitScanRes.data?.data;
+            if (!exitScanRes.ok || !exitScanRes.data?.success || !scanPayload?.sessionId) return;
+
+            const amountToPay = Number(scanPayload.amountToPay ?? scanPayload.totalAmount ?? 0);
+            const canAutoPay = Boolean(scanPayload.canAutoPay);
+
+            if (amountToPay === 0 || (canAutoPay && scanPayload.checkoutToken)) {
+              const checkoutRes = await apiFetch('/sessions/kiosk-checkout', {
+                method: 'POST',
+                headers: token ? { Authorization: `Bearer ${token}` } : {},
+                body: JSON.stringify({
+                  sessionId: scanPayload.sessionId,
+                  checkoutToken: scanPayload.checkoutToken,
+                  paymentMethod: amountToPay > 0 && canAutoPay ? 'WALLET' : 'FREE',
+                  exitImageBase64: capturedImg,
+                  exitGate: targetGate,
+                }),
+              });
+              if (checkoutRes.ok && checkoutRes.data?.success) {
+                toast.success(`GM65 Auto Check-out: ${scanPayload.licensePlate || data.licensePlate} (${gateLabel} opened)`, {
+                  id: `gm65-checkout-${scanPayload.sessionId}`,
+                });
+              }
+            } else {
+              toast(
+                `Xe ${scanPayload.licensePlate || data.licensePlate} cần thanh toán ${amountToPay.toLocaleString('vi-VN')} VND — Kiosk Out đang tắt, Staff vui lòng thu tiền & mở cổng ra.`,
+                { id: `gm65-checkout-pay-${scanPayload.sessionId}`, icon: '💳', duration: 6000 }
+              );
+            }
+          } catch {
+            // ignore checkout fallback error
+          }
+        }, 1200);
       }
     } catch (err) {
       toast.error(err?.message || 'Unable to route GM65 QR scan.', { id: toastId });

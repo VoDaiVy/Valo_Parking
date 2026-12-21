@@ -44,6 +44,8 @@ const createEmptyKioskFormData = () => ({
   bookingMode: 'hourly',
   isMonthly: false,
   isVipReallocation: false,
+  requiresVipSlotSelection: false,
+  vipAvailableSlots: [],
   isBookingReallocation: false,
   quotaExhausted: false,
   membershipType: null,

@@ -912,7 +912,7 @@ router.post('/gm65-smart-route', protect, authorize('staff', 'admin'), async (re
 
     // Helper quét nhanh frame AI để tìm xem xe đang đứng ở camera cổng nào (khi có 2 cổng cùng chiều)
     const scanGateFrame = async (gateKey, imgBase64) => {
-      if (!imgBase64) return { gate: gateKey, plate: null };
+      if (!imgBase64) return { gate: gateKey, plate: null, aiError: false };
       try {
         const aiServiceUrl = (process.env.AI_SERVICE_URL || 'http://localhost:8000').trim().replace(/\/+(scan|api)?\/?$/i, '');
         const cleanB64 = imgBase64.replace(/^data:image\/\w+;base64,/, '');
@@ -921,14 +921,16 @@ router.post('/gm65-smart-route', protect, authorize('staff', 'admin'), async (re
           timeout: 6000,
         });
         const raw = aiRes.data?.plate || aiRes.data?.licensePlate;
-        return { gate: gateKey, plate: raw ? normalizeLicensePlate(raw) : null };
+        return { gate: gateKey, plate: raw ? normalizeLicensePlate(raw) : null, aiError: false };
       } catch {
-        return { gate: gateKey, plate: null };
+        return { gate: gateKey, plate: null, aiError: true };
       }
     };
 
     let targetGate = direction === 'CHECK_OUT' ? 'EXIT_1' : 'ENTRY_1';
     let matchedDetectedPlate = null;
+    let aiServiceAvailable = true;
+    let ambiguousDualLane = false;
 
     if (currentLaneMode === 'STANDARD') {
       targetGate = direction === 'CHECK_OUT' ? 'EXIT_1' : 'ENTRY_1';
@@ -942,6 +944,9 @@ router.post('/gm65-smart-route', protect, authorize('staff', 'admin'), async (re
         scanGateFrame('ENTRY_1', frames.ENTRY_1),
         scanGateFrame('EXIT_1', frames.EXIT_1),
       ]);
+      if (leftScan.aiError || rightScan.aiError) {
+        aiServiceAvailable = false;
+      }
       const leftMatched = leftScan.plate && expectedPlates.some((p) => arePlatesMatching(p, leftScan.plate));
       const rightMatched = rightScan.plate && expectedPlates.some((p) => arePlatesMatching(p, rightScan.plate));
 
@@ -956,6 +961,9 @@ router.post('/gm65-smart-route', protect, authorize('staff', 'admin'), async (re
         matchedDetectedPlate = targetGate === 'EXIT_1' ? rightScan.plate : leftScan.plate;
       } else {
         targetGate = direction === 'CHECK_OUT' ? 'EXIT_1' : 'ENTRY_1';
+        if (!aiServiceAvailable) {
+          ambiguousDualLane = true;
+        }
       }
     } else if (currentLaneMode === 'PEAK_ENTRY' && direction === 'CHECK_OUT') {
       return res.status(409).json({
@@ -986,7 +994,10 @@ router.post('/gm65-smart-route', protect, authorize('staff', 'admin'), async (re
       targetGate,
       direction,
       licensePlate: expectedPlates[0] || matchedDetectedPlate || null,
+      expectedPlates,
       laneMode: currentLaneMode,
+      aiServiceAvailable,
+      ambiguousDualLane,
     });
   } catch (error) {
     return res.status(error.statusCode || 400).json({
