@@ -55,11 +55,15 @@ const safe = (v) => {
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
-const formatCurrency = (value, unavailable = 'Unavailable') => safe(value) === null ? unavailable : `${safe(value).toLocaleString('vi-VN')} VND`;
+const signed = value => {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const number = Number(value); return Number.isFinite(number) ? number : null;
+};
+const formatCurrency = (value, unavailable = 'Unavailable') => signed(value) === null ? unavailable : `${signed(value).toLocaleString('vi-VN')} VND`;
 const formatNumber = (value, unavailable = 'Unavailable') => safe(value) === null ? unavailable : safe(value).toLocaleString('vi-VN');
 
 const formatAxisCurrency = (value) => {
-  const number = safe(value);
+  const number = signed(value);
   if (Math.abs(number) >= 1_000_000) {
     return `${new Intl.NumberFormat('vi-VN', {
       maximumFractionDigits: 1,
@@ -469,14 +473,14 @@ function RevenueTrendChart({ trend, granularity, reduceMotion }) {
   const plotWidth = width - pad.left - pad.right; const plotHeight = height - pad.top - pad.bottom;
   const band = plotWidth / Math.max(points.length, 1);
   const barWidth = Math.min(64, band * .7);
-  const max = Math.max(1, ...points.map((point) => keys.reduce((sum, key) => sum + Math.max(0, safe(point[key]) || 0), 0))) * 1.1;
-  const min = Math.min(0, ...points.map((point) => keys.reduce((sum, key) => sum + Math.min(0, safe(point[key]) || 0), 0))) * 1.1;
+  const max = Math.max(1, ...points.map((point) => keys.reduce((sum, key) => sum + Math.max(0, signed(point[key]) || 0), 0))) * 1.1;
+  const min = Math.min(0, ...points.map((point) => keys.reduce((sum, key) => sum + Math.min(0, signed(point[key]) || 0), 0))) * 1.1;
   const x = (i) => pad.left + band * (i + .5);
   const y = (value) => pad.top + plotHeight * (max - value) / (max - min);
   const active = hoveredIndex !== null ? points[hoveredIndex] : null;
   const tooltipKeys = viewMode === 'total' ? ['totalRevenue'] : [...Object.keys(SOURCE_COLORS), 'refunds', 'totalRevenue'];
   const tooltipDate = active && /^\d{4}-\d{2}-\d{2}$/.test(active.period) ? new Date(`${active.period}T00:00:00Z`).toLocaleDateString(language === 'vi' ? 'vi-VN' : 'en-GB', {day:'numeric', month:'short', year:'numeric', timeZone:'UTC'}) : active?.period;
-  const hasActivity = points.some((point) => keys.some((key) => safe(point[key]) !== null && safe(point[key]) !== 0));
+  const hasActivity = points.some((point) => keys.some((key) => signed(point[key]) !== null && signed(point[key]) !== 0));
   return <section className="ra-trend">
     <div className="ra-section-heading"><div><h2><BarChart3 size={20} />{t('adminPages.revenueUi.trend.title')}</h2><p>{t('adminPages.revenueUi.trend.totalDescription')} {t('adminPages.revenueUi.trend.overPeriod')}</p></div>
       <div className="ra-switch" aria-label={t('adminPages.revenueUi.trend.chartView', { defaultValue: 'Revenue chart view' })}>
@@ -497,8 +501,8 @@ function RevenueTrendChart({ trend, granularity, reduceMotion }) {
         </g>)}
         {points.map((point,i) => <g key={point.period} className={hoveredIndex === i ? 'ra-trend-active' : undefined}>
           {keys.map((key,j) => {
-            const amount = safe(point[key]);
-            const base = keys.slice(0,j).reduce((sum, source) => sum + (amount < 0 ? Math.min(0, safe(point[source]) || 0) : Math.max(0, safe(point[source]) || 0)), 0);
+            const amount = signed(point[key]);
+            const base = keys.slice(0,j).reduce((sum, source) => sum + (amount < 0 ? Math.min(0, signed(point[source]) || 0) : Math.max(0, signed(point[source]) || 0)), 0);
             const top = Math.min(y(base), y(base + amount));
             return amount !== null && amount !== 0 ? <g key={key}>
               <rect data-series={key} data-amount={amount} x={x(i)-barWidth/2} y={top} width={barWidth} height={Math.abs(y(base)-y(base+amount))} rx={viewMode === 'total' ? 3 : 0} fill={`url(#ra-revenue-${key})`} opacity={hoveredIndex===null || hoveredIndex===i ? 1 : .55}><title>{`${point.period} - ${sourceLabel(key)}: ${formatCurrency(amount, unavailable)}`}</title></rect>
@@ -521,9 +525,9 @@ function RevenueTrendChart({ trend, granularity, reduceMotion }) {
 function RevenueBySourceSection({ summary }) {
   const { t } = useLanguage();
   const unavailable = t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' });
-  const total = safe(summary.sourceCompositionTotal);
+  const total = signed(summary.sourceCompositionTotal);
   const sources = Object.keys(SOURCE_COLORS);
-  const valid = total !== null && sources.every((key) => safe(summary[key]) !== null);
+  const valid = total !== null && sources.every((key) => signed(summary[key]) !== null);
 
   return <section className="ra-sources"><div className="ra-section-heading"><div><h2><BarChart3 size={20} />{t('adminPages.revenueUi.source.title')}</h2><p>{t('adminPages.revenueUi.source.description', { defaultValue: 'Same selected period; refunds already deducted from booking/service.' })}</p></div></div>
     {valid && total > 0 ? <div className="ra-donut-layout"><div className="ra-donut">
