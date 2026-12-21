@@ -4,10 +4,21 @@ const authHeader = () => ({
   Authorization: `Bearer ${localStorage.getItem('accessToken')}`,
 });
 
-export const getAllSessions = ({ cache } = {}) => apiFetch('/sessions', {
-  method: 'GET', headers: authHeader(), ...(cache ? { cache } : {}),
+export const getAllSessions = ({ cache, excludeImages = false, signal } = {}) => {
+  const query = excludeImages ? '?excludeImages=true' : '';
+  return apiFetch(`/sessions${query}`, {
+    method: 'GET',
+    headers: authHeader(),
+    ...(cache ? { cache } : {}),
+    ...(signal ? { signal } : {}),
+  });
+};
+export const getActiveSessions = ({ cache, signal } = {}) => apiFetch('/sessions/active-status', {
+  method: 'GET',
+  headers: authHeader(),
+  ...(cache ? { cache } : {}),
+  ...(signal ? { signal } : {}),
 });
-export const getActiveSessions = ({ cache } = {}) => apiFetch('/sessions/active-status', { method: 'GET', headers: authHeader(), ...(cache ? { cache } : {}) });
 export const getMyParkingHistory = () => apiFetch('/sessions/my-history', { method: 'GET', headers: authHeader() });
 export const reassignSessionSlot = (sessionId, data) =>
   apiFetch(`/sessions/${sessionId}/reassign-slot`, {

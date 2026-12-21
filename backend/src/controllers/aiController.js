@@ -1228,11 +1228,20 @@ If isParkingLotScene is false:
         return slot;
       });
 
-      const physicallyDetectedPlates = new Set(
-        normalizedScannedSlots
-          .filter((s) => s.occupied && s.plate)
-          .map((s) => s.plate.replace(/[^A-Z0-9]/gi, '').toUpperCase())
-      );
+      const physicallyDetectedPlates = new Set();
+      const physicallyDetectedSlotByPlate = new Map();
+      normalizedScannedSlots.forEach((s) => {
+        if (s.occupied && s.plate) {
+          const norm = s.plate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+          physicallyDetectedPlates.add(norm);
+          if (!physicallyDetectedSlotByPlate.has(norm)) {
+            physicallyDetectedSlotByPlate.set(norm, s.slotCode);
+          }
+        }
+      });
+
+      const transitTimeoutMs = Math.max(1, Number(process.env.TRANSIT_TIMEOUT_MINUTES) || 3) * 60 * 1000;
+      const exitTimeoutMs = Math.max(1, Number(process.env.EXIT_TIMEOUT_MINUTES) || 3) * 60 * 1000;
 
       const pendingEarlyMoveWrites = [];
       const enrichedSlots = normalizedScannedSlots.map((slot) => {
@@ -1369,48 +1378,74 @@ If isParkingLotScene is false:
             matchedSession = expectedSession;
             isViolation = false;
           } else {
-            // Occupancy without an identity does not prove unauthorized parking.
-            isViolation = false;
-            violationType = 'UNIDENTIFIED_OCCUPANCY';
-            violationMessage = `Vehicle detected at slot ${slot.slotCode}; license plate unreadable. Staff verification required.`;
+            isViolation = true;
+            violationType = 'UNAUTHORIZED_PARKING';
+            violationMessage = `Vehicle detected at slot ${slot.slotCode} (license plate unreadable) without an active gate check-in session for this slot!`;
           }
         } else if (!slot.occupied) {
-          // Empty slot with active session: distinguish newly checked-in arrival vs exiting vehicle
+          // Empty slot with active session:
+          // Rule: "1 Vehicle = 1 Primary Status at its actual parked location"
           if (expectedSession) {
             const normExpectedPlate = expectedSession.licensePlate
               ? expectedSession.licensePlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
               : '';
-            const spottedElsewhere = Boolean(normExpectedPlate && physicallyDetectedPlates.has(normExpectedPlate));
+            const spottedElsewhereSlot = normExpectedPlate
+              ? physicallyDetectedSlotByPlate.get(normExpectedPlate)
+              : null;
+            const spottedElsewhere = Boolean(spottedElsewhereSlot && spottedElsewhereSlot.toUpperCase() !== slotCodeUpper);
             const previous = existingSlotMap.get(slotCodeUpper)?.aiObservation || {};
             const previousPlate = previous.detectedPlate
               ? previous.detectedPlate.replace(/[^A-Z0-9]/gi, '').toUpperCase()
               : '';
             const sameSession = !previous.sessionId || String(previous.sessionId) === String(expectedSession._id);
             const wasPreviouslyParked = Boolean(
-              (previous.occupied || previous.violationType === 'EXITING_TO_GATE') &&
+              (previous.occupied || ['EXITING_TO_GATE', 'OVERDUE_EXIT'].includes(previous.violationType)) &&
               sameSession && (!previousPlate || previousPlate === normExpectedPlate)
             );
-            isViolation = false;
             expectedSlot = expectedSession.parkingSlot;
             matchedSession = expectedSession;
-            if (wasPreviouslyParked && !spottedElsewhere) {
-              violationType = 'EXITING_TO_GATE';
-              violationMessage = `Vehicle ${expectedSession.licensePlate} left slot ${slot.slotCode} and is exiting toward checkout gate.`;
+
+            if (spottedElsewhere) {
+              // Vehicle is physically parked in another slot (WRONG_SLOT_VIOLATION there),
+              // so keep the assigned slot calm as MISPLACED_HELD instead of pulsing IN TRANSIT.
+              isViolation = false;
+              violationType = 'MISPLACED_HELD';
+              violationMessage = `Reserved for ${expectedSession.licensePlate} (currently parked at slot ${spottedElsewhereSlot}).`;
+            } else if (wasPreviouslyParked) {
+              const exitRef = previous.exitingSince ? new Date(previous.exitingSince).getTime() : Date.now();
+              const isOverdueExit = (Date.now() - exitRef) > exitTimeoutMs;
+              if (isOverdueExit) {
+                isViolation = true;
+                violationType = 'OVERDUE_EXIT';
+                const leftStr = new Date(exitRef).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+                violationMessage = `Vehicle ${expectedSession.licensePlate} left slot ${slot.slotCode} at ${leftStr} and has not checked out at exit gate!`;
+              } else {
+                isViolation = false;
+                violationType = 'EXITING_TO_GATE';
+                violationMessage = `Vehicle ${expectedSession.licensePlate} left slot ${slot.slotCode} and is exiting toward checkout gate.`;
+              }
             } else {
-              violationType = 'CHECKED_IN_PENDING_PARK';
+              const checkInMs = expectedSession.checkInTime ? new Date(expectedSession.checkInTime).getTime() : Date.now();
+              const isOverdueTransit = (Date.now() - checkInMs) > transitTimeoutMs;
               const checkInTimeStr = expectedSession.checkInTime
                 ? new Date(expectedSession.checkInTime).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
                 : '';
-              violationMessage = `Vehicle ${expectedSession.licensePlate} checked in at gate${checkInTimeStr ? ` at ${checkInTimeStr}` : ''}; currently in transit to slot ${slot.slotCode}.`;
+              if (isOverdueTransit) {
+                isViolation = true;
+                violationType = 'OVERDUE_TRANSIT';
+                violationMessage = `Vehicle ${expectedSession.licensePlate} checked in${checkInTimeStr ? ` at ${checkInTimeStr}` : ''} and has not arrived at slot ${slot.slotCode}!`;
+              } else {
+                isViolation = false;
+                violationType = 'CHECKED_IN_PENDING_PARK';
+                violationMessage = `Vehicle ${expectedSession.licensePlate} checked in at gate${checkInTimeStr ? ` at ${checkInTimeStr}` : ''}; currently in transit to slot ${slot.slotCode}.`;
+              }
             }
           }
         }
 
-        const isTransitStatus = ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(violationType);
+        const isTransitStatus = ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE', 'MISPLACED_HELD'].includes(violationType);
         const status = isViolation
           ? (violationType || 'WRONG_SLOT_VIOLATION')
-          : violationType === 'UNIDENTIFIED_OCCUPANCY'
-            ? 'OCCUPIED_UNVERIFIED'
           : isTransitStatus
             ? violationType
             : slot.occupied
@@ -1462,12 +1497,12 @@ If isParkingLotScene is false:
             const newOccupied = Boolean(scanned.occupied);
             const newPlate = scanned.plate || null;
             const newViolationType = scanned.violationType || null;
-            // Transit states are informational, not stored violation alerts.
-            const isTransitState = ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(newViolationType);
+            // Transit & calm held states are informational, not stored violation alerts.
+            const isTransitState = ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE', 'MISPLACED_HELD'].includes(newViolationType);
             const newIsViolation = Boolean(scanned.isViolation && !isTransitState);
 
             const isUnderMaintenance = Boolean(maintenanceSlotSet.has(String(slotDoc._id)) || slotDoc.status === 'maintenance');
-            const holdsActiveReservation = Boolean(isTransitState || scanned.session);
+            const holdsActiveReservation = Boolean(isTransitState || scanned.session || ['OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(newViolationType));
             const nextStatus = isUnderMaintenance
               ? 'maintenance'
               : ((newOccupied || holdsActiveReservation) ? 'occupied' : (slotDoc.status === 'booked' ? 'booked' : 'available'));
@@ -1484,6 +1519,8 @@ If isParkingLotScene is false:
             const cropImg = (crops && crops[scanned.slotCode]) || null;
 
             if (occChanged || plateChanged || violChanged || violTypeChanged || expectedSlotChanged || expectedPlateChanged || statusDrifted) {
+              const nowDate = new Date();
+              const isExitingFlow = newViolationType === 'EXITING_TO_GATE' || newViolationType === 'OVERDUE_EXIT';
               const slotSetFields = {
                 status: nextStatus,
                 'aiObservation.occupied': newOccupied,
@@ -1497,7 +1534,9 @@ If isParkingLotScene is false:
                 'aiObservation.fullSnapshot': null,
                 'aiObservation.violationMessage': scanned.violationMessage || null,
                 'aiObservation.sessionId': scanned.session?._id || null,
-                'aiObservation.lastScannedAt': new Date(),
+                'aiObservation.exitingSince': isExitingFlow ? (currObs.exitingSince || nowDate) : null,
+                'aiObservation.overdueSince': ['OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(newViolationType) ? (currObs.overdueSince || nowDate) : null,
+                'aiObservation.lastScannedAt': nowDate,
               };
               if (cropImg) {
                 slotSetFields['aiObservation.evidenceSnapshot'] = cropImg;
@@ -1507,17 +1546,18 @@ If isParkingLotScene is false:
 
               dbWritePromises.push(Slot.updateOne({ _id: slotDoc._id }, { $set: slotSetFields }));
 
-              // Write Audit Log only for actual physical/violation transitions
-              if (newIsViolation && (violChanged || violTypeChanged || plateChanged || occChanged)) {
+              // Write Audit Log for EVERY meaningful slot status transition (including becoming vacant)
+              // Match main's live alert without inventing a billable identity when OCR fails.
+              if (newIsViolation && (newPlate || ['OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(newViolationType)) && (violChanged || violTypeChanged || plateChanged || occChanged)) {
                 const auditLogId = new mongoose.Types.ObjectId();
                 dbWritePromises.push(SlotAuditLog.create({
                   _id: auditLogId,
                   slotId: slotDoc._id,
                   slotCode: slotDoc.slotNumber,
                   floorId: targetFloorId,
-                  changeType: 'VIOLATION_DETECTED',
+                  changeType: ['OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(newViolationType) ? 'WARNING_ISSUED' : 'VIOLATION_DETECTED',
                   violationType: newViolationType,
-                  detectedPlate: newPlate,
+                  detectedPlate: newPlate || scanned.expectedPlate || null,
                   expectedSlot: scanned.expectedSlot || null,
                   expectedPlate: scanned.expectedPlate || null,
                   // Snapshots are uploaded to Cloudinary asynchronously (or capped fallback) to prevent MongoDB bloat
@@ -1543,41 +1583,55 @@ If isParkingLotScene is false:
                     status: 'RESOLVED',
                     resolutionAction: 'AUTO_CLEARED_BY_SCAN',
                     resolutionNote: 'Vehicle has vacated the slot or was resolved in the latest scan.',
-                    resolvedAt: new Date(),
+                    resolvedAt: nowDate,
                   }
                 ));
 
-                if (!newOccupied && occChanged) {
+                if (!newOccupied && (occChanged || violTypeChanged)) {
+                  const leftPlate = currObs.detectedPlate || scanned.expectedPlate || null;
                   dbWritePromises.push(SlotAuditLog.create({
                     slotId: slotDoc._id,
                     slotCode: slotDoc.slotNumber,
                     floorId: targetFloorId,
                     changeType: 'OCCUPANCY_CHANGED',
-                    detectedPlate: currObs.detectedPlate || null,
+                    detectedPlate: leftPlate,
+                    evidenceSnapshot: cropImg || null,
                     status: 'RESOLVED',
                     resolutionAction: 'VEHICLE_LEFT',
-                    resolutionNote: currObs.detectedPlate
-                      ? `Vehicle ${currObs.detectedPlate} has left the slot; slot is now available`
-                      : 'Vehicle has left the slot; slot is now available',
-                    resolvedAt: new Date(),
+                    resolutionNote: newViolationType === 'EXITING_TO_GATE'
+                      ? `Vehicle ${leftPlate || ''} left slot and is heading to exit gate`
+                      : (leftPlate ? `Vehicle ${leftPlate} has left the slot; slot is now available` : 'Vehicle has left the slot; slot is now available'),
+                    resolvedAt: nowDate,
+                    sessionId: scanned.session?._id || null,
                   }));
                 }
-              } else if (occChanged || plateChanged) {
+              } else if (occChanged || plateChanged || (violTypeChanged && newViolationType !== 'MISPLACED_HELD')) {
+                const eventPlate = newPlate || (newOccupied ? null : (currObs.detectedPlate || scanned.expectedPlate || null));
+                let actionCode = newOccupied ? 'VEHICLE_PARKED' : 'VEHICLE_LEFT';
+                let noteText = newOccupied
+                  ? (newPlate ? `Vehicle ${newPlate} parked in slot` : 'Recorded vehicle parked in slot')
+                  : (eventPlate ? `Vehicle ${eventPlate} has left the slot; slot is now available` : 'Slot is now available');
+
+                if (!newOccupied && newViolationType === 'EXITING_TO_GATE') {
+                  actionCode = 'VEHICLE_LEFT';
+                  noteText = `Vehicle ${eventPlate || ''} left slot and is heading to exit gate`;
+                } else if (!newOccupied && newViolationType === 'CHECKED_IN_PENDING_PARK') {
+                  actionCode = 'CHECKIN_IN_TRANSIT';
+                  noteText = `Vehicle ${eventPlate || ''} checked in at gate; en route to slot ${slotDoc.slotNumber}`;
+                }
+
                 dbWritePromises.push(SlotAuditLog.create({
                   slotId: slotDoc._id,
                   slotCode: slotDoc.slotNumber,
                   floorId: targetFloorId,
                   changeType: 'OCCUPANCY_CHANGED',
-                  detectedPlate: newPlate || (newOccupied ? null : currObs.detectedPlate),
+                  detectedPlate: eventPlate,
                   evidenceSnapshot: cropImg || null,
                   status: 'RESOLVED',
-                  resolutionAction: newOccupied ? 'VEHICLE_PARKED' : 'VEHICLE_LEFT',
-                  resolutionNote: newOccupied
-                    ? (newPlate ? `Vehicle ${newPlate} parked in slot` : 'Recorded vehicle parked in slot')
-                    : (newViolationType === 'EXITING_TO_GATE'
-                      ? `Vehicle ${currObs.detectedPlate || scanned.expectedPlate || ''} left slot and is heading to exit gate`
-                      : (currObs.detectedPlate ? `Vehicle ${currObs.detectedPlate} has left the slot; slot is now available` : 'Vehicle has left the slot; slot is now available')),
-                  resolvedAt: new Date(),
+                  resolutionAction: actionCode,
+                  resolutionNote: noteText,
+                  resolvedAt: nowDate,
+                  sessionId: scanned.session?._id || null,
                 }));
               }
             } else {
@@ -2936,6 +2990,438 @@ exports.sendViolationEmail = async (req, res) => {
   } catch (err) {
     console.error('sendViolationEmail error:', err);
     res.status(500).json({ success: false, message: `Email error: ${err.message}` });
+  }
+};
+
+// Helper: safely upload optional camera snapshot to Cloudinary without crashing if offline
+const uploadEvidenceSafe = async (rawImg, folder = 'valo_parking/slot_confirmations') => {
+  if (!rawImg || typeof rawImg !== 'string') return null;
+  const trimmed = rawImg.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+  if (trimmed.startsWith('data:image')) {
+    try {
+      const cloudinary = require('../config/cloudinary');
+      const res = await cloudinary.uploader.upload(trimmed, { folder, resource_type: 'image' });
+      return res?.secure_url || trimmed;
+    } catch (err) {
+      console.warn('[AI Staff Resolution] Cloudinary upload fallback:', err.message);
+      return trimmed.length <= 200000 ? trimmed : null;
+    }
+  }
+  return null;
+};
+
+/**
+ * @desc    Staff confirms a vehicle has parked at an actual slot (with optional camera snapshot saved to that slot's history)
+ * @route   POST /api/ai/confirm-parked
+ * @access  Staff / Admin
+ */
+exports.confirmSlotParked = async (req, res) => {
+  try {
+    const { sessionId, assignedSlotCode, actualSlotCode, floorId, evidenceImage } = req.body || {};
+    const targetCode = String(actualSlotCode || assignedSlotCode || '').trim().toUpperCase();
+    if (!targetCode) {
+      return res.status(400).json({ success: false, message: 'Actual parking slot code is required.' });
+    }
+
+    const Session = require('../models/Session');
+    const Slot = require('../models/Slot');
+    const SlotAuditLog = require('../models/SlotAuditLog');
+
+    let session = sessionId ? await Session.findById(sessionId) : null;
+    if (!session && assignedSlotCode) {
+      const filter = { parkingSlot: String(assignedSlotCode).trim().toUpperCase(), status: 'active' };
+      if (floorId) filter.floorId = floorId;
+      session = await Session.findOne(filter);
+    }
+    if (!session || session.status !== 'active') {
+      return res.status(404).json({ success: false, message: 'Active parking session not found.' });
+    }
+
+    const targetFloorId = floorId || session.floorId;
+    const actualSlotDoc = await Slot.findOne({
+      slotNumber: targetCode,
+      ...(targetFloorId ? { floorID: targetFloorId } : {}),
+    });
+    if (!actualSlotDoc) {
+      return res.status(404).json({ success: false, message: `Parking slot ${targetCode} not found on this floor.` });
+    }
+    if (actualSlotDoc.status === 'maintenance') {
+      return res.status(400).json({ success: false, message: `Slot ${targetCode} is currently under maintenance.` });
+    }
+
+    const now = new Date();
+    const oldSlotCode = String(session.parkingSlot || assignedSlotCode || '').trim().toUpperCase();
+    const uploadedSnapshot = await uploadEvidenceSafe(evidenceImage, 'valo_parking/slot_confirmations');
+    const staffName = req.user?.fullName || req.user?.username || 'Staff';
+
+    // If vehicle actually parked in a different slot than originally assigned, release old slot
+    if (oldSlotCode && oldSlotCode !== targetCode) {
+      const oldSlotDoc = await Slot.findOne({
+        slotNumber: oldSlotCode,
+        ...(targetFloorId ? { floorID: targetFloorId } : {}),
+      });
+      if (oldSlotDoc) {
+        await Slot.updateOne(
+          { _id: oldSlotDoc._id },
+          {
+            $set: {
+              status: oldSlotDoc.status === 'maintenance' ? 'maintenance' : 'available',
+              'aiObservation.occupied': false,
+              'aiObservation.detectedPlate': null,
+              'aiObservation.isViolation': false,
+              'aiObservation.violationType': null,
+              'aiObservation.expectedSlot': null,
+              'aiObservation.expectedPlate': null,
+              'aiObservation.violationMessage': null,
+              'aiObservation.sessionId': null,
+              'aiObservation.exitingSince': null,
+              'aiObservation.overdueSince': null,
+              'aiObservation.evidenceSnapshot': null,
+            },
+          }
+        );
+        await SlotAuditLog.updateMany(
+          { slotId: oldSlotDoc._id, status: 'PENDING' },
+          {
+            status: 'RESOLVED',
+            resolutionAction: 'REASSIGN_SLOT',
+            resolutionNote: `Vehicle ${session.licensePlate} confirmed parked at slot ${targetCode} by ${staffName}.`,
+            resolvedBy: req.user?._id || null,
+            resolverName: staffName,
+            resolvedAt: now,
+          }
+        );
+      }
+      session.parkingSlot = targetCode;
+      await session.save();
+    }
+
+    // Update target slot to OCCUPIED_VALID
+    await Slot.updateOne(
+      { _id: actualSlotDoc._id },
+      {
+        $set: {
+          status: 'occupied',
+          'aiObservation.occupied': true,
+          'aiObservation.detectedPlate': session.licensePlate,
+          'aiObservation.confidence': 1.0,
+          'aiObservation.isViolation': false,
+          'aiObservation.violationType': null,
+          'aiObservation.expectedSlot': targetCode,
+          'aiObservation.expectedPlate': session.licensePlate,
+          'aiObservation.violationMessage': null,
+          'aiObservation.sessionId': session._id,
+          'aiObservation.exitingSince': null,
+          'aiObservation.overdueSince': null,
+          'aiObservation.lastScannedAt': now,
+          ...(uploadedSnapshot ? { 'aiObservation.evidenceSnapshot': uploadedSnapshot } : {}),
+        },
+      }
+    );
+
+    await SlotAuditLog.updateMany(
+      { slotId: actualSlotDoc._id, status: 'PENDING' },
+      {
+        status: 'RESOLVED',
+        resolutionAction: 'STAFF_CONFIRMED_PARKED',
+        resolutionNote: `Staff ${staffName} confirmed vehicle ${session.licensePlate} parked at slot ${targetCode}.`,
+        resolvedBy: req.user?._id || null,
+        resolverName: staffName,
+        resolvedAt: now,
+      }
+    );
+
+    await SlotAuditLog.create({
+      slotId: actualSlotDoc._id,
+      slotCode: actualSlotDoc.slotNumber,
+      floorId: actualSlotDoc.floorID,
+      changeType: 'OCCUPANCY_CHANGED',
+      detectedPlate: session.licensePlate,
+      expectedSlot: targetCode,
+      expectedPlate: session.licensePlate,
+      evidenceSnapshot: uploadedSnapshot || null,
+      status: 'RESOLVED',
+      resolutionAction: 'VEHICLE_PARKED',
+      resolutionNote: `Staff ${staffName} confirmed vehicle ${session.licensePlate} parked at slot ${targetCode}.`,
+      resolvedBy: req.user?._id || null,
+      resolverName: staffName,
+      resolvedAt: now,
+      sessionId: session._id,
+    });
+
+    const io = req.app.get('io');
+    if (io) io.emit('parking:slots_updated', { source: 'staff_confirm_parked', slotCode: targetCode });
+
+    return res.status(200).json({
+      success: true,
+      message: `Confirmed vehicle ${session.licensePlate} parked at slot ${targetCode}.`,
+      data: { slotCode: targetCode, licensePlate: session.licensePlate, evidenceSnapshot: uploadedSnapshot },
+    });
+  } catch (err) {
+    console.error('confirmSlotParked error:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Failed to confirm parked vehicle.' });
+  }
+};
+
+/**
+ * @desc    Cancel a hanging IN_TRANSIT / OVERDUE_TRANSIT session with mandatory reason -> logged to Gate History (no photo)
+ * @route   POST /api/ai/cancel-hanging-session
+ * @access  Staff / Admin
+ */
+exports.cancelHangingSession = async (req, res) => {
+  try {
+    const { sessionId, slotCode, floorId, reason } = req.body || {};
+    const trimmedReason = String(reason || '').trim();
+    if (!trimmedReason) {
+      return res.status(400).json({ success: false, message: 'A cancellation reason is required.' });
+    }
+
+    const Session = require('../models/Session');
+    const Slot = require('../models/Slot');
+    const SlotAuditLog = require('../models/SlotAuditLog');
+    const BarrierAuditLog = require('../models/BarrierAuditLog');
+
+    let session = sessionId ? await Session.findById(sessionId) : null;
+    if (!session && slotCode) {
+      const filter = { parkingSlot: String(slotCode).trim().toUpperCase(), status: 'active' };
+      if (floorId) filter.floorId = floorId;
+      session = await Session.findOne(filter);
+    }
+    if (!session || session.status !== 'active') {
+      return res.status(404).json({ success: false, message: 'Active parking session not found.' });
+    }
+
+    const now = new Date();
+    const targetCode = String(slotCode || session.parkingSlot || '').trim().toUpperCase();
+    const targetFloorId = floorId || session.floorId;
+    const staffName = req.user?.fullName || req.user?.username || 'Staff';
+
+    session.status = 'cancelled';
+    session.checkOutTime = now;
+    session.notes = trimmedReason;
+    await session.save();
+
+    if (targetCode) {
+      const slotDoc = await Slot.findOne({
+        slotNumber: targetCode,
+        ...(targetFloorId ? { floorID: targetFloorId } : {}),
+      });
+      if (slotDoc) {
+        await Slot.updateOne(
+          { _id: slotDoc._id },
+          {
+            $set: {
+              status: slotDoc.status === 'maintenance' ? 'maintenance' : 'available',
+              'aiObservation.occupied': false,
+              'aiObservation.detectedPlate': null,
+              'aiObservation.isViolation': false,
+              'aiObservation.violationType': null,
+              'aiObservation.expectedSlot': null,
+              'aiObservation.expectedPlate': null,
+              'aiObservation.violationMessage': null,
+              'aiObservation.sessionId': null,
+              'aiObservation.exitingSince': null,
+              'aiObservation.overdueSince': null,
+              'aiObservation.evidenceSnapshot': null,
+            },
+          }
+        );
+        await SlotAuditLog.updateMany(
+          { slotId: slotDoc._id, status: 'PENDING' },
+          {
+            status: 'DISMISSED',
+            resolutionAction: 'SESSION_CANCELLED',
+            resolutionNote: `Hanging session cancelled at gate by ${staffName}: ${trimmedReason}`,
+            resolvedBy: req.user?._id || null,
+            resolverName: staffName,
+            resolvedAt: now,
+          }
+        );
+      }
+    }
+
+    // Record in Gate History (BarrierAuditLog) WITHOUT photo as requested
+    await BarrierAuditLog.create({
+      gate: 'ENTRY_1',
+      action: 'cancel_session',
+      reason: 'HANGING_SESSION_CANCELLED',
+      notes: `Slot ${targetCode || 'N/A'} | ${trimmedReason}`,
+      licensePlate: session.licensePlate || '',
+      staffId: req.user?._id || null,
+      staffName,
+      evidenceImage: '',
+    });
+
+    const io = req.app.get('io');
+    if (io) io.emit('parking:slots_updated', { source: 'cancel_hanging_session', slotCode: targetCode });
+
+    return res.status(200).json({
+      success: true,
+      message: `Session for ${session.licensePlate} cancelled and logged to Gate History.`,
+    });
+  } catch (err) {
+    console.error('cancelHangingSession error:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Failed to cancel hanging session.' });
+  }
+};
+
+/**
+ * @desc    Resolve an OVERDUE_EXIT slot (either STILL_PARKED with camera snapshot, or FORCE_CHECKOUT logged to Gate History)
+ * @route   POST /api/ai/resolve-overdue-exit
+ * @access  Staff / Admin
+ */
+exports.resolveOverdueExit = async (req, res) => {
+  try {
+    const { sessionId, slotCode, floorId, resolutionType, reason, evidenceImage } = req.body || {};
+    const targetCode = String(slotCode || '').trim().toUpperCase();
+    const type = String(resolutionType || '').trim().toUpperCase();
+
+    if (!['STILL_PARKED', 'FORCE_CHECKOUT'].includes(type)) {
+      return res.status(400).json({ success: false, message: 'Invalid resolutionType. Must be STILL_PARKED or FORCE_CHECKOUT.' });
+    }
+
+    const Session = require('../models/Session');
+    const Slot = require('../models/Slot');
+    const SlotAuditLog = require('../models/SlotAuditLog');
+    const BarrierAuditLog = require('../models/BarrierAuditLog');
+
+    let session = sessionId ? await Session.findById(sessionId) : null;
+    if (!session && targetCode) {
+      const filter = { parkingSlot: targetCode, status: 'active' };
+      if (floorId) filter.floorId = floorId;
+      session = await Session.findOne(filter);
+    }
+    if (!session || session.status !== 'active') {
+      return res.status(404).json({ success: false, message: 'Active parking session not found.' });
+    }
+
+    const now = new Date();
+    const targetFloorId = floorId || session.floorId;
+    const staffName = req.user?.fullName || req.user?.username || 'Staff';
+    const slotDoc = targetCode
+      ? await Slot.findOne({ slotNumber: targetCode, ...(targetFloorId ? { floorID: targetFloorId } : {}) })
+      : null;
+
+    if (type === 'STILL_PARKED') {
+      const uploadedSnapshot = await uploadEvidenceSafe(evidenceImage, 'valo_parking/slot_confirmations');
+      if (slotDoc) {
+        await Slot.updateOne(
+          { _id: slotDoc._id },
+          {
+            $set: {
+              status: 'occupied',
+              'aiObservation.occupied': true,
+              'aiObservation.detectedPlate': session.licensePlate,
+              'aiObservation.isViolation': false,
+              'aiObservation.violationType': null,
+              'aiObservation.violationMessage': null,
+              'aiObservation.exitingSince': null,
+              'aiObservation.overdueSince': null,
+              'aiObservation.lastScannedAt': now,
+              ...(uploadedSnapshot ? { 'aiObservation.evidenceSnapshot': uploadedSnapshot } : {}),
+            },
+          }
+        );
+        await SlotAuditLog.updateMany(
+          { slotId: slotDoc._id, status: 'PENDING' },
+          {
+            status: 'RESOLVED',
+            resolutionAction: 'STAFF_CONFIRMED_PARKED',
+            resolutionNote: `Staff ${staffName} verified vehicle ${session.licensePlate} is still parked in slot ${targetCode}.`,
+            resolvedBy: req.user?._id || null,
+            resolverName: staffName,
+            resolvedAt: now,
+          }
+        );
+        await SlotAuditLog.create({
+          slotId: slotDoc._id,
+          slotCode: slotDoc.slotNumber,
+          floorId: slotDoc.floorID,
+          changeType: 'OCCUPANCY_CHANGED',
+          detectedPlate: session.licensePlate,
+          evidenceSnapshot: uploadedSnapshot || null,
+          status: 'RESOLVED',
+          resolutionAction: 'VEHICLE_PARKED',
+          resolutionNote: `Staff ${staffName} confirmed vehicle ${session.licensePlate} is still parked in slot ${targetCode}.`,
+          resolvedBy: req.user?._id || null,
+          resolverName: staffName,
+          resolvedAt: now,
+          sessionId: session._id,
+        });
+      }
+
+      const io = req.app.get('io');
+      if (io) io.emit('parking:slots_updated', { source: 'resolve_overdue_exit_still_parked', slotCode: targetCode });
+
+      return res.status(200).json({
+        success: true,
+        message: `Slot ${targetCode} restored to Occupied for ${session.licensePlate}.`,
+      });
+    }
+
+    // FORCE_CHECKOUT
+    const trimmedReason = String(reason || '').trim() || 'Verified vehicle exited gate during overdue exit check.';
+    session.status = 'completed';
+    session.checkOutTime = now;
+    session.notes = trimmedReason;
+    await session.save();
+
+    if (slotDoc) {
+      await Slot.updateOne(
+        { _id: slotDoc._id },
+        {
+          $set: {
+            status: slotDoc.status === 'maintenance' ? 'maintenance' : 'available',
+            'aiObservation.occupied': false,
+            'aiObservation.detectedPlate': null,
+            'aiObservation.isViolation': false,
+            'aiObservation.violationType': null,
+            'aiObservation.expectedSlot': null,
+            'aiObservation.expectedPlate': null,
+            'aiObservation.violationMessage': null,
+            'aiObservation.sessionId': null,
+            'aiObservation.exitingSince': null,
+            'aiObservation.overdueSince': null,
+            'aiObservation.evidenceSnapshot': null,
+          },
+        }
+      );
+      await SlotAuditLog.updateMany(
+        { slotId: slotDoc._id, status: 'PENDING' },
+        {
+          status: 'RESOLVED',
+          resolutionAction: 'CHECKOUT_RELEASED',
+          resolutionNote: `Force checkout by ${staffName}: ${trimmedReason}`,
+          resolvedBy: req.user?._id || null,
+          resolverName: staffName,
+          resolvedAt: now,
+        }
+      );
+    }
+
+    await BarrierAuditLog.create({
+      gate: 'EXIT_1',
+      action: 'force_checkout',
+      reason: 'OVERDUE_EXIT_RESOLVED',
+      notes: `Slot ${targetCode || 'N/A'} | ${trimmedReason}`,
+      licensePlate: session.licensePlate || '',
+      staffId: req.user?._id || null,
+      staffName,
+      evidenceImage: '',
+    });
+
+    const io = req.app.get('io');
+    if (io) io.emit('parking:slots_updated', { source: 'resolve_overdue_exit_checkout', slotCode: targetCode });
+
+    return res.status(200).json({
+      success: true,
+      message: `Session for ${session.licensePlate} closed at exit gate and slot ${targetCode} released.`,
+    });
+  } catch (err) {
+    console.error('resolveOverdueExit error:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Failed to resolve overdue exit.' });
   }
 };
 

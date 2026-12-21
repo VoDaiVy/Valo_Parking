@@ -351,8 +351,10 @@ export default function ParkingMapViewer({ floors, currentFloorId, onFloorSelect
           : (selectedSlotId === slotCode || selectedSlotId === `${floorId}:${slotCode}` || selectedSlotId === `${normalizedFloorId}:${normalizedSlotCode}`);
         if (liveSlotMap) {
           const slot = liveSlotMap.get(lookupKey);
-          const reason = slot?.availabilityReason || 'unknown';
-          const isBookable = slot && isLiveParkingSlotBookable(slot, vehicleType === 'electric_car');
+          const liveReason = slot?.availabilityReason || 'unknown';
+          const reason = allowScheduledAvailabilityOverride && availableSlotMap?.[lookupKey]
+            && ['booked', 'held'].includes(liveReason) ? 'available' : liveReason;
+          const isBookable = slot && isLiveParkingSlotBookable({ ...slot, availabilityReason: reason }, vehicleType === 'electric_car');
           return (
             <SlotElement
               key={el.id}

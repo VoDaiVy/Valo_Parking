@@ -1,6 +1,11 @@
 const mongoose = require("mongoose");
 const schema = new mongoose.Schema(
   {
+    tierMode: { type: String, enum: ['recurrence', 'elapsed_time'] },
+    tierIndex: { type: Number, min: 0 },
+    tierAfterMinutes: { type: Number, min: 0 },
+    nextEscalationAt: Date,
+    escalationHistory: [mongoose.Schema.Types.Mixed],
     episodeKey: { type: String, required: true },
     active: { type: Boolean, default: true },
     logId: {
@@ -51,6 +56,7 @@ const schema = new mongoose.Schema(
     revision: { type: Number, default: 0 },
     violationId: { type: mongoose.Schema.Types.ObjectId, ref: "Violation" },
     issueKey: String,
+    confirmationKeys: [String],
     dispute: {
       message: String,
       status: { type: String, enum: ["open", "upheld", "cancelled"] },

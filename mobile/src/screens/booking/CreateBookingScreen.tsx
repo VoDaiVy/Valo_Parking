@@ -37,6 +37,7 @@ import type { CustomerTabParamList } from '@/navigation/CustomerNavigator';
 import { vehiclesService } from '@/services/api/vehicles';
 import { ParkingMap2D } from '@/components/booking/ParkingMap2D';
 import bookingService from '@/services/BookingService';
+import type { AdjacentBookingNotice } from '@/services/BookingService';
 import parkingFloorService from '@/services/ParkingFloorService';
 import type { AvailableSlot, ParkingFloor, Service } from '@/types/booking.types';
 import type { Vehicle } from '@/types/models';
@@ -906,6 +907,9 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
   const [step, setStep] = useState(0);
   const [vehicleConflictError, setVehicleConflictError] = useState('');
   const [checkingVehicle, setCheckingVehicle] = useState(false);
+  const [adjacentBookingNotice, setAdjacentBookingNotice] = useState<AdjacentBookingNotice | null>(null);
+  const [earlyArrivalPolicyVisible, setEarlyArrivalPolicyVisible] = useState(false);
+  const [adjacentMoveAcknowledged, setAdjacentMoveAcknowledged] = useState(false);
   const vehicleCheckRequest = useRef(0);
   const vehicleCheckKey = `${selectedVehicleId}|${manualPlate}|${startTime.getTime()}|${endTime.getTime()}`;
   const vehicleCheckKeyRef = useRef(vehicleCheckKey);
@@ -913,6 +917,9 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
   useEffect(() => {
     vehicleCheckRequest.current += 1;
     setVehicleConflictError('');
+    setAdjacentBookingNotice(null);
+    setEarlyArrivalPolicyVisible(false);
+    setAdjacentMoveAcknowledged(false);
     setCheckingVehicle(false);
     return () => { vehicleCheckRequest.current += 1; };
   }, [vehicleCheckKey]);
@@ -1088,6 +1095,15 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
   }, [availableSlots, isLoading, selectedSlot]);
 
   useEffect(() => {
+    if (!adjacentBookingNotice?.isSameSlotAvailable || selectedSlot) return;
+    const sameSlot = availableSlots.find((slot) => String(slot.floorId) === String(adjacentBookingNotice.existingFloorId)
+      && slot.slotCode.toUpperCase() === adjacentBookingNotice.existingSlot.toUpperCase());
+    if (!sameSlot) return;
+    setSelectedFloor(parkingFloors.find((floor) => String(floor._id || floor.id) === String(sameSlot.floorId)) || null);
+    setSelectedSlot(sameSlot);
+  }, [adjacentBookingNotice, availableSlots, parkingFloors, selectedSlot]);
+
+  useEffect(() => {
     if (!selectedSlot || dbSlots === null) return;
     const dbSlot = dbSlots.find(
       (slot) => String(slot.slotNumber || '').toUpperCase() === selectedSlot.slotCode.toUpperCase(),
@@ -1136,10 +1152,14 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
   );
   const timeError = validateBookingTime(startTime, endTime, clockNow);
   const plateError = validateBookingVehicle(selectedVehicleId, manualPlate, Boolean(selectedVehicle));
+  const selectedDifferentFromAdjacent = Boolean(adjacentBookingNotice && selectedSlot
+    && (String(selectedSlot.floorId) !== String(adjacentBookingNotice.existingFloorId)
+      || selectedSlot.slotCode.toUpperCase() !== adjacentBookingNotice.existingSlot.toUpperCase()));
   const spaceError = isLoading ? 'Loading available spaces...'
     : error ? 'Unable to verify spaces. Please retry.'
     : !selectedSlot ? 'Choose an available space to continue.'
-    : membershipBlocksRegisteredVehicle ? 'Please use your membership space first.' : '';
+    : membershipBlocksRegisteredVehicle ? 'Please use your membership space first.'
+    : selectedDifferentFromAdjacent && !adjacentMoveAcknowledged ? 'Confirm that you will move the vehicle between the adjacent bookings.' : '';
   const voucher = vouchers.find((item) => item._id === selectedVoucherId);
   const rewardError = selectedVoucherId && (!voucher || voucher.status !== 'available' || voucher.bookingId || cart.items.some((item) => item.voucherId === selectedVoucherId) || new Date(voucher.expiresAt).getTime() <= clockNow)
     ? 'This voucher is unavailable. Choose another voucher or no voucher.'
@@ -1161,7 +1181,7 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
     setCheckingVehicle(true);
     setVehicleConflictError('');
     try {
-      await bookingService.validateVehicleAvailability({
+      const preflight = await bookingService.validateVehicleAvailability({
         ...(selectedVehicleId === 'manual'
           ? { licensePlate: normalizeLicensePlate(manualPlate) }
           : { vehicleId: selectedVehicleId || undefined }),
@@ -1169,6 +1189,9 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
         endTime: endTime.toISOString(),
       });
       if (vehicleCheckRequest.current !== request || vehicleCheckKeyRef.current !== checkKey) return;
+      setAdjacentBookingNotice(preflight.data?.adjacentBookingNotice || null);
+      setEarlyArrivalPolicyVisible(Boolean(preflight.data?.earlyArrivalPolicy));
+      setAdjacentMoveAcknowledged(false);
       setStep(next);
     } catch (cause) {
       if (vehicleCheckRequest.current !== request || vehicleCheckKeyRef.current !== checkKey) return;
@@ -1274,6 +1297,14 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
         serviceIds: selectedServiceIds, voucherId: selectedVoucherId || undefined,
         plateLabel: plate, floorLabel: selectedFloor?.name || selectedSlot.floorName || '',
         voucherLabel: vouchers.find((v) => v._id === selectedVoucherId)?.benefitSnapshot.name,
+        ...(adjacentBookingNotice ? {
+          adjacentBookingAcknowledgement: {
+            existingBookingId: adjacentBookingNotice.existingBookingId,
+            relation: adjacentBookingNotice.relation,
+            selectedSameSlot: !selectedDifferentFromAdjacent,
+            acknowledgedMoveRequired: selectedDifferentFromAdjacent && adjacentMoveAcknowledged,
+          },
+        } : {}),
       };
       if (mode === 'direct') {
         navigation.push('BookingCart', { directItem: item });
@@ -1392,6 +1423,26 @@ export const CreateBookingScreen = ({ navigation, route }: Props) => {
             onSelectSlot={setSelectedSlot}
           />
           {spaceError ? <Text accessibilityLiveRegion="polite" style={styles.inlineError}>{translateUi(spaceError)}</Text> : null}
+          {adjacentBookingNotice ? <View style={workflow.panel}>
+            <Text style={workflow.title}>{translateUi('Adjacent booking')}</Text>
+            <Text style={workflow.body}>
+              {translateUi('This vehicle already has space')} {adjacentBookingNotice.existingSlot}.{' '}
+              {translateUi('Gap')}: {adjacentBookingNotice.gapMinutes} {translateUi('minutes')}.
+              {adjacentBookingNotice.isSameSlotAvailable
+                ? ` ${translateUi('The same space is available and has been prioritized.')}`
+                : ` ${translateUi('The old space is unavailable; move the vehicle before the next booking starts.')}`}
+            </Text>
+            {adjacentBookingNotice.requiresGraceMoveNotice && adjacentBookingNotice.graceEntryTime ? <Text style={workflow.body}>
+              {translateUi('Move to the following booking space at')} {new Date(adjacentBookingNotice.graceEntryTime).toLocaleString()}.
+            </Text> : null}
+            {selectedDifferentFromAdjacent ? <WorkflowChip selected={adjacentMoveAcknowledged} onPress={() => setAdjacentMoveAcknowledged((value) => !value)}>
+              {translateUi('I confirm that I will move the vehicle on time')}
+            </WorkflowChip> : null}
+          </View> : null}
+          {earlyArrivalPolicyVisible ? <View style={workflow.panel}>
+            <Text style={workflow.title}>{translateUi('Early-arrival policy')}</Text>
+            <Text style={workflow.body}>{translateUi('Up to 15 minutes is free; 16–30 minutes adds 10%; 31–60 minutes adds 30%; over 60 minutes charges 100% of early blocks. Settled at checkout.')}</Text>
+          </View> : null}
           </> : null}
 
           {step === 2 ? <>

@@ -1,6 +1,7 @@
 import { validDate, validTime } from './aiBookingValidation.js';
 import { isValidLicensePlate, normalizeLicensePlate } from './licensePlate.js';
 import { localizeAiBookingMessage } from './aiBookingMessages.js';
+import { findPreviousBookingForExtension } from './bookingContinuation.js';
 import { MIN_BOOKING_DURATION_MINUTES, addBookingCalendarDays } from './bookingTimePolicy.js';
 
 export const MAX_AI_BOOKING_ITEMS = 5;
@@ -347,12 +348,18 @@ const bookingModificationPayload = (booking, edit) => {
 };
 
 export async function prepareAiExistingAction(intent, booking, gateway, edit = null) {
+  const payload = intent === 'MODIFY_BOOKING' ? bookingModificationPayload(booking, edit) : null;
+  const idempotencyKey = payload?.expectedPreviousEnd
+    ? (globalThis.crypto?.randomUUID?.() || `extension-${booking._id}-${Date.now()}`)
+    : null;
   const response = intent === 'MODIFY_BOOKING'
-    ? await gateway.quoteBookingTimeModification(booking._id, bookingModificationPayload(booking, edit))
+    ? payload.expectedPreviousEnd && typeof gateway.quoteBookingExtension === 'function'
+      ? await gateway.quoteBookingExtension(booking._id, payload)
+      : await gateway.quoteBookingTimeModification(booking._id, payload)
     : await gateway.getBookingCancellationQuote(booking._id);
   if (!response.ok) throw resultError(response, intent === 'MODIFY_BOOKING'
     ? 'Không thể tính chi phí sửa booking.' : 'Không thể tính tiền hoàn khi hủy.');
-  return response.data?.data || {};
+  return { ...(response.data?.data || {}), ...(idempotencyKey ? { idempotencyKey } : {}) };
 }
 
 export async function confirmAiExistingAction(intent, booking, edit, gateway, quote = null) {
@@ -361,13 +368,17 @@ export async function confirmAiExistingAction(intent, booking, edit, gateway, qu
     response = await gateway.cancelBooking(booking._id);
   } else if (intent === 'MODIFY_BOOKING') {
     const payload = bookingModificationPayload(booking, edit);
-    response = await gateway.extendBooking(booking._id, {
-      newStart: payload.newStart,
-      newEnd: payload.newEnd,
-      bookingSource: 'AI_QUICK',
-      ...(payload.expectedPreviousEnd ? { expectedPreviousEnd: payload.expectedPreviousEnd } : {}),
-      ...(quote?.newPrice !== undefined ? { expectedNewPrice: quote.newPrice } : {}),
-    });
+    response = payload.expectedPreviousEnd
+      ? await gateway.extendBooking(booking._id, {
+        newEnd: payload.newEnd,
+        expectedPreviousEnd: payload.expectedPreviousEnd,
+        expectedExtraAmount: quote?.extraAmount,
+        idempotencyKey: quote?.idempotencyKey,
+      })
+      : await gateway.modifyBookingTime(booking._id, {
+        ...payload,
+        ...(quote?.newPrice !== undefined ? { expectedNewPrice: quote.newPrice } : {}),
+      });
   } else {
     throw new Error('Thao tác booking không hợp lệ.');
   }
@@ -447,15 +458,34 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
         : `Xe ${request.vehicle.licensePlate}: từ ${request.startTime} đến ${request.endTime} chỉ có ${durationMinutes} phút, chưa đủ tối thiểu ${MIN_BOOKING_DURATION_MINUTES} phút. Giờ kết thúc sớm nhất là ${earliestTime} ngày ${dayLabel(earliestDate)}. Vui lòng nói lại giờ kết thúc.`);
     }
   }
+  const preflightBySourceIndex = new Map();
+  for (const request of requestSpecs) {
+    if (typeof gateway.validateBookingVehicleAvailability !== 'function') {
+      preflightBySourceIndex.set(request.sourceIndex, {});
+      continue;
+    }
+    const startTime = new Date(`${request.date}T${request.startTime}:00+07:00`).toISOString();
+    const endTime = new Date(`${request.endDate}T${request.endTime}:00+07:00`).toISOString();
+    const response = await gateway.validateBookingVehicleAvailability({
+      ...(request.vehicle.vehicleId
+        ? { vehicleId: request.vehicle.vehicleId }
+        : { licensePlate: request.vehicle.licensePlate }),
+      startTime,
+      endTime,
+    });
+    if (!response.ok) throw resultError(response, `Không thể kiểm tra lịch của xe ${request.vehicle.licensePlate}.`);
+    preflightBySourceIndex.set(request.sourceIndex, response.data?.data || {});
+  }
   if (!explicitItems.length && bookingVehicles.length > 1 && draft.slotCode) {
     return { conflicts: ['Không thể dùng cùng một ô cho nhiều xe. Vui lòng để trống ô đỗ để hệ thống xếp một ô riêng cho mỗi xe.'], days };
   }
-  const checkContinuation = offerContinuation && requestSpecs.length === 1;
+  const checkContinuation = offerContinuation;
   const bookingResult = await gateway.getMyBookings(checkContinuation ? { includeParkingStatus: true } : undefined);
   if (!bookingResult.ok) throw resultError(bookingResult, 'Không thể kiểm tra booking hiện tại.');
   const existing = bookingResult.data?.data || [];
   if (checkContinuation) {
-    const [request] = requestSpecs;
+    const multiVehicleContinuations = [];
+    for (const request of requestSpecs) {
     // The new slot and floor are preferences for a separate booking. The
     // preceding booking is identified by the plate and its actual end time.
     const start = new Date(`${request.date}T${request.startTime}:00+07:00`).toISOString();
@@ -464,17 +494,41 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
       && normalizePlate(booking.licensePlate) === normalizePlate(request.vehicle.licensePlate));
     const duplicate = sameVehicle.find((booking) => Date.parse(booking.scheduledStart) === Date.parse(start)
       && Date.parse(booking.scheduledEnd) === Date.parse(end));
-    if (duplicate) return { existingBooking: duplicate };
-    const adjacent = sameVehicle.filter((booking) => booking._id
-      && Date.parse(booking.scheduledEnd) === Date.parse(start));
-    const current = adjacent.find((booking) => booking.isCurrentlyParked === true
-      && ['ACTIVE', 'PAUSED'].includes(normalize(booking.status)))
-      || adjacent.find((booking) => booking.isOwnedByRequester === true && normalize(booking.status) === 'PAID');
+    if (duplicate) {
+      if (requestSpecs.length === 1) return { existingBooking: duplicate };
+      multiVehicleContinuations.push({ request, duplicate });
+      continue;
+    }
+    const adjacentNotice = preflightBySourceIndex.get(request.sourceIndex)?.adjacentBookingNotice;
+    const eligiblePrevious = findPreviousBookingForExtension(
+      sameVehicle,
+      request.vehicle.licensePlate,
+      start,
+      now
+    );
+    const current = adjacentNotice?.relation === 'AFTER_EXISTING' && adjacentNotice.gapMinutes <= 15
+      && String(eligiblePrevious?._id) === String(adjacentNotice.existingBookingId)
+      ? eligiblePrevious
+      : (!adjacentNotice ? eligiblePrevious : null);
     if (current) {
       const key = JSON.stringify([current._id, normalizePlate(current.licensePlate), start, end]);
       if (draft.assistantContext?.newBookingContinuationKey !== key) {
-        return { parkingContinuation: { booking: current, key, start, end } };
+        if (requestSpecs.length > 1) {
+          multiVehicleContinuations.push({ request, current });
+          continue;
+        }
+        return { parkingContinuation: { booking: current, key, start, end, previousEnd: current.scheduledEnd } };
       }
+    }
+    }
+    if (multiVehicleContinuations.length) {
+      const plates = [...new Set(multiVehicleContinuations.map(({ request }) => request.vehicle.licensePlate))].join(', ');
+      return {
+        conflicts: [draft.__language === 'en'
+          ? `Vehicle ${plates} has an existing or adjacent booking. Handle this vehicle separately first so you can explicitly choose to extend it or create a separate booking; the other vehicles have not been booked.`
+          : `Xe ${plates} đã có booking trùng hoặc liền kề. Hãy xử lý riêng xe này trước để chọn rõ gia hạn hay tạo booking riêng; các xe còn lại chưa được đặt.`],
+        days,
+      };
     }
   }
   const candidates = [];
@@ -532,6 +586,7 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
     const preferredFloor = normalize(request.floorName);
     const preferredZone = normalize(request.zoneName);
     const preferredSlot = normalize(request.slotCode);
+    const adjacentNotice = preflightBySourceIndex.get(request.sourceIndex)?.adjacentBookingNotice || null;
     const matchingZoneSlots = preferredZone ? compatibleSlots.filter((slot) => zoneMatches(slot, preferredZone)) : [];
     const zoneSlots = preferredZone
       ? (matchingZoneSlots.length
@@ -555,7 +610,11 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
         new Date(`${other.date}T${other.startTime}:00+07:00`),
         new Date(`${other.endDate}T${other.endTime}:00+07:00`));
     }));
-    const chosen = exact || (!preferredSlot ? chooseAutoSlot(autoSlots, seed, vehicleType) : null);
+    const adjacentSlot = !preferredSlot && adjacentNotice?.isSameSlotAvailable
+      ? autoSlots.find((slot) => String(slot.floorId) === String(adjacentNotice.existingFloorId)
+        && normalize(slot.slotCode) === normalize(adjacentNotice.existingSlot))
+      : null;
+    const chosen = exact || adjacentSlot || (!preferredSlot ? chooseAutoSlot(autoSlots, seed, vehicleType) : null);
     if (!chosen) {
       const language = draft.__language;
       const range = rangeInLanguage(request, language);
@@ -617,6 +676,8 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
       ...request, vehicle, vehicleType,
       startTime: startTime.toISOString(), endTime: endTime.toISOString(),
       slot: chosen, availableSlots: floorSlots,
+      adjacentBookingNotice: adjacentNotice,
+      earlyArrivalPolicy: preflightBySourceIndex.get(request.sourceIndex)?.earlyArrivalPolicy || null,
     });
   }
   if (conflicts.length || candidates.length !== requestSpecs.length) return { conflicts, bookingConflicts, suggestions, days };
@@ -637,6 +698,15 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
     endDate: candidate.endDate,
     bookingMode: candidate.bookingMode,
     floorName: candidate.slot.floorName,
+    ...(candidate.adjacentBookingNotice ? {
+      adjacentBookingAcknowledgement: {
+        existingBookingId: candidate.adjacentBookingNotice.existingBookingId,
+        relation: candidate.adjacentBookingNotice.relation,
+        selectedSameSlot: String(candidate.slot.floorId) === String(candidate.adjacentBookingNotice.existingFloorId)
+          && normalize(candidate.slot.slotCode) === normalize(candidate.adjacentBookingNotice.existingSlot),
+        acknowledgedMoveRequired: false,
+      },
+    } : {}),
   }));
   let quote = await gateway.quoteBulkBooking({ bookingSource: 'AI_QUICK', items });
   let itemErrors = quote.data?.data?.itemErrors || [];
@@ -699,6 +769,8 @@ export async function prepareAiBooking(draft, gateway, vehicles, now = Date.now(
   const durationMinutes = durations.every((duration) => duration === durations[0]) ? durations[0] : null;
   const suggestVipPackage = durations.some((duration) => duration > 7 * 24 * 60);
   return { items, days, bookingMode: 'CONTINUOUS', suggestVipPackage,
+    adjacentBookingNotices: candidates.map((candidate) => candidate.adjacentBookingNotice).filter(Boolean),
+    earlyArrivalPolicies: candidates.map((candidate) => candidate.earlyArrivalPolicy).filter(Boolean),
     durationMinutes, total, walletBalance: Number(wallet.data?.data?.balance || 0), quotes: quote.data.data.items,
     removedVoucherIndexes };
 }
@@ -723,7 +795,18 @@ export async function confirmAiBooking(preview, draft, gateway, vehicles, idempo
       idempotencyKey,
       bookingSource: 'AI_QUICK',
       expectedTotal: fresh.total,
-      items: fresh.items.map((item, index) => ({ ...item, holdId: holds[index] })),
+      items: fresh.items.map((item, index) => ({
+        ...item,
+        holdId: holds[index],
+        ...(item.adjacentBookingAcknowledgement ? {
+          adjacentBookingAcknowledgement: {
+            ...item.adjacentBookingAcknowledgement,
+            // The customer has now confirmed the preview that explicitly says
+            // a different space requires moving the vehicle on time.
+            acknowledgedMoveRequired: !item.adjacentBookingAcknowledgement.selectedSameSlot,
+          },
+        } : {}),
+      })),
     });
     if (!result.ok) throw resultError(result, 'Không thể tạo booking.');
     return { success: result.data?.data };

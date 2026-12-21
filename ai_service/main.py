@@ -108,8 +108,6 @@ else:
 # ---------------------------------------------------------
 # Scan Memory Cache for Temporal Voting & Smart Re-scan
 # ---------------------------------------------------------
-from scan_cache_policy import can_reuse_observation, observation_timestamp, observation_votes
-
 _scan_cache = {}
 _scan_cache_lock = threading.Lock()
 _alpr_infer_lock = threading.Lock()
@@ -2346,7 +2344,6 @@ async def scan_parking_slots(request: ScanSlotsRequest):
         slots_to_ocr = []
         skipped_empty = 0
         cache_hits = 0
-        reused_cache_slots = set()
 
         with _scan_cache_lock:
             cache_snapshot = {k: dict(v) for k, v in _scan_cache.items()}
@@ -2357,16 +2354,12 @@ async def scan_parking_slots(request: ScanSlotsRequest):
             cur_thumb = slot_thumbs.get(sc)
             prev = cache_snapshot.get(sc)
 
-            profile = fg_profiles.get(sc)
-            core_coverage = profile.get('core_fg') if profile is not None else None
-            if (prev and cur_thumb is not None and prev.get('thumb') is not None
-                    and can_reuse_observation(now, prev, has_yolo_plate, core_coverage)):
+            if prev and cur_thumb is not None and prev.get('thumb') is not None and (now - prev.get('timestamp', 0)) <= 10.0:
                 prev_res = prev.get('result', {})
                 if prev_res.get('occupied') and prev_res.get('plate'):
                     mad = float(np.mean(np.abs(cur_thumb - prev['thumb'])))
                     if mad < 4.5:
                         cached_results[sc] = dict(prev_res)
-                        reused_cache_slots.add(sc)
                         cache_hits += 1
                         continue
 
@@ -2548,16 +2541,18 @@ async def scan_parking_slots(request: ScanSlotsRequest):
             # Voting: tăng confidence nếu cùng biển số lặp lại qua nhiều lần scan
             with _scan_cache_lock:
                 prev = _scan_cache.get(sc, {})
-                reused = sc in reused_cache_slots and sc not in ocr_results_map
-                vote = observation_votes(prev, res.get('plate'), reused)
-                if not reused and res.get('plate') and prev.get('result', {}).get('plate') == res['plate']:
+                prev_plate = prev.get('result', {}).get('plate')
+                if res.get('plate') and prev_plate == res['plate']:
+                    vote = prev.get('vote_count', 0) + 1
                     res['confidence'] = min(0.99, res['confidence'] + 0.02 * vote)
+                else:
+                    vote = 1 if res.get('plate') else 0
 
                 _scan_cache[sc] = {
                     'result': res,
                     'hash': slot_hashes.get(sc, ''),
                     'thumb': slot_thumbs.get(sc),
-                    'timestamp': observation_timestamp(now, cache_snapshot.get(sc, {}), reused),
+                    'timestamp': now,
                     'vote_count': vote,
                 }
 

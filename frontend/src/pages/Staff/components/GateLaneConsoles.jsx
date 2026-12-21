@@ -128,7 +128,16 @@ export function EntryLaneConsole({
           </div>
 
           <div>
-            <label className="text-xs font-medium capitalize leading-5 text-white/75">{t('gateControlUi.phoneNumber')}</label>
+            <label className="text-xs font-medium capitalize leading-5 text-white/75">
+              {t('gateControlUi.phoneNumber')}{' '}
+              {!ctrl.verifyData?.isMonthly &&
+                !ctrl.verifyData?.hasPreBooking &&
+                !ctrl.verifyData?.isVIP &&
+                !ctrl.verifyData?.isRegisteredVehicle &&
+                !ctrl.verifyData?.upcomingBookingTooEarly?.requiresConfirmation && (
+                  <span className="text-red-400">*</span>
+                )}
+            </label>
             <input
               type="text"
               value={ctrl.phone}
@@ -140,7 +149,15 @@ export function EntryLaneConsole({
                 }
               }}
               onBlur={() => ctrl.plate && ctrl.phone && ctrl.verifyPlate(ctrl.plate, null, true, ctrl.phone.trim())}
-              placeholder={t('gateControlUi.customerPhoneOptional')}
+              placeholder={
+                !ctrl.verifyData?.isMonthly &&
+                !ctrl.verifyData?.hasPreBooking &&
+                !ctrl.verifyData?.isVIP &&
+                !ctrl.verifyData?.isRegisteredVehicle &&
+                !ctrl.verifyData?.upcomingBookingTooEarly?.requiresConfirmation
+                  ? 'Guest phone (required)'
+                  : t('gateControlUi.customerPhoneOptional')
+              }
               className="mt-1 h-10 w-full rounded-[8px] border border-white/15 bg-[#0d1117] px-3 text-sm font-normal text-white/90 placeholder:text-white/45 transition-colors duration-200 focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/10"
             />
           </div>
@@ -150,13 +167,15 @@ export function EntryLaneConsole({
         {ctrl.verifyData && (
           <div className={`p-3 rounded-xl border space-y-2 text-xs ${ctrl.verifyData.isActive || ctrl.verifyData.tooEarly
             ? 'bg-red-500/10 border-red-500/30 text-red-300'
-            : ctrl.verifyData.isPausedResume
-              ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-200'
-              : ctrl.verifyData.isMonthly
-                ? 'bg-purple-500/10 border-purple-500/30 text-purple-200'
-                : ctrl.verifyData.hasPreBooking
-                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                  : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+            : ctrl.verifyData.upcomingBookingTooEarly?.requiresConfirmation
+              ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+              : ctrl.verifyData.isPausedResume
+                ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-200'
+                : ctrl.verifyData.isMonthly
+                  ? 'bg-purple-500/10 border-purple-500/30 text-purple-200'
+                  : ctrl.verifyData.hasPreBooking
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
             }`}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -164,15 +183,17 @@ export function EntryLaneConsole({
                 <span className="font-bold text-[11px] truncate uppercase tracking-wider">
                   {ctrl.verifyData.isActive
                     ? 'Vehicle Already Inside Lot'
-                    : ctrl.verifyData.tooEarly
-                      ? (ctrl.verifyData.message || 'Arrived Before Booking Window')
-                      : ctrl.verifyData.isPausedResume
-                        ? `Paused Booking Resumed (${ctrl.verifyData.remainingHours || 0}h ${ctrl.verifyData.remainingMinutes || 0}m left)`
-                        : ctrl.verifyData.hasPreBooking
-                          ? 'Pre-booked Customer'
-                          : ctrl.verifyData.isMonthly
-                            ? `VIP Member (${ctrl.verifyData.membershipType || 'Monthly Pass'})`
-                            : 'Walk-in Guest'}
+                    : ctrl.verifyData.upcomingBookingTooEarly?.requiresConfirmation
+                      ? `Early Booking Arrival (${ctrl.verifyData.upcomingBookingTooEarly.earlyMinutes}m early)`
+                      : ctrl.verifyData.tooEarly
+                        ? (ctrl.verifyData.message || 'Arrived Before Booking Window')
+                        : ctrl.verifyData.isPausedResume
+                          ? `Paused Booking Resumed (${ctrl.verifyData.remainingHours || 0}h ${ctrl.verifyData.remainingMinutes || 0}m left)`
+                          : ctrl.verifyData.hasPreBooking
+                            ? 'Pre-booked Customer'
+                            : ctrl.verifyData.isMonthly
+                              ? `VIP Member (${ctrl.verifyData.membershipType || 'Monthly Pass'})`
+                              : 'Walk-in Guest'}
                 </span>
               </div>
               <span className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[9px] font-bold uppercase shrink-0 border ${ctrl.verifyData.registeredVehicleInfo?.isRegisteredVehicle || ctrl.verifyData.isRegisteredVehicle
@@ -190,6 +211,32 @@ export function EntryLaneConsole({
                 )}
               </span>
             </div>
+
+            {ctrl.verifyData.upcomingBookingTooEarly?.requiresConfirmation && (() => {
+              const ctx = ctrl.verifyData.upcomingBookingTooEarly;
+              const startStr = ctx.scheduledStart
+                ? new Date(ctx.scheduledStart).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+                : '--:--';
+              const graceStr = ctx.graceEntryTime
+                ? new Date(ctx.graceEntryTime).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+                : '--:--';
+              const feeStr = Number(ctx.earlyFeeAmount || 0).toLocaleString('vi-VN');
+              return (
+                <div className="rounded-lg bg-amber-500/20 border border-amber-400/50 p-2.5 text-[11px] text-amber-100 space-y-1">
+                  <div className="flex items-center justify-between font-bold text-amber-300">
+                    <span>Booking Slot {ctx.parkingSlot} @ {startStr}</span>
+                    <span>+{feeStr} VND ({ctx.surchargePercent}%)</span>
+                  </div>
+                  <p className="text-amber-100/90 leading-relaxed">
+                    {ctx.bookedSlotAvailableNow
+                      ? `Slot ${ctx.parkingSlot} is free now. Clicking Check-in assigns ${ctx.parkingSlot} directly and settles ${feeStr} VND at checkout.`
+                      : ctx.canSwapFullWindow
+                        ? `Slot ${ctx.parkingSlot} is busy before ${startStr}. Select another available slot below to swap the booking cleanly.`
+                        : `Slot ${ctx.parkingSlot} is busy and no full-window swap is free. Select a temporary slot below (customer moves to ${ctx.parkingSlot} at ${graceStr}).`}
+                  </p>
+                </div>
+              );
+            })()}
 
             {ctrl.verifyData.isPausedResume && ctrl.verifyData.slotAutoReallocated && (
               <div className="rounded-lg bg-amber-500/20 border border-amber-400/40 p-2 text-[11px] text-amber-200 font-medium">
@@ -633,7 +680,7 @@ export function ExitLaneConsole({
         {ctrl.statusInfo && !ctrl.statusInfo.found && (
           <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-200 flex items-center gap-2">
             <AlertCircle size={14} className="shrink-0 text-red-400" />
-            <span>No active parking session found for plate <strong>{formatLicensePlateDisplay(ctrl.plate)}</strong> inside the lot.</span>
+            <span>{ctrl.statusInfo.message || `Unable to prepare checkout for ${formatLicensePlateDisplay(ctrl.plate)}. Refresh the session and retry.`}</span>
           </div>
         )}
       </div>
@@ -834,7 +881,14 @@ export function ExitLaneConsole({
           </div>
 
           {/* 5. Payment Methods & Cash Collection */}
-          {Number(ctrl.invoiceData.violationAmount || 0) > 0 && <div className="p-3 text-sm text-amber-300"><p>Parking fee: {formatGateCurrency(ctrl.invoiceData.parkingAmountToPay || 0)}</p>{(ctrl.invoiceData.violationCharges || []).map(charge => <p key={charge.violationId}>{charge.title}: {formatGateCurrency(charge.amount)}</p>)}</div>}
+          {Number(ctrl.invoiceData.violationAmount || 0) > 0 && <div className="space-y-2 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-sm">
+            <p className="flex justify-between gap-3 text-slate-300"><span>Parking fee</span><strong>{formatGateCurrency(ctrl.invoiceData.parkingAmountToPay || 0)}</strong></p>
+            {(ctrl.invoiceData.violationCharges || []).map(charge => <div key={charge.violationId} className="text-amber-300"><p className="flex justify-between gap-3"><span>{charge.title}</span><strong>{formatGateCurrency(charge.amount)}</strong></p>
+              {charge.rateBasisPoints && <p className="mt-1 text-xs text-slate-400">{charge.rateBasisPoints / 100}% × {formatGateCurrency(charge.calculationSnapshot?.parkingFeeBase?.amount || 0)}</p>}
+            </div>)}
+            <p className="flex justify-between gap-3 border-t border-white/10 pt-2 text-white"><span>Total to collect</span><strong>{formatGateCurrency(ctrl.invoiceData.totalAmount)}</strong></p>
+            <p className="text-xs leading-relaxed text-slate-400">Cash confirmation will close an unpaid checkout QR first. If bank payment is already received, verify that payment instead.</p>
+          </div>}
           {ctrl.invoiceData.totalAmount > 0 ? (
             <div className="space-y-2">
               {ctrl.invoiceData.canAutoPay && (

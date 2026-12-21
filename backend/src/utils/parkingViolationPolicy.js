@@ -73,24 +73,43 @@ function normalizeViolationRule(input = createDefaultViolationRule()) {
       type.tiers.length > 20
     )
       fail("Provide 1 to 20 recurrence tiers");
-    let previous = 0;
+    if (type.tierMode && !['elapsed_time', 'recurrence'].includes(type.tierMode)) fail('Invalid tier mode');
+    const timed = type.tierMode === 'elapsed_time';
+    let previous = timed ? -1 : 0;
+    let monetaryKind = null, previousValue = 0;
     const tiers = type.tiers.map((tier, index) => {
-      const fromOccurrence = integer(
-        tier.fromOccurrence,
-        1,
-        10000,
-        "Occurrence",
-      );
-      if (fromOccurrence <= previous || (index === 0 && fromOccurrence !== 1))
-        fail("Recurrence tiers must start at 1 and increase");
-      previous = fromOccurrence;
-      const amount = integer(tier.amount, 0, 50000000, "Amount");
-      if (amount !== 0 && amount < 10000)
-        fail("Positive amount must be at least 10000 VND");
-      return { fromOccurrence, amount };
+      const threshold = timed
+        ? integer(tier.afterMinutes, 0, 525600, 'Elapsed minutes')
+        : integer(tier.fromOccurrence, 1, 10000, 'Occurrence');
+      if (threshold <= previous || (index === 0 && threshold !== (timed ? 0 : 1)))
+        fail(timed ? 'Time tiers must start at 0 and increase' : 'Recurrence tiers must start at 1 and increase');
+      previous = threshold;
+      const boundary = timed ? { afterMinutes: threshold } : { fromOccurrence: threshold };
+      let result, kind, value;
+      if (tier.chargeType === 'percentage') {
+        value = integer(tier.rateBasisPoints, 1, 10000, 'Percentage rate'); kind = 'percentage';
+        result = { ...boundary, chargeType: 'percentage', rateBasisPoints: value };
+      } else {
+        if (tier.chargeType && !['fixed', 'warning'].includes(tier.chargeType)) fail('Invalid charge type');
+        value = integer(tier.amount, 0, 50000000, 'Amount');
+        if (tier.chargeType === 'warning' && value !== 0) fail('Warning tiers cannot charge money');
+        if (tier.chargeType === 'fixed' && value === 0) fail('Fixed tiers must charge a positive amount');
+        if (value !== 0 && value < 10000) fail('Positive amount must be at least 10000 VND');
+        kind = value === 0 ? 'warning' : 'fixed'; result = { ...boundary, amount: value };
+      }
+      if (timed) {
+        if (kind === 'warning' && monetaryKind) fail('Warnings must precede monetary tiers');
+        if (kind !== 'warning') {
+          if (monetaryKind && monetaryKind !== kind) fail('Time tiers must use one monetary charge type');
+          if (value < previousValue) fail('Time tier charges must not decrease');
+          monetaryKind = kind; previousValue = value;
+        }
+      }
+      return result;
     });
     return {
       code: type.code,
+      ...(type.tierMode ? { tierMode: type.tierMode } : {}),
       gracePeriodMinutes,
       correctionWindowMinutes,
       tiers,

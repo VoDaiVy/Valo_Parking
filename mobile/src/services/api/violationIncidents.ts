@@ -5,9 +5,11 @@ export type IncidentAction =
   | 'verify'
   | 'notify'
   | 'contact'
+  | 'confirm-continued'
   | 'recheck'
   | 'quote'
   | 'issue'
+  | 'escalate'
   | 'correct'
   | 'dismiss'
   | 'disputes';
@@ -28,13 +30,16 @@ export interface ParkingIncident {
     title?: string;
     rule?: unknown;
   } | null;
-  fineAmount?: number;
+  fineAmount?: number | null;
   violationId?:
     | string
     | {
         _id: string;
         status?: string;
-        fineAmount?: number;
+        calculationSnapshot?: { rateBasisPoints?: number; amount: number; parkingFeeBase: { amount: number } };
+    assessmentStatus?: string;
+        rateBasisPoints?: number;
+        fineAmount?: number | null;
         paymentDueAt?: string;
         evidenceImages?: string[];
       }
@@ -42,10 +47,16 @@ export interface ParkingIncident {
   violation?: {
     _id: string;
     status: string;
-    fineAmount: number;
+    calculationSnapshot?: { rateBasisPoints?: number; amount: number; parkingFeeBase: { amount: number } };
+    assessmentStatus?: string;
+    rateBasisPoints?: number;
+    fineAmount: number | null;
     paymentDueAt?: string;
     evidenceImages?: string[];
   } | null;
+  assessmentStatus?: string;
+  rateBasisPoints?: number;
+  escalation?: { tierIndex: number; nextAfterMinutes?: number; nextTierAt?: string; canEscalate?: boolean };
   financialStatus?: string;
   paymentDueAt?: string;
   allowedActions?: string[];
@@ -56,7 +67,9 @@ export interface ParkingIncident {
   refund?: { amount: number; reason: string; createdAt?: string } | null;
 }
 export interface IncidentQuote {
-  fineAmount: number;
+  deferred?: boolean;
+  rateBasisPoints?: number;
+  fineAmount: number | null;
   revision: string | number;
   reason?: string;
 }

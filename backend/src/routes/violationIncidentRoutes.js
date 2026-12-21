@@ -102,7 +102,10 @@ async function view(incident, role) {
   data.violation = incident.violationId
     ? await Violation.findById(incident.violationId).lean()
     : null;
-  data.fineAmount = data.violation?.fineAmount || 0;
+  data.fineAmount = data.violation?.assessmentStatus === 'pending_checkout' ? null : (data.violation?.fineAmount || 0);
+  data.assessmentStatus = data.violation?.assessmentStatus;
+  data.chargeType = data.violation?.chargeType;
+  data.rateBasisPoints = data.violation?.rateBasisPoints;
   data.financialStatus = data.violation?.status || "NONE";
   data.paymentDueAt = data.violation?.paymentDueAt;
   data.refund = incident.violationId
@@ -116,7 +119,7 @@ async function view(incident, role) {
     if (["detected", "verified", "warned", "awaiting_recheck"].includes(incident.status))
       data.allowedActions.push("notify", "contact");
     if (
-      incident.policySnapshot?.rule && incident.correctionDeadline &&
+      !incident.violationId && incident.policySnapshot?.rule && incident.correctionDeadline &&
       incident.correctionDeadline <= new Date()
     )
       data.allowedActions.push("recheck");
@@ -129,6 +132,20 @@ async function view(incident, role) {
     if (!incident.violationId) data.allowedActions.push("dismiss");
   }
   data.paymentInProgress = Boolean(data.violation?.checkoutReservation);
+  if (incident.policySnapshot?.rule?.types?.find(type => type.code === incident.type)?.tierMode === 'elapsed_time' && incident.correctionDeadline) {
+    const tiers = incident.policySnapshot.rule.types.find(type => type.code === incident.type).tiers;
+    const elapsed = Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000);
+    const confirmedIndex = data.violation?.tierIndex ?? incident.tierIndex ?? Math.max(0, tiers.findLastIndex(tier => tier.afterMinutes <= elapsed));
+    const next = tiers[confirmedIndex + 1];
+    const nextTierAt = next ? new Date(+new Date(incident.correctionDeadline) + next.afterMinutes * 60000) : null;
+    const eligible = Boolean(role !== 'customer' && incident.active && data.violation?.status === 'PENDING' && !data.paymentInProgress && incident.dispute?.status !== 'open');
+    data.escalation = { tierIndex: confirmedIndex, afterMinutes: data.violation?.tierAfterMinutes ?? incident.tierAfterMinutes,
+      nextAfterMinutes: next?.afterMinutes ?? null, nextTierAt, canEscalate: Boolean(eligible && nextTierAt && nextTierAt <= new Date() && incident.stillViolating && incident.recheckedAt && new Date(incident.recheckedAt) >= nextTierAt) };
+    if (eligible && nextTierAt && nextTierAt <= new Date()) {
+      if (!data.allowedActions.includes('recheck')) data.allowedActions.push('recheck');
+      if (data.escalation.canEscalate) data.allowedActions.push('quote', 'escalate');
+    }
+  }
   if (incident.violationId && role === "customer" && !data.paymentInProgress) {
     if (
       data.financialStatus !== "CANCELLED" &&
@@ -137,7 +154,7 @@ async function view(incident, role) {
     )
       data.allowedActions.push("disputes", "dispute");
     if (
-      data.financialStatus === "PENDING" &&
+      data.violation?.tierMode !== "elapsed_time" && data.financialStatus === "PENDING" && data.assessmentStatus !== "pending_checkout" &&
       incident.dispute?.status !== "open"
     )
       data.allowedActions.push("pay");
@@ -151,6 +168,7 @@ async function view(incident, role) {
     delete data.audit;
     delete data.episodeKey;
     delete data.issueKey;
+    delete data.confirmationKeys;
   }
   return data;
 }
@@ -158,6 +176,11 @@ async function quote(incident, transaction = null) {
   if (!incident.policySnapshot?.rule)
     throw fail("No applicable published violation policy; warning only", 409);
   const rule = incident.policySnapshot.rule;
+  if (rule.types.find(type => type.code === incident.type)?.tierMode === 'elapsed_time') {
+    const elapsed = Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000);
+    const timed = quoteViolation(rule, incident.type, 0, elapsed);
+    return { ...timed, fineAmount: timed.amount, revision: String(incident.revision) + ':tier:' + timed.tierIndex };
+  }
   const since = new Date(
     incident.verifiedAt.getTime() - rule.repeatLookbackDays * 86400000,
   );
@@ -175,8 +198,8 @@ async function quote(incident, transaction = null) {
   if (transaction) countQuery.session(transaction);
   const count = await countQuery;
   return {
-    ...quoteViolation(rule, incident.type, count),
-    fineAmount: quoteViolation(rule, incident.type, count).amount,
+    ...quoteViolation(rule, incident.type, count, Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000)),
+    fineAmount: quoteViolation(rule, incident.type, count, Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000)).amount,
     revision: String(incident.revision) + ":" + count,
   };
 }
@@ -248,10 +271,11 @@ router.get(
         { $unwind: { path: '$charge', preserveNullAndEmptyArrays: true } },
         { $group: { _id: null, total: { $sum: 1 }, active: { $sum: { $cond: ['$active', 1, 0] } },
           review: { $sum: { $cond: [{ $eq: ['$dispute.status', 'open'] }, 1, 0] } },
+          pendingCalculationCount: { $sum: { $cond: [{ $and: [{ $eq: ['$charge.status', 'PENDING'] }, { $eq: ['$charge.assessmentStatus', 'pending_checkout'] }] }, 1, 0] } },
           pendingAmount: { $sum: { $cond: [{ $eq: ['$charge.status', 'PENDING'] }, '$charge.fineAmount', 0] } } } },
       ]),
     ]);
-    const summary = summaries[0] || { total: 0, active: 0, review: 0, pendingAmount: 0 };
+    const summary = summaries[0] || { total: 0, active: 0, review: 0, pendingAmount: 0, pendingCalculationCount: 0 };
     delete summary._id;
     return { items: records, page, limit, total, pages: Math.max(1, Math.ceil(total / limit)), summary };
   }),
@@ -414,14 +438,62 @@ router.post(
     return view(item, req.user.role);
   }),
 );
+router.post('/:id/confirm-continued', staff, wrap(async req => {
+  if (!req.body.idempotencyKey) throw fail('Idempotency key required');
+  const tx = await mongoose.startSession();
+  try {
+    await tx.withTransaction(async () => {
+      const item = await Incident.findById(id(req.params.id)).session(tx);
+      if (!item) throw fail('Incident not found', 404);
+      if (item.confirmationKeys?.includes(req.body.idempotencyKey)) return;
+      if (!item.active || item.dispute?.status === 'open' || !item.policySnapshot?.rule || !item.correctionDeadline || item.correctionDeadline > new Date())
+        throw fail('Wait for the correction deadline before confirming', 409);
+      const source = await Log.findById(item.logId).session(tx);
+      const applicable = quoteViolation(item.policySnapshot.rule, item.type, 0);
+      if (!item.verifiedAt && (!source || Date.now() - source.createdAt < applicable.gracePeriodMinutes * 60000))
+        throw fail('Observation grace period has not elapsed', 409);
+      const observation = await freshObservation(item, tx);
+      const images = [observation.evidenceSnapshot, observation.fullSnapshot].filter(Boolean);
+      if (!images.length) throw fail('Fresh photo evidence required', 409);
+      await resolveIncidentSession(item, tx);
+      const active = await Session.findOneAndUpdate({ _id: item.sessionId, status: 'active', checkOutTime: null },
+        { $inc: { violationEnforcementRevision: 1 } }, { session: tx, new: true });
+      if (!active) throw fail('Parking session is no longer active', 409);
+      if (await require('../models/CheckoutAttempt').exists({ sessionId: item.sessionId, status: { $in: ['pending', 'paid'] } }).session(tx)
+        || await require('../models/PaymentIntent').exists({ sessionId: item.sessionId, purpose: 'KIOSK_CHECKOUT', status: { $in: ['CREATED', 'PENDING', 'PAID'] } }).session(tx))
+        throw fail('Checkout is in progress; reconcile the existing receipt first', 409);
+      item.verifiedAt ||= new Date(); item.verifiedBy ||= req.user._id;
+      item.recheckedAt = new Date(); item.stillViolating = true; item.status = 'awaiting_recheck';
+      item.evidenceImages = images; item.audit.push(audit(req, 'recheck')); item.revision++;
+      const q = await quote(item, tx);
+      const threshold = new Date(+item.correctionDeadline + (q.afterMinutes || 0) * 60000);
+      if (new Date(observation.lastScannedAt) < threshold) throw fail('Fresh evidence after the selected tier threshold is required', 409);
+      item.confirmationKeys.push(req.body.idempotencyKey);
+      await item.save({ session: tx });
+      const operation = { ...req, body: { ...req.body, revision: q.revision } };
+      if (item.violationId) await escalateInTransaction(operation, tx);
+      else if (!q.warningOnly) await issueInTransaction(operation, tx);
+    });
+    return view(await Incident.findById(id(req.params.id)), req.user.role);
+  } finally { await tx.endSession(); }
+}));
 router.post(
   "/:id/recheck",
   staff,
   wrap(async (req) => {
     const item = await load(req);
-    if (!item.active || item.violationId)
+    if (!item.active || (item.violationId && item.policySnapshot?.rule?.types?.find(type => type.code === item.type)?.tierMode !== 'elapsed_time'))
       throw fail("Incident is no longer awaiting a citation", 409);
     if (!item.policySnapshot?.rule) throw fail("No published policy applied to this warning; reminder only", 409);
+    if (item.violationId) {
+      const charge = await Violation.findById(item.violationId);
+      if (charge?.status !== 'PENDING' || charge.checkoutReservation || charge.paymentPausedAt || item.dispute?.status === 'open') throw fail('This citation cannot be rechecked for escalation',409);
+      if (req.body.stillViolating) {
+        const tiers = item.policySnapshot.rule.types.find(type => type.code === item.type).tiers;
+        const next = tiers[(charge.tierIndex ?? 0) + 1];
+        if (!next || Date.now() < +item.correctionDeadline + next.afterMinutes * 60000) throw fail('The next time tier is not due', 409);
+      }
+    }
     if (typeof req.body.stillViolating !== "boolean")
       throw fail("stillViolating must be a boolean");
     if (!item.correctionDeadline || item.correctionDeadline > new Date())
@@ -476,20 +548,54 @@ router.post(
   wrap(async (req) => {
     const item = await load(req);
     if (!item.active || !item.correctionDeadline || item.correctionDeadline > new Date()
-      || !item.recheckedAt || item.recheckedAt < item.correctionDeadline || !item.stillViolating || item.violationId) {
+      || !item.recheckedAt || item.recheckedAt < item.correctionDeadline || !item.stillViolating || (item.violationId && item.policySnapshot?.rule?.types?.find(type => type.code === item.type)?.tierMode !== 'elapsed_time')) {
       throw fail("Notify the driver, wait for the correction deadline and recheck before calculating a charge", 409);
     }
-    return quote(item);
+    const quoted = await quote(item);
+    if (item.violationId) {
+      const charge = await Violation.findById(item.violationId);
+      if (charge?.status !== 'PENDING' || charge.checkoutReservation || charge.paymentPausedAt || item.dispute?.status === 'open'
+        || quoted.tierIndex <= charge.tierIndex) throw fail('Recheck the next eligible tier before quoting', 409);
+    }
+    return quoted;
   }),
 );
-router.post(
-  "/:id/issue",
-  staff,
-  wrap(async (req) => {
-    const transaction = await mongoose.startSession();
-    try {
-      let result;
-      await transaction.withTransaction(async () => {
+async function escalateInTransaction(req, tx) {
+      const item = await Incident.findById(id(req.params.id)).session(tx);
+      if (!item?.violationId) throw fail('Issue a citation first', 409);
+      const charge = await Violation.findById(item.violationId).session(tx);
+      if (charge?.escalationHistory?.some(entry => entry.idempotencyKey === req.body.idempotencyKey)) return;
+      if (!item.active || !item.stillViolating || item.dispute?.status === 'open' || charge?.status !== 'PENDING' || charge.checkoutReservation || charge.paymentPausedAt)
+        throw fail('This citation cannot escalate', 409);
+      const q = await quote(item, tx);
+      if (charge.tierMode !== 'elapsed_time' || q.tierMode !== 'elapsed_time' || (q.deferred ? 'percentage' : 'fixed') !== charge.chargeType || !(q.tierIndex > (charge.tierIndex ?? 0)) || q.revision !== req.body.revision || q.warningOnly) throw fail('Recheck the next timed tier before escalating', 409);
+      if (!item.recheckedAt || Date.now() - new Date(item.recheckedAt) > q.evidenceMaxAgeMinutes * 60000) throw fail('Recheck is stale',409);
+      await resolveIncidentSession(item, tx);
+      const threshold = new Date(+item.correctionDeadline + q.afterMinutes * 60000);
+      const obs = await freshObservation(item, tx);
+      if (!item.recheckedAt || item.recheckedAt < threshold || new Date(obs.lastScannedAt) < threshold || ![obs.evidenceSnapshot, obs.fullSnapshot].some(Boolean)) throw fail('Fresh evidence after the escalation threshold is required', 409);
+      const active = await Session.findOneAndUpdate({ _id: item.sessionId, status: 'active', checkOutTime: null }, { $inc: { violationEnforcementRevision: 1 } }, { new: true, session: tx });
+      if (!active) throw fail('Parking session is no longer active', 409);
+      if (await require('../models/CheckoutAttempt').exists({ sessionId: item.sessionId, status: { $in: ['pending','paid'] } }).session(tx) || await require('../models/PaymentIntent').exists({ sessionId: item.sessionId, purpose: 'KIOSK_CHECKOUT', status: { $in: ['CREATED','PENDING','PAID'] } }).session(tx)) throw fail('Checkout is in progress', 409);
+      const nextEscalationAt = q.nextAfterMinutes == null ? null : new Date(+item.correctionDeadline + q.nextAfterMinutes * 60000);
+      const history = { idempotencyKey: req.body.idempotencyKey, actor: req.user._id, at: new Date(), previousTierIndex: charge.tierIndex, tierIndex: q.tierIndex, previousAmount: charge.fineAmount, amount: q.amount, previousRateBasisPoints: charge.rateBasisPoints, rateBasisPoints: q.rateBasisPoints, evidenceImages: [obs.evidenceSnapshot,obs.fullSnapshot].filter(Boolean) };
+      const changed = await Violation.updateOne({ _id: charge._id, status: 'PENDING', checkoutReservation: null, tierIndex: charge.tierIndex }, { $set: { tierIndex: q.tierIndex, tierAfterMinutes: q.afterMinutes, nextEscalationAt, fineAmount: q.amount, ...(q.deferred ? { rateBasisPoints: q.rateBasisPoints, assessmentStatus: 'pending_checkout' } : {}) }, $push: { escalationHistory: history } }, { session: tx });
+      if (changed.modifiedCount !== 1) throw fail('Citation changed concurrently', 409);
+      if (charge.userId) await ViolationOutbox.create([{ eventKey: `violation:${charge._id}:tier:${q.tierIndex}`, violationId: charge._id, incidentId: item._id, userId: charge.userId, kind: 'VIOLATION_UPDATED', title: charge.title, amount: q.amount, deferredRateBasisPoints: q.deferred ? q.rateBasisPoints : undefined }], { session: tx });
+      item.tierIndex = q.tierIndex; item.tierAfterMinutes = q.afterMinutes; item.nextEscalationAt = nextEscalationAt;
+      item.escalationHistory = [...(item.escalationHistory || []), history]; item.audit.push(audit(req,'escalate')); item.revision++; await item.save({ session: tx });
+}
+router.post('/:id/escalate', staff, wrap(async req => {
+  if (!req.body.idempotencyKey || typeof req.body.idempotencyKey !== 'string') throw fail('Idempotency key required');
+  const tx = await mongoose.startSession();
+  try {
+    await tx.withTransaction(async () => {
+      await escalateInTransaction(req, tx);
+    });
+    return view(await Incident.findById(id(req.params.id)),req.user.role);
+  } finally { await tx.endSession(); }
+}));
+async function issueInTransaction(req, transaction) {
         const item = await Incident.findById(id(req.params.id)).session(
           transaction,
         );
@@ -497,10 +603,7 @@ router.post(
         if (item.violationId) {
           if (item.issueKey !== req.body.idempotencyKey)
             throw fail("Incident already charged", 409);
-          result = await Violation.findById(item.violationId).session(
-            transaction,
-          );
-          return;
+          return Violation.findById(item.violationId).session(transaction);
         }
         if (
           !req.body.idempotencyKey ||
@@ -532,12 +635,13 @@ router.post(
           q.evidenceMaxAgeMinutes * 60000
         )
           throw fail("Recheck is stale", 409);
-        if (q.amount < 10000)
+        if (!q.deferred && q.amount < 10000)
           throw fail(
             "Warning-only policy does not create a monetary charge",
             409,
           );
-        await freshObservation(item, transaction);
+        const issueObservation = await freshObservation(item, transaction);
+        if (q.tierMode === 'elapsed_time' && new Date(issueObservation.lastScannedAt) < new Date(+item.correctionDeadline + q.afterMinutes * 60000)) throw fail('Fresh evidence after the selected tier threshold is required',409);
         const session = await Session.findOneAndUpdate(
           {
             _id: item.sessionId,
@@ -583,13 +687,19 @@ router.post(
               bookingId: identity.bookingId,
               title: item.type,
               description: "Policy-based parking violation",
+              tierMode: q.tierMode || 'recurrence', tierIndex: q.tierIndex, tierAfterMinutes: q.afterMinutes,
+              nextEscalationAt: q.nextAfterMinutes == null ? null : new Date(+item.correctionDeadline + q.nextAfterMinutes * 60000),
               fineAmount: q.amount,
+              chargeType: q.deferred ? 'percentage' : 'fixed',
+              rateBasisPoints: q.rateBasisPoints,
+              occurrence: q.occurrence,
+              assessmentStatus: q.deferred ? 'pending_checkout' : 'finalized',
               createdBy: req.user._id,
               parkingSessionId: item.sessionId,
               evidenceImages: item.evidenceImages,
               incidentId: item._id,
               policySnapshot: item.policySnapshot,
-              paymentDueAt: new Date(
+              paymentDueAt: (q.deferred || q.tierMode === 'elapsed_time') ? null : new Date(
                 Date.now() + q.paymentWindowHours * 3600000,
               ),
             },
@@ -605,16 +715,30 @@ router.post(
               userId: charge.userId,
               title: charge.title,
               amount: charge.fineAmount,
+              deferredRateBasisPoints: charge.rateBasisPoints,
             },
           ],
           { session: transaction },
         );
+        item.tierMode = q.tierMode || 'recurrence'; item.tierIndex = q.tierIndex; item.tierAfterMinutes = q.afterMinutes;
+        item.nextEscalationAt = q.nextAfterMinutes == null ? null : new Date(+item.correctionDeadline + q.nextAfterMinutes * 60000);
         item.violationId = charge._id;
         item.issueKey = req.body.idempotencyKey;
         item.audit.push(audit(req, "issue"));
         item.revision++;
         await item.save({ session: transaction });
-        result = charge;
+        return charge;
+}
+router.post(
+  "/:id/issue",
+  staff,
+  wrap(async (req) => {
+    const transaction = await mongoose.startSession();
+    try {
+      let result;
+      await transaction.withTransaction(async () => {
+        result = await issueInTransaction(req, transaction);
+
       });
       return view(
         await Incident.findOne({ violationId: result._id }),
@@ -718,6 +842,7 @@ router.post(
               title:
                 "Your explanation has been received. Payment reminders are paused while it is reviewed.",
               amount: charge.fineAmount,
+              deferredRateBasisPoints: charge.rateBasisPoints,
             },
           ],
           { session: tx },
@@ -768,7 +893,7 @@ router.post(
             throw fail("No open dispute to uphold", 409);
           if (charge.status === "CANCELLED")
             throw fail("Charge was cancelled", 409);
-          if (charge.status === "PENDING")
+          if (charge.status === "PENDING" && charge.assessmentStatus !== "pending_checkout")
             charge.paymentDueAt = new Date(
               Date.now() + Math.max(0, item.dispute.remainingPaymentMs || 0),
             );
@@ -795,6 +920,7 @@ router.post(
               kind: "VIOLATION_UPDATED",
               title: `Review result: ${req.body.decision === "cancel" ? "charge cancelled" : "charge upheld"}. ${req.body.note.trim()}`,
               amount: charge.fineAmount,
+              deferredRateBasisPoints: charge.rateBasisPoints,
             },
           ],
           { session: tx },

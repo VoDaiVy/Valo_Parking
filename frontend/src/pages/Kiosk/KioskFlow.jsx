@@ -1,11 +1,10 @@
-import { useEffect, useState, useRef, lazy, Suspense } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
 import KioskEntryFlow from './KioskEntryFlow';
+import KioskExitFlow from '../KioskOut/KioskExitFlow';
 import KioskSecurityLockScreen, { useKioskGateLock } from '../../components/kiosk/KioskSecurityLockScreen';
-
-const LazyKioskExitFlow = lazy(() => import('../KioskOut/KioskExitFlow'));
 
 export default function KioskFlow({ assignedGate = 'ENTRY_1', basePath = '/kiosk', isTidalReversed = false }) {
   const navigate = useNavigate();
@@ -39,8 +38,9 @@ export default function KioskFlow({ assignedGate = 'ENTRY_1', basePath = '/kiosk
     fetchLaneMode();
     const pollInterval = setInterval(fetchLaneMode, 5000);
 
+    const onLaneModeChanged = (data) => handleModeUpdate(data?.mode);
     if (socket) {
-      socket.on('gate:lane_mode_changed', (data) => handleModeUpdate(data?.mode));
+      socket.on('gate:lane_mode_changed', onLaneModeChanged);
     }
 
     let channel = null;
@@ -57,7 +57,7 @@ export default function KioskFlow({ assignedGate = 'ENTRY_1', basePath = '/kiosk
 
     return () => {
       clearInterval(pollInterval);
-      if (socket) socket.off('gate:lane_mode_changed');
+      if (socket) socket.off('gate:lane_mode_changed', onLaneModeChanged);
       if (channel) channel.close();
     };
   }, [socket, isTidalReversed, basePath, navigate]);
@@ -66,19 +66,25 @@ export default function KioskFlow({ assignedGate = 'ENTRY_1', basePath = '/kiosk
     return <KioskSecurityLockScreen checking={checking} gateLabel={`GATE ${assignedGate}`} />;
   }
 
-  // Nếu bãi xe đang ở chế độ Cao điểm Ra (PEAK_EXIT) và màn hình này là Cổng Trái (ENTRY_1 đảo chiều):
-  // Tự động chuyển luồng hiển thị sang Kiosk Ra nhưng gắn chặt với Barrier Trái (assignedGate)
-  if (!isTidalReversed && laneMode === 'PEAK_EXIT') {
+  // Nếu bãi xe đang ở chế độ Cao điểm Ra (PEAK_EXIT) hoặc Hoán đổi (SWAPPED / 1 OUT / 1 IN)
+  // và màn hình này là Cổng Trái (ENTRY_1 đảo chiều): tự động chuyển sang luồng Kiosk Ra gắn với ENTRY_1
+  if (!isTidalReversed && (laneMode === 'PEAK_EXIT' || laneMode === 'SWAPPED')) {
     return (
-      <Suspense fallback={<div className="w-screen h-screen bg-[#0a0a0a] flex items-center justify-center text-white font-bold">Loading Tidal Flow...</div>}>
-        <LazyKioskExitFlow
-          assignedGate={assignedGate}
-          basePath={basePath}
-          isTidalReversed={true}
-        />
-      </Suspense>
+      <KioskExitFlow
+        key={`exit-${assignedGate}-${laneMode}`}
+        assignedGate={assignedGate}
+        basePath={basePath}
+        isTidalReversed={true}
+      />
     );
   }
 
-  return <KioskEntryFlow assignedGate={assignedGate} basePath={basePath} isTidalReversed={isTidalReversed} />;
+  return (
+    <KioskEntryFlow
+      key={`entry-${assignedGate}-${laneMode}`}
+      assignedGate={assignedGate}
+      basePath={basePath}
+      isTidalReversed={isTidalReversed}
+    />
+  );
 }

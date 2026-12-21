@@ -15,6 +15,7 @@ import {
   rotateImageBase64,
 } from '../../utils/cameraLaneCapture';
 import { useQrScannerListener } from '../../hooks/useQrScannerListener';
+import { useGateCameraConfig } from '../../hooks/useGateCameraConfig';
 
 const SCAN_ATTEMPTS = 20;
 const SCAN_RETRY_DELAY_MS = 800;
@@ -41,6 +42,9 @@ const plateFingerprint = (plate) => {
 
 export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyArrivalHandled, onStart, updateFormData, onDirectFastPass, targetGate = 'ENTRY_1', basePath = '/kiosk' }) {
   const socket = useSocket();
+  const { cameraConfig } = useGateCameraConfig();
+  const cameraConfigRef = useRef(cameraConfig);
+  const targetGateRef = useRef(targetGate);
   const [remoteFrame, setRemoteFrame] = useState(null);
   const remoteFrameRef = useRef(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -57,6 +61,14 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
   const [earlyArrivalModal, setEarlyArrivalModal] = useState(null);
   const [isConfirmingEarly, setIsConfirmingEarly] = useState(false);
   const cancelledEarlyPlateRef = useRef({ plate: '', until: 0 });
+  useEffect(() => {
+    cameraConfigRef.current = cameraConfig;
+  }, [cameraConfig]);
+
+  useEffect(() => {
+    targetGateRef.current = targetGate;
+  }, [targetGate]);
+
   useEffect(() => {
     if (!syncedEarlyArrival?.verifyData?.upcomingBookingTooEarly?.requiresConfirmation) return;
     onSyncedEarlyArrivalHandled?.();
@@ -273,7 +285,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
 
   const buildScanImageBase64 = async () => {
     const cameraLane = targetGate === 'EXIT_1' ? 'exit' : 'entry';
-    return captureVideoLaneBase64(videoRef.current, canvasRef.current, cameraLane);
+    return captureVideoLaneBase64(videoRef.current, canvasRef.current, cameraLane, cameraConfigRef.current, 'entry');
   };
 
   const formatVietnamesePlate = (plate) => {
@@ -773,10 +785,11 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
       if (!remote && !hasLocal) return;
 
       motionProbeBusyRef.current = true;
+      const localLane = targetGateRef.current === 'EXIT_1' ? 'exit' : 'entry';
       try {
         const sig = remote
           ? await computeDataUrlMotionSignature(remote)
-          : computeLaneFrameSignature(videoRef.current, 'full');
+          : computeLaneFrameSignature(videoRef.current, localLane, cameraConfigRef.current);
 
         if (!sig) return;
 
@@ -795,7 +808,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
           const settledRemote = remoteFrameRef.current;
           const settledSig = settledRemote
             ? await computeDataUrlMotionSignature(settledRemote)
-            : (videoRef.current?.videoWidth ? computeLaneFrameSignature(videoRef.current, 'full') : null);
+            : (videoRef.current?.videoWidth ? computeLaneFrameSignature(videoRef.current, localLane, cameraConfigRef.current) : null);
           motionSigRef.current = settledSig || sig;
         } else {
           motionSigRef.current = sig;
@@ -1302,48 +1315,59 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
         const feeFormatted = Number(ctx.earlyFeeAmount || 0).toLocaleString('vi-VN');
         const canUseBookedSlot = Boolean(ctx.bookedSlotAvailableNow);
         const bookedSlotCode = ctx.parkingSlot || ctx.slotCode;
-        const minutesUntilGraceOpen = Math.max(0, Number(ctx.earlyMinutes || 0) - Number(ctx.graceMinutes ?? 15));
 
         return (
           <div className="fixed inset-0 z-[1060] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 select-none">
-            <div className="max-w-xl w-full bg-[#0f172a] border-2 border-amber-400 rounded-3xl p-8 shadow-2xl text-white">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-xs font-extrabold uppercase tracking-wider mb-4">
-                Early Booking Arrival • {ctx.earlyMinutes} min early
-              </div>
-              <h2 className="text-2xl font-black text-white mb-2">
+            <div className={`max-w-lg w-full bg-[#0f172a] border-2 rounded-3xl p-7 shadow-2xl text-white ${canUseBookedSlot ? 'border-emerald-400' : 'border-orange-500'}`}>
+              <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider mb-3 border ${
+                canUseBookedSlot
+                  ? 'bg-emerald-400/15 border-emerald-400/40 text-emerald-300'
+                  : 'bg-orange-500/15 border-orange-500/40 text-orange-300'
+              }`}>
                 {canUseBookedSlot
-                  ? `Confirm Early Check-in to Slot ${bookedSlotCode}`
-                  : `Booked Slot ${bookedSlotCode} Currently Busy`}
-              </h2>
-              <p className="text-slate-300 text-base leading-relaxed mb-4">
-                Vehicle <span className="font-black text-amber-300">{earlyArrivalModal.plate}</span> has a booking at{' '}
-                <span className="font-bold text-white">{startTimeStr}</span> (slot{' '}
-                <span className="font-bold text-white">{bookedSlotCode}</span>).
-                {ctx.requiresConfirmation && (
-                  <> Booking check-in opens at <span className="font-bold text-amber-300">{graceTimeStr}</span> (in {minutesUntilGraceOpen} min).</>
-                )}
-              </p>
+                  ? `Early Check-in • ${ctx.earlyMinutes} min early`
+                  : `Slot ${bookedSlotCode} Busy • ${ctx.earlyMinutes} min early`}
+              </div>
 
-              <div className="rounded-2xl bg-slate-800/80 border border-slate-700 p-4 mb-5 space-y-2 text-sm">
+              <h2 className="text-2xl font-black text-white mb-4">
+                {canUseBookedSlot
+                  ? `Park in Booked Slot ${bookedSlotCode}?`
+                  : 'Choose Another Slot for Early Entry'}
+              </h2>
+
+              <div className="rounded-2xl bg-slate-800/80 border border-slate-700 p-4 mb-4 space-y-2.5 text-sm">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Early arrival surcharge:</span>
+                  <span className="text-slate-400">Vehicle / Booking</span>
+                  <span className="font-bold text-white">{earlyArrivalModal.plate} • {startTimeStr}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Booked Slot</span>
+                  <span className={`font-black ${canUseBookedSlot ? 'text-emerald-300' : 'text-orange-400'}`}>
+                    {bookedSlotCode} ({canUseBookedSlot ? 'Available Now' : 'Occupied'})
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1 border-t border-slate-700/80">
+                  <span className="text-slate-400">Early Surcharge (at checkout)</span>
                   <span className="font-black text-amber-300 text-base">
                     {feeFormatted} VND {ctx.feeType !== 'fixed' && `(${ctx.surchargePercent}%)`}
                   </span>
                 </div>
-                <p className="text-slate-300 text-xs leading-relaxed">
-                  {canUseBookedSlot
-                    ? `Slot ${bookedSlotCode} is free now. Agreeing lets you park directly in ${bookedSlotCode} and settle the ${feeFormatted} VND early fee at checkout (auto-deducted from Valo Wallet if sufficient).`
-                    : `Slot ${bookedSlotCode} is not available before ${startTimeStr}. Agreeing lets you pick another slot for early parking with ${feeFormatted} VND early surcharge at checkout.`}
-                </p>
               </div>
+
+              <p className="text-slate-300 text-xs leading-relaxed mb-5">
+                {canUseBookedSlot
+                  ? `You can enter and park directly in your booked slot ${bookedSlotCode} now.`
+                  : ctx.canSwapFullWindow
+                    ? `Slot ${bookedSlotCode} is currently occupied. Please select another slot for your booking.`
+                    : `Slot ${bookedSlotCode} is occupied. Pick a temporary slot now and move to ${bookedSlotCode} at ${graceTimeStr}.`}
+              </p>
 
               <div className="grid grid-cols-2 gap-4">
                 <button
                   type="button"
                   disabled={isConfirmingEarly}
                   onClick={handleCancelEarlyArrival}
-                  className="py-4 px-5 rounded-2xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-base transition-colors cursor-pointer disabled:opacity-50"
+                  className="py-3.5 px-5 rounded-2xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-base transition-colors cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
@@ -1351,13 +1375,17 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
                   type="button"
                   disabled={isConfirmingEarly}
                   onClick={handleConfirmEarlyArrival}
-                  className="py-4 px-5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base transition-colors cursor-pointer disabled:opacity-50"
+                  className={`py-3.5 px-5 rounded-2xl font-black text-base transition-colors cursor-pointer disabled:opacity-50 ${
+                    canUseBookedSlot
+                      ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                      : 'bg-orange-400 hover:bg-orange-300 text-slate-950'
+                  }`}
                 >
                   {isConfirmingEarly
                     ? 'Processing...'
                     : canUseBookedSlot
-                      ? `Agree & Park in ${bookedSlotCode}`
-                      : 'Agree & Choose Slot'}
+                      ? `Park in ${bookedSlotCode}`
+                      : 'Choose Another Slot'}
                 </button>
               </div>
             </div>

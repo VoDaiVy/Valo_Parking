@@ -465,12 +465,24 @@ export function StaffCameraProvider({ children }) {
       );
     };
 
+    const onLaneModeChanged = (d) => {
+      const mode = String(d?.mode || '').toUpperCase();
+      if (!mode) return;
+      rolesRef.current = {
+        leftRole: (mode === 'PEAK_EXIT' || mode === 'SWAPPED') ? 'exit' : 'entry',
+        rightRole: (mode === 'PEAK_ENTRY' || mode === 'SWAPPED') ? 'entry' : 'exit',
+      };
+      bgMotionSigRef.current = { ENTRY_1: null, EXIT_1: null };
+      bgLastPlateRef.current = { ENTRY_1: { plate: '', at: 0 }, EXIT_1: { plate: '', at: 0 } };
+    };
+
     socket.on('gate:vehicle_detected', onDetected);
     socket.on('kiosk:entry_plate_synced', onEntrySync);
     socket.on('kiosk:exit_plate_synced', onExitSync);
     socket.on('kiosk:returned_home', onReturnedHome);
     socket.on('gate:barrier_control', onBarrierControl);
     socket.on('gate:tailgating_alert', onTailgatingAlert);
+    socket.on('gate:lane_mode_changed', onLaneModeChanged);
 
     return () => {
       socket.off('gate:vehicle_detected', onDetected);
@@ -479,6 +491,7 @@ export function StaffCameraProvider({ children }) {
       socket.off('kiosk:returned_home', onReturnedHome);
       socket.off('gate:barrier_control', onBarrierControl);
       socket.off('gate:tailgating_alert', onTailgatingAlert);
+      socket.off('gate:lane_mode_changed', onLaneModeChanged);
     };
   }, [socket]);
 
@@ -499,7 +512,8 @@ export function StaffCameraProvider({ children }) {
       }
       bgMotionSigRef.current[gateKey] = sig;
 
-      const frame = captureVideoLaneBase64(videoEl, canvasEl, laneType, configRef.current);
+      const normalizedRole = String(roleType || (laneType === 'exit' ? 'exit' : 'entry')).toLowerCase();
+      const frame = captureVideoLaneBase64(videoEl, canvasEl, laneType, configRef.current, normalizedRole);
       if (!frame) return;
 
       bgScanLockRef.current[gateKey] = true;

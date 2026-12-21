@@ -23,7 +23,7 @@ const buildDateFilter = ({ startDate, endDate } = {}) => {
 const addComputedFields = (violation) => {
   if (!violation) return violation;
   const createdAt = violation.createdAt ? new Date(violation.createdAt) : null;
-  const isPending = violation.status === 'PENDING' && !violation.paymentPausedAt && createdAt && !Number.isNaN(createdAt.getTime());
+  const isPending = violation.tierMode !== 'elapsed_time' && violation.assessmentStatus !== 'pending_checkout' && violation.status === 'PENDING' && !violation.paymentPausedAt && createdAt && !Number.isNaN(createdAt.getTime());
   const paymentWindow = 72 * 60 * 60 * 1000;
   const dueAt = violation.paymentDueAt ? new Date(violation.paymentDueAt) : createdAt ? new Date(createdAt.getTime() + paymentWindow) : null;
   const remaining = isPending ? dueAt.getTime() - Date.now() : 0;
@@ -112,6 +112,8 @@ const payViolation = async (violationId, userId, app = null) => {
       if (existingViolation.status === 'CANCELLED') throw error('Vi phạm này đã bị hủy', 400);
       throw error(`Violation is already ${existingViolation.status.toLowerCase()}`, 400);
     }
+    if (violation.tierMode === 'elapsed_time') throw error('This time-based charge is paid with the final confirmed tier at parking checkout', 409);
+    if (violation.assessmentStatus === 'pending_checkout') throw error('This percentage charge is calculated and paid at parking checkout', 409);
     if (violation.checkoutReservation) {
       throw error('A checkout payment is already in progress for this charge. Complete or cancel that payment first.', 409);
     }
@@ -285,7 +287,8 @@ const getUserViolationHistory = async (userId) => {
   const summary = violations.reduce(
     (acc, violation) => {
       acc.total += 1;
-      acc.totalFineAmount += violation.fineAmount || 0;
+      if (violation.assessmentStatus === 'pending_checkout') acc.pendingCalculationCount += 1;
+      else acc.totalFineAmount += violation.fineAmount || 0;
       const key = String(violation.status || '').toLowerCase();
       acc[key] = (acc[key] || 0) + 1;
       if (violation.status === 'PAID' && violation.paidAt && violation.createdAt) {
@@ -293,7 +296,7 @@ const getUserViolationHistory = async (userId) => {
       }
       return acc;
     },
-    { total: 0, paid: 0, pending: 0, cancelled: 0, totalFineAmount: 0, _paymentDurations: [] }
+    { total: 0, paid: 0, pending: 0, cancelled: 0, totalFineAmount: 0, pendingCalculationCount: 0, _paymentDurations: [] }
   );
 
   const totalDuration = summary._paymentDurations.reduce((total, value) => total + value, 0);
@@ -316,17 +319,17 @@ const getViolationStatistics = async (filters = {}) => {
   const [statusCounts, topTypes, topOffenders, monthlyRevenue] = await Promise.all([
     Violation.aggregate([
       { $match: match },
-      { $group: { _id: '$status', count: { $sum: 1 }, totalFineAmount: { $sum: '$fineAmount' } } },
+      { $group: { _id: '$status', count: { $sum: 1 }, pendingCalculationCount: { $sum: { $cond: [{ $eq: ['$assessmentStatus', 'pending_checkout'] }, 1, 0] } }, totalFineAmount: { $sum: '$fineAmount' } } },
     ]),
     Violation.aggregate([
       { $match: match },
-      { $group: { _id: '$title', count: { $sum: 1 }, totalFineAmount: { $sum: '$fineAmount' } } },
+      { $group: { _id: '$title', count: { $sum: 1 }, pendingCalculationCount: { $sum: { $cond: [{ $eq: ['$assessmentStatus', 'pending_checkout'] }, 1, 0] } }, totalFineAmount: { $sum: '$fineAmount' } } },
       { $sort: { count: -1 } },
       { $limit: 5 },
     ]),
     Violation.aggregate([
       { $match: match },
-      { $group: { _id: '$userId', count: { $sum: 1 }, totalFineAmount: { $sum: '$fineAmount' } } },
+      { $group: { _id: '$userId', count: { $sum: 1 }, pendingCalculationCount: { $sum: { $cond: [{ $eq: ['$assessmentStatus', 'pending_checkout'] }, 1, 0] } }, totalFineAmount: { $sum: '$fineAmount' } } },
       { $sort: { count: -1 } },
       { $limit: 10 },
       { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'user' } },
@@ -351,17 +354,20 @@ const getViolationStatistics = async (filters = {}) => {
   const countsByStatus = { PENDING: 0, PAID: 0, CANCELLED: 0 };
   let total = 0;
   let totalFineAmount = 0;
+  let pendingCalculationCount = 0;
 
   statusCounts.forEach((row) => {
     countsByStatus[row._id] = row.count;
     total += row.count;
     totalFineAmount += row.totalFineAmount || 0;
+    pendingCalculationCount += row.pendingCalculationCount || 0;
   });
 
   return {
     total,
     countsByStatus,
     totalFineAmount,
+    pendingCalculationCount,
     paymentRate: total ? (countsByStatus.PAID / total) * 100 : 0,
     topViolationTypes: topTypes.map((row) => ({
       title: row._id,

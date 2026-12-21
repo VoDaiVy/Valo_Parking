@@ -212,6 +212,18 @@ const NOTIFICATION_TEMPLATES = {
     type: 'VIOLATION',
     priority: 'WARNING',
   },
+  VIOLATION_CREATED_PERCENTAGE: {
+    title: 'New parking violation',
+    content: 'A violation "{title}" was recorded at {rate}% of the parking fee. The amount will be calculated and paid at parking checkout. Open the record to review the evidence or submit an explanation.',
+    type: 'VIOLATION',
+    priority: 'WARNING',
+  },
+  VIOLATION_UPDATED_PERCENTAGE: {
+    title: 'Parking violation update',
+    content: '{title} Rate: {rate}% of the parking fee; amount calculated at parking checkout.',
+    type: 'VIOLATION',
+    priority: 'INFO',
+  },
   VIOLATION_PAYMENT_REMINDER: {
     title: 'Violation payment reminder',
     content: 'Violation fine {violationId} is still unpaid. Please pay soon.',

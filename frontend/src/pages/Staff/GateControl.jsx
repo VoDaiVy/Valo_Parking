@@ -13,7 +13,7 @@ import { API_BASE, apiFetch } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
 import { useGateCameraConfig } from '../../hooks/useGateCameraConfig';
 import { getAllFloors } from '../../services/parkingFloorService';
-import { getAllSessions, getActiveSessions } from '../../services/sessionService';
+import { getActiveSessions, getAllSessions } from '../../services/sessionService';
 import { normalizeLicensePlate, formatLicensePlateDisplay } from '../../utils/licensePlate';
 import {
   captureVideoLaneBase64,
@@ -29,6 +29,15 @@ import { useEntryLaneController, useExitLaneController } from './components/useG
 import { STAFF_THEME } from './components/staffTheme';
 import { useStaffCamera } from '../../contexts/StaffCameraContext';
 
+const LANE_MODE_LABELS = {
+  STANDARD: '1 IN / 1 OUT',
+  SWAPPED: '1 OUT / 1 IN',
+  PEAK_ENTRY: '2 IN',
+  PEAK_EXIT: '2 OUT',
+};
+
+const getLaneModeLabel = (mode) => LANE_MODE_LABELS[mode] || '1 IN / 1 OUT';
+
 export default function GateControl() {
   const { t } = useTranslation();
   const socket = useSocket();
@@ -38,7 +47,7 @@ export default function GateControl() {
     ENTRY_1: { open: false, holdOpen: false, gate: 'ENTRY_1', licensePlate: '', timestamp: 0 },
     EXIT_1: { open: false, holdOpen: false, gate: 'EXIT_1', licensePlate: '', timestamp: 0 }
   });
-  const [laneMode, setLaneMode] = useState('STANDARD'); // 'STANDARD' | 'PEAK_ENTRY' | 'PEAK_EXIT'
+  const [laneMode, setLaneMode] = useState('STANDARD'); // 'STANDARD' | 'SWAPPED' | 'PEAK_ENTRY' | 'PEAK_EXIT'
   const [isSwitchingLaneMode, setIsSwitchingLaneMode] = useState(false);
   const [isEspOnline, setIsEspOnline] = useState(false);
   const [isBridgeRunning, setIsBridgeRunning] = useState(false);
@@ -69,8 +78,8 @@ export default function GateControl() {
   const [aiModalInitialImage, setAiModalInitialImage] = useState(null);
 
   // Effective directional roles per physical station
-  const leftRole = laneMode === 'PEAK_EXIT' ? 'exit' : 'entry';
-  const rightRole = laneMode === 'PEAK_ENTRY' ? 'entry' : 'exit';
+  const leftRole = (laneMode === 'PEAK_EXIT' || laneMode === 'SWAPPED') ? 'exit' : 'entry';
+  const rightRole = (laneMode === 'PEAK_ENTRY' || laneMode === 'SWAPPED') ? 'entry' : 'exit';
 
   // ─── REFS CHO WEBCAM ───
   const entryVideoRef = useRef(null);
@@ -85,6 +94,8 @@ export default function GateControl() {
   const clearGateLaneRef = useRef(null);
   const prevGatesOpenRef = useRef({ ENTRY_1: false, EXIT_1: false });
   const gatesStateRef = useRef({ ENTRY_1: { open: false, holdOpen: false }, EXIT_1: { open: false, holdOpen: false } });
+  const barrierStatusInFlightRef = useRef(false);
+  const activeSessionsInFlightRef = useRef(false);
   const pendingClearTimersRef = useRef({});
   const kioskReturnedReadyRef = useRef({ ENTRY_1: false, EXIT_1: false });
   const barrierClosedReadyRef = useRef({ ENTRY_1: false, EXIT_1: false });
@@ -112,10 +123,15 @@ export default function GateControl() {
 
   // ─── 1. FETCH STATUS VÀ SOCKET LẮNG NGHE ───
   const fetchBarrierStatus = useCallback(async () => {
+    if (barrierStatusInFlightRef.current) return;
+    barrierStatusInFlightRef.current = true;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
     try {
       const token = localStorage.getItem('accessToken');
       const res = await fetch(`${API_BASE}/iot/barrier-status`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: controller.signal,
       });
       const data = await res.json();
       if (data.success && data.gates) {
@@ -145,17 +161,24 @@ export default function GateControl() {
     } catch {
       setIsEspOnline(false);
       setIsBridgeRunning(false);
+    } finally {
+      clearTimeout(timeoutId);
+      barrierStatusInFlightRef.current = false;
     }
-  }, []);
+  }, [scheduleClearGateLane]);
 
   const refreshActiveSessions = useCallback(async () => {
+    if (activeSessionsInFlightRef.current) return;
+    activeSessionsInFlightRef.current = true;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
     try {
-      const res = await getActiveSessions({ cache: 'no-store' });
-      let list = [];
+      const res = await getActiveSessions({ cache: 'no-store', signal: controller.signal });
+      let list = null;
       if (res?.ok && res.data?.success && Array.isArray(res.data.data)) {
         list = res.data.data;
       } else {
-        const fallbackRes = await getAllSessions({ cache: 'no-store' });
+        const fallbackRes = await getAllSessions({ cache: 'no-store', excludeImages: true, signal: controller.signal });
         if (fallbackRes?.ok && fallbackRes.data?.success && Array.isArray(fallbackRes.data.data)) {
           list = fallbackRes.data.data;
         }
@@ -169,7 +192,12 @@ export default function GateControl() {
         setActiveSessionsList(active);
       }
     } catch (e) {
-      console.error('Error refreshing active sessions:', e);
+      if (e?.name !== 'AbortError') {
+        console.error('Error refreshing active sessions:', e);
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      activeSessionsInFlightRef.current = false;
     }
   }, []);
 
@@ -191,13 +219,12 @@ export default function GateControl() {
       fetchBarrierStatus();
       fetchFloorsAndSessions();
     }, 0);
-    const interval = setInterval(() => {
-      fetchBarrierStatus();
-      refreshActiveSessions();
-    }, 3000);
+    const barrierInterval = setInterval(fetchBarrierStatus, 3000);
+    const sessionInterval = setInterval(refreshActiveSessions, 6000);
     return () => {
       clearTimeout(initialTimer);
-      clearInterval(interval);
+      clearInterval(barrierInterval);
+      clearInterval(sessionInterval);
     };
   }, [fetchBarrierStatus, fetchFloorsAndSessions, refreshActiveSessions]);
 
@@ -253,7 +280,7 @@ export default function GateControl() {
     const handleLaneModeChanged = (data) => {
       if (data?.mode) {
         setLaneMode(data.mode);
-        const modeLabel = data.mode === 'PEAK_ENTRY' ? '2 IN' : data.mode === 'PEAK_EXIT' ? '2 OUT' : '1 IN / 1 OUT';
+        const modeLabel = getLaneModeLabel(data.mode);
         toast.success(`Lane flow updated: ${modeLabel}`, { id: 'lane-mode-toast' });
       }
     };
@@ -273,6 +300,8 @@ export default function GateControl() {
   const handleSwitchLaneMode = async (targetMode) => {
     if (targetMode === laneMode || isSwitchingLaneMode) return;
     setIsSwitchingLaneMode(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
     try {
       const token = localStorage.getItem('accessToken');
       const res = await fetch(`${API_BASE}/iot/lane-mode`, {
@@ -282,52 +311,26 @@ export default function GateControl() {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ mode: targetMode }),
+        signal: controller.signal,
       });
       const data = await res.json();
       if (data.success) {
         setLaneMode(data.mode);
-
-        // Reset toàn bộ trạm và bộ đệm quét ngay lập tức
-        primaryEntry.reset();
-        reversedEntry.reset();
-        primaryExit.reset();
-        reversedExit.reset();
-        setEntrySnapshot(null);
-        setExitSnapshot(null);
-        lastRemoteDetectedPlateRef.current = { ENTRY_1: '', EXIT_1: '' };
-        entryMotionSigRef.current = null;
-        exitMotionSigRef.current = null;
-        lastAutoEntryAtRef.current = 0;
-        lastAutoExitAtRef.current = 0;
-
-        toast.dismiss('remote-detect-ENTRY_1');
-        toast.dismiss('remote-detect-EXIT_1');
-        toast.dismiss('gate-scan-ENTRY_1');
-        toast.dismiss('gate-scan-EXIT_1');
-        toast.dismiss('entry-verify-ENTRY_1');
-        toast.dismiss('entry-verify-EXIT_1');
-        toast.dismiss('exit-lookup-ENTRY_1');
-        toast.dismiss('exit-lookup-EXIT_1');
 
         try {
           const ch = new BroadcastChannel('valo_gate_channel');
           ch.postMessage({ type: 'LANE_MODE_CHANGED', mode: data.mode });
           ch.close();
         } catch (_) { }
-        const modeLabel = data.mode === 'PEAK_ENTRY' ? '2 IN' : data.mode === 'PEAK_EXIT' ? '2 OUT' : '1 IN / 1 OUT';
+        const modeLabel = getLaneModeLabel(data.mode);
         toast.success(`Lane flow set: ${modeLabel}`, { id: 'lane-mode-toast' });
-
-        // Tự động kích hoạt quét xe ngay lập tức trên cả 2 làn sau khi đổi mode (150ms)
-        setTimeout(() => {
-          handleScanBothRef.current.left?.(false);
-          handleScanBothRef.current.right?.(false);
-        }, 150);
       } else {
         toast.error(data.message || 'Failed to switch lane mode');
       }
-    } catch {
-      toast.error('Network error switching lane mode');
+    } catch (err) {
+      toast.error(err?.name === 'AbortError' ? 'Timed out switching lane mode. Please retry.' : 'Network error switching lane mode');
     } finally {
+      clearTimeout(timeoutId);
       setIsSwitchingLaneMode(false);
     }
   };
@@ -656,10 +659,10 @@ export default function GateControl() {
       rightRole,
       onCaptureFrames: () => ({
         ENTRY_1: (entryVideoRef.current && entryVideoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
-          ? captureVideoLaneBase64(entryVideoRef.current, entryCanvasRef.current, 'entry', cameraConfigRef.current)
+          ? captureVideoLaneBase64(entryVideoRef.current, entryCanvasRef.current, 'entry', cameraConfigRef.current, leftRole)
           : null,
         EXIT_1: (exitVideoRef.current && exitVideoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
-          ? captureVideoLaneBase64(exitVideoRef.current, exitCanvasRef.current, 'exit', cameraConfigRef.current)
+          ? captureVideoLaneBase64(exitVideoRef.current, exitCanvasRef.current, 'exit', cameraConfigRef.current, rightRole)
           : null,
       }),
       onForegroundToggle: async (enable) => {
@@ -1071,7 +1074,8 @@ export default function GateControl() {
       const tasks = [];
 
       const entryVideo = entryVideoRef.current;
-      const isLeftBarrierOpen = Boolean(gatesState.ENTRY_1?.open || gatesState.ENTRY_1?.holdOpen);
+      const currentGatesState = gatesStateRef.current || {};
+      const isLeftBarrierOpen = Boolean(currentGatesState.ENTRY_1?.open || currentGatesState.ENTRY_1?.holdOpen);
       const entryCooldown = leftCtrl.plate ? 3000 : 1200;
       if (
         !isLeftBarrierOpen &&
@@ -1091,7 +1095,7 @@ export default function GateControl() {
       }
 
       const exitVideo = exitVideoRef.current;
-      const isRightBarrierOpen = Boolean(gatesState.EXIT_1?.open || gatesState.EXIT_1?.holdOpen);
+      const isRightBarrierOpen = Boolean(currentGatesState.EXIT_1?.open || currentGatesState.EXIT_1?.holdOpen);
       const exitCooldown = rightCtrl.plate ? 3000 : 1200;
       if (
         !isRightBarrierOpen &&
@@ -1115,7 +1119,7 @@ export default function GateControl() {
     }, 800);
 
     return () => clearInterval(timer);
-  }, [autoScanDual, leftCtrl, rightCtrl, staffCamera, gatesState]);
+  }, [autoScanDual, leftCtrl, rightCtrl, staffCamera]);
 
   // Read query parameters from URL (e.g. from Realtime Gate Spotlight Modal)
   const [searchParams] = useSearchParams();
@@ -1427,6 +1431,18 @@ export default function GateControl() {
               </button>
               <button
                 type="button"
+                onClick={() => handleSwitchLaneMode('SWAPPED')}
+                disabled={isSwitchingLaneMode}
+                className={`px-3 py-1.5 rounded-lg text-xs transition cursor-pointer ${laneMode === 'SWAPPED'
+                  ? 'bg-purple-400 text-black shadow-md shadow-purple-400/20 font-black'
+                  : 'text-white/60 hover:text-white hover:bg-white/5 font-semibold'
+                  }`}
+                title="Swapped 1 OUT / 1 IN: Left = Exit (Reversed), Right = Entry (Reversed)"
+              >
+                1 OUT / 1 IN
+              </button>
+              <button
+                type="button"
                 onClick={() => handleSwitchLaneMode('PEAK_ENTRY')}
                 disabled={isSwitchingLaneMode}
                 className={`px-3 py-1.5 rounded-lg text-xs transition cursor-pointer ${laneMode === 'PEAK_ENTRY'
@@ -1464,11 +1480,9 @@ export default function GateControl() {
               <span aria-hidden={leftCtrl.isScanning || rightCtrl.isScanning} className={`col-start-1 row-start-1 inline-flex items-center gap-2 ${leftCtrl.isScanning || rightCtrl.isScanning ? 'invisible' : ''}`}>
                 <ScanLine size={13} aria-hidden="true" />
                 <span>
-                {laneMode === 'PEAK_ENTRY'
-                  ? `${t('gateControlUi.scanBothLanes')} (2 IN)`
-                  : laneMode === 'PEAK_EXIT'
-                    ? `${t('gateControlUi.scanBothLanes')} (2 OUT)`
-                    : t('gateControlUi.scanBothLanes')}
+                {laneMode === 'STANDARD'
+                  ? t('gateControlUi.scanBothLanes')
+                  : `${t('gateControlUi.scanBothLanes')} (${getLaneModeLabel(laneMode)})`}
                 </span>
               </span>
               <span aria-hidden={!(leftCtrl.isScanning || rightCtrl.isScanning)} className={`col-start-1 row-start-1 inline-flex items-center gap-2 ${leftCtrl.isScanning || rightCtrl.isScanning ? '' : 'invisible'}`}>
@@ -1980,7 +1994,7 @@ export default function GateControl() {
               cameraActive={entryCameraActive}
               cameraConfig={cameraConfig}
               captureFrame={captureFrame}
-              otherExitPlate={primaryExit.plate}
+              otherExitPlate={laneMode === 'PEAK_EXIT' ? primaryExit.plate : ''}
               onPreviewPhoto={setPreviewPhotoModal}
               onOpenAiAssistant={() => {
                 setAiTargetStation('ENTRY_1');

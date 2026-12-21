@@ -3,6 +3,7 @@ const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
 
 const sessionSchema = new mongoose.Schema(
   {
+    violationParkingFeeBase: mongoose.Schema.Types.Mixed,
     licensePlate: {
       type: String,
       required: true,

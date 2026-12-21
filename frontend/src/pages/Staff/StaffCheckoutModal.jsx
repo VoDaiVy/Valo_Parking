@@ -357,7 +357,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
 
                 <div className="flex justify-between items-center pt-2">
                   <span className="text-gray-300 font-bold uppercase tracking-wide">Final Amount</span>
-                  {Number(invoiceData.violationAmount || 0) > 0 && <div className="text-sm text-amber-300"><p>Parking fee: {Number(invoiceData.parkingAmountToPay || 0).toLocaleString()} VND</p>{(invoiceData.violationCharges || []).map(charge => <p key={charge.violationId}>{charge.title}: {Number(charge.amount).toLocaleString()} VND</p>)}</div>}
+                  {Number(invoiceData.violationAmount || 0) > 0 && <div className="text-sm text-amber-300"><p>Parking fee: {Number(invoiceData.parkingAmountToPay || 0).toLocaleString()} VND</p>{(invoiceData.violationCharges || []).map(charge => <p key={charge.violationId}>{charge.title}{charge.calculationSnapshot?.rateBasisPoints ? ` (${charge.calculationSnapshot.rateBasisPoints / 100}% ? ${Number(charge.calculationSnapshot.parkingFeeBase?.amount || 0).toLocaleString()} VND)` : ""}: {Number(charge.amount).toLocaleString()} VND</p>)}</div>}
                   <span className="text-3xl font-black text-[#ffd555]">{(invoiceData.amountToPay || 0).toLocaleString()} VND</span>
                 </div>
               </div>

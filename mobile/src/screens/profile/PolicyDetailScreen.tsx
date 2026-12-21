@@ -205,7 +205,7 @@ export const PolicyDetailScreen = ({ navigation, route }: Props) => {
               {policy.currentVersion.violationRule.types.map(type => <View key={type.code}>
                 <Text style={styles.sectionTitle}>{type.code}</Text>
                 <Text style={styles.contentText}>{translateUi('Grace period')}: {type.gracePeriodMinutes}m · {translateUi('Correction window')}: {type.correctionWindowMinutes}m</Text>
-                {type.tiers.map(tier => <Text key={tier.fromOccurrence} style={styles.contentText}>{translateUi('From occurrence')} {tier.fromOccurrence}: {tier.amount === 0 ? translateUi('Warning only') : `${tier.amount.toLocaleString()} VND`}</Text>)}
+                {type.tiers.map(tier => <Text key={tier.afterMinutes ?? tier.fromOccurrence} style={styles.contentText}>{type.tierMode === 'elapsed_time' ? 'Minutes after correction deadline' : translateUi('From occurrence')} {tier.afterMinutes ?? tier.fromOccurrence}: {tier.chargeType === "percentage" ? `${(tier.rateBasisPoints || 0) / 100}% ? calculated at checkout` : tier.amount === 0 ? translateUi('Warning only') : `${Number(tier.amount).toLocaleString()} VND`}</Text>)}
               </View>)}
             </View>}
 

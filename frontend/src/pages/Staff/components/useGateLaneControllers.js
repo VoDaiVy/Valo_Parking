@@ -215,6 +215,7 @@ export function useEntryLaneController({
         lastVerifiedPlateRef.current = cleanPlate;
         setVerifyData(v);
 
+        const earlyCtx = v.upcomingBookingTooEarly?.requiresConfirmation ? v.upcomingBookingTooEarly : null;
         const resolvedPhone = v.phone || v.registeredVehicleInfo?.phone || '';
         const assigned = entryAssignment(v);
         const autoSlot = assigned.slotCode;
@@ -259,6 +260,11 @@ export function useEntryLaneController({
           toast.success(`[${gate} • Check-in] ${formattedPlate} — VIP Member (${v.membershipType || 'Monthly Pass'}).`, { id: toastId, duration: 4500 });
         } else if (v.hasPreBooking) {
           toast.success(`[${gate} • Check-in] ${formattedPlate} — Pre-booked (Slot: ${v.assignedSlot || 'Reallocate'}).`, { id: toastId, duration: 4500 });
+        } else if (earlyCtx) {
+          toast(
+            `[${gate} • Early Booking] ${formattedPlate} — ${earlyCtx.earlyMinutes}m early (${earlyCtx.surchargePercent}% / ${Number(earlyCtx.earlyFeeAmount || 0).toLocaleString('vi-VN')} VND).`,
+            { id: toastId, duration: 5000, icon: '⏱' }
+          );
         } else if (v.isVIP) {
           toast.success(`[${gate} • Check-in] ${formattedPlate} — VIP Member verified.`, { id: toastId, duration: 4500 });
         } else if (!isSilent) {
@@ -275,7 +281,7 @@ export function useEntryLaneController({
     scanLockRef.current = true;
     try {
       const rawImage = manualImage
-        ? await cropImageDataUrlForLane(manualImage, cameraLane, cameraConfigRef.current)
+        ? await cropImageDataUrlForLane(manualImage, cameraLane, cameraConfigRef.current, 'entry')
         : captureFrame(cameraLane);
       if (manualImage) setSnapshot(rawImage);
       const imageToScan = rawImage;
@@ -361,8 +367,47 @@ export function useEntryLaneController({
       return;
     }
 
-    const targetFloorId = effectiveFloorId || verify?.assignedFloorId || '';
-    const targetSlotCode = (slotCode || verify?.assignedSlot || '').trim().toUpperCase();
+    if (!verify) {
+      try {
+        const vRes = await fetch(`${API_BASE}/sessions/verify-plate`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${localStorage.getItem('accessToken')}`,
+          },
+          body: JSON.stringify({ licensePlate: cleanPlate, gate }),
+        });
+        const vData = await vRes.json();
+        if (vData?.success && vData?.data) {
+          verify = vData.data;
+          setVerifyData(verify);
+          if (verify.isActive) {
+            toast.error('Warning: Vehicle already has an active session in the lot.');
+            return;
+          }
+        }
+      } catch {
+        // Proceed with direct check-in flow if pre-verify lookup fails transiently
+      }
+    }
+
+    const earlyCtx = verify?.upcomingBookingTooEarly?.requiresConfirmation ? verify.upcomingBookingTooEarly : null;
+    const isMemberOrBooked = Boolean(
+      verify?.isMonthly ||
+      verify?.hasPreBooking ||
+      verify?.isVIP ||
+      verify?.isRegisteredVehicle ||
+      earlyCtx
+    );
+    const effectivePhone = String(phoneRef.current || verify?.phone || '').trim();
+    const phoneDigits = effectivePhone.replace(/\D/g, '');
+    if (!isMemberOrBooked && phoneDigits.length < 9) {
+      toast.error('Please enter a valid guest phone number (at least 9 digits) before check-in.');
+      return;
+    }
+
+    const targetFloorId = effectiveFloorId || verify?.assignedFloorId || earlyCtx?.floorId || '';
+    const targetSlotCode = (slotCode || verify?.assignedSlot || (earlyCtx?.bookedSlotAvailableNow ? earlyCtx.parkingSlot : '') || '').trim().toUpperCase();
 
     if (!targetSlotCode) {
       toast.error('Please select an available parking slot before check-in.');
@@ -379,6 +424,14 @@ export function useEntryLaneController({
       return;
     }
 
+    const earlyMode = earlyCtx
+      ? (earlyCtx.bookedSlotAvailableNow && targetSlotCode === String(earlyCtx.parkingSlot || '').toUpperCase()
+        ? 'BOOKED_SLOT'
+        : earlyCtx.canSwapFullWindow
+          ? 'SWAP_BOOKING_SLOT'
+          : 'TEMP_SLOT_MOVE')
+      : null;
+
     setIsCheckingIn(true);
     const syncedHold = syncedHoldRef.current;
     let acquiredHoldId = syncedHold && normalizeLicensePlate(plateRef.current) === cleanPlate
@@ -388,7 +441,14 @@ export function useEntryLaneController({
 
     const acquireSlotHold = async (bookingSource = 'KIOSK_WALK_IN', reallocateBookingId = null) => {
       const now = new Date();
-      const end = new Date(now.getTime() + 60 * 60 * 1000);
+      let end = new Date(now.getTime() + 60 * 60 * 1000);
+      if (earlyMode === 'SWAP_BOOKING_SLOT' && earlyCtx?.scheduledEnd) {
+        const parsedEnd = new Date(earlyCtx.scheduledEnd);
+        if (!Number.isNaN(parsedEnd.getTime()) && parsedEnd > now) end = parsedEnd;
+      } else if (earlyMode === 'TEMP_SLOT_MOVE' && earlyCtx?.scheduledStart) {
+        const parsedStart = new Date(earlyCtx.scheduledStart);
+        if (!Number.isNaN(parsedStart.getTime()) && parsedStart > now) end = parsedStart;
+      }
       const holdRes = await createBookingHold(
         {
           floorId: targetFloorId,
@@ -420,7 +480,7 @@ export function useEntryLaneController({
         },
         body: JSON.stringify({
           licensePlate: cleanPlate,
-          phone: phoneRef.current || verify?.phone || '',
+          phone: effectivePhone,
           vehicleType,
           parkingSlot: targetSlotCode,
           floorId: targetFloorId,
@@ -429,41 +489,19 @@ export function useEntryLaneController({
           entryCamera: entryCameraName,
           entryGate: gate,
           ...(holdId ? { bookingHoldId: holdId } : {}),
-          ...(verify?.bookingId ? { bookingId: verify.bookingId } : {}),
+          ...(verify?.bookingId || earlyCtx?.bookingId ? { bookingId: verify?.bookingId || earlyCtx?.bookingId } : {}),
           ...(verify?.slotAutoReallocated ? { isAutoReallocated: true } : {}),
+          ...(earlyCtx ? { earlyCheckInAccepted: true, earlyCheckInMode: earlyMode } : {}),
         }),
       });
       return res.json();
     };
 
     try {
-      if (!verify) {
-        try {
-          const vRes = await fetch(`${API_BASE}/sessions/verify-plate`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${localStorage.getItem('accessToken')}`,
-            },
-            body: JSON.stringify({ licensePlate: cleanPlate, gate }),
-          });
-          const vData = await vRes.json();
-          if (vData?.success && vData?.data) {
-            verify = vData.data;
-            setVerifyData(verify);
-            if (verify.isActive) {
-              toast.error('Warning: Vehicle already has an active session in the lot.');
-              return;
-            }
-          }
-        } catch {
-          // Proceed with direct check-in flow if pre-verify lookup fails transiently
-        }
-      }
-
       const hasDirectAssignedAccess = Boolean(
         (verify?.hasPreBooking && !verify?.requiresSlotReallocation && !verify?.tooEarly) ||
-        (verify?.isMonthly && !verify?.quotaExhausted)
+        (verify?.isMonthly && !verify?.quotaExhausted) ||
+        (earlyCtx && earlyMode === 'BOOKED_SLOT')
       );
 
       if (!hasDirectAssignedAccess && targetFloorId && !acquiredHoldId) {
@@ -830,7 +868,7 @@ export function useExitLaneController({
     scanLockRef.current = true;
     try {
       const rawImage = manualImage
-        ? await cropImageDataUrlForLane(manualImage, cameraLane, cameraConfigRef.current)
+        ? await cropImageDataUrlForLane(manualImage, cameraLane, cameraConfigRef.current, 'exit')
         : captureFrame(cameraLane);
       if (manualImage) setSnapshot(rawImage);
       const imageToScan = rawImage;

@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, BellRing, Check, CheckCircle2, ChevronDown, Clock, FileText, Loader2, MoreHorizontal, RefreshCw, ScanLine, ShieldCheck } from 'lucide-react';
 import { violationLabel } from '../../../utils/violationPresentation';
 import './staffViolationWorkflow.css';
 
 export default function StaffViolationWorkflow({ incident, quote, busy, pendingAction, note, onNoteChange,
-  error, success, feedbackRef, language, onAction, onNotify, onIssue, onRefresh, onAllowSlot }) {
+  error, success, feedbackRef, language, onAction, onNotify, onRefresh, onAllowSlot }) {
   const [resolution, setResolution] = useState(null);
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(timer); }, []);
   const vi = language === 'vi';
   const t = (vn, en) => vi ? vn : en;
   const allowed = incident?.allowedActions || [];
@@ -26,7 +28,7 @@ export default function StaffViolationWorkflow({ incident, quote, busy, pendingA
     { label: t('Kiểm tra lại', 'Recheck'), icon: ScanLine },
     { label: t('Lập biên bản', 'Citation'), icon: FileText },
   ];
-  const title = closed ? t('Đã kết thúc xử lý', 'Case closed') : issued ? t('Đã lập biên bản', 'Citation issued')
+  const title = closed ? t('Đã kết thúc xử lý', 'Case closed') : issued && incident.escalation ? t('Theo d\u00f5i b\u1eadc x\u1eed l\u00fd', 'Track timed escalation') : issued ? t('Đã lập biên bản', 'Citation issued')
     : reminderOnly ? t('Chỉ nhắc nhở — chưa có chính sách áp dụng', 'Reminder only — no published policy applied')
     : stage === 0 ? t('Thông báo chủ xe trước khi xử lý', 'Notify the driver first')
     : stage === 1 ? t('Đang chờ chủ xe di chuyển', 'Waiting for the driver to move')
@@ -79,10 +81,20 @@ export default function StaffViolationWorkflow({ incident, quote, busy, pendingA
           <Clock size={17} /><div><span>{expired ? t('Đã hết hạn khắc phục', 'Correction deadline passed') : t('Hạn khắc phục', 'Correction deadline')}</span><strong>{deadline.toLocaleString(vi ? 'vi-VN' : 'en-US')}</strong></div>
           <small>{expired ? t('Cần kiểm tra lại', 'Recheck required') : t('Chưa lập biên bản', 'Citation unavailable')}</small>
         </div>}
-        {stage === 3 && !issued && !closed && <div className="violation-workflow__amount"><span>{t('Mức áp dụng theo chính sách', 'Policy amount')}</span><strong>{quote ? money(amount) : t('Đang chờ tính mức thu', 'Awaiting calculation')}</strong>
-          <small>{quote && amount === 0 ? t('Bậc áp dụng chỉ cảnh cáo, không tạo khoản thu tiền.', 'This policy tier is warning only; no monetary citation will be created.') : t('Chỉ tạo khoản thu sau khi bạn xác nhận lập biên bản.', 'A charge is created only after your explicit confirmation.')}</small>
+        {stage === 3 && !issued && !closed && <div className="violation-workflow__amount"><span>{t('Mức áp dụng theo chính sách', 'Policy amount')}</span><strong>{quote?.deferred ? `${quote.rateBasisPoints / 100}% - ${t("Ch\u1edd t\u00ednh khi checkout", "Calculated at checkout")}` : quote ? money(amount) : t('Đang chờ tính mức thu', 'Awaiting calculation')}</strong>
+          <small>{quote && !quote.deferred && amount === 0 ? t('Bậc áp dụng chỉ cảnh cáo, không tạo khoản thu tiền.', 'This policy tier is warning only; no monetary citation will be created.') : t('Chỉ tạo khoản thu sau khi bạn xác nhận lập biên bản.', 'A charge is created only after your explicit confirmation.')}</small>
         </div>}
-        {issued && <div className="violation-workflow__amount"><span>{violationLabel(incident.financialStatus || 'PENDING', language)}</span><strong>{money(incident.fineAmount)}</strong></div>}
+        {issued && <div className="violation-workflow__amount"><span>{violationLabel(incident.financialStatus || 'PENDING', language)}</span><strong>{incident.violation?.assessmentStatus === "pending_checkout" ? t("Ch\u1edd t\u00ednh khi checkout", "Calculated at checkout") : money(incident.fineAmount)}</strong></div>}
+        {incident.escalation && !closed && <section className="violation-workflow__deadline"><div>
+          <strong>{t('B\u1eadc hi\u1ec7n t\u1ea1i', 'Current tier')} {Number(incident.escalation.tierIndex ?? 0) + 1}: {incident.violation?.chargeType === 'percentage' ? `${incident.violation.rateBasisPoints / 100}%` : money(incident.fineAmount)}</strong>
+          {incident.escalation.nextTierAt ? <><p>{t('M\u1ed1c ti\u1ebfp theo', 'Next tier at')}: {new Date(incident.escalation.nextTierAt).toLocaleString(vi ? 'vi-VN' : 'en-US')}</p><p role="status">{Math.floor(Math.max(0, Math.ceil((new Date(incident.escalation.nextTierAt).getTime() - clock) / 1000)) / 60)}:{String(Math.max(0, Math.ceil((new Date(incident.escalation.nextTierAt).getTime() - clock) / 1000)) % 60).padStart(2, '0')}</p></> : <p>{t('\u0110\u00e3 \u0111\u1ea1t b\u1eadc cu\u1ed1i', 'Final tier reached')}</p>}
+          <small>{t('M\u1ee9c m\u1edbi thay m\u1ee9c c\u0169; c\u1ea7n b\u1eb1ng ch\u1ee9ng m\u1edbi tr\u01b0\u1edbc khi x\u00e1c nh\u1eadn.', 'New amount replaces the old charge. Fresh evidence is required before confirmation.')}</small>
+          {quote && issued && <p>{t('Xem tr\u01b0\u1edbc m\u1ee9c thay th\u1ebf', 'Preview replacement')}: {incident.violation?.rateBasisPoints ? `${incident.violation.rateBasisPoints / 100}%` : money(incident.fineAmount)} → {quote.chargeType === 'percentage' ? `${quote.rateBasisPoints / 100}%` : money(quote.amount)}</p>}
+          <div className="violation-workflow__actions">
+            {incident.escalation.nextTierAt && allowed.includes('recheck') && button('recheck', t('Xác nhận vẫn vi phạm và ghi nhận bậc phạt', 'Confirm continued violation & record tier'), () => onAction('recheck', { stillViolating: true }), true)}
+          </div>
+          {(incident.escalationHistory || incident.violation?.escalationHistory || []).length > 0 && <details><summary>{t('L\u1ecbch s\u1eed n\u00e2ng b\u1eadc', 'Escalation history')}</summary>{(incident.escalationHistory || incident.violation?.escalationHistory || []).map((entry, index) => <p key={index}>{new Date(entry.at).toLocaleString(vi ? 'vi-VN' : 'en-US')}: {entry.previousRateBasisPoints ? `${entry.previousRateBasisPoints / 100}%` : money(entry.previousAmount)} → {entry.rateBasisPoints ? `${entry.rateBasisPoints / 100}%` : money(entry.amount)}</p>)}</details>}
+        </div></section>}
         {resolution && !closed ? <div className="violation-workflow__resolution">
           <label>{resolution === 'correct' ? t('Ghi nhận kết quả khắc phục', 'Record how parking was corrected') : resolution === 'contact' ? t('Ghi nhận đã liên hệ trực tiếp', 'Record direct contact with the driver') : t('Lý do bác bỏ cảnh báo', 'Reason for dismissing this alert')}
             <textarea value={note} onChange={event => onNoteChange(event.target.value)} disabled={busy} maxLength={1000} rows={3} placeholder={t('Nhập ghi chú xác nhận của nhân viên…', 'Enter your verification note…')} />
@@ -93,9 +105,8 @@ export default function StaffViolationWorkflow({ incident, quote, busy, pendingA
           </div>
         </div> : !closed && <div className="violation-workflow__actions">
           {stage === 0 && allowed.includes('notify') && button('notify', t('Gửi thông báo chủ xe', 'Notify / Issue Warning'), onNotify, true)}
-          {stage === 2 && allowed.includes('recheck') && button('recheck', t('Xe vẫn đỗ sai', 'Still violating'), () => onAction('recheck', { stillViolating: true }), true)}
-          {stage === 3 && !issued && quote && amount >= 10000 && allowed.includes('issue') && button('issue', t('Xác nhận lập biên bản', 'Issue citation'), onIssue, true)}
-          {stage === 3 && !issued && !quote && allowed.includes('quote') && button('quote', t('Tính mức áp dụng', 'Calculate amount'), () => onAction('quote'), true)}
+          {stage === 2 && !incident.escalation && allowed.includes('recheck') && button('recheck', t('Xe vẫn đỗ sai', 'Confirm continued violation & record charge'), () => onAction('recheck', { stillViolating: true }), true)}
+          {stage === 3 && !issued && !incident.escalation && allowed.includes('recheck') && button('recheck', t('Xác nhận vẫn vi phạm và ghi nhận mức phạt', 'Confirm continued violation & record charge'), () => onAction('recheck', { stillViolating: true }), true)}
           {allowed.includes('correct') && button('correct', t('Xe đã di chuyển', 'Corrected'), () => chooseResolution('correct'), stage === 1 || issued)}
         </div>}
         {(error || success) && <p ref={feedbackRef} role={error ? 'alert' : 'status'} className={`violation-workflow__feedback ${error ? 'is-error' : ''}`}>{error || success}</p>}

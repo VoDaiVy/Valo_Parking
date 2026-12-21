@@ -112,7 +112,7 @@ export interface UserNotification {
 export type PolicyCategory = 'terms' | 'privacy' | 'refund' | 'booking' | 'booking_limits' | 'early_arrival' | 'parking_violation' | 'parking_rules' | 'safety' | 'other';
 
 export interface PolicyVersion {
-  violationRule?: { paymentWindowHours: number; repeatLookbackDays: number; evidenceMaxAgeMinutes: number; types: Array<{ code: string; gracePeriodMinutes: number; correctionWindowMinutes: number; tiers: Array<{ fromOccurrence: number; amount: number }> }> } | null;
+  violationRule?: { paymentWindowHours: number; repeatLookbackDays: number; evidenceMaxAgeMinutes: number; types: Array<{ code: string; gracePeriodMinutes: number; correctionWindowMinutes: number; tierMode?: "elapsed_time"; tiers: Array<{ afterMinutes?: number; fromOccurrence?: number; amount?: number; chargeType?: 'percentage'; rateBasisPoints?: number }> }> } | null;
   _id?: string;
   policyId?: string;
   versionNumber: string | number;

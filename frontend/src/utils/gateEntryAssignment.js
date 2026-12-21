@@ -25,9 +25,12 @@ export function entryAssignment(verification) {
     slotCode: verification.parkingSlot || verification.assignedSlot || '',
     floorId: verification.floorId?._id || verification.floorId || verification.assignedFloorId?._id || verification.assignedFloorId || '',
   };
-  if (verification.requiresSlotReallocation && !verification.slotAutoReallocated) return { slotCode: '', floorId: '' };
-  return { slotCode: verification.assignedSlot || verification.suggestedSlot || '',
-    floorId: verification.assignedFloorId?._id || verification.assignedFloorId || verification.suggestedFloorId?._id || verification.suggestedFloorId || '' };
+  const early = verification.upcomingBookingTooEarly;
+  const earlySlotAvailable = Boolean(early?.requiresConfirmation && early.bookedSlotAvailableNow);
+  if (verification.requiresSlotReallocation && !verification.slotAutoReallocated && !earlySlotAvailable) return { slotCode: '', floorId: '' };
+  return { slotCode: verification.assignedSlot || verification.suggestedSlot || (earlySlotAvailable ? early.parkingSlot : '') || '',
+    floorId: verification.assignedFloorId?._id || verification.assignedFloorId || verification.suggestedFloorId?._id || verification.suggestedFloorId
+      || (earlySlotAvailable ? early.floorId?._id || early.floorId : '') || '' };
 }
 
 export function activeEntryAssignment(plate, sessions = []) {

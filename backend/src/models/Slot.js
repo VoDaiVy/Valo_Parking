@@ -71,6 +71,8 @@ const slotSchema = new mongoose.Schema(
       fullSnapshot: { type: String, default: null },
       violationMessage: { type: String, default: null },
       sessionId: { type: mongoose.Schema.Types.ObjectId, ref: "Session", default: null },
+      exitingSince: { type: Date, default: null },
+      overdueSince: { type: Date, default: null },
       lastScannedAt: { type: Date, default: null },
     },
   },

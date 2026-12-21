@@ -18,7 +18,7 @@ export default function ViolationRuleEditor({ value, onChange }) {
   const field = (label, current, change, unit, min = 0, max, readOnly = false, disabled = false) => (
     <label className="early-rule-field"><span>{label}</span>
       <div className="early-rule-input">
-        <input type="number" min={min} max={max} step="1" required value={current} readOnly={readOnly} disabled={disabled}
+        <input type="number" min={min} max={max} step={unit === "%" ? "0.01" : "1"} required value={current} readOnly={readOnly} disabled={disabled}
           onChange={event => change(event.target.value === "" ? "" : Number(event.target.value))} />
         {unit && <span className="early-rule-suffix">{unit}</span>}
       </div>
@@ -40,26 +40,29 @@ export default function ViolationRuleEditor({ value, onChange }) {
                 <div className="early-rule-actions">
                   <button type="button" disabled={type.tiers.length >= 20}
                     aria-label={`${vi ? "Thêm bậc" : "Add tier"}: ${violationLabel(type.code, language)}`}
-                    onClick={() => updateType(index, { tiers: [...type.tiers, { fromOccurrence: Number(type.tiers.at(-1)?.fromOccurrence || 1) + 1, amount: 0 }] })}>
+                    onClick={() => updateType(index, { tiers: [...type.tiers, { ...(type.tierMode === "elapsed_time" ? { afterMinutes: Number(type.tiers.at(-1)?.afterMinutes || 0) + 10 } : { fromOccurrence: Number(type.tiers.at(-1)?.fromOccurrence || 1) + 1 }), ...(type.tiers.at(-1)?.chargeType === "percentage" ? { chargeType: "percentage", rateBasisPoints: type.tiers.at(-1).rateBasisPoints } : { amount: type.tiers.at(-1)?.amount || 0 }) }] })}>
                     <Plus size={14} aria-hidden="true" />{vi ? "Thêm bậc" : "Add tier"}
                   </button>
                 </div>
               </div>
-              <p className="early-rule-hint">{vi ? "Các mốc tăng dần từ lần 1. Mức cuối áp dụng cho các lần tiếp theo; 0 VND là chỉ cảnh cáo."
+              {type.tierMode !== "elapsed_time" && <button type="button" className="violation-rule-convert" onClick={() => updateType(index, { tierMode: "elapsed_time", tiers: type.tiers.map((tier, i) => { const charge = { ...tier }; delete charge.fromOccurrence; return { ...charge, afterMinutes: i * 10 }; }) })}>{vi ? "Chuy\u1ec3n b\u1ea3n nh\u00e1p sang b\u1eadc theo th\u1eddi gian" : "Convert draft to time-based tiers"}</button>}
+              {type.tierMode === "elapsed_time" && <p>{vi ? "S\u1ed1 ph\u00fat sau h\u1ea1n kh\u1eafc ph\u1ee5c. B\u1eadc m\u1edbi thay m\u1ee9c c\u0169; b\u1eadc cu\u1ed1i l\u00e0 tr\u1ea7n." : "Minutes after correction deadline. The new tier replaces the old amount; the final tier is the cap."}</p>}
+              <p hidden={type.tierMode === "elapsed_time"} className="early-rule-hint">{vi ? "Các mốc tăng dần từ lần 1. Mức cuối áp dụng cho các lần tiếp theo; 0 VND là chỉ cảnh cáo."
                 : "Occurrences start at 1 and increase. The last tier applies to later occurrences; 0 VND means warning only."}</p>
               <div className="early-rule-tiers">
                 {type.tiers.map((tier, tierIndex) => (
                   <div key={tierIndex} className="early-rule-tier violation-rule-tier">
-                    {field(vi ? "Từ lần vi phạm" : "From occurrence", tier.fromOccurrence,
-                      fromOccurrence => updateType(index, { tiers: type.tiers.map((entry, i) => i === tierIndex ? { ...entry, fromOccurrence } : entry) }), "", 1, 10000, tierIndex === 0)}
+                    {field(type.tierMode === "elapsed_time" ? (vi ? "Sau h\u1ea1n kh\u1eafc ph\u1ee5c" : "After correction deadline") : (vi ? "From occurrence" : "From occurrence"), type.tierMode === "elapsed_time" ? tier.afterMinutes : tier.fromOccurrence,
+                      value => updateType(index, { tiers: type.tiers.map((entry, i) => i === tierIndex ? { ...entry, [type.tierMode === "elapsed_time" ? "afterMinutes" : "fromOccurrence"]: value } : entry) }), type.tierMode === "elapsed_time" ? "min" : "", type.tierMode === "elapsed_time" ? 0 : 1, 10000, tierIndex === 0)}
                     <div className="early-rule-field"><span>{vi ? "Hình thức áp dụng" : "Charge type"}</span>
                       <div className="early-rule-input">
                         <AdminSelect ariaLabel={vi ? "Hình thức áp dụng" : "Charge type"} icon={null}
-                          value={tier.amount === 0 ? "warning" : "fixed"}
+                          value={tier.chargeType === "percentage" ? "percentage" : tier.amount === 0 ? "warning" : "fixed"}
                           onChange={chargeType => updateType(index, { tiers: type.tiers.map((entry, i) => i === tierIndex
-                            ? { ...entry, amount: chargeType === "warning" ? 0 : Math.max(10000, Number(entry.amount) || 0) }
+                            ? chargeType === "percentage" ? { ...(type.tierMode === "elapsed_time" ? { afterMinutes: entry.afterMinutes } : { fromOccurrence: entry.fromOccurrence }), chargeType, rateBasisPoints: entry.rateBasisPoints || 1000 } : { ...(type.tierMode === "elapsed_time" ? { afterMinutes: entry.afterMinutes } : { fromOccurrence: entry.fromOccurrence }), amount: chargeType === "warning" ? 0 : Math.max(10000, Number(entry.amount) || 0) }
                             : entry) })}
                           options={[
+                            { value: "percentage", label: vi ? "Phần trăm phí gửi xe" : "Percentage of parking fee" },
                             { value: "warning", label: vi ? "Chỉ cảnh cáo" : "Warning only" },
                             { value: "fixed", label: vi ? "Số tiền cố định" : "Fixed amount" },
                           ]}
@@ -67,7 +70,10 @@ export default function ViolationRuleEditor({ value, onChange }) {
                           buttonClassName="!h-10 !rounded-[13px] !bg-black !px-3 !text-xs" />
                       </div>
                     </div>
-                    {field(vi ? "Mức thu" : "Charge", tier.amount,
+                    {tier.chargeType === "percentage" ? <div>{field(vi ? "Tỷ lệ" : "Percentage", tier.rateBasisPoints === "" ? "" : tier.rateBasisPoints / 100,
+                      rate => updateType(index, { tiers: type.tiers.map((entry, i) => i === tierIndex ? { ...entry, rateBasisPoints: rate === "" ? "" : Math.round(rate * 100) } : entry) }), "%", 0.01, 100)}
+                      <small>{vi ? "Tính khi checkout, trên phí gửi xe thuần." : "Calculated at checkout on the net parking fee."}</small></div>
+                      : field(vi ? "Mức thu" : "Charge", tier.amount,
                       amount => updateType(index, { tiers: type.tiers.map((entry, i) => i === tierIndex ? { ...entry, amount: amount === 0 ? "" : amount } : entry) }), "VND", tier.amount === 0 ? 0 : 10000, 50000000, false, tier.amount === 0)}
                     <button type="button" className="early-rule-delete" disabled={tierIndex === 0}
                       aria-label={`${vi ? "Xóa bậc" : "Remove tier"} ${tierIndex + 1}: ${violationLabel(type.code, language)}`}
@@ -91,13 +97,12 @@ export default function ViolationRuleEditor({ value, onChange }) {
           <div className="early-rule-settings violation-rule-general">
             {field(vi ? "Thời hạn thanh toán" : "Payment window", rule.paymentWindowHours,
               paymentWindowHours => onChange({ ...rule, paymentWindowHours }), vi ? "giờ" : "hrs", 1, 8760)}
-            {field(vi ? "Tái phạm trong" : "Repeat window", rule.repeatLookbackDays,
-              repeatLookbackDays => onChange({ ...rule, repeatLookbackDays }), vi ? "ngày" : "days", 1, 3650)}
+            {rule.types.some(type => type.tierMode !== "elapsed_time") && <div>{field(vi ? "Tái phạm trong" : "Repeat window", rule.repeatLookbackDays,
+              repeatLookbackDays => onChange({ ...rule, repeatLookbackDays }), vi ? "ngày" : "days", 1, 3650)}</div>}
             {field(vi ? "Độ mới bằng chứng tối đa" : "Evidence max age", rule.evidenceMaxAgeMinutes,
               evidenceMaxAgeMinutes => onChange({ ...rule, evidenceMaxAgeMinutes }), vi ? "phút" : "min", 1, 60)}
           </div>
-          <p>{vi ? "Mức có thu từ 10.000 VND. Staff xác minh và kiểm tra lại trước khi lập biên bản; mức thu được tính theo chính sách."
-            : "Paid charges start at 10,000 VND. Staff verifies and rechecks before issuing a citation; amounts follow the policy."}</p>
+          <p>{vi ? "Khoản cố định tối thiểu 10.000 VND. Khoản phần trăm tính khi checkout và không tự nâng lên mức tối thiểu đó." : "Fixed charges start at 10,000 VND. Percentage charges use the net parking fee at checkout and are not raised to that minimum."}</p>
         </footer>
       </section>
     </div></div>

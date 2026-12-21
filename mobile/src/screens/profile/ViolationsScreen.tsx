@@ -112,7 +112,7 @@ export function ViolationsScreen({ navigation, route }: Props) {
     }
   };
   const amount = charge?.fineAmount ?? selected?.fineAmount;
-  const money = (value: number) =>
+  const money = (value: number | null | undefined) => value == null ? (vi ? "Ch\u1edd t\u00ednh khi checkout" : "Calculated at checkout") :
     `${new Intl.NumberFormat(vi ? 'vi-VN' : 'en-US').format(value)} VND`;
   const button = (label: string, onPress: () => void, disabled = false) => (
     <Pressable
@@ -191,12 +191,14 @@ export function ViolationsScreen({ navigation, route }: Props) {
             <View style={styles.card}>
               <Text style={styles.title}>{vi ? 'Khoản áp dụng' : 'Charge'}</Text>
               <Text style={styles.plate}>
-                {typeof amount === 'number'
+                {charge?.assessmentStatus === 'pending_checkout' ? (vi ? "Ch\u1edd t\u00ednh khi checkout" : "Calculated at checkout") : typeof amount === 'number'
                   ? money(amount)
                   : vi
                     ? 'Chưa lập khoản thu'
                     : 'No charge issued'}
               </Text>
+              {charge?.rateBasisPoints && <Text style={styles.text}>{charge.rateBasisPoints / 100}%{charge.calculationSnapshot ? ` ? ${money(charge.calculationSnapshot.parkingFeeBase.amount)} = ${money(amount)}` : ''}</Text>}
+              {charge?.calculationSnapshot?.parkingFeeBase.amount === 0 && <Text style={styles.text}>{vi ? "Phí gửi xe thuần bằng 0 nên khoản phạt theo phần trăm bằng 0." : "The net parking fee is zero, so the percentage charge is zero."}</Text>}
               {financialStatus && (
                 <Text style={styles.text}>
                   {vi ? 'Thanh toán' : 'Payment'}: {financialStatus}

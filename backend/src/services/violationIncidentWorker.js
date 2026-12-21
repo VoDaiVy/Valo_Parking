@@ -108,10 +108,11 @@ async function processViolationWork(app) {
         kind,
         referenceId,
         job.userId,
-        kind,
+        job.deferredRateBasisPoints ? `${kind}_PERCENTAGE` : kind,
         {
           title: job.title,
-          amount: Number(job.amount).toLocaleString("vi-VN"),
+          rate: job.deferredRateBasisPoints ? job.deferredRateBasisPoints / 100 : undefined,
+          amount: job.deferredRateBasisPoints ? `${job.deferredRateBasisPoints / 100}% - calculated at checkout` : Number(job.amount).toLocaleString("vi-VN"),
           violationId: job.violationId,
           incidentId: job.incidentId,
           deepLink: job.incidentId

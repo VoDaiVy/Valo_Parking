@@ -17,6 +17,7 @@ function StaffViolationIncidents({ role = "staff", embedded = false, incidentId,
   const [params, setParams] = useSearchParams();
   const detailRequest = useRef(0);
   const mutation = useRef(false);
+  const confirmationKey = useRef(null);
   const [items, setItems] = useState([]);
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
@@ -70,12 +71,12 @@ function StaffViolationIncidents({ role = "staff", embedded = false, incidentId,
     return invalidateDetail;
   }, [params, open, invalidateDetail, embedded, incidentId]);
   useEffect(() => {
-    if (!embedded || !selected?._id || !selected.correctionDeadline || selected.violationId) return;
-    const remaining = new Date(selected.correctionDeadline).getTime() - Date.now();
+    if (!embedded || !selected?._id || selected.active === false || !selected.correctionDeadline || (selected.violationId && !selected.escalation?.nextTierAt)) return;
+    const remaining = new Date(selected.escalation?.nextTierAt || selected.correctionDeadline).getTime() - Date.now();
     if (remaining <= 0) return;
     const timer = setTimeout(() => { void open(selected._id); }, remaining + 250);
     return () => clearTimeout(timer);
-  }, [embedded, selected?._id, selected?.correctionDeadline, selected?.violationId, open]);
+  }, [embedded, selected?._id, selected?.active, selected?.correctionDeadline, selected?.violationId, selected?.escalation?.nextTierAt, open]);
   useEffect(() => {
     if (error || success) feedbackRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [error, success]);
@@ -88,7 +89,10 @@ function StaffViolationIncidents({ role = "staff", embedded = false, incidentId,
     setPendingAction(name);
     const sequence = detailRequest.current;
     try {
-      const data = await violationRequest(`/${selected._id}/${name}`, {
+      const confirming = name === "recheck" && payload.stillViolating;
+      if (confirming) confirmationKey.current ||= crypto.randomUUID();
+      const data = await violationRequest(`/${selected._id}/${confirming ? "confirm-continued" : name}`, {
+        ...(confirming ? { idempotencyKey: confirmationKey.current } : {}),
         note,
         ...payload,
       });
@@ -98,12 +102,10 @@ function StaffViolationIncidents({ role = "staff", embedded = false, incidentId,
         setSelected(data);
         setQuote(null);
         if (name === "recheck" && payload.stillViolating) {
-          setSuccess(vi ? "Đã kiểm tra lại: xe vẫn vi phạm. Xem mức áp dụng bên dưới trước khi xác nhận lập biên bản." : "Recheck confirmed: the vehicle is still violating. Review the policy amount below before issuing a citation.");
-          if (data.allowedActions?.includes("quote")) {
-            const calculated = await violationRequest(`/${selected._id}/quote`, {});
-            if (sequence !== detailRequest.current) return;
-            setQuote(calculated);
-          }
+          confirmationKey.current = null;
+          setSuccess(data.violationId
+            ? (vi ? "\u0110\u00e3 x\u00e1c nh\u1eadn v\u00e0 ghi nh\u1eadn m\u1ee9c ph\u1ea1t, thu khi checkout." : "Continued violation confirmed. The policy charge has been recorded for checkout.")
+            : (vi ? "\u0110\u00e3 ghi nh\u1eadn c\u1ea3nh c\u00e1o; b\u1eadc n\u00e0y ch\u01b0a thu ti\u1ec1n." : "Warning recorded. No monetary charge applies at this tier."));
         }
         await load();
         onUpdated?.({ action: name, incidentId: selected._id });
@@ -155,7 +157,7 @@ function StaffViolationIncidents({ role = "staff", embedded = false, incidentId,
   const readyForCitation = Boolean(selected?.correctionDeadline && new Date(selected.correctionDeadline) <= new Date()
     && selected.stillViolating && selected.recheckedAt && new Date(selected.recheckedAt) >= new Date(selected.correctionDeadline));
   const button = (name, text, payload) =>
-    (!["quote", "issue"].includes(name) || readyForCitation) && (name !== "issue" || Number(quote?.amount ?? quote?.fineAmount ?? 0) >= 10000) && (allowed.includes(name) ||
+    (!["quote", "issue"].includes(name) || readyForCitation) && (name !== "issue" || quote?.deferred || Number(quote?.amount ?? quote?.fineAmount ?? 0) >= 10000) && (allowed.includes(name) ||
       (name === "disputes" && allowed.includes("dispute"))) && (
       <button
         disabled={busy}

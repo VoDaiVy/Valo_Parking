@@ -128,12 +128,21 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               licensePlate: targetPlate,
               detectedPlate: targetPlate,
               exitImageBase64: exitImage,
+              gate: targetGate || 'EXIT_1',
+              keepPaused,
             })
           });
           const refreshed = await refreshRes.json();
           if (refreshed.success && refreshed.data) {
             currentData = refreshed.data;
             setSessionData(refreshed.data);
+            if (!paymentRef && Number(refreshed.data.amountToPay || 0) !== Number(sessionData?.amountToPay || 0)) {
+              const message = 'Checkout amount changed. Review the invoice before retrying.';
+              setPaymentError(message);
+              setCheckoutError(message);
+              setIsProcessing(false);
+              return;
+            }
           }
         } catch (e) {
           console.warn('Failed to refresh challenge token before checkout:', e);
@@ -160,6 +169,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
           paymentMethod,
           paymentIntentId,
           keepPaused,
+          expectedAmount: Number(currentData?.amountToPay || 0),
           checkoutToken: currentData?.checkoutToken,
           exitGate: targetGate || 'EXIT_1',
         })
@@ -174,6 +184,13 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
           onCheckoutSuccess();
         }
       } else {
+        if (res.status === 409 && data.data?.amountToPay != null) {
+          setSessionData(previous => ({ ...previous, ...data.data,
+            session: data.data.session || previous?.session,
+            checkoutToken: data.data.checkoutToken || previous?.checkoutToken,
+          }));
+          setPaymentData(null);
+        }
         const msg = data.message || 'Unable to complete checkout.';
         setPaymentError(msg);
         setCheckoutError(msg);
@@ -268,6 +285,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
     isEarlyExit,
     remainingHours,
     bookingEnd,
+    nextBookingHandoff,
     isSubscriptionExpired,
     subscriptionExpiredAt,
     violationDetails,
@@ -279,15 +297,16 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
   const parkingAmountToPay = Number(paymentData?.parkingAmountToPay ?? sessionData.parkingAmountToPay ?? invoiceAmount);
   const canAutoPay = Boolean(walletAvailable);
   const chooseEarlyExitAction = (paused) => {
+    const effectivePaused = nextBookingHandoff ? false : paused;
     setEarlyExitDecisionMade(true);
-    setKeepPausedChoice(paused);
+    setKeepPausedChoice(effectivePaused);
     setIsEarlyExitModalOpen(false);
     if (amountToPay <= 0) {
-      handleCheckout('free', paused);
+      handleCheckout('free', effectivePaused);
     } else if (canAutoPay) {
-      handleCheckout('wallet', paused);
+      handleCheckout('wallet', effectivePaused);
     } else {
-      handleCheckout('vietqr', paused);
+      handleCheckout('vietqr', effectivePaused);
     }
   };
 
@@ -440,7 +459,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               )}
             </div>
 
-            {violationAmount > 0 && <div className="mt-4 space-y-2 text-sm text-amber-300"><p>Parking fee: {formatVND(parkingAmountToPay)}</p>{violationCharges.map(charge => <p key={charge.violationId}>{charge.title}: {formatVND(charge.amount)}</p>)}<p>{canAutoPay ? 'The booking or session account wallet will pay the parking fee and issued charges.' : 'Scan to pay or contact staff at the counter.'}</p></div>}
+            {violationAmount > 0 && <div className="mt-4 space-y-2 text-sm text-amber-300"><p>Parking fee: {formatVND(parkingAmountToPay)}</p>{violationCharges.map(charge => <p key={charge.violationId}>{charge.title}{charge.calculationSnapshot?.rateBasisPoints ? ` (${charge.calculationSnapshot.rateBasisPoints / 100}% ? ${Number(charge.calculationSnapshot.parkingFeeBase?.amount || 0).toLocaleString()} VND)` : ""}: {formatVND(charge.amount)}</p>)}<p>{canAutoPay ? 'The booking or session account wallet will pay the parking fee and issued charges.' : 'Scan to pay or contact staff at the counter.'}</p></div>}
             <div className="mt-6 pt-6 border-t border-white/5 flex justify-between items-end">
               <span className="text-gray-400 text-sm font-semibold">TOTAL AMOUNT</span>
               <span className="text-4xl font-black text-yellow-400">{formatVND(paymentData?.amountToPay ?? amountToPay)}</span>
@@ -540,28 +559,41 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               <Clock size={32} />
             </div>
 
-            <h2 className="text-3xl font-black text-white mb-2 uppercase tracking-wide">EARLY DEPARTURE!</h2>
+            <h2 className="text-3xl font-black text-white mb-2 uppercase tracking-wide">
+              {nextBookingHandoff ? 'ADJACENT BOOKING READY' : 'EARLY DEPARTURE!'}
+            </h2>
             <p className="text-gray-400 mb-6 text-lg">
-              You still have <strong className="text-yellow-400">{remainingHours} hours</strong> left in your Booking.<br />
-              Valid until: <br />
-              <strong className="text-white">{new Date(bookingEnd).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} - {new Date(bookingEnd).toLocaleDateString('vi-VN')}</strong>
+              {nextBookingHandoff ? (
+                <>
+                  End the current booking to continue with booking <strong className="text-yellow-400">{nextBookingHandoff.parkingSlot}</strong>.
+                  {nextBookingHandoff.sameSlot ? ' The same space will remain reserved.' : ' Re-enter and follow the next booking assignment.'}
+                </>
+              ) : (
+                <>
+                  You still have <strong className="text-yellow-400">{remainingHours} hours</strong> left in your Booking.<br />
+                  Valid until: <br />
+                  <strong className="text-white">{new Date(bookingEnd).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} - {new Date(bookingEnd).toLocaleDateString('vi-VN')}</strong>
+                </>
+              )}
             </p>
 
             <div className="flex flex-col gap-4 w-full">
-              <button
-                onClick={() => chooseEarlyExitAction(true)}
-                disabled={isProcessing}
-                className="w-full py-4 px-6 rounded-xl font-bold text-lg text-black transition-colors bg-yellow-500 hover:bg-yellow-400"
-              >
-                PAUSE (I WILL RETURN LATER)
-              </button>
+              {!nextBookingHandoff && (
+                <button
+                  onClick={() => chooseEarlyExitAction(true)}
+                  disabled={isProcessing}
+                  className="w-full py-4 px-6 rounded-xl font-bold text-lg text-black transition-colors bg-yellow-500 hover:bg-yellow-400"
+                >
+                  PAUSE (I WILL RETURN LATER)
+                </button>
+              )}
 
               <button
                 onClick={() => chooseEarlyExitAction(false)}
                 disabled={isProcessing}
                 className="w-full py-4 px-6 rounded-xl font-bold text-lg text-white border-2 transition-colors border-white/20 hover:bg-white/10"
               >
-                END SESSION (RETURN SLOT)
+                {nextBookingHandoff ? 'END CURRENT BOOKING AND CONTINUE' : 'END SESSION (RETURN SLOT)'}
               </button>
             </div>
             <p className="mt-6 text-sm text-gray-400">

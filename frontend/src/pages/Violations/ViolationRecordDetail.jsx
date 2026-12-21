@@ -6,6 +6,7 @@ import { apiFetch } from '../../services/api';
 import { violationLabel } from '../../utils/violationPresentation';
 import { formatLicensePlateDisplay } from '../../utils/licensePlate';
 import { recordDate, recordMoney, recordTone } from './violationRecordFormat';
+import ViolationChargeCalculation from './ViolationChargeCalculation';
 
 export default function ViolationRecordDetail({ incidentId, role, language, onClose, onChanged }) {
   const vi = language === 'vi';
@@ -112,6 +113,7 @@ export default function ViolationRecordDetail({ incidentId, role, language, onCl
             <aside className="pv-detail-card pv-payment-card"><h3><Wallet size={16} />{t('Thông tin khoản thu', 'Charge summary')}</h3>
               <span className={`pv-badge pv-${recordTone(financialStatus)}`}>{violationLabel(financialStatus, language)}</span>
               <strong className="pv-payment-amount">{recordMoney(record.fineAmount, language)}</strong>
+              <ViolationChargeCalculation charge={charge} language={language} />
               <p className="pv-muted">{record.violationId ? t('Khoản thu theo biên bản đã lập.', 'Amount on the issued citation.') : t('Đây là thông báo dời xe, chưa phải khoản phạt phải trả.', 'This is a parking notice. No payable charge has been issued.')}</p>
               <dl className="pv-payment-info"><div><dt>{t('Mã khoản thu', 'Charge reference')}</dt><dd>{record.violationId ? `#${String(record.violationId?._id || record.violationId).slice(-8).toUpperCase()}` : '—'}</dd></div>
                 {record.paymentDueAt && <div><dt>{t('Hạn thanh toán', 'Payment due')}</dt><dd>{recordDate(record.paymentDueAt, language)}</dd></div>}

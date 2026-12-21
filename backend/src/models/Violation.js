@@ -42,11 +42,24 @@ const violationSchema = new mongoose.Schema(
       maxlength: [1000, 'Description must not exceed 1000 characters'],
       default: '',
     },
+    tierMode: { type: String, enum: ['recurrence', 'elapsed_time'] },
+    tierIndex: { type: Number, min: 0 },
+    tierAfterMinutes: { type: Number, min: 0 },
+    nextEscalationAt: Date,
+    escalationHistory: [mongoose.Schema.Types.Mixed],
+    chargeType: { type: String, enum: ['fixed', 'percentage'], default: 'fixed', immutable: true },
+    rateBasisPoints: { type: Number, min: 1, max: 10000, required: function () { return this.chargeType === 'percentage'; }, validate: { validator: value => value == null || Number.isInteger(value), message: 'Percentage rate must use integer basis points' } },
+    occurrence: { type: Number, immutable: true },
+    assessmentStatus: { type: String, enum: ['pending_checkout', 'finalized'], default: 'finalized' },
+    calculationSnapshot: mongoose.Schema.Types.Mixed,
+    finalizedAt: Date,
     fineAmount: {
       type: Number,
-      required: [true, 'Fine amount is required'],
-      min: [10000, 'Minimum fine amount is 10,000 VND'],
-      max: [50000000, 'Maximum fine amount is 50,000,000 VND'],
+      required: function () { return this.assessmentStatus !== 'pending_checkout'; },
+      validate: { validator: function (value) {
+        if (this.chargeType === 'percentage' && this.assessmentStatus === 'pending_checkout') return value == null;
+        return Number.isInteger(value) && value >= (this.chargeType === 'percentage' ? 0 : 10000) && value <= 50000000;
+      }, message: 'Invalid violation amount' },
       index: true,
     },
     status: {
@@ -94,13 +107,13 @@ const violationSchema = new mongoose.Schema(
 );
 
 violationSchema.virtual('isOverdue').get(function isOverdue() {
-  if (this.status !== 'PENDING' || !this.createdAt || this.paymentPausedAt) return false;
+  if (this.tierMode === 'elapsed_time' || this.assessmentStatus === 'pending_checkout' || this.status !== 'PENDING' || !this.createdAt || this.paymentPausedAt) return false;
   const paymentWindow = 72 * 60 * 60 * 1000;
   return Date.now() > (this.paymentDueAt ? this.paymentDueAt.getTime() : this.createdAt.getTime() + paymentWindow);
 });
 
 violationSchema.virtual('daysLeftInPaymentWindow').get(function daysLeftInPaymentWindow() {
-  if (this.status !== 'PENDING' || !this.createdAt || this.paymentPausedAt) return 0;
+  if (this.tierMode === 'elapsed_time' || this.assessmentStatus === 'pending_checkout' || this.status !== 'PENDING' || !this.createdAt || this.paymentPausedAt) return 0;
   const paymentWindow = 72 * 60 * 60 * 1000;
   const remaining = (this.paymentDueAt ? this.paymentDueAt.getTime() : this.createdAt.getTime() + paymentWindow) - Date.now();
   return remaining > 0 ? Math.ceil(remaining / (24 * 60 * 60 * 1000)) : 0;

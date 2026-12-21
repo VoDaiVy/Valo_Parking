@@ -72,12 +72,12 @@ export function StaffViolationPolicyPanel({
             payload.channels = ['app', 'email', 'telegram'];
             payload.idempotencyKey = key.current;
           }
-          if (action === 'recheck') payload.stillViolating = true;
-          if (action === 'issue') {
+          if (action === 'recheck') { payload.stillViolating = true; payload.idempotencyKey = key.current; }
+          if (action === 'issue' || action === 'escalate') {
             payload.revision = quote?.revision;
             payload.idempotencyKey = key.current;
           }
-          const response = await violationIncidents.act(incident._id, action, payload);
+          const response = await violationIncidents.act(incident._id, action === 'recheck' ? 'confirm-continued' : action, payload);
           if (!response.success) throw new Error(response.message || 'Action failed');
           const refreshed = await violationIncidents.get(incident._id);
           if (current === generation.current) {
@@ -107,10 +107,10 @@ export function StaffViolationPolicyPanel({
       accessibilityRole="button"
       disabled={busy}
       onPress={() => {
-        if (action === 'issue')
+        if (action === 'issue' || action === 'escalate')
           Alert.alert(
             vi ? 'Xác nhận lập biên bản' : 'Confirm citation',
-            `${quote?.fineAmount.toLocaleString()} VND`,
+            quote?.deferred ? `${(quote.rateBasisPoints || 0) / 100}% - calculated at checkout` : `${quote?.fineAmount?.toLocaleString()} VND`,
             [
               { text: vi ? 'Hủy' : 'Cancel', style: 'cancel' },
               { text: vi ? 'Xác nhận' : 'Confirm', onPress: () => void run(action) },
@@ -205,10 +205,11 @@ export function StaffViolationPolicyPanel({
             {allowed.includes('quote') &&
               button(vi ? 'Xem mức áp dụng' : 'Preview policy amount', 'quote')}
           </View>
+          {incident?.escalation && <View style={styles.panel}><Text style={styles.title}>Current tier {incident.escalation.tierIndex + 1}</Text><Text style={styles.muted}>{incident.escalation.nextTierAt ? `Next tier: ${new Date(incident.escalation.nextTierAt).toLocaleString()}` : 'Final tier reached'}. New tier replaces the old charge; fresh verification is required.</Text></View>}
           {quote && (
             <View style={styles.panel}>
               <Text style={styles.title}>
-                {new Intl.NumberFormat(vi ? 'vi-VN' : 'en-US').format(quote.fineAmount)} VND
+                {quote.deferred ? `${(quote.rateBasisPoints || 0) / 100}% - calculated at checkout` : new Intl.NumberFormat(vi ? 'vi-VN' : 'en-US').format(quote.fineAmount || 0) + ' VND'}
               </Text>
               <Text style={styles.muted}>
                 {quote.reason ||
@@ -216,6 +217,7 @@ export function StaffViolationPolicyPanel({
                     ? 'Kiểm tra mức tiền trước khi xác nhận.'
                     : 'Review the policy amount before confirming.')}
               </Text>
+              {allowed.includes('escalate') && button(vi ? 'X?c nh?n n?ng b?c' : 'Confirm escalation', 'escalate')}
               {allowed.includes('issue') &&
                 button(vi ? 'Xác nhận lập biên bản' : 'Confirm issue', 'issue')}
             </View>
