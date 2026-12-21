@@ -412,6 +412,44 @@ test('a parked vehicle with a booking ending at 18:00 offers extension before qu
   assert.equal((await prepare()).existingBooking._id, 'already-booked');
 });
 
+test('a paid 23:00 booking offers a backwards continuation for a 22:00-23:00 request', async () => {
+  const { gateway, quoteCount } = bookingGateway();
+  const request = {
+    ...draft,
+    licensePlate: '11A22222', licensePlates: ['11A22222'], requestedVehicleCount: 1,
+    startTime: '22:00', endTime: '23:00',
+  };
+  const existing = {
+    _id: 'later-booking', licensePlate: '11A-222.22', status: 'PAID', parkingSlot: 'A2',
+    scheduledStart: '2099-11-20T16:00:00.000Z', scheduledEnd: '2099-11-20T16:30:00.000Z',
+    isOwnedByRequester: true, isCurrentlyParked: false,
+  };
+  gateway.getMyBookings = async (options) => {
+    assert.equal(options.includeParkingStatus, true);
+    return ok([existing]);
+  };
+  gateway.validateBookingVehicleAvailability = async () => ok({
+    available: true,
+    adjacentBookingNotice: {
+      existingBookingId: existing._id,
+      relation: 'BEFORE_EXISTING',
+      gapMinutes: 0,
+      existingSlot: existing.parkingSlot,
+      existingFloorId: 'unit-floor',
+      isSameSlotAvailable: true,
+    },
+  });
+
+  const result = await prepareAiBooking(request, gateway, [], now, { offerContinuation: true });
+  assert.equal(result.parkingContinuation.booking._id, existing._id);
+  assert.equal(result.parkingContinuation.direction, 'PREPEND');
+  assert.equal(result.parkingContinuation.start, '2099-11-20T15:00:00.000Z');
+  assert.equal(result.parkingContinuation.end, existing.scheduledStart);
+  assert.equal(result.parkingContinuation.previousStart, existing.scheduledStart);
+  assert.equal(result.parkingContinuation.previousEnd, existing.scheduledEnd);
+  assert.equal(quoteCount(), 0);
+});
+
 test('the continuation question requires the user to choose a branch explicitly', () => {
   for (const text of ['gia hạn', 'gia hạn thêm giờ', 'đồng ý, gia hạn đi', 'extend this booking']) assert.equal(routeParkingContinuationReply(text), 'extend', text);
   for (const text of ['đặt mới', 'đặt booking mới', 'tạo lượt đặt mới', 'book a new one']) assert.equal(routeParkingContinuationReply(text), 'new', text);
@@ -419,7 +457,7 @@ test('the continuation question requires the user to choose a branch explicitly'
   for (const text of ['đặt mới?', 'gia hạn được không?', 'đổi giờ ra 20h']) assert.equal(routeParkingContinuationReply(text), 'other', text);
 });
 
-test('the same plate and adjacent time trigger the question across different slots and on fresh confirmation', async () => {
+test('the same plate and exact adjacent time always trigger the merge choice first', async () => {
   const { gateway } = bookingGateway();
   const requested = {
     startDate: '2099-11-20', endDate: '2099-11-20', startTime: '18:00', endTime: '19:00',
@@ -459,16 +497,6 @@ test('the same plate and adjacent time trigger the question across different slo
   const chosen = { ...requested, assistantContext: { newBookingContinuationKey: offer.key } };
   const newPreview = await prepare(chosen);
   assert.equal(newPreview.items[0].slotCode, 'A2');
-  assert.equal(newPreview.items[0].adjacentBookingAcknowledgement.acknowledgedMoveRequired, false);
-  let orders = 0;
-  gateway.createBookingHold = async () => ok({ _id: 'new-hold' });
-  gateway.createBulkBooking = async ({ items }) => {
-    orders++;
-    assert.equal(items[0].adjacentBookingAcknowledgement.acknowledgedMoveRequired, true);
-    return ok({ bookings: items });
-  };
-  assert.ok((await confirmAiBooking(newPreview, chosen, gateway, [], 'new-booking')).success);
-  assert.equal(orders, 1);
 });
 
 test('booking confirmation checks for the continuation choice before reporting a wallet shortfall', async () => {

@@ -100,8 +100,24 @@ function prepareOccupancy({ now, capacitySlots, maintenance, sessions, bookings,
   capacityBreakdown: suppliedBreakdown, scope = null }) {
   const today = targetDateTime(bangkokDateParts(now).date, 0).getTime();
   const physicalKeys = new Set(capacitySlots.map(row => slotKey(row.floorId, row.slotCode)));
-  const maintained = new Set(maintenance.map(row => slotKey(row.floorID, row.slotNumber)).filter(key => physicalKeys.has(key)));
-  const capacity = physicalKeys.size - maintained.size;
+  const maintenanceIntervals = maintenance.map(row => ({
+    key: slotKey(row.floorID, row.slotNumber),
+    // Legacy/synthetic rows without boundaries mean the slot is unavailable
+    // for the entire requested interval.
+    start: row.startTime == null ? Number.NEGATIVE_INFINITY : +new Date(row.startTime),
+    end: row.endTime == null ? Number.POSITIVE_INFINITY : +new Date(row.endTime),
+  })).filter(row => physicalKeys.has(row.key) && row.start < row.end);
+  const maintenanceKeysFor = (from, until) => new Set(maintenanceIntervals
+    .filter(row => row.start < until && row.end > from)
+    .map(row => row.key));
+  const capacityFor = (from, until) => {
+    const maintained = maintenanceKeysFor(from, until);
+    return {
+      capacity: Math.max(0, physicalKeys.size - maintained.size),
+      maintenanceSlotsCount: maintained.size,
+    };
+  };
+  const currentCapacity = capacityFor(+now, +now + 1);
   const keyFor = vehicleKeys(sessions, bookings);
   const matches = row => (!floorId || String(row.floorId) === String(floorId))
     && (vehicleType === 'all' || row.vehicleType === vehicleType);
@@ -182,21 +198,22 @@ function prepareOccupancy({ now, capacitySlots, maintenance, sessions, bookings,
 
   return {
     today, intervals, reserved, historyFor, unsupportedActiveSessions,
-    totalCapacity: capacity,
+    capacityFor,
+    totalCapacity: currentCapacity.capacity,
     totalPhysicalCapacity: suppliedBreakdown?.physicalCompatible ?? physicalKeys.size,
-    maintenanceSlotsCount: maintained.size,
+    maintenanceSlotsCount: currentCapacity.maintenanceSlotsCount,
     capacityBreakdown: {
       physicalCompatible: suppliedBreakdown?.physicalCompatible ?? physicalKeys.size,
       dedicatedOrReserved: suppliedBreakdown?.dedicatedOrReserved ?? 0,
-      maintenance: maintained.size,
-      eligible: capacity,
+      maintenance: currentCapacity.maintenanceSlotsCount,
+      eligible: currentCapacity.capacity,
     },
     scope,
   };
 }
 
 function buildHours(start, now, prepared) {
-  const { today, totalCapacity: capacity } = prepared;
+  const { today } = prepared;
   const { hasHistory, expectedDemand } = prepared.historyFor(start);
   const findForDay = rows => rows.filter(row => overlap(row, start, start + DAY));
   const sessions = findForDay(prepared.intervals);
@@ -206,6 +223,7 @@ function buildHours(start, now, prepared) {
   return Array.from({ length: 24 }, (_, hour) => {
     const from = start + hour * HOUR;
     const until = from + HOUR;
+    const { capacity, maintenanceSlotsCount } = prepared.capacityFor(from, until);
     const isPast = until <= now.getTime();
     const knownSessions = sessions.filter(row => overlap(row, from, until));
     const knownBookings = isPast ? [] : bookings.filter(row => overlap(row, from, until));
@@ -225,6 +243,14 @@ function buildHours(start, now, prepared) {
     const label = `${String(hour).padStart(2, '0')}:00`;
     return {
       id: hour, hour, label, timeLabel: label, busynessScore: score, level,
+      totalCapacity: capacity,
+      maintenanceSlotsCount,
+      capacityBreakdown: {
+        physicalCompatible: prepared.totalPhysicalCapacity,
+        dedicatedOrReserved: prepared.capacityBreakdown.dedicatedOrReserved,
+        maintenance: maintenanceSlotsCount,
+        eligible: capacity,
+      },
       dataKind: isPast ? (knownSessions.length ? 'recorded' : 'known_only') : hasHistory ? 'estimated' : 'known_only',
       isPeak: Boolean(capacity && score >= 80 && (start < today || (!isPast && hasHistory))),
       predictedVehicles: occupied,
@@ -248,7 +274,7 @@ function buildUncertainty(predicted, possible, unresolvedActiveVehicles, capacit
 
 function buildDailyOccupancyForecast({ start, now, selectedHour, forecastHorizonHours, ...inputs }) {
   const prepared = prepareOccupancy({ now, ...inputs });
-  const { today, totalCapacity, totalPhysicalCapacity, maintenanceSlotsCount, capacityBreakdown, scope, reserved } = prepared;
+  const { today, totalPhysicalCapacity, scope, reserved } = prepared;
   const localDate = bangkokDateParts(start).date;
   const { hasHistory, dayCount, sessionCount } = prepared.historyFor(+start);
   const hourlyForecast = buildHours(+start, now, prepared);
@@ -262,6 +288,9 @@ function buildDailyOccupancyForecast({ start, now, selectedHour, forecastHorizon
     }
   }
   const selected = hourlyForecast[selectedHour];
+  const totalCapacity = selected?.totalCapacity ?? prepared.totalCapacity;
+  const maintenanceSlotsCount = selected?.maintenanceSlotsCount ?? prepared.maintenanceSlotsCount;
+  const capacityBreakdown = selected?.capacityBreakdown ?? prepared.capacityBreakdown;
   return {
     ...buildForecastHorizonMetadata({ date: localDate, hour: selectedHour, now, horizonHours: forecastHorizonHours }),
     timeframe: 'day', date: localDate, dayOfWeekName: weekdayFormatter.format(start),
@@ -297,7 +326,7 @@ async function getOccupancyInputs({ start, end, floorId, vehicleType, now }) {
     SlotMaintenanceLog.find({
       startTime: { $lt: end },
       $or: [{ endTime: { $gt: start } }, { endTime: null }, { endTime: { $exists: false } }],
-    }).select('slotID').lean(),
+    }).select('slotID startTime endTime').lean(),
     Session.find({ ...scope, checkInTime: { $lt: end }, $or: [
       { status: 'completed', checkOutTime: { $gt: since } }, { status: 'active' },
     ] }).select('vehicleId licensePlate entryIdempotencyKey floorId vehicleType status type bookingId checkInTime checkOutTime').lean(),
@@ -306,8 +335,28 @@ async function getOccupancyInputs({ start, end, floorId, vehicleType, now }) {
   // against the slot's status at the time this request happens.
   const maintainedIds = new Set(maintenanceLogs.map(row => String(row.slotID)));
   const requestedIntervalIncludesNow = start <= now && now < end;
-  const maintenance = slotDocuments.filter(row => maintainedIds.has(String(row._id))
-    || (requestedIntervalIncludesNow && row.status === 'maintenance'));
+  const slotById = new Map(slotDocuments.map(row => [String(row._id), row]));
+  const maintenance = maintenanceLogs.flatMap(log => {
+    const slot = slotById.get(String(log.slotID));
+    return slot ? [{
+      floorID: slot.floorID,
+      slotNumber: slot.slotNumber,
+      startTime: log.startTime,
+      endTime: log.endTime,
+    }] : [];
+  });
+  // Preserve a currently-maintained slot even if its legacy/open log is
+  // missing. This synthetic interval is scoped to the requested range only.
+  if (requestedIntervalIncludesNow) {
+    const loggedSlotIds = maintainedIds;
+    slotDocuments.filter(row => row.status === 'maintenance' && !loggedSlotIds.has(String(row._id)))
+      .forEach(row => maintenance.push({
+        floorID: row.floorID,
+        slotNumber: row.slotNumber,
+        startTime: start,
+        endTime: end,
+      }));
+  }
   const bookings = await Booking.find({ ...scope, status: { $in: ['PAID', 'ACTIVE', 'PAUSED'] }, $or: [
     { scheduledStart: { $lt: end }, scheduledEnd: { $gt: start } },
     { _id: { $in: sessions.filter(row => row.status === 'active' && row.bookingId).map(row => row.bookingId) } },
@@ -397,7 +446,11 @@ function buildPeriodOccupancyForecast({ date, timeframe, now, selectedIndex, ...
   const selected = selectedIndex == null ? NaN : Number(selectedIndex);
   const index = Number.isInteger(selected) && items[selected]
     ? selected : items.findIndex(item => item.date === date);
-  const { totalCapacity, totalPhysicalCapacity, maintenanceSlotsCount, capacityBreakdown, scope } = prepared;
+  const selectedItem = items[index] || items[0];
+  const totalCapacity = selectedItem?.totalCapacity ?? prepared.totalCapacity;
+  const maintenanceSlotsCount = selectedItem?.maintenanceSlotsCount ?? prepared.maintenanceSlotsCount;
+  const capacityBreakdown = selectedItem?.capacityBreakdown ?? prepared.capacityBreakdown;
+  const { totalPhysicalCapacity, scope } = prepared;
   return {
     timeframe, date, startDate: items[0].date, endDate: items.at(-1).date,
     totalCapacity, totalPhysicalCapacity, maintenanceSlotsCount,

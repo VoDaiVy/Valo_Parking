@@ -149,8 +149,7 @@ body[data-valo-typography="staff"] .staff-booking-management .sbm-controls butto
  body[data-valo-typography="staff"] .staff-booking-management .sbm-header h1 { font-size: 28px; }
  body[data-valo-typography="staff"] .staff-booking-management .sbm-header-controls { width: 100%; flex-wrap: wrap; }
  body[data-valo-typography="staff"] .staff-booking-management .sbm-controls > div { width: 100%; }
- /* Keep the original hidden-below-md detail behavior; no new mobile workflow. */
- body[data-valo-typography="staff"] .staff-booking-management .sbm-detail { display: none; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-detail { display: flex; }
 }
 @media (max-width: 479px) {
  body[data-valo-typography="staff"] .staff-booking-management .sbm-metric-strip { grid-template-columns: minmax(0,1fr); }
@@ -246,4 +245,26 @@ body[data-valo-typography="staff"] .staff-booking-management .sbm-list-paginatio
 @media (max-width: 639px) {
  body[data-valo-typography="staff"] .staff-booking-management .sbm-list-pagination { flex-wrap: wrap; }
  body[data-valo-typography="staff"] .staff-booking-management .sbm-booking-row[data-booking-group="HISTORY"] > div:not(.absolute) { flex-wrap: wrap; }
+}
+
+@media (max-width: 767px) {
+ body[data-valo-typography="staff"] .staff-booking-management { height: auto; overflow: visible; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-workspace,
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-detail { flex: 0 0 auto; width: 100%; min-width: 0; height: auto; overflow: visible; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-detail > .h-full { height: auto; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-detail > .absolute { position: static; padding: 32px 16px; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-detail-body { flex: 0 0 auto; overflow: visible; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-schedule,
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-info-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-schedule::before,
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-schedule > .absolute { display: none; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-schedule .sbm-schedule-endpoint:nth-of-type(n) { grid-column: 1; grid-row: auto; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-detail .truncate,
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-detail-identity p.uppercase { white-space: normal; overflow-wrap: anywhere; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-info-grid > .sbm-info-block:nth-child(-n+2) > div:last-child { grid-template-rows: repeat(2, minmax(44px, auto)); flex-basis: auto; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-info-grid > .sbm-info-block:nth-child(-n+2) > div:last-child > div { height: auto; min-height: 44px; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-info-grid > .sbm-info-block:nth-child(-n+2) > div:last-child > div > p:last-child { white-space: normal; overflow-wrap: anywhere; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-list-pagination { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-list-pagination > span { grid-column: 1 / -1; grid-row: 1; overflow-wrap: anywhere; }
+ body[data-valo-typography="staff"] .staff-booking-management .sbm-list-pagination > button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 }

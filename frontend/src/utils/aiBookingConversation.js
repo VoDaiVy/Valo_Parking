@@ -225,7 +225,7 @@ export function routeAssistantActionReply(message) {
 export function routeParkingContinuationReply(message) {
   if (/\?\s*$/.test(String(message))) return 'other';
   const value = normalize(message).replace(/^(?:da|vang|ok|dong y)\s+/, '').replace(/\s+(?:nhe|nha|please)$/, '');
-  if (/^(?:(?:toi|minh) muon )?(?:gia han(?: them gio| booking| luot nay)?(?: di| luon)?|extend(?: it| booking| this booking)?|stay longer)$/.test(value)) return 'extend';
+  if (/^(?:(?:toi|minh) muon )?(?:noi gio(?: booking| luot nay)?(?: di| luon)?|gia han(?: them gio| booking| luot nay)?(?: di| luon)?|join(?: the)? booking times|extend(?: it| booking| this booking)?|stay longer)$/.test(value)) return 'extend';
   if (/^(?:(?:toi|minh) muon )?(?:dat (?:moi|booking moi|luot moi|booking khac|luot khac)(?: di| luon)?|tao (?:booking|luot dat) moi|(?:book|create) (?:a )?new (?:booking|one)|new booking)$/.test(value)) return 'new';
   if (routeBookingReply('WAITING_CONFIRMATION', message, { readyCreation: true }) === 'confirm_booking') return 'clarify';
   return 'other';

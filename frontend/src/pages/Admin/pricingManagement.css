@@ -97,8 +97,8 @@
 .pricing-row-number { color: #b5c0ce; }
 .pricing-page.pricing-page .pricing-time-button { min-height: 42px; height: 42px; padding: 8px 12px; border-radius: 9px; border-color: #ffffff08; background: #1b1c1e; color: #f1f2f5; box-shadow: none; }
 .pricing-time-button svg { color: #aeb9c8; }
-.pricing-page.pricing-page .pricing-time-menu { background: #1b1c1e; border-color: #303034; border-radius: 10px; }
-.pricing-page.pricing-page .pricing-time-menu button { color: #c9d2df; font-size: 13px !important; }
+body[data-valo-typography="admin"] .pricing-time-menu { background: #1b1c1e; border-color: #303034; border-radius: 10px; }
+body[data-valo-typography="admin"] .pricing-time-menu button { color: #c9d2df; font-size: 13px !important; }
 .pricing-duration strong { display: block; }
 .pricing-page.pricing-page .pricing-duration small { display: block; color: #aea793; font-size: 11px !important; }
 .pricing-currency-field { position: relative; }

@@ -63,7 +63,8 @@ const checkoutPaymentSummary = (intent) => ({
 
 const findNextBookingHandoff = async (booking, parkingSession, at = new Date()) => {
   if (!booking?._id || !booking.userId || !booking.licensePlate) return null;
-  const boundaryMs = earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000;
+  const { rule } = await getEffectiveEarlyArrivalPolicy(at);
+  const boundaryMs = rule.graceMinutes * 60 * 1000;
   const nextBooking = await Booking.findOne({
     _id: { $ne: booking._id },
     userId: booking.userId?._id || booking.userId,
@@ -83,6 +84,7 @@ const findNextBookingHandoff = async (booking, parkingSession, at = new Date()) 
     bookingId: String(nextBooking._id),
     scheduledStart: nextBooking.scheduledStart,
     graceEntryTime: new Date(new Date(nextBooking.scheduledStart).getTime() - boundaryMs),
+    graceMinutes: rule.graceMinutes,
     floorId: String(nextBooking.floorId),
     parkingSlot: normalizeSlotCode(nextBooking.parkingSlot),
     sameSlot,
@@ -1890,7 +1892,7 @@ exports.createKioskSession = async (req, res, next) => {
           now,
           activeBooking.scheduledEnd,
           activeBooking._id,
-          bookingHoldId || null
+          { excludeHoldId: bookingHoldId || null }
         )).available;
 
         if (earlyCheckInMode === 'SWAP_BOOKING_SLOT' || (earlyCheckInMode !== 'TEMP_SLOT_MOVE' && fullWindowAvailable)) {

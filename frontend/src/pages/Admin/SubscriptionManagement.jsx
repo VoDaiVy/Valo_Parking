@@ -184,16 +184,16 @@ function MembershipRow({ sub, index, cardRef, isAdmin, onOpen }) {
   const vehicleText = isAdmin ? (vehicles.length ? t('subscriptionUi.vehicleCount', { count: vehicles.length }) : t('subscriptionUi.noVehicleShort')) : staffVehicleText(displayUser, t);
 
   if (isAdmin) return <tr ref={cardRef} data-package-type={packageType} className="admin-vip-row" onClick={() => onOpen(sub)}>
-    <td><button type="button" className="vip-open flex w-full items-center gap-3 text-left" onClick={(event) => { event.stopPropagation(); onOpen(sub); }} aria-label={t('subscriptionUi.viewVehicles', { name: displayUser?.username || t('adminPresentation.valoUser') })}>
+    <td data-label={t('subscriptionUi.customer')}><button type="button" className="vip-open flex w-full items-center gap-3 text-left" onClick={(event) => { event.stopPropagation(); onOpen(sub); }} aria-label={t('subscriptionUi.viewVehicles', { name: displayUser?.username || t('adminPresentation.valoUser') })}>
       <span className="min-w-0"><span className="block truncate text-white" title={displayUser?.username}>{displayUser?.username || t('adminPresentation.valoUser')}</span><span className="vip-secondary block truncate" title={displayUser?.email}>{displayUser?.email || t('adminPresentation.accountUnavailable')}</span></span>
     </button></td>
-    <td><p className="truncate text-white" title={sub.ticketPackage?.name}>{sub.ticketPackage?.name || t('subscriptionUi.unknownPackage')}</p>{packageType && <span className={`vip-type inline-flex rounded-full border px-2 py-0.5 ${getPackageClass(packageType)}`}>{t(`adminPages.ticketUi.types.${packageType}`, { defaultValue: titleCase(packageType) })}</span>}</td>
-    <td><div className="flex flex-wrap gap-1">{sub.slots?.length ? sub.slots.map((slot) => <SlotBadge key={`${slot.floorId?._id || slot.floorId}-${slot.slotCode}`} slot={slot} />) : <SlotBadge />}</div></td>
-    <td><p className="text-[#e8d5ad]">{formatCurrency(sub.amount, language)}</p>{sub.paymentStatus && <p className="vip-secondary">{t(`walletPage.statuses.${sub.paymentStatus}`, { defaultValue: titleCase(sub.paymentStatus) })}</p>}</td>
-    <td><p>{formatDate(sub.validFrom, t('subscriptionUi.unavailable'), language)} - {formatDate(sub.expireAt, t('subscriptionUi.unavailable'), language)}</p>{remaining !== null && remaining >= 0 && <p className="vip-secondary">{remaining === 0 ? t('subscriptionUi.expiresToday') : t('subscriptionUi.daysLeft', { count: remaining })}</p>}</td>
-    <td><StatusBadge status={sub.status} /></td>
-    <td className="vip-vehicles"><div className="vip-vehicle-list">{vehicles.length ? vehicles.map((plate, index) => <span key={`${plate}-${index}`}>{plate}</span>) : <span>{vehicleText}</span>}</div></td>
-    <td className="management-actions-cell vip-actions-cell"><button type="button" className="vip-details-action" aria-label={t('staffMembershipDetails.openDetails', { name: sub.ticketPackage?.name || t('subscriptionUi.unknownPackage') })} aria-haspopup="dialog" title={t('staffPackageDetails.viewDetails')} onClick={(event) => { event.stopPropagation(); onOpen(sub); }}><Eye size={19} aria-hidden="true" /></button></td>
+    <td data-label={t('subscriptionUi.package')}><p className="truncate text-white" title={sub.ticketPackage?.name}>{sub.ticketPackage?.name || t('subscriptionUi.unknownPackage')}</p>{packageType && <span className={`vip-type inline-flex rounded-full border px-2 py-0.5 ${getPackageClass(packageType)}`}>{t(`adminPages.ticketUi.types.${packageType}`, { defaultValue: titleCase(packageType) })}</span>}</td>
+    <td data-label={t('subscriptionUi.vipSlot')}><div className="flex flex-wrap gap-1">{sub.slots?.length ? sub.slots.map((slot) => <SlotBadge key={`${slot.floorId?._id || slot.floorId}-${slot.slotCode}`} slot={slot} />) : <SlotBadge />}</div></td>
+    <td data-label={t('subscriptionUi.amount')}><p className="text-[#e8d5ad]">{formatCurrency(sub.amount, language)}</p>{sub.paymentStatus && <p className="vip-secondary">{t(`walletPage.statuses.${sub.paymentStatus}`, { defaultValue: titleCase(sub.paymentStatus) })}</p>}</td>
+    <td data-label={t('subscriptionUi.period')}><p>{formatDate(sub.validFrom, t('subscriptionUi.unavailable'), language)} - {formatDate(sub.expireAt, t('subscriptionUi.unavailable'), language)}</p>{remaining !== null && remaining >= 0 && <p className="vip-secondary">{remaining === 0 ? t('subscriptionUi.expiresToday') : t('subscriptionUi.daysLeft', { count: remaining })}</p>}</td>
+    <td data-label={t('subscriptionUi.status')}><StatusBadge status={sub.status} /></td>
+    <td data-label={t('subscriptionUi.customerVehicles')} className="vip-vehicles"><div className="vip-vehicle-list">{vehicles.length ? vehicles.map((plate, index) => <span key={`${plate}-${index}`}>{plate}</span>) : <span>{vehicleText}</span>}</div></td>
+    <td data-label={t('staffCustomer.actions')} className="management-actions-cell vip-actions-cell"><button type="button" className="vip-details-action" aria-label={t('staffMembershipDetails.openDetails', { name: sub.ticketPackage?.name || t('subscriptionUi.unknownPackage') })} aria-haspopup="dialog" title={t('staffPackageDetails.viewDetails')} onClick={(event) => { event.stopPropagation(); onOpen(sub); }}><Eye size={19} aria-hidden="true" /></button></td>
   </tr>;
 
   return (
@@ -745,7 +745,7 @@ export default function SubscriptionManagement() {
               )}
             </div>
           ) : (
-            isAdmin ? <table className="admin-vip-table">
+            isAdmin ? <table className="admin-responsive-table admin-vip-table">
               <thead><tr>{[t('subscriptionUi.customer'), t('subscriptionUi.package'), t('subscriptionUi.vipSlot'), t('subscriptionUi.amount'), t('subscriptionUi.period'), t('subscriptionUi.status'), t('subscriptionUi.customerVehicles')].map((label) => <th scope="col" key={label}>{label}</th>)}<th scope="col" className="management-actions-heading vip-actions-heading">{t('staffCustomer.actions')}</th></tr></thead>
               <tbody>{adminVisibleSubscriptions.map((sub, index) => <MembershipRow key={sub._id} sub={sub} index={index} isAdmin onOpen={setDetailMembership} cardRef={sub._id === verifiedLinkedId ? cardRef : undefined} />)}</tbody>
             </table> : <div className="g3-membership-rows space-y-2">

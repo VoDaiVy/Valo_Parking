@@ -218,7 +218,7 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
         onDetails(pkg);
       }
     }}>
-      <td>
+      <td data-label={t('adminPages.ticketUi.package')}>
         <div className="flex min-w-0 items-center gap-3">
           <Icon size={19} className={`shrink-0 ${meta.icon.split(' ').find((token) => token.startsWith('text-'))}`} aria-hidden="true" />
           <div className="min-w-0">
@@ -230,11 +230,11 @@ function PackageRow({ pkg, isAdmin, onEdit, onDelete, onDetails, index, rowRef, 
           </div>
         </div>
       </td>
-      <td><span className={`inline-flex rounded-full border px-2.5 py-0.5 ${meta.badge}`}>{typeLabel}</span></td>
-      <td><p className="font-semibold text-[#e8d5ad]">{formatCurrency(pkg.price, language)}</p><p className="package-description text-white/40">{unitLabel}</p></td>
-      <td><span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 ${isActive ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300' : 'border-white/10 bg-white/5 text-slate-400'}`}><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${isActive ? 'bg-emerald-400' : 'bg-slate-500'}`} />{isActive ? t('adminPages.ticketUi.active') : t('adminPages.ticketUi.inactive')}</span>{!isActive && <p className="mt-2 text-xs text-white/50">{pkg.inactiveReason === 'SOLD_OUT' ? t('adminPages.ticketUi.soldOut') : t('adminPages.ticketUi.paused')}</p>}</td>
-      <td className="text-white/55">{formatPackageDate(pkg.updatedAt || pkg.createdAt, t('adminPages.ticketUi.noTimestamp'), language)}</td>
-      <td>
+      <td data-label={t('adminPages.ticketUi.type')}><span className={`inline-flex rounded-full border px-2.5 py-0.5 ${meta.badge}`}>{typeLabel}</span></td>
+      <td data-label={t('adminPages.ticketUi.price')}><p className="font-semibold text-[#e8d5ad]">{formatCurrency(pkg.price, language)}</p><p className="package-description text-white/40">{unitLabel}</p></td>
+      <td data-label={t('adminPages.ticketUi.status')}><span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 ${isActive ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300' : 'border-white/10 bg-white/5 text-slate-400'}`}><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${isActive ? 'bg-emerald-400' : 'bg-slate-500'}`} />{isActive ? t('adminPages.ticketUi.active') : t('adminPages.ticketUi.inactive')}</span>{!isActive && <p className="mt-2 text-xs text-white/50">{pkg.inactiveReason === 'SOLD_OUT' ? t('adminPages.ticketUi.soldOut') : t('adminPages.ticketUi.paused')}</p>}</td>
+      <td data-label={t('adminPages.ticketUi.updated')} className="text-white/55">{formatPackageDate(pkg.updatedAt || pkg.createdAt, t('adminPages.ticketUi.noTimestamp'), language)}</td>
+      <td data-label={t('adminPages.ticketUi.actions')}>
         <div className="flex items-center justify-end gap-2">
 
           <button type="button" onClick={(event) => { event.stopPropagation(); onEdit(pkg); }} aria-label={t('adminPages.ticketUi.editPackage', { name: packageLabel })} title={t('adminPages.ticketUi.editPackage', { name: packageLabel })} className="package-edit inline-flex h-8 w-8 items-center justify-center text-[#e8d5ad]/75 hover:text-[#e8d5ad] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#e8d5ad]"><Edit2 size={16} /></button>
@@ -794,7 +794,7 @@ export default function TicketPackages() {
             </div>
           ) : visiblePackages.length > 0 ? (
             isAdmin ? <div className="admin-package-table-scroll" tabIndex={0} role="region" aria-label={t('adminPages.ticketUi.package')}>
-              <table>
+              <table className="admin-responsive-table">
                 <thead><tr>{[t('adminPages.ticketUi.package'), t('adminPages.ticketUi.type'), t('adminPages.ticketUi.price'), t('adminPages.ticketUi.status'), t('adminPages.ticketUi.updated'), t('adminPages.ticketUi.actions')].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
                 <tbody>{adminPackages.map((pkg, index) => <PackageRow key={pkg._id} pkg={pkg} t={t} language={language} isAdmin={isAdmin} onEdit={openModal} onDelete={handleDelete} onDetails={setDetailPackage} index={index} rowRef={String(pkg._id).toLowerCase() === verifiedPackageId?.toLowerCase() ? linkedRowRef : undefined} />)}</tbody>
               </table>

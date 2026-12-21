@@ -40,6 +40,22 @@ body[data-valo-typography="staff"] .staff-session-management .g3-pagination { fl
 body[data-valo-typography="staff"] .staff-session-management .g3-pagination nav { gap: 4px; }
 
 @media (max-width: 767px) {
+body[data-valo-typography="staff"] .staff-session-management,
+body[data-valo-typography="staff"] .staff-session-management > .g3-session-panel,
+body[data-valo-typography="staff"] .staff-session-management .g3-table-scroll { min-width: 0; width: 100%; max-width: 100%; box-sizing: border-box; }
+body[data-valo-typography="staff"] .staff-session-management .g3-table-scroll { background: transparent; }
+body[data-valo-typography="staff"] .staff-session-management table { display: block; min-width: 0; white-space: normal; }
+body[data-valo-typography="staff"] .staff-session-management thead { display: none; }
+body[data-valo-typography="staff"] .staff-session-management tbody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+body[data-valo-typography="staff"] .staff-session-management tbody > tr { display: block; min-width: 0; }
+body[data-valo-typography="staff"] .staff-session-management .g3-data-row { height: auto; padding: 8px 12px; border: 1px solid var(--g3-border); border-radius: 10px; background: #000; }
+body[data-valo-typography="staff"] .staff-session-management .g3-data-row td { display: block; padding: 8px 0; text-align: left; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+body[data-valo-typography="staff"] .staff-session-management .g3-data-row td::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--g3-muted); font-size: 11px; font-weight: 600; letter-spacing: normal; }
+body[data-valo-typography="staff"] .staff-session-management .g3-data-row td:last-child { text-align: left; }
+body[data-valo-typography="staff"] .staff-session-management .g3-data-row .g3-action { width: 100%; justify-content: center; white-space: normal; }
+body[data-valo-typography="staff"] .staff-session-management .g3-data-row td > span { max-width: 100%; }
+body[data-valo-typography="staff"] .staff-session-management .g3-data-row td > span > span { flex-shrink: 0; }
+body[data-valo-typography="staff"] .staff-session-management .g3-pagination nav { flex-wrap: wrap; }
 body[data-valo-typography="staff"] .staff-session-management { padding-inline: 16px; }
 body[data-valo-typography="staff"] .staff-session-management > .staff-session-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 body[data-valo-typography="staff"] .staff-session-management .staff-session-metric { padding: 10px; min-height: 68px; }

@@ -461,7 +461,7 @@ const AdminServiceManager = () => {
                 <ChevronDown size={14} className="text-white/40" />
               </Menu.Button>
               <Transition as={Fragment} enter="transition ease-out duration-200" enterFrom="opacity-0 translate-y-1" enterTo="opacity-100 translate-y-0" leave="transition ease-in duration-150" leaveFrom="opacity-100 translate-y-0" leaveTo="opacity-0 translate-y-1">
-                <Menu.Items className="absolute left-0 mt-2 w-40 origin-top-left rounded-xl bg-[#171b1f]/95 border border-white/[0.15] shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden z-50">
+                <Menu.Items portal modal={false} anchor={{ to: 'bottom start', gap: 8, padding: 8 }} className="admin-filter-menu w-40 origin-top-left rounded-xl bg-[#171b1f]/95 border border-white/[0.15] shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden z-50">
                   <div className="p-1.5">
                     {[['all',t('serviceUi.allStatus')],['active',t('serviceUi.activeOnly')],['inactive',t('serviceUi.inactiveOnly')]].map(([v,l]) => (
                       <Menu.Item key={v}>
@@ -488,7 +488,7 @@ const AdminServiceManager = () => {
                 <ChevronDown size={14} className="text-white/40" />
               </Menu.Button>
               <Transition as={Fragment} enter="transition ease-out duration-200" enterFrom="opacity-0 translate-y-1" enterTo="opacity-100 translate-y-0" leave="transition ease-in duration-150" leaveFrom="opacity-100 translate-y-0" leaveTo="opacity-0 translate-y-1">
-                <Menu.Items className="absolute right-0 mt-2 w-48 origin-top-right rounded-xl bg-[#171b1f]/95 border border-white/[0.15] shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden z-50">
+                <Menu.Items portal modal={false} anchor={{ to: 'bottom end', gap: 8, padding: 8 }} className="admin-filter-menu w-48 origin-top-right rounded-xl bg-[#171b1f]/95 border border-white/[0.15] shadow-2xl backdrop-blur-xl focus:outline-none overflow-hidden z-50">
                   <div className="p-1.5">
                     {[['newest',t('serviceUi.newest')],['oldest',t('serviceUi.oldest')],['price_desc',t('serviceUi.priceHigh')],['price_asc',t('serviceUi.priceLow')],['name_asc',t('serviceUi.nameAz')]].map(([v,l]) => (
                       <Menu.Item key={v}>
@@ -513,21 +513,21 @@ const AdminServiceManager = () => {
         {/* ── Main Layout: Split ── */}
         <div ref={tableRef} className="services-table-scroll" tabIndex={0} role="region" aria-label={t('serviceUi.tableService')}>
           {linkKey && serviceLink.key === linkKey && ['missing', 'error', 'unavailable'].includes(serviceLink.status) && <p role="status" className="px-4 py-3 text-sm text-amber-200">{serviceLink.status === 'missing' ? t('serviceUi.serviceNotFound') : t('serviceUi.loadRequestedError')}</p>}
-          <table>
+          <table className="admin-responsive-table">
             <thead><tr>{[t('serviceUi.tableService'), t('serviceUi.price'), t('serviceUi.duration'), t('serviceUi.status'), t('serviceUi.actions')].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
             <tbody>
               {loading && services.length === 0 ? <tr><td colSpan={5} className="services-empty" role="status">{t('common.loading', { defaultValue: 'Loading...' })}</td></tr> : pageServices.length === 0 ? <tr><td colSpan={5} className="services-empty">
                 <p>{services.length ? t('serviceUi.noMatching') : t('serviceUi.noServices')}</p>
                 <button type="button" onClick={() => openModal()} className="mt-3 text-[#e8d5ad]">{t('serviceUi.add')}</button>
               </td></tr> : pageServices.map((service) => <tr key={service._id} ref={String(service._id).toLowerCase() === verifiedServiceId?.toLowerCase() ? linkedRowRef : undefined} className="services-row" onClick={() => openViewModal(service)}>
-                <td><div className="flex min-w-0 items-center gap-3">
+                <td data-label={t('serviceUi.tableService')}><div className="flex min-w-0 items-center gap-3">
                   {service.imageUrl ? <img src={service.imageUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" /> : <Package size={20} className="shrink-0 text-white/40" aria-hidden="true" />}
                   <span className="truncate text-white" title={serviceName(service, t)}>{serviceName(service, t)}</span>
                 </div></td>
-                <td className="text-[#e8d5ad]">{service.price.toLocaleString(locale)} VND</td>
-                <td>{service.timeCost} {t('serviceMinuteShort', { defaultValue: 'min' })}</td>
-                <td><span className={`services-status inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 ${service.isActive ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300' : 'border-white/10 bg-white/5 text-white/50'}`}><span className={`h-1.5 w-1.5 rounded-full ${service.isActive ? 'bg-emerald-400' : 'bg-white/30'}`} />{service.isActive ? t('serviceUi.activeStatus') : t('serviceUi.inactiveStatus')}</span></td>
-                <td onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-end gap-2">
+                <td data-label={t('serviceUi.price')} className="text-[#e8d5ad]">{service.price.toLocaleString(locale)} VND</td>
+                <td data-label={t('serviceUi.duration')}>{service.timeCost} {t('serviceMinuteShort', { defaultValue: 'min' })}</td>
+                <td data-label={t('serviceUi.status')}><span className={`services-status inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 ${service.isActive ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300' : 'border-white/10 bg-white/5 text-white/50'}`}><span className={`h-1.5 w-1.5 rounded-full ${service.isActive ? 'bg-emerald-400' : 'bg-white/30'}`} />{service.isActive ? t('serviceUi.activeStatus') : t('serviceUi.inactiveStatus')}</span></td>
+                <td data-label={t('serviceUi.actions')} onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-end gap-2">
                   <button type="button" onClick={() => openViewModal(service)} className="services-view" aria-label={t('serviceUi.viewPanel', { name: serviceName(service, t) })}><Eye size={14} aria-hidden="true" /></button>
                   <button type="button" onClick={() => openModal(service)} title={t('serviceUi.edit')} aria-label={`${t('serviceUi.edit')} ${serviceName(service, t)}`} className="services-icon text-[#e8d5ad]"><Pencil size={14} /></button>
                   <button type="button" onClick={() => confirmDelete(service)} title={t('serviceUi.delete')} aria-label={`${t('serviceUi.delete')} ${serviceName(service, t)}`} className="services-icon text-red-400"><Trash2 size={14} /></button>
