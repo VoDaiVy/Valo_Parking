@@ -3,6 +3,21 @@ import LanguageDetector from 'i18next-browser-languagedetector';
 import { initReactI18next } from 'react-i18next';
 import en from './locales/en.json';
 import vi from './locales/vi.json';
+import enExtra from './locales/en.adminExtra.json';
+import viExtra from './locales/vi.adminExtra.json';
+
+const mergeLocale = (base, extra) => ({
+  ...base,
+  voucherUi: { ...(base.voucherUi || {}), ...(extra.voucherUi || {}) },
+  policyUi: {
+    ...(base.policyUi || {}),
+    ...(extra.policyUi || {}),
+    violation: { ...(base.policyUi?.violation || {}), ...(extra.policyUi?.violation || {}) }
+  }
+});
+
+const enResources = mergeLocale(en, enExtra);
+const viResources = mergeLocale(vi, viExtra);
 
 const supportedLanguages = ['vi', 'en'];
 
@@ -10,7 +25,7 @@ i18n
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
-    resources: { vi: { translation: vi }, en: { translation: en } },
+    resources: { vi: { translation: viResources }, en: { translation: enResources } },
     fallbackLng: 'vi',
     supportedLngs: supportedLanguages,
     load: 'languageOnly',

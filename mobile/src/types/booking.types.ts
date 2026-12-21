@@ -71,6 +71,7 @@ export interface Service {
   name: string;
   description?: string;
   price: number;
+  timeCost?: number;
   estimatedTime?: number;
   estimatedTimeMinutes?: number;
   imageUrl?: string;
@@ -84,6 +85,8 @@ export interface BookingServiceItem {
   serviceId?: string;
   name: string;
   price: number;
+  timeCost?: number;
+  durationMinutes?: number;
 }
 
 export interface Session {
