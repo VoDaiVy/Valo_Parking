@@ -30,6 +30,9 @@ const CATEGORY_LABELS: Record<PolicyCategory, string> = {
   terms: 'Terms of use',
   privacy: 'Privacy policy',
   refund: 'Refund policy',
+  booking: 'Booking policy',
+  early_arrival: 'Early arrival policy',
+  parking_violation: 'Parking violation policy',
   booking_limits: 'Booking limits',
   parking_rules: 'Parking rules',
   safety: 'Safety policy',
@@ -195,6 +198,16 @@ export const PolicyDetailScreen = ({ navigation, route }: Props) => {
             <View style={styles.contentCard}>
               <Text selectable style={styles.contentText}>{policy.content || translateUi("Content is being updated.")}</Text>
             </View>
+            {policy.currentVersion?.violationRule && <View style={styles.contentCard}>
+              <Text style={styles.sectionTitle}>{translateUi('Parking violation policy')}</Text>
+              <Text style={styles.contentText}>{translateUi('Payment window')}: {policy.currentVersion.violationRule.paymentWindowHours}h</Text>
+              <Text style={styles.contentText}>{translateUi('Repeat window')}: {policy.currentVersion.violationRule.repeatLookbackDays}d</Text>
+              {policy.currentVersion.violationRule.types.map(type => <View key={type.code}>
+                <Text style={styles.sectionTitle}>{type.code}</Text>
+                <Text style={styles.contentText}>{translateUi('Grace period')}: {type.gracePeriodMinutes}m · {translateUi('Correction window')}: {type.correctionWindowMinutes}m</Text>
+                {type.tiers.map(tier => <Text key={tier.fromOccurrence} style={styles.contentText}>{translateUi('From occurrence')} {tier.fromOccurrence}: {tier.amount === 0 ? translateUi('Warning only') : `${tier.amount.toLocaleString()} VND`}</Text>)}
+              </View>)}
+            </View>}
 
             {policy.versionHistory?.length ? (
               <View style={styles.historySection}>

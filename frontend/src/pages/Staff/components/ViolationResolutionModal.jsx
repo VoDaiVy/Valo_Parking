@@ -1,4 +1,7 @@
-import { useState, useEffect } from 'react';
+import StaffViolationPolicyPanel from './StaffViolationPolicyPanel';
+import ViolationNotifyModal from './ViolationNotifyModal';
+import { getViolationLogs } from '../../../services/aiSurveillanceService';
+import { useState, useEffect, useCallback } from 'react';
 import {
   X,
   AlertTriangle,
@@ -21,8 +24,7 @@ import {
 import { formatLicensePlateDisplay } from '../../../utils/licensePlate';
 import {
   resolveViolation,
-  getDriverContactInfoApi,
-  sendViolationWarningEmailApi
+  getDriverContactInfoApi
 } from '../../../services/aiSurveillanceService';
 import {
   speakViolationAnnouncement,
@@ -36,6 +38,7 @@ export default function ViolationResolutionModal({
   onClose,
   violation,
   onReassignSuccess,
+  onPolicyUpdated,
   onCheckout
 }) {
   const [loading, setLoading] = useState(false);
@@ -45,12 +48,18 @@ export default function ViolationResolutionModal({
   const [sendingEmail, setSendingEmail] = useState(false);
   const [contactData, setContactData] = useState(null);
   const [loadingContact, setLoadingContact] = useState(false);
+  const [policyLog, setPolicyLog] = useState(null);
+  const [notificationTarget, setNotificationTarget] = useState(null);
+  const [policyRefresh, setPolicyRefresh] = useState(0);
+  const closeNotification = useCallback(() => setNotificationTarget(null), []);
 
   const currentActualSlot = violation?.actualSlot || violation?.slotCode;
   const plate = violation?.detectedPlate || violation?.session?.licensePlate || 'N/A';
 
   // Fetch driver contact & VIP owner info whenever modal opens
   useEffect(() => {
+    setPolicyLog(null);
+    setNotificationTarget(null);
     if (isOpen && (plate || currentActualSlot)) {
       setLoadingContact(true);
       getDriverContactInfoApi(plate, currentActualSlot)
@@ -122,30 +131,18 @@ export default function ViolationResolutionModal({
     }
   };
 
-  const handleIssueWarning = async () => {
+  const handleIssueWarning = async ({ emailOnly = false } = {}) => {
     setLoading(true);
     setErrorMsg('');
     try {
-      const res = await resolveViolation({
-        slotCode: currentActualSlot,
-        floorId: violation.floorId,
-        action: 'ISSUE_WARNING',
-        sessionId: session?._id || null,
-        note: `Staff issued a warning / citation for vehicle ${plate}`,
-      });
-
-      if (res.success) {
-        setSuccessMsg('Warning recorded in violation history!');
-        toast.success('Driver warning recorded');
-        if (onReassignSuccess) {
-          onReassignSuccess(session?._id, currentActualSlot, 'ISSUE_WARNING');
-        }
-        setTimeout(() => {
-          onClose();
-        }, 1200);
-      } else {
-        setErrorMsg(res.message || 'Unable to save warning record.');
-      }
+      const response = await getViolationLogs({ floorId: violation.floorId, slotCode: currentActualSlot, status: 'PENDING', limit: 100 });
+      const normalized = String(plate).replace(/[^a-z0-9]/gi, '').toUpperCase();
+      const logs = Array.isArray(response.data) ? response.data : response.data?.items || [];
+      const log = logs.find(item => String(item.detectedPlate).replace(/[^a-z0-9]/gi, '').toUpperCase() === normalized);
+      if (!log) throw new Error('No matching camera log. Open violation history to verify this incident.');
+      setPolicyLog(log);
+      setNotificationTarget({ logId: log._id, incidentId: log.incidentId?._id || log.incidentId, initialChannels: emailOnly ? ['email'] : undefined });
+      setPolicyRefresh(value => value + 1);
     } catch (err) {
       setErrorMsg(err.message || 'Connection error.');
     } finally {
@@ -180,18 +177,7 @@ export default function ViolationResolutionModal({
 
     setSendingEmail(true);
     try {
-      const res = await sendViolationWarningEmailApi({
-        slotCode: currentActualSlot,
-        detectedPlate: plate,
-        recipientEmail: activeEmail,
-        isVipSlot,
-      });
-
-      if (res?.success) {
-        toast.success(res.message || 'Warning email sent successfully!');
-      } else {
-        toast.error(res?.message || 'Unable to send warning email');
-      }
+      await handleIssueWarning({ emailOnly: true });
     } catch (err) {
       toast.error('Error sending warning email');
     } finally {
@@ -456,6 +442,7 @@ export default function ViolationResolutionModal({
               </button>
             </div>
 
+            {!policyLog && <>
             {/* Reassign / Relocate Button */}
             <button
               type="button"
@@ -475,8 +462,13 @@ export default function ViolationResolutionModal({
               className="w-full py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-extrabold text-xs transition flex items-center justify-center gap-1.5 border border-amber-500/30 active:scale-[0.98]"
             >
               <BellRing size={14} />
-              <span>Issue Citation / Wheel Clamp Warning</span>
+              <span>Notify / Issue Warning</span>
             </button>
+            </>}
+            {notificationTarget && <ViolationNotifyModal logId={notificationTarget.logId} incidentId={notificationTarget.incidentId} initialChannels={notificationTarget.initialChannels} prepareIncident
+              onClose={closeNotification} onNotified={() => { setPolicyRefresh(value => value + 1); onPolicyUpdated?.(); }} />}
+            {policyLog && <StaffViolationPolicyPanel key={`${policyLog._id}:${policyRefresh}`} logId={policyLog._id} incidentId={policyLog.incidentId}
+              onUpdated={onPolicyUpdated} onAllowSlot={!loading ? handleReassign : undefined} />}
           </div>
         </div>
       </div>

@@ -380,7 +380,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
     const response = await fetch(`${API_BASE}/sessions/verify-plate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ licensePlate: formatted }),
+      body: JSON.stringify({ licensePlate: formatted, gate: targetGate || 'ENTRY_1' }),
     });
     if (isUnmountedRef.current) return true;
     const data = await response.json();

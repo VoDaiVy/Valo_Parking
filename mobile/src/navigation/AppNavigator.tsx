@@ -35,7 +35,7 @@ const customerLinking: LinkingOptions<AppRoutes> = {
       Bookings: { path: 'bookings', screens: { BookingList: '', BookingDetail: ':bookingId', FindParking: 'map', CreateBooking: 'new', BookingCart: 'cart', BookingAssistant: 'assistant' } },
       WalletTab: { path: 'wallet', screens: { Wallet: '', TopUp: 'top-up', Rewards: 'rewards', Membership: 'membership', MembershipHub: 'membership-hub', MembershipMarketplace: 'marketplace', MembershipMarketplaceDetail: 'marketplace/:transferId' } },
       NotificationsTab: { path: 'notifications', screens: { Notifications: '' } },
-      ProfileTab: { path: 'profile', screens: { Profile: '', VehicleList: 'vehicles', Policies: 'policies', PolicyDetail: 'policies/:slug' } },
+      ProfileTab: { path: 'profile', screens: { Profile: '', VehicleList: 'vehicles', Policies: 'policies', PolicyDetail: 'policies/:slug', Violations: 'violations/:incidentId?' } },
     },
   },
 };

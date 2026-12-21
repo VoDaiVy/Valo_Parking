@@ -83,6 +83,7 @@ app.use('/api/kiosk-devices', require('./routes/kioskDeviceRoutes'));
 app.use('/api/parking-passes', require('./routes/parkingPassRoutes'));
 app.use('/api/telegram', require('./routes/telegramRoutes'));
 app.use("/api/violations", require("./routes/violationRoutes"));
+app.use('/api/violation-incidents', require('./routes/violationIncidentRoutes'));
 app.use("/api/revenue", require("./routes/revenueRoutes"));
 app.use("/api/statistics", require("./routes/statisticsRoutes"));
 app.use("/api/iot", require("./routes/iotRoutes").router);
@@ -220,11 +221,14 @@ const startServer = async () => {
 
       // Start parking session scheduler
       startScheduler(app);
+      const violationWorker = require('./services/violationIncidentWorker');
+      violationWorker.startViolationIncidentWorker(app);
       const stopTelegramWorker = require('./services/telegramWorker').startTelegramWorker();
       let isShuttingDown = false;
       const stopOnShutdown = () => {
         if (isShuttingDown) return;
         isShuttingDown = true;
+        violationWorker.stopViolationIncidentWorker();
         try {
           stopTelegramWorker();
         } catch {

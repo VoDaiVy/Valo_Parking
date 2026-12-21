@@ -1,0 +1,17 @@
+.early-rule-layout.violation-rule-layout{grid-template-columns:minmax(0,1fr)}
+.violation-rule-types{display:grid;gap:24px;margin-top:22px}
+.violation-rule-type{min-width:0}
+.violation-rule-type+.violation-rule-type{border-top:1px solid #ffffff12;padding-top:22px}
+.violation-rule-type .early-rule-toolbar{margin:0 0 8px}
+.violation-rule-layout .violation-rule-type h4{font-size:14px}
+.violation-rule-tier{grid-template-columns:minmax(0,.8fr) minmax(0,1fr) minmax(0,1.1fr) 34px}
+.violation-rule-layout .early-rule-input input[readonly]{color:#9ca3af;cursor:default}
+.violation-rule-layout .early-rule-input input[type=number][readonly]{color:#f3f4f6}
+.violation-rule-layout .early-rule-input input:not([type=number]){padding-right:12px}
+.violation-rule-timing{margin-top:14px}
+.violation-rule-footer{margin-top:24px;padding-top:20px;border-top:1px solid #ffffff1a}
+.violation-rule-general{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:14px;margin-bottom:12px}
+.violation-rule-layout .early-rule-input input{padding-right:48px}
+.violation-rule-layout .early-rule-input input:disabled{color:#818898;cursor:not-allowed;opacity:.65}
+@container early-arrival (max-width:600px){.violation-rule-select>button{height:44px!important}}
+@container early-arrival (max-width:600px){.violation-rule-tier{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.violation-rule-general{grid-template-columns:minmax(0,1fr)}.violation-rule-tier .early-rule-field:nth-child(3){grid-column:1}.violation-rule-tier .early-rule-delete{grid-column:2}.violation-rule-type .early-rule-toolbar{gap:10px}}

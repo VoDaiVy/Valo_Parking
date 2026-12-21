@@ -1,3 +1,4 @@
+const { PARKING_VIOLATION_CATEGORY, normalizeViolationRule } = require('../utils/parkingViolationPolicy');
 const mongoose = require('mongoose');
 const Policy = require('../models/Policy');
 const PolicyVersion = require('../models/PolicyVersion');
@@ -158,7 +159,8 @@ const createPolicyWithDraft = async (payload, userId) => {
       content,
       effectiveDate: parseDate(payload.effectiveDate),
       changeNote: payload.changeNote || '',
-      earlyArrivalRule: policy.category === EARLY_ARRIVAL_CATEGORY ? normalizeEarlyArrivalRule(payload.earlyArrivalRule) : null,
+      violationRule: policy.category === PARKING_VIOLATION_CATEGORY ? normalizeViolationRule(payload.violationRule) : null,
+    earlyArrivalRule: policy.category === EARLY_ARRIVAL_CATEGORY ? normalizeEarlyArrivalRule(payload.earlyArrivalRule) : null,
       bookingCancellationLimit: controlsBookingRestrictions
         ? bookingCancellationLimitFor(payload, DEFAULT_DAILY_CANCELLATION_LIMIT)
         : null,
@@ -331,7 +333,7 @@ const updatePolicyMetadata = async (policyId, payload, userId) => {
 
   const nextCategory = payload.category ?? currentPolicy.category;
   const changesBookingLimitCategory = nextCategory !== currentPolicy.category &&
-    [nextCategory, currentPolicy.category].some((category) => [BOOKING_LIMIT_CATEGORY, EARLY_ARRIVAL_CATEGORY].includes(category));
+    [nextCategory, currentPolicy.category].some((category) => [BOOKING_LIMIT_CATEGORY, EARLY_ARRIVAL_CATEGORY, PARKING_VIOLATION_CATEGORY].includes(category));
   if (currentPolicy.currentVersionId && changesBookingLimitCategory) {
     throw Object.assign(new Error('A published policy cannot change its configurable booking category'), { statusCode: 409 });
   }
@@ -445,6 +447,7 @@ const updateDraftVersion = async (policyId, versionId, payload, userId) => {
       ...payload.bookingCreationLimits,
     });
   }
+  if (policy?.category === PARKING_VIOLATION_CATEGORY && payload.violationRule !== undefined) updateData.violationRule = normalizeViolationRule(payload.violationRule);
   if (policy?.category === EARLY_ARRIVAL_CATEGORY && payload.earlyArrivalRule !== undefined) {
     updateData.earlyArrivalRule = normalizeEarlyArrivalRule(payload.earlyArrivalRule);
   }
@@ -517,6 +520,7 @@ const createNextDraftVersion = async (policyId, payload, userId) => {
     content: payload.content || latestVersion?.content || '',
     effectiveDate: parseDate(payload.effectiveDate, latestVersion?.effectiveDate || new Date()),
     changeNote: payload.changeNote || '',
+    violationRule: policy.category === PARKING_VIOLATION_CATEGORY ? normalizeViolationRule(payload.violationRule ?? latestVersion?.violationRule ?? undefined) : null,
     earlyArrivalRule: policy.category === EARLY_ARRIVAL_CATEGORY
       ? normalizeEarlyArrivalRule(payload.earlyArrivalRule ?? latestVersion?.earlyArrivalRule ?? undefined) : null,
     bookingCancellationLimit: policy.controlsBookingRestrictions
@@ -632,6 +636,11 @@ const publishVersion = async (policyId, versionId, userId) => {
       version.bookingCreationLimits = normalizeBookingCreationLimits(version.bookingCreationLimits?.toObject());
     }
 
+    if (policy.category === PARKING_VIOLATION_CATEGORY) {
+      const other = await Policy.exists({ _id: { $ne: policy._id }, category: PARKING_VIOLATION_CATEGORY, status: 'published', deletedAt: null }).session(session);
+      if(other) throw Object.assign(new Error('Only one parking violation policy can be published'), {statusCode:409});
+      version.violationRule = normalizeViolationRule(version.violationRule ?? undefined);
+    }
     if (policy.category === EARLY_ARRIVAL_CATEGORY) {
       const otherPolicy = await Policy.exists({ _id: { $ne: policy._id }, category: EARLY_ARRIVAL_CATEGORY, status: 'published', deletedAt: null }).session(session);
       if (otherPolicy) throw Object.assign(new Error('Only one early arrival policy can be published at a time'), { statusCode: 409 });

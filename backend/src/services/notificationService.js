@@ -208,7 +208,7 @@ const NOTIFICATION_TEMPLATES = {
   // VIOLATION
   VIOLATION_CREATED: {
     title: 'New parking violation',
-    content: 'A violation "{title}" was recorded. Fine amount: {amount} VND. Please pay within 72 hours.',
+    content: 'A violation "{title}" was recorded. Amount: {amount} VND. Open the record to review the evidence, payment deadline or submit an explanation.',
     type: 'VIOLATION',
     priority: 'WARNING',
   },
@@ -227,6 +227,12 @@ const NOTIFICATION_TEMPLATES = {
   VIOLATION_CANCELLED: {
     title: 'Violation cancelled',
     content: 'Violation {violationId} has been cancelled.',
+    type: 'VIOLATION',
+    priority: 'INFO',
+  },
+  VIOLATION_UPDATED: {
+    title: 'Parking violation update',
+    content: '{title}',
     type: 'VIOLATION',
     priority: 'INFO',
   },

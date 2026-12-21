@@ -49,6 +49,7 @@ export type ProfileStackParamList = {
   EditVehicle: { vehicleId: string };
   Services: undefined;
   Policies: undefined;
+  Violations: { incidentId?: string } | undefined;
   PolicyDetail: { slug: string };
   ParkingHistory: undefined;
   BookingList: undefined;

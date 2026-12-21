@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import toast from 'react-hot-toast';
+import { entryAssignment, activeEntryAssignment, acceptEntrySync } from '../../../utils/gateEntryAssignment';
 import { API_BASE } from '../../../services/api';
 import { getFloorSlots } from '../../../services/parkingFloorService';
 import {
@@ -9,7 +10,7 @@ import {
   releaseBookingHold,
 } from '../../../services/bookingService';
 import { normalizeLicensePlate, formatLicensePlateDisplay } from '../../../utils/licensePlate';
-import { cropImageDataUrlForLane, rotateImageBase64 } from '../../../utils/cameraLaneCapture';
+import { cropImageDataUrlForLane } from '../../../utils/cameraLaneCapture';
 import { normalizeSlotCodeLocal, formatGateCurrency } from './gateControlUtils';
 
 /**
@@ -50,6 +51,9 @@ export function useEntryLaneController({
   const phoneRef = useRef(phone);
   const otherSelectedSlotKeyRef = useRef('');
   const lastVerifiedPlateRef = useRef('');
+  const verificationSequence = useRef(0);
+  const entrySyncRef = useRef(null);
+  const syncedHoldRef = useRef(null);
   const lastScannedPlateRef = useRef('');
   const emptyFramesCountRef = useRef(0);
 
@@ -70,6 +74,9 @@ export function useEntryLaneController({
   }, [phone]);
 
   const reset = useCallback(() => {
+    verificationSequence.current++;
+    entrySyncRef.current = { at: Date.now() };
+    syncedHoldRef.current = null;
     scanLockRef.current = false;
     setIsScanning(false);
     emptyFramesCountRef.current = 0;
@@ -87,7 +94,39 @@ export function useEntryLaneController({
     setDismissSameOwnerBooking(false);
   }, [gate, setSnapshot]);
 
+  const applySyncedEntry = useCallback((payload) => {
+    const accepted = acceptEntrySync(entrySyncRef.current, payload, gate);
+    if (!accepted) return false;
+    entrySyncRef.current = accepted;
+    if (accepted.committed || payload.entryStage === 'held') verificationSequence.current++;
+    const data = accepted.committed ? { ...payload.session, isActive: true } : payload.verifyData;
+    setPlate(formatLicensePlateDisplay(accepted.plate));
+    lastVerifiedPlateRef.current = accepted.plate;
+    const samePlate = normalizeLicensePlate(plateRef.current) === accepted.plate;
+    plateRef.current = accepted.plate;
+    syncedHoldRef.current = payload.entryStage === 'held' ? payload.hold : null;
+    setVerifyData(current => payload.entryStage === 'held' && samePlate ? { ...current, ...data } : data);
+    setSlotCode(accepted.slotCode);
+    setFloorId(accepted.floorId);
+    setPhone(current => data.phone || data.registeredVehicleInfo?.phone || (payload.entryStage === 'held' && samePlate ? current : ''));
+    if (payload.entryImageBase64) setSnapshot(payload.entryImageBase64);
+    return true;
+  }, [gate, setSnapshot]);
+
   const effectiveFloorId = floorId || floors[0]?._id || '';
+  useEffect(() => {
+    const assigned = activeEntryAssignment(plate, activeSessionsList);
+    if (!assigned?.slotCode || !assigned.floorId) return;
+    const timer = setTimeout(() => {
+      verificationSequence.current++;
+      entrySyncRef.current = { ...entrySyncRef.current, at: Date.now(), plate: normalizeLicensePlate(plate), committed: true };
+      syncedHoldRef.current = null;
+      setFloorId(assigned.floorId);
+      setSlotCode(assigned.slotCode);
+      setVerifyData(current => ({ ...current, isActive: true, parkingSlot: assigned.slotCode, floorId: assigned.floorId }));
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [plate, activeSessionsList]);
 
   const fetchFloorSlotOptions = useCallback(async (targetFloorId) => {
     if (!targetFloorId) {
@@ -125,9 +164,27 @@ export function useEntryLaneController({
     return () => clearTimeout(timer);
   }, [effectiveFloorId, fetchFloorSlotOptions]);
 
+  const handlePlateChange = useCallback((nextVal) => {
+    verificationSequence.current++;
+    const upper = String(nextVal || '').toUpperCase();
+    if (normalizeLicensePlate(upper) !== normalizeLicensePlate(plateRef.current)) {
+      entrySyncRef.current = { at: Date.now() };
+      syncedHoldRef.current = null;
+      lastVerifiedPlateRef.current = '';
+      setVerifyData(null);
+      setPhone('');
+      phoneRef.current = '';
+      setSlotCode('');
+    }
+    plateRef.current = upper;
+    setPlate(upper);
+    setDismissSameOwnerBooking(false);
+  }, []);
+
   const verifyPlate = useCallback(async (plateToCheck, imageOverride = null, isSilent = false, phoneToCheck = null) => {
     const cleanPlate = normalizeLicensePlate(plateToCheck || plate);
     if (!cleanPlate) return;
+    const sequence = ++verificationSequence.current;
 
     try {
       const activePhone = phoneToCheck !== null ? phoneToCheck : phoneRef.current;
@@ -144,20 +201,26 @@ export function useEntryLaneController({
         }),
       });
       const data = await res.json();
+      if (sequence !== verificationSequence.current) return;
       if (data.success && data.data) {
         const v = data.data;
+        const synced = entrySyncRef.current;
+        if (v.verifiedAt && v.verifiedAt < (synced?.at || 0)) return;
+        if (synced?.plate === cleanPlate && !v.isActive && (synced.committed
+          || (synced.stage === 'held' && synced.holdExpiresAt > Date.now()))) return;
+        const accepted = acceptEntrySync(synced, { gate, licensePlate: cleanPlate, verifyData: v,
+          assignmentAt: v.verifiedAt || Date.now() }, gate);
+        if (accepted) entrySyncRef.current = accepted;
         const isNewPlate = lastVerifiedPlateRef.current !== cleanPlate;
         lastVerifiedPlateRef.current = cleanPlate;
         setVerifyData(v);
 
         const resolvedPhone = v.phone || v.registeredVehicleInfo?.phone || '';
-        const shouldUseAssignedSlot = Boolean(
-          !v.isActive && (!v.requiresSlotReallocation || v.slotAutoReallocated)
-        );
-        const autoSlot = shouldUseAssignedSlot ? (v.assignedSlot || v.suggestedSlot || '') : '';
-        const autoFloorId = shouldUseAssignedSlot ? (v.assignedFloorId || v.suggestedFloorId || '') : '';
+        const assigned = entryAssignment(v);
+        const autoSlot = assigned.slotCode;
+        const autoFloorId = assigned.floorId;
 
-        if (isNewPlate) {
+        if (isNewPlate || v.isActive) {
           if (resolvedPhone) {
             setPhone(resolvedPhone);
           } else if (phoneToCheck === null && !activePhone) {
@@ -272,7 +335,7 @@ export function useEntryLaneController({
         // Xe mới tới hoặc đã thay đổi xe!
         lastScannedPlateRef.current = detectedPlate;
         const formatted = formatLicensePlateDisplay(detectedPlate);
-        setPlate(formatted);
+        handlePlateChange(formatted);
         setDismissSameOwnerBooking(false);
 
         await verifyPlate(detectedPlate, imageToScan);
@@ -287,7 +350,7 @@ export function useEntryLaneController({
     } finally {
       scanLockRef.current = false;
     }
-  }, [cameraLane, cameraConfigRef, captureFrame, setSnapshot, gate, verifyPlate, reset]);
+  }, [cameraLane, cameraConfigRef, captureFrame, setSnapshot, gate, verifyPlate, reset, plate, handlePlateChange]);
 
   const checkIn = useCallback(async (overridePlate = null, overrideVerify = null) => {
     const cleanPlate = overridePlate ? normalizeLicensePlate(overridePlate) : normalizeLicensePlate(plate);
@@ -317,7 +380,11 @@ export function useEntryLaneController({
     }
 
     setIsCheckingIn(true);
-    let acquiredHoldId = null;
+    const syncedHold = syncedHoldRef.current;
+    let acquiredHoldId = syncedHold && normalizeLicensePlate(plateRef.current) === cleanPlate
+      && String(syncedHold.floorId) === String(targetFloorId)
+      && normalizeSlotCodeLocal(syncedHold.slotCode) === targetSlotCode
+      && new Date(syncedHold.expiresAt).getTime() > Date.now() ? syncedHold._id : null;
 
     const acquireSlotHold = async (bookingSource = 'KIOSK_WALK_IN', reallocateBookingId = null) => {
       const now = new Date();
@@ -330,6 +397,7 @@ export function useEntryLaneController({
           startTime: now.toISOString(),
           endTime: end.toISOString(),
           bookingSource,
+          entryGate: gate,
           ...(reallocateBookingId ? { reallocateBookingId } : {}),
         },
         { anonymous: true }
@@ -377,7 +445,7 @@ export function useEntryLaneController({
               'Content-Type': 'application/json',
               Authorization: `Bearer ${localStorage.getItem('accessToken')}`,
             },
-            body: JSON.stringify({ licensePlate: cleanPlate }),
+            body: JSON.stringify({ licensePlate: cleanPlate, gate }),
           });
           const vData = await vRes.json();
           if (vData?.success && vData?.data) {
@@ -398,7 +466,7 @@ export function useEntryLaneController({
         (verify?.isMonthly && !verify?.quotaExhausted)
       );
 
-      if (!hasDirectAssignedAccess && targetFloorId) {
+      if (!hasDirectAssignedAccess && targetFloorId && !acquiredHoldId) {
         const source = verify?.requiresSlotReallocation ? 'KIOSK_REALLOCATION' : 'KIOSK_WALK_IN';
         acquiredHoldId = await acquireSlotHold(
           source,
@@ -445,11 +513,13 @@ export function useEntryLaneController({
       }
 
       if (data.success) {
-        toast.success(`[${gate}] Checked in ${cleanPlate} at Slot ${targetSlotCode}. Opening barrier...`);
+        const committedSlotCode = data.data?.parkingSlot || targetSlotCode;
+        toast.success(`[${gate}] Checked in ${cleanPlate} at Slot ${committedSlotCode}. Opening barrier...`);
         if (data.data) {
           emitKioskEntrySync?.({
             gate,
             mode: 'checked_in',
+            assignmentAt: data.assignmentAt,
             licensePlate: cleanPlate,
             session: {
               ...data.data,
@@ -462,12 +532,14 @@ export function useEntryLaneController({
             entryImageBase64: snapshotRef.current || null,
           });
         }
-        await triggerBarrier('open', gate, cleanPlate, targetSlotCode);
-        setPlate('');
-        setPhone('');
-        setSlotCode('');
-        setVerifyData(null);
-        setSnapshot(null);
+        await triggerBarrier('open', gate, cleanPlate, committedSlotCode);
+        verificationSequence.current++;
+        entrySyncRef.current = { at: data.assignmentAt || Date.now(), plate: cleanPlate, committed: true };
+        syncedHoldRef.current = null;
+        setPlate(formatLicensePlateDisplay(cleanPlate));
+        setSlotCode(committedSlotCode);
+        setFloorId(data.data?.floorId?._id || data.data?.floorId || targetFloorId);
+        setVerifyData({ ...data.data, isActive: true });
         setSlotPickerOpen(false);
         refreshFloorsAndSessions();
         if (targetFloorId) fetchFloorSlotOptions(targetFloorId);
@@ -504,21 +576,8 @@ export function useEntryLaneController({
     vehicleType,
     emitKioskEntrySync,
     triggerBarrier,
-    setSnapshot,
     refreshFloorsAndSessions,
   ]);
-
-  const handlePlateChange = useCallback((nextVal) => {
-    const upper = String(nextVal || '').toUpperCase();
-    setPlate(upper);
-    setDismissSameOwnerBooking(false);
-    if (!normalizeLicensePlate(upper)) {
-      lastVerifiedPlateRef.current = '';
-      setVerifyData(null);
-      setPhone('');
-      setSlotCode('');
-    }
-  }, []);
 
   // Debounced verify on typing
   useEffect(() => {
@@ -594,6 +653,7 @@ export function useEntryLaneController({
     scanLockRef,
     fetchFloorSlotOptions,
     verifyPlate,
+    applySyncedEntry,
     scanPlate,
     checkIn,
     reset,
@@ -671,6 +731,9 @@ export function useExitLaneController({
         ...invoice,
         checkoutToken: invoice.checkoutToken || null,
         totalAmount: Number(invoice.amountToPay || 0),
+        violationAmount: Number(invoice.violationAmount || 0),
+        violationCharges: invoice.violationCharges || [],
+        parkingAmountToPay: invoice.parkingAmountToPay,
         parkingFee: Number(invoice.totalPrice || invoice.amountToPay || 0),
       });
       setStatusInfo({
@@ -712,6 +775,9 @@ export function useExitLaneController({
           ...invoice,
           checkoutToken: invoice.checkoutToken || data.checkoutToken || null,
           totalAmount: Number(invoice.amountToPay || 0),
+          violationAmount: Number(invoice.violationAmount || 0),
+          violationCharges: invoice.violationCharges || [],
+          parkingAmountToPay: invoice.parkingAmountToPay,
           parkingFee: Number(invoice.totalPrice || 0),
         });
         setStatusInfo({
@@ -835,7 +901,7 @@ export function useExitLaneController({
     } finally {
       scanLockRef.current = false;
     }
-  }, [cameraLane, cameraConfigRef, captureFrame, setSnapshot, gate, lookupSession, reset]);
+  }, [cameraLane, cameraConfigRef, captureFrame, setSnapshot, gate, lookupSession, reset, plate]);
 
   const checkOut = useCallback(async (overrideInvoice = null, keepPausedChoice = false, paymentMethodChoice = null) => {
     const inv = overrideInvoice || invoiceData;
@@ -871,6 +937,7 @@ export function useExitLaneController({
           sessionId: inv.session._id,
           exitImageBase64: snapshotRef.current || null,
           paymentMethod: chosenMethod,
+          expectedAmount: dueAmount,
           cashReceivedAmount: isCash && dueAmount > 0 ? effectiveCashAmount : null,
           depositChangeToWallet: isCash && depositChangeToWallet,
           checkoutToken: inv.checkoutToken || null,
@@ -905,7 +972,7 @@ export function useExitLaneController({
               paymentMethod: chosenMethod,
             });
             ch.close();
-          } catch (_) { }
+          } catch { /* Socket delivery remains available if BroadcastChannel fails. */ }
         }
 
         setPlate('');
@@ -916,6 +983,9 @@ export function useExitLaneController({
         setDepositChangeToWallet(false);
         refreshFloorsAndSessions();
       } else {
+        if (res.status === 409 && data.data?.amountToPay != null) {
+          setInvoiceData(current => ({ ...current, ...data.data, totalAmount: Number(data.data.amountToPay) }));
+        }
         toast.error(data.message || 'Check-out failed.');
       }
     } catch (err) {

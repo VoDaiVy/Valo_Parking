@@ -1,4 +1,6 @@
 const PaymentIntent = require('../models/PaymentIntent');
+const mongoose = require('mongoose');
+const violationCheckout = require('./checkoutViolationService');
 
 const normalizeIdempotencyKey = (value, fallback) => {
   const key = String(value || fallback || '').trim();
@@ -44,6 +46,12 @@ const createKioskPaymentIntent = async ({
   });
 
   if (existing) {
+    if (existing.metadata?.violationQuote?.items?.length || metadata?.violationQuote?.items?.length) {
+      // A local timeout is not evidence that the bank order is unpaid. Retain
+      // its immutable snapshot and reservation for verification/reconciliation.
+      if (existing.sessionId?.toString() !== session._id.toString() || existing.provider !== provider) throw Object.assign(new Error('Payment intent belongs to another checkout'), { statusCode: 409 });
+      return existing;
+    }
     const isExpired = Boolean(
       ['EXPIRED', 'CANCELLED'].includes(existing.status)
       || (provider === 'PAYOS'
@@ -84,6 +92,23 @@ const createKioskPaymentIntent = async ({
   }
 
   try {
+    if (metadata?.violationQuote?.items?.length) {
+      const transaction = await mongoose.startSession();
+      let intent;
+      try {
+        await transaction.withTransaction(async () => {
+          const active = await require('../models/Session').findOneAndUpdate({ _id: session._id, status: 'active' }, { $inc: { violationEnforcementRevision: 1 } }, { new: true, session: transaction });
+          if (!active) throw Object.assign(new Error('Parking session is no longer active'), { statusCode: 409 });
+          if (await require('../models/CheckoutAttempt').exists({ sessionId: session._id, status: { $in: ['pending', 'paid'] } }).session(transaction)
+            || await PaymentIntent.exists({ sessionId: session._id, purpose: 'KIOSK_CHECKOUT', status: { $in: ['CREATED', 'PENDING', 'PAID'] } }).session(transaction)) {
+            throw Object.assign(new Error('Another checkout payment is in progress. Verify it before collecting cash.'), { statusCode: 409 });
+          }
+          [intent] = await PaymentIntent.create([{ purpose: 'KIOSK_CHECKOUT', sessionId: session._id, userId: session.userId || null, provider, amount, status: 'CREATED', idempotencyKey: key, expiresAt: new Date(Date.now() + 15 * 60 * 1000), providerOrderCode: provider === 'PAYOS' ? generateProviderOrderCode() : null, metadata, cashReceivedAmount, changeAmount, confirmedBy }], { session: transaction });
+          await violationCheckout.reserveSessionViolations({ sessionId: session._id, quote: metadata.violationQuote, reservation: { kind: 'intent', id: intent._id }, session: transaction });
+        });
+      } finally { await transaction.endSession(); }
+      return intent;
+    }
     return await PaymentIntent.create({
       purpose: 'KIOSK_CHECKOUT',
       sessionId: session._id,

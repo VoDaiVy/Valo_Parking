@@ -14,6 +14,7 @@ import {
 } from '@/services/api/operations';
 import { formatLicensePlateInput } from '@/utils/licensePlateInput';
 import { buildViolationDialUrl } from '@/utils/violationContact';
+import { StaffViolationPolicyPanel } from './StaffViolationPolicyPanel';
 
 const CHANNELS: ViolationChannel[] = ['app', 'email', 'telegram'];
 const LABELS: Record<ViolationChannel, string> = { app: 'In-app', email: 'Email', telegram: 'Telegram' };
@@ -263,6 +264,7 @@ function Detail({ log, onClose, onUpdated }: Omit<Props, 'log'> & { log: SlotAud
             <Text style={styles.body}>{log.resolutionNote || t('This alert is closed.')}</Text>
           </View>}
 
+          {pending && <StaffViolationPolicyPanel logId={log._id} onUpdated={onUpdated} />}
           {pending && composer && <View style={styles.section}>
             <Text style={styles.sectionTitle}>{t('NOTIFY THE VEHICLE OWNER')}</Text>
             <Text style={styles.caption}>{t('MESSAGE PREVIEW')}</Text>

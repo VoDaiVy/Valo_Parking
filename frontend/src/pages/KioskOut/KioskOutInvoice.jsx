@@ -1,5 +1,5 @@
 import { useCallback, useState, useEffect, useRef } from 'react';
-import { Camera, Clock, ChevronRight, AlertTriangle, Wallet, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { Camera, Clock, ChevronRight, AlertTriangle, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { QRCodeSVG as QRCode } from 'qrcode.react';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
@@ -9,6 +9,8 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
   const socket = useSocket();
   const [sessionData, setSessionData] = useState(initialSessionData);
   useEffect(() => {
+    // A new scan from the parent replaces the locally refreshed invoice.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (initialSessionData) setSessionData(initialSessionData);
   }, [initialSessionData]);
 
@@ -56,7 +58,6 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
   }, [socket, sessionData, onCheckoutSuccess]);
   const [checkoutError, setCheckoutError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
-
   const [isEarlyExitModalOpen, setIsEarlyExitModalOpen] = useState(false);
   const [earlyExitDecisionMade, setEarlyExitDecisionMade] = useState(false);
   const [paymentData, setPaymentData] = useState(null);
@@ -184,7 +185,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
       setCheckoutError(msg);
       setIsProcessing(false);
     } finally { processingRef.current = false; }
-  }, [exitImage, onCheckoutSuccess, sessionData, paymentError, checkoutError]);
+  }, [exitImage, onCheckoutSuccess, sessionData, paymentError, checkoutError, targetGate]);
 
   const autoCheckoutTriggeredRef = useRef(null);
   useEffect(() => {
@@ -262,9 +263,8 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
     session,
     durationHours,
     expectedHours = session?.expectedDurationHours || 0,
-    amountToPay = Number(sessionData.amountToPay != null ? sessionData.amountToPay : (sessionData.totalPrice || 0)),
-    walletBalance = 0,
-    canAutoPay,
+    amountToPay: invoiceAmount = Number(sessionData.amountToPay != null ? sessionData.amountToPay : (sessionData.totalPrice || 0)),
+    canAutoPay: walletAvailable,
     isEarlyExit,
     remainingHours,
     bookingEnd,
@@ -273,6 +273,11 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
     violationDetails,
   } = sessionData;
 
+  const amountToPay = Number(paymentData?.amountDue ?? paymentData?.amountToPay ?? invoiceAmount);
+  const violationAmount = Number(paymentData?.violationAmount ?? sessionData.violationAmount ?? 0);
+  const violationCharges = paymentData?.violationCharges ?? sessionData.violationCharges ?? [];
+  const parkingAmountToPay = Number(paymentData?.parkingAmountToPay ?? sessionData.parkingAmountToPay ?? invoiceAmount);
+  const canAutoPay = Boolean(walletAvailable);
   const chooseEarlyExitAction = (paused) => {
     setEarlyExitDecisionMade(true);
     setKeepPausedChoice(paused);
@@ -435,9 +440,10 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               )}
             </div>
 
+            {violationAmount > 0 && <div className="mt-4 space-y-2 text-sm text-amber-300"><p>Parking fee: {formatVND(parkingAmountToPay)}</p>{violationCharges.map(charge => <p key={charge.violationId}>{charge.title}: {formatVND(charge.amount)}</p>)}<p>{canAutoPay ? 'The booking or session account wallet will pay the parking fee and issued charges.' : 'Scan to pay or contact staff at the counter.'}</p></div>}
             <div className="mt-6 pt-6 border-t border-white/5 flex justify-between items-end">
               <span className="text-gray-400 text-sm font-semibold">TOTAL AMOUNT</span>
-              <span className="text-4xl font-black text-yellow-400">{formatVND(amountToPay)}</span>
+              <span className="text-4xl font-black text-yellow-400">{formatVND(paymentData?.amountToPay ?? amountToPay)}</span>
             </div>
           </div>
 

@@ -1,3 +1,6 @@
+import ViolationRuleEditor from '../../components/policies/ViolationRuleEditor';
+import ViolationRuleSummary from '../../components/policies/ViolationRuleSummary';
+import { defaultViolationRule } from '../../utils/violationRule';
 import AnimatedNumber from '../../components/AnimatedNumber';
 import './adminPageConsistency.css';
 import './policyList.css';
@@ -53,6 +56,7 @@ const categories = [
   ['booking', 'Booking'],
   ['booking_limits', 'Booking Limits'],
   ['early_arrival', 'Early booking arrival'],
+  ['parking_violation', 'Parking violations'],
   ['parking_rules', 'Parking rules'],
   ['safety', 'Safety'],
   ['other', 'Other'],
@@ -90,6 +94,7 @@ const emptyCreateForm = {
   bookingBanDays: DEFAULT_BOOKING_BAN_DAYS,
   bookingCreationLimits: DEFAULT_BOOKING_LIMITS,
   earlyArrivalRule: createDefaultEarlyArrivalRule(),
+  violationRule: defaultViolationRule(),
   summary: '',
   content: '',
   effectiveDate: '',
@@ -320,6 +325,7 @@ export default function PolicyManagement() {
       bookingBanDays: nextDraft.bookingBanDays ?? DEFAULT_BOOKING_BAN_DAYS,
       bookingCreationLimits: nextDraft.bookingCreationLimits ?? DEFAULT_BOOKING_LIMITS,
       earlyArrivalRule: nextDraft.earlyArrivalRule || createDefaultEarlyArrivalRule(),
+      violationRule: nextDraft.violationRule || defaultViolationRule(),
       refundRule: policy.controlsBookingRefunds
         ? normalizeRefundRule(nextDraft.refundRule ?? nextDetail.refundRule)
         : null,
@@ -522,6 +528,7 @@ export default function PolicyManagement() {
       summary: current.summary || '',
       content: current.content || '',
       effectiveDate: current.effectiveDate,
+      violationRule: selectedPolicy.category === 'parking_violation' ? current.violationRule || currentPublishedVersion?.violationRule || defaultViolationRule() : undefined,
       earlyArrivalRule: selectedPolicy.category === 'early_arrival' ? current.earlyArrivalRule || currentPublishedVersion?.earlyArrivalRule || createDefaultEarlyArrivalRule() : undefined,
       refundRule: selectedPolicy.controlsBookingRefunds
         ? normalizeRefundRule(current.refundRule || currentPublishedVersion?.refundRule)
@@ -1165,6 +1172,7 @@ function CreatePolicyWorkspace({
           </div>
         </div>
 
+        {createForm.category === 'parking_violation' && <ViolationRuleEditor value={createForm.violationRule} onChange={violationRule => setCreateForm(current => ({ ...current, violationRule }))} />}
         {createForm.category === 'early_arrival' && <EarlyArrivalRuleEditor value={createForm.earlyArrivalRule} onChange={(earlyArrivalRule) => setCreateForm((current) => ({ ...current, earlyArrivalRule }))} />}
         {createForm.category === 'booking_limits' && (
           <BookingCreationLimitFields values={createForm} setValues={setCreateForm} setError={setError} t={t} />
@@ -1438,6 +1446,7 @@ function OverviewPanel({ selectedPolicy, metadata, setMetadata, t }) {
         </div>
       )}
 
+      {selectedPolicy.category === 'parking_violation' && <ViolationRuleSummary value={selectedPolicy.currentVersion?.violationRule} />}
       {metadata && (
         <div className="policy-metadata mt-8 border-t border-white/[0.08] pt-7">
           <div className="policy-metadata-heading mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
@@ -1648,6 +1657,7 @@ function DraftPanel({
               placeholder={t('policyUi.draftPanel.changeNotePlaceholder')}
             />
           </label>
+          {selectedPolicy.category === 'parking_violation' && <ViolationRuleEditor value={draft.violationRule} onChange={violationRule => setDraft(current => ({ ...current, violationRule }))} />}
           {selectedPolicy.category === 'early_arrival' && <EarlyArrivalRuleEditor value={draft.earlyArrivalRule} onChange={(earlyArrivalRule) => setDraft((current) => ({ ...current, earlyArrivalRule }))} />}
           {selectedPolicy.category === 'booking_limits' && (
             <BookingCreationLimitFields values={draft} setValues={setDraft} setError={setError} t={t} />

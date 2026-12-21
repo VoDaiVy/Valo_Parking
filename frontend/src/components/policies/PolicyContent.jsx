@@ -1,4 +1,5 @@
 import EarlyArrivalRuleEditor from './EarlyArrivalRuleEditor';
+import ViolationRuleSummary from './ViolationRuleSummary';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
@@ -60,6 +61,7 @@ export default function PolicyContent({ policy, version, controls, guestView = f
         <article className="mx-auto w-full min-w-0 rounded-2xl border border-gray-200 bg-white p-5 text-[15px] leading-7 text-gray-700 shadow-sm [overflow-wrap:anywhere] sm:p-7">
           {version.summary && <p className="mb-5 border-b border-gray-100 pb-4 font-medium text-gray-600">{version.summary}</p>}
           {policy.category === 'early_arrival' && version.earlyArrivalRule && <EarlyArrivalRuleEditor value={version.earlyArrivalRule} readOnly />}
+          {policy.category === 'parking_violation' && <ViolationRuleSummary value={version.violationRule} />}
           <PolicyMarkdown content={content} />
           {!guestView && version.changeNote && <aside className="mt-6 rounded-xl border border-gold/30 bg-gold/5 p-4 text-sm text-charcoal"><strong>{vi ? 'Ghi chú thay đổi:' : 'Change note:'}</strong> {version.changeNote}</aside>}
         </article>

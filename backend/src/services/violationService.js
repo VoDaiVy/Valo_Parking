@@ -23,13 +23,14 @@ const buildDateFilter = ({ startDate, endDate } = {}) => {
 const addComputedFields = (violation) => {
   if (!violation) return violation;
   const createdAt = violation.createdAt ? new Date(violation.createdAt) : null;
-  const isPending = violation.status === 'PENDING' && createdAt && !Number.isNaN(createdAt.getTime());
+  const isPending = violation.status === 'PENDING' && !violation.paymentPausedAt && createdAt && !Number.isNaN(createdAt.getTime());
   const paymentWindow = 72 * 60 * 60 * 1000;
-  const remaining = isPending ? paymentWindow - (Date.now() - createdAt.getTime()) : 0;
+  const dueAt = violation.paymentDueAt ? new Date(violation.paymentDueAt) : createdAt ? new Date(createdAt.getTime() + paymentWindow) : null;
+  const remaining = isPending ? dueAt.getTime() - Date.now() : 0;
 
   return {
     ...violation,
-    isOverdue: isPending ? Date.now() - createdAt.getTime() > paymentWindow : false,
+    isOverdue: isPending ? remaining < 0 : false,
     daysLeftInPaymentWindow: remaining > 0 ? Math.ceil(remaining / (24 * 60 * 60 * 1000)) : 0,
   };
 };
@@ -111,6 +112,13 @@ const payViolation = async (violationId, userId, app = null) => {
       if (existingViolation.status === 'CANCELLED') throw error('Vi phạm này đã bị hủy', 400);
       throw error(`Violation is already ${existingViolation.status.toLowerCase()}`, 400);
     }
+    if (violation.checkoutReservation) {
+      throw error('A checkout payment is already in progress for this charge. Complete or cancel that payment first.', 409);
+    }
+    if (violation.incidentId) {
+      const incident = await require('../models/ParkingViolationIncident').findOneAndUpdate({ _id: violation.incidentId, 'dispute.status': { $ne: 'open' } }, { $inc: { revision: 1 } }, {new:true,session});
+      if (!incident) throw error('Payment is paused while the incident is disputed', 409);
+    }
     if (String(violation.userId) !== String(userId)) {
       console.warn(`[Violation] Forbidden payment attempt: user=${userId} violation=${violationId}`);
       throw error('Forbidden: You do not have permission to perform this action', 403);
@@ -178,6 +186,7 @@ const payViolation = async (violationId, userId, app = null) => {
 const cancelViolation = async (violationId, app = null) => {
   const violation = await Violation.findById(violationId);
   if (!violation) throw error('Violation not found', 404);
+  if (violation.incidentId) throw error('Use the incident exception workflow so the decision is audited', 409);
   if (violation.status === 'PAID') throw error('Không thể hủy vi phạm đã thanh toán', 400);
   if (violation.status === 'CANCELLED') throw error('Vi phạm này đã bị hủy', 400);
 
@@ -224,6 +233,7 @@ const buildViolationQuery = async (filters = {}, role, requestUserId) => {
     const userIds = await getSearchUserIds(filters.search);
     query.$or = [
       { title: regex },
+      { licensePlate: regex },
       { vehicleId: { $in: vehicles.map((vehicle) => vehicle._id) } },
       { userId: { $in: userIds } },
     ];
@@ -325,10 +335,12 @@ const getViolationStatistics = async (filters = {}) => {
     ]),
     Violation.aggregate([
       { $match: paidMatch },
+      { $lookup: { from: 'violationrefunds', localField: '_id', foreignField: 'violationId', as: '_refunds' } },
+      { $set: { _refundedAmount: { $sum: '$_refunds.amount' } } },
       {
         $group: {
           _id: { year: { $year: '$paidAt' }, month: { $month: '$paidAt' } },
-          amount: { $sum: '$fineAmount' },
+          amount: { $sum: { $subtract: ['$fineAmount', '$_refundedAmount'] } },
           count: { $sum: 1 },
         },
       },

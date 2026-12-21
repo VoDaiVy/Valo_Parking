@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertCircle, ArrowRight, BellRing, CheckCircle2, Loader2, Mail, Send, ShieldAlert, Smartphone, UserRound } from 'lucide-react';
 import { getViolationRecipient, notifyViolationUser } from '../../../services/aiSurveillanceService';
 import { formatLicensePlateDisplay } from '../../../utils/licensePlate';
+import { violationRequest } from '../../../services/violationIncidentService';
 
 const copy = {
   vi: {
@@ -55,7 +56,7 @@ const copy = {
 const channelIcons = { app: Smartphone, email: Mail, telegram: Send };
 const completeStatuses = new Set(['sent', 'stored', 'queued', 'uncertain', 'skipped']);
 
-export default function ViolationNotifyModal({ logId, onClose, onNotified }) {
+export default function ViolationNotifyModal({ logId, incidentId, prepareIncident = false, initialChannels, onClose, onNotified }) {
   const { i18n } = useTranslation();
   const language = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('vi') ? 'vi' : 'en';
   const text = copy[language];
@@ -72,12 +73,21 @@ export default function ViolationNotifyModal({ logId, onClose, onNotified }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [delivery, setDelivery] = useState(null);
+  const [reminderOnly, setReminderOnly] = useState(false);
   const [message, setMessage] = useState('');
   const [messageLocked, setMessageLocked] = useState(false);
   const [selectedChannels, setSelectedChannels] = useState([]);
+  const [contactMethod, setContactMethod] = useState('');
+  const [contactNote, setContactNote] = useState('');
+  const [contactConfirmed, setContactConfirmed] = useState(false);
+  const [contactResult, setContactResult] = useState(null);
 
   useEffect(() => {
     mountedRef.current = true;
+    setContactMethod('');
+    setContactNote('');
+    setContactConfirmed(false);
+    setContactResult(null);
     const controller = new AbortController();
     keyRef.current = globalThis.crypto?.randomUUID?.()
       || `violation-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -89,7 +99,7 @@ export default function ViolationNotifyModal({ logId, onClose, onNotified }) {
         setMessage(response.data.delivery?.message || response.data.content || '');
         setMessageLocked(Boolean(response.data.delivery));
         setSelectedChannels(response.data.delivery?.selectedChannels
-          || ['app', 'email', 'telegram'].filter(name => response.data.channels?.[name]?.available));
+          || (initialChannels || ['app', 'email', 'telegram']).filter(name => response.data.channels?.[name]?.available));
         setDelivery(response.data.delivery || null);
       })
       .catch((err) => {
@@ -100,7 +110,7 @@ export default function ViolationNotifyModal({ logId, onClose, onNotified }) {
     return () => { mountedRef.current = false; controller.abort(); };
     // Language changes update the copy without refetching or replacing the request key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [logId]);
+  }, [logId, initialChannels]);
 
   useEffect(() => {
     const previousFocus = document.activeElement;
@@ -136,12 +146,52 @@ export default function ViolationNotifyModal({ logId, onClose, onNotified }) {
   }, [onClose]);
 
   const recipient = details?.recipient;
+  const directContact = Boolean(details && (!recipient?.id || !Object.values(details.channels || {}).some(channel => channel.available)));
+  const directText = language === 'vi' ? {
+    title: 'Thông báo trực tiếp cho khách', hint: 'Gọi điện, gặp trực tiếp hoặc phát loa theo biển số. Sau khi thực hiện, ghi nhận bên dưới để bắt đầu thời gian chờ dời xe. Thao tác này không tự gọi điện hoặc phát loa.',
+    phone: 'Gọi điện', inPerson: 'Gặp trực tiếp', pa: 'Phát loa tại bãi', note: 'Nội dung / kết quả liên hệ',
+    placeholder: 'Ví dụ: Đã gọi số điện thoại trên vé, khách xác nhận sẽ dời xe về ô được cấp.',
+    confirm: 'Tôi xác nhận đã thông báo yêu cầu dời xe qua cách đã chọn.',
+    submit: 'Ghi nhận đã thông báo', success: 'Đã ghi nhận thông báo trực tiếp',
+    required: 'Chọn cách thông báo, nhập ít nhất 5 ký tự và xác nhận đã thực hiện.',
+  } : {
+    title: 'Notify the guest directly', hint: 'Call the driver, speak in person or make a parking announcement using the plate. Record it after notifying the driver to start the correction window. This does not place a call or play an announcement.',
+    phone: 'Phone call', inPerson: 'In person', pa: 'PA announcement', note: 'Contact details / outcome',
+    placeholder: 'For example: Called the number on the entry ticket; the driver agreed to move to the assigned space.',
+    confirm: 'I confirm I have requested the driver to move using the selected method.',
+    submit: 'Record notification', success: 'Direct notification recorded',
+    required: 'Choose a method, enter at least 5 characters and confirm you have notified the driver.',
+  };
   const vehicle = details?.vehicle;
   const channelResults = delivery?.channels;
   const finished = channelResults && Object.values(channelResults).every((channel) => completeStatuses.has(channel.status));
   const hasSent = channelResults && Object.values(channelResults).some((channel) => ['sent', 'stored'].includes(channel.status));
   const hasIncomplete = channelResults && Object.values(channelResults).some((channel) => ['failed', 'uncertain', 'pending', 'processing'].includes(channel.status));
   const fullyNotified = hasSent && !hasIncomplete;
+
+  const handleRecordContact = async () => {
+    if (sendingRef.current || contactResult || !contactMethod || contactNote.trim().length < 5 || !contactConfirmed) return;
+    sendingRef.current = true;
+    setSending(true);
+    setError('');
+    try {
+      const targetId = incidentId || (await violationRequest('/from-log', { logId }))._id;
+      const result = await violationRequest(`/${encodeURIComponent(targetId)}/contact`, {
+        note: `[${contactMethod}] ${contactNote.trim()}`,
+      });
+      if (!result.warnedAt) throw new Error(text.sendError);
+      if (!mountedRef.current) return;
+      setContactResult(result);
+      setReminderOnly(result.warningOnly === true);
+      try { await onNotified?.(result); }
+      catch { if (mountedRef.current) setError(text.refreshError); }
+    } catch (err) {
+      if (mountedRef.current) setError(err.message || text.sendError);
+    } finally {
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
+    }
+  };
 
   const handleSend = async () => {
     if (sendingRef.current || !recipient?.id || finished || !selectedChannels.length || !message.trim() || message.trim().length > 1500) return;
@@ -152,9 +202,15 @@ export default function ViolationNotifyModal({ logId, onClose, onNotified }) {
     setError('');
     const requestKey = keyRef.current;
     try {
-      const response = await notifyViolationUser(logId, { idempotencyKey: requestKey, message: message.trim(), channels: selectedChannels });
+      const payload = { idempotencyKey: requestKey, message: message.trim(), channels: selectedChannels };
+      const targetId = incidentId || (prepareIncident ? (await violationRequest('/from-log', { logId }))._id : null);
+      const incidentResult = targetId ? await violationRequest(`/${encodeURIComponent(targetId)}/notify`, payload) : null;
+      const response = targetId
+        ? { success: true, data: incidentResult.delivery }
+        : await notifyViolationUser(logId, payload);
       if (!response.success) throw new Error(response.message);
       if (!mountedRef.current || requestKey !== keyRef.current) return;
+      setReminderOnly(incidentResult?.warningOnly === true);
       setDelivery(response.data);
       try { await onNotified?.(response.data); }
       catch { if (mountedRef.current) setError(text.refreshError); }
@@ -240,7 +296,7 @@ export default function ViolationNotifyModal({ logId, onClose, onNotified }) {
                 </p>
               </div>
 
-              <div><h3 className="mb-2.5 text-[10px] font-bold tracking-[0.12em] text-slate-400">{text.channels}</h3>
+              {!directContact && <div><h3 className="mb-2.5 text-[10px] font-bold tracking-[0.12em] text-slate-400">{text.channels}</h3>
                 <label className="mb-3 flex w-fit items-center gap-2 text-xs text-slate-300">
                   <input type="checkbox" className="h-4 w-4 accent-amber-400"
                     checked={['app', 'email', 'telegram'].some(name => details.channels?.[name]?.available)
@@ -273,11 +329,33 @@ export default function ViolationNotifyModal({ logId, onClose, onNotified }) {
                   })}
                 </div>
                 {!selectedChannels.length && recipient?.id && <p className="mt-2 text-xs text-amber-300">{text.chooseChannels}</p>}
+              </div>}
               </div>
-              </div>
-              {!recipient?.id && <p role="status" className="rounded-xl border border-amber-400/20 bg-amber-400/[0.06] p-3 text-sm leading-6 text-amber-200 md:col-span-2">{recipient?.kind === 'WALK_IN' ? text.guestHint : text.noRecipient}</p>}
+              {!recipient?.id && recipient?.kind === 'WALK_IN' && <p role="status" className="rounded-xl border border-amber-400/20 bg-amber-400/[0.06] p-3 text-sm leading-6 text-amber-200 md:col-span-2">{text.guestHint}</p>}
+              {directContact && <fieldset disabled={sending || Boolean(contactResult)} className="min-w-0 space-y-4 rounded-xl border border-amber-400/20 bg-amber-400/[0.04] p-4 md:col-span-2">
+                <legend className="px-1 text-sm font-semibold text-amber-200">{directText.title}</legend>
+                <p className="text-xs leading-5 text-slate-400">{directText.hint}</p>
+                <div className="flex flex-wrap gap-2">
+                  {[['PHONE_CALL', directText.phone], ['IN_PERSON', directText.inPerson], ['PA_ANNOUNCEMENT', directText.pa]].map(([value, label]) => <label key={value} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs ${contactMethod === value ? 'border-amber-400/50 bg-amber-400/10 text-amber-200' : 'border-white/10 text-slate-300'}`}>
+                    <input type="radio" name={`${titleId}-contact-method`} value={value} checked={contactMethod === value} onChange={() => setContactMethod(value)} className="accent-amber-400" />{label}
+                  </label>)}
+                </div>
+                {recipient?.phone && <a href={`tel:${recipient.phone.replace(/[^+0-9]/g, '')}`} className="inline-block text-sm font-semibold text-emerald-300">{directText.phone}: {recipient.phone}</a>}
+                <label className="block text-xs text-slate-300">{directText.note}
+                  <textarea value={contactNote} onChange={event => setContactNote(event.target.value)} maxLength={900} rows={3} placeholder={directText.placeholder}
+                    className="mt-2 block w-full rounded-xl border border-white/10 bg-[#0c1018] px-3 py-2 text-sm text-slate-200 outline-none focus:border-amber-400/60" />
+                </label>
+                <label className="flex items-start gap-2 text-xs leading-5 text-slate-300"><input type="checkbox" checked={contactConfirmed} onChange={event => setContactConfirmed(event.target.checked)} className="mt-1 shrink-0 accent-amber-400" />{directText.confirm}</label>
+                {!contactResult && <p className="text-xs text-slate-400">{directText.required}</p>}
+              </fieldset>}
+              {contactResult && <div role="status" className="rounded-xl border border-emerald-400/20 bg-emerald-400/[0.06] p-3 text-sm text-emerald-300 md:col-span-2">
+                <p className="font-semibold">{directText.success}</p>
+                <p className="mt-1 text-xs leading-5">{reminderOnly
+                  ? (language === 'vi' ? 'Chỉ nhắc nhở: chưa có policy được xuất bản áp dụng. Chưa bắt đầu thời hạn hoặc tạo khoản thu.' : 'Reminder only: no published policy applies. No deadline or charge has been created.')
+                  : (language === 'vi' ? 'Đã bắt đầu thời gian chờ dời xe. Hết hạn, staff cần kiểm tra lại trước khi lập biên bản.' : 'The correction window has started. Staff must recheck after the deadline before issuing a citation.')}</p>
+              </div>}
               {delivery && <div role="status" className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm md:col-span-2 ${fullyNotified ? 'border-emerald-500/20 bg-emerald-500/[0.06] text-emerald-300' : 'border-amber-400/20 bg-amber-400/[0.06] text-amber-200'}`}>
-                <CheckCircle2 size={16} className="mt-0.5 shrink-0" /><div><p className="font-semibold">{fullyNotified ? text.success : text.partial}</p><p className="mt-1 text-xs leading-5 text-slate-400">{text.recorded}</p></div>
+                <CheckCircle2 size={16} className="mt-0.5 shrink-0" /><div><p className="font-semibold">{fullyNotified ? (reminderOnly ? (language === 'vi' ? 'Đã thông báo · Chỉ nhắc nhở' : 'Owner notified · Reminder only') : text.success) : text.partial}</p><p className="mt-1 text-xs leading-5 text-slate-400">{reminderOnly ? (language === 'vi' ? 'Chưa có chính sách được xuất bản áp dụng cho cảnh báo này. Không có hạn khắc phục hoặc khoản thu.' : 'No published policy applies to this warning. There is no correction deadline or charge.') : text.recorded}</p></div>
               </div>}
             </div>
           ) : null}
@@ -289,9 +367,9 @@ export default function ViolationNotifyModal({ logId, onClose, onNotified }) {
           <div className="flex shrink-0 items-center gap-3 md:w-[320px]">
             <button ref={cancelRef} type="button" onClick={onClose} disabled={sending}
               className="min-h-11 rounded-xl border border-white/10 px-5 text-sm font-semibold text-slate-300 transition hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-wait disabled:opacity-50">{text.cancel}</button>
-            <button type="button" onClick={handleSend} disabled={loading || sending || !recipient?.id || Boolean(finished) || !selectedChannels.length || !message.trim() || message.trim().length > 1500}
+            <button type="button" onClick={directContact ? handleRecordContact : handleSend} disabled={loading || sending || (directContact ? Boolean(contactResult) || !contactMethod || contactNote.trim().length < 5 || !contactConfirmed : !recipient?.id || Boolean(finished) || !selectedChannels.length || !message.trim() || message.trim().length > 1500)}
               className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 text-sm font-bold text-[#15120a] transition hover:bg-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#10151e] disabled:cursor-not-allowed disabled:opacity-40">
-              {sending ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> : <Send size={16} />}{sending ? text.sending : text.send}
+              {sending ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> : <Send size={16} />}{sending ? text.sending : directContact ? directText.submit : text.send}
             </button>
           </div>
         </footer>

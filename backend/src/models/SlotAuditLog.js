@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 
 const slotAuditLogSchema = new mongoose.Schema(
   {
+    incidentId: { type: mongoose.Schema.Types.ObjectId, ref: 'ParkingViolationIncident', default: null },
+    incidentRetryAt: Date,
     slotId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Slot',
@@ -121,6 +123,7 @@ slotAuditLogSchema.index({ floorId: 1, createdAt: -1 });
 slotAuditLogSchema.index({ slotCode: 1, createdAt: -1 });
 slotAuditLogSchema.index({ slotCode: 1, floorId: 1, createdAt: -1 });
 slotAuditLogSchema.index({ status: 1, createdAt: -1 });
+slotAuditLogSchema.index({ incidentId: 1, status: 1, incidentRetryAt: 1 });
 slotAuditLogSchema.index({ changeType: 1, createdAt: -1 });
 slotAuditLogSchema.index({ floorId: 1, changeType: 1, createdAt: -1 });
 slotAuditLogSchema.index({ changeType: 1, status: 1, createdAt: -1 });

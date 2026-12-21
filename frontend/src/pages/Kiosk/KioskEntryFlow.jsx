@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, lazy, Suspense } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Routes, Route, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
 import KioskWelcome from './KioskWelcome';
@@ -10,6 +10,7 @@ import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
 import { createBookingHold, releaseBookingHold } from '../../services/bookingService';
 import { formatLicensePlateDisplay } from '../../utils/licensePlate';
+import { acceptEntrySync } from '../../utils/gateEntryAssignment';
 
 
 const createRequestKey = () => {
@@ -61,7 +62,7 @@ const createEmptyKioskFormData = () => ({
 
 const KIOSK_IDLE_TIMEOUT_MS = 300000;
 
-export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed }) {
+export default function KioskEntryFlow({ assignedGate, basePath }) {
   const navigate = useNavigate();
   const location = useLocation();
   const socket = useSocket();
@@ -70,7 +71,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   const clearSyncedEarlyArrival = useCallback(() => setSyncedEarlyArrival(null), []);
   const [successSession, setSuccessSession] = useState(null); // stores the successful session data
   const [kioskAlert, setKioskAlert] = useState(null);
-  const lastEntrySyncRef = useRef({ key: '', at: 0 });
+  const lastEntrySyncRef = useRef(null);
   const activeStepRef = useRef('welcome');
 
   useEffect(() => {
@@ -111,33 +112,28 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     if (gate && assignedGate && String(gate).toUpperCase() !== String(assignedGate).toUpperCase()) return;
     if (!licensePlate || successSession) return;
 
-    const now = Date.now();
-    const dedupeKey = `${mode}:${licensePlate}`;
-    if (
-      lastEntrySyncRef.current.key === dedupeKey &&
-      now - lastEntrySyncRef.current.at < 4000
-    ) {
-      return;
-    }
+    const accepted = acceptEntrySync(lastEntrySyncRef.current, payload, assignedGate);
+    if (!accepted) return;
 
     if (mode === 'checked_in' && session) {
       const canShowTicketScreen =
         location.pathname === basePath ||
         location.pathname === `${basePath}/` ||
         location.pathname === `${basePath}/step1` ||
-        location.pathname === `${basePath}/step2`;
+        location.pathname === `${basePath}/step2` ||
+        location.pathname === `${basePath}/step3`;
       if (!canShowTicketScreen) return;
 
-      lastEntrySyncRef.current = { key: dedupeKey, at: now };
+      lastEntrySyncRef.current = accepted;
       setKioskAlert(null);
       setFormData({
         ...createEmptyKioskFormData(),
         step3Mode: 'fastpass',
         licensePlate: formatLicensePlateDisplay(session.licensePlate || licensePlate) || session.licensePlate || licensePlate,
         selectedSlot: session.parkingSlot || '',
-        floorId: session.floorId || '',
+        floorId: session.floorId?._id || session.floorId || '',
         isMonthly: session.type === 'SUBSCRIPTION',
-        hasPreBooking: session.type === 'RESERVATION',
+        hasPreBooking: ['BOOKING', 'RESERVATION'].includes(session.type),
         entryImageBase64: entryImageBase64 || null,
       });
       setSuccessSession(session);
@@ -155,7 +151,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
     if (verifyData.isActive) {
       if (onIdleEntryScreen) {
-        lastEntrySyncRef.current = { key: dedupeKey, at: now };
+        lastEntrySyncRef.current = accepted;
         setKioskAlert({
           title: 'ALREADY INSIDE',
           message: `Vehicle ${licensePlate} is already inside the parking lot!`,
@@ -167,7 +163,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     if (!onIdleEntryScreen) return;
 
     if (verifyData.upcomingBookingTooEarly?.requiresConfirmation) {
-      lastEntrySyncRef.current = { key: dedupeKey, at: now };
+      lastEntrySyncRef.current = accepted;
       setSyncedEarlyArrival({ licensePlate, verifyData, entryImageBase64 });
       if (location.pathname !== basePath && location.pathname !== basePath + '/') {
         activeStepRef.current = 'welcome';
@@ -178,7 +174,6 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
     const hasReservedSlot = Boolean(
       verifyData.hasPreBooking ||
-      verifyData.isVIP ||
       verifyData.isMonthly ||
       verifyData.assignedSlot ||
       verifyData.suggestedSlot
@@ -186,7 +181,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
 
     if (!hasReservedSlot && verifyData.isFull) {
       if (onIdleEntryScreen) {
-        lastEntrySyncRef.current = { key: dedupeKey, at: now };
+        lastEntrySyncRef.current = accepted;
         setKioskAlert({
           title: 'PARKING FULL',
           message: 'All walk-in parking slots are currently occupied. Only pre-booked or VIP vehicles with reserved slots can enter.',
@@ -195,14 +190,14 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
       return;
     }
 
-    const isEligible = Boolean(verifyData.isMonthly || verifyData.hasPreBooking || verifyData.isVIP);
+    const isEligible = Boolean(verifyData.isMonthly || verifyData.hasPreBooking);
     // Nếu là xe vãng lai (walk-in): Tự động điền biển số vào Step 1 hoặc Step 2
     const isWalkIn = !isEligible;
 
     // Only auto-transition when kiosk is idle on welcome screen or Step 1
     if (!onIdleEntryScreen) return;
 
-    lastEntrySyncRef.current = { key: dedupeKey, at: now };
+    lastEntrySyncRef.current = accepted;
 
     const needsReallocation = Boolean(verifyData.requiresSlotReallocation);
     const canFastPassNow = Boolean(
@@ -322,6 +317,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
       }
       setKioskAlert(null);
       setSuccessSession(null);
+      lastEntrySyncRef.current = { at: Date.now() };
       setFormData(createEmptyKioskFormData());
       navigate(basePath, { replace: true });
     };
@@ -347,6 +343,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
     formData.bookingHoldSlot,
     formData.licensePlate,
     navigate,
+    basePath,
   ]);
 
   const clearCurrentHoldState = () => {
@@ -424,6 +421,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
         floorId: latestFormData.floorId,
         slotCode: latestFormData.selectedSlot,
         licensePlate: cleanPlate,
+        entryGate: assignedGate,
         startTime: now.toISOString(),
         endTime: endTime.toISOString(),
         ...(latestFormData.isBookingReallocation && latestFormData.bookingId
@@ -520,6 +518,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
   };
 
   const handleFastPassComplete = () => {
+    lastEntrySyncRef.current = { at: Date.now() };
     setSuccessSession(null);
     setFormData(createEmptyKioskFormData());
     navigate(basePath, { replace: true });
@@ -612,7 +611,7 @@ export default function KioskEntryFlow({ assignedGate, basePath, isTidalReversed
           />
           <Route
             path="step2"
-            element={<KioskStep2 formData={formData} updateFormData={updateFormData} onNext={handleHoldSlotAndNext} onBack={() => handleBack(1)} isHoldingSlot={isSubmitting} />}
+            element={<KioskStep2 targetGate={assignedGate} formData={formData} updateFormData={updateFormData} onNext={handleHoldSlotAndNext} onBack={() => handleBack(1)} isHoldingSlot={isSubmitting} />}
           />
           <Route
             path="step3"

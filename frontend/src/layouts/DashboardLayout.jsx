@@ -68,6 +68,7 @@ import {
 // ─── Nav configs per role ─────────────────────────────────────────────────────
 const NAV_CONFIG = {
   admin: [
+    {label: "Parking violations", icon: <AlertTriangle size={18} />, to: "/admin/violation-exceptions"},
     {
       label: "Overview",
       icon: <LayoutDashboard size={18} />,
@@ -164,6 +165,7 @@ const NAV_CONFIG = {
     },
   ],
   customer: [
+    {label: "Parking violations", icon: <AlertTriangle size={18} />, to: "/customer/violations"},
     { label: "Home", icon: <Home size={18} />, to: "/" },
     { label: "Profile", icon: <User size={18} />, to: "/profile" },
     {

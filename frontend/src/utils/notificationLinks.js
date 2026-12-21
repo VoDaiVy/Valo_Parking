@@ -20,6 +20,7 @@ export function getSafeCustomerNotificationLink(notification) {
   const metadata = notification?.metadata || {};
   if (!MEMBERSHIP_SERVICES_ENABLED && String(metadata.eventType || '').startsWith('MEMBERSHIP_SERVICE_')) return null;
   const validId = (value) => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
+  if (validId(metadata.incidentId)) return `/customer/violations?incidentId=${encodeURIComponent(metadata.incidentId)}`;
   const eventType = String(metadata.eventType || '').trim().toUpperCase();
   if (eventType === 'MEMBERSHIP_SERVICE_STATUS_CHANGED') {
     if (validId(metadata.sessionId) && metadata.deepLink?.startsWith('/customer/history')) return `/customer/history?sessionId=${metadata.sessionId}`;

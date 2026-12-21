@@ -2674,6 +2674,15 @@ exports.createBookingHold = async (req, res, next) => {
         clientRequestId: typeof req.body?.clientRequestId === 'string' ? req.body.clientRequestId.slice(0, 64) : '',
         holderName: req.user?.fullName || req.user?.username || (String(newHold.bookingSource || '').includes('KIOSK') ? 'Kiosk Driver' : 'Web Customer'),
       });
+      const entryGate = String(req.body?.entryGate || '').toUpperCase();
+      if (String(newHold.bookingSource || '').startsWith('KIOSK_') && ['ENTRY_1', 'EXIT_1'].includes(entryGate)) {
+        io.emit('gate:vehicle_detected', {
+          gate: entryGate, mode: 'entry', entryStage: 'held', licensePlate: newHold.licensePlate,
+          assignmentAt: new Date(newHold.createdAt).getTime(),
+          verifyData: { licensePlate: newHold.licensePlate, assignedSlot: newHold.slotCode, assignedFloorId: newHold.floorId },
+          hold: { _id: newHold._id, floorId: newHold.floorId, slotCode: newHold.slotCode, expiresAt: newHold.expiresAt },
+        });
+      }
       io.emit('parking:slots_updated');
     }
 

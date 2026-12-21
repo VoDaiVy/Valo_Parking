@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
+import { AlertTriangle } from 'lucide-react';
 import ParkingMapViewer from '../../components/ParkingMapViewer';
 import { API_BASE } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
-import { formatLicensePlateDisplay, normalizeLicensePlate } from '../../utils/licensePlate';
-import { isDistinctTailgatingPlate } from '../../utils/tailgatingUtils';
+import { formatLicensePlateDisplay } from '../../utils/licensePlate';
 
 const resolveZoneLabel = (slotRecord, slotCode) => {
   const rawZoneName = slotRecord?.zoneID?.zoneName;
@@ -37,15 +37,14 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
   const [activeHolds, setActiveHolds] = useState([]);
   const [passageTimedOut, setPassageTimedOut] = useState(false);
   const [vipRedirectInfo, setVipRedirectInfo] = useState(null);
-  const [currentSlot, setCurrentSlot] = useState(successSession?.parkingSlot || formData.selectedSlot);
+  const ticketSession = successSession || issuedSession;
+  const currentSlot = ticketSession?.parkingSlot || formData.selectedSlot;
+  const currentFloorId = ticketSession?.floorId?._id || ticketSession?.floorId || formData.floorId?._id || formData.floorId;
   const hasStartedRef = useRef(false);
   const mountTimeRef = useRef(0);
   const hasSeenOpenRef = useRef(false);
   const isRedirectingRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
-  const liveFrameRef = useRef(null);
-  const tailgatingCandidateRef = useRef({ plate: '', count: 0 });
-  const tailgatingTriggeredRef = useRef(false);
 
   useEffect(() => {
     onCompleteRef.current = onComplete;
@@ -131,7 +130,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
         socket.off('gate:barrier_control', handleBarrierControl);
       }
     };
-  }, [socket, returnToStart, targetGate]);
+  }, [socket, returnToStart, targetGate, formData?.licensePlate]);
 
   useEffect(() => {
     if (successSession) {
@@ -151,7 +150,6 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
 
         if (resData.vipRedirected) {
           setVipRedirectInfo({ message: resData.message });
-          setCurrentSlot(resData.newSlot);
         }
         setIssuedSession({ ...resData.data, pass: resData.pass });
         setStatus('ready');
@@ -170,7 +168,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
   }, [onAutoCheckIn, successSession]);
 
   useEffect(() => {
-    if (!formData.floorId) return undefined;
+    if (!currentFloorId) return undefined;
     let ignore = false;
 
     const fetchMapData = async () => {
@@ -181,7 +179,7 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
 
         const [floorsRes, slotsRes, sessionsRes, availableRes, holdsRes] = await Promise.all([
           fetch(`${API_BASE}/parking-floors`),
-          fetch(`${API_BASE}/parking-floors/${formData.floorId}/slots`),
+          fetch(`${API_BASE}/parking-floors/${currentFloorId}/slots`),
           fetch(`${API_BASE}/sessions/active-status`),
           fetch(`${API_BASE}/bookings/available-slots?startTime=${startTimeStr}&endTime=${endTimeStr}`, {
             headers: { 'Authorization': `Bearer ${sessionStorage.getItem('accessToken')}` }
@@ -214,14 +212,13 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
     return () => {
       ignore = true;
     };
-  }, [formData.floorId, formData.durationHours]);
+  }, [currentFloorId, formData.durationHours]);
 
   const isSubscriptionFlow = Boolean(isMonthly);
-  const floorRecord = floors.find((floor) => floor._id === formData.floorId);
+  const floorRecord = floors.find((floor) => String(floor._id) === String(currentFloorId));
   const selectedSlotRecord = dbSlots.find((slot) => slot.slotNumber === currentSlot);
   const zoneLabel = resolveZoneLabel(selectedSlotRecord, currentSlot);
-  const floorLabel = floorRecord?.name || formData.bookingFloorName || (isSubscriptionFlow ? 'Member floor' : 'Reserved floor');
-  const ticketSession = successSession || issuedSession;
+  const floorLabel = floorRecord?.name || (String(currentFloorId) === String(formData.floorId?._id || formData.floorId) ? formData.bookingFloorName : null) || (isSubscriptionFlow ? 'Member floor' : 'Reserved floor');
   const qrCodeValue = ticketSession?.pass?.payload || ticketSession?.exitQrPayload || null;
   const displayPlate = formatLicensePlateDisplay(ticketSession?.licensePlate || formData.licensePlate) || '--';
   const sessionTypeLabel = ticketSession?.type === 'SUBSCRIPTION' || isSubscriptionFlow
@@ -335,8 +332,8 @@ export default function KioskFastPass({ formData, isMonthly, onAutoCheckIn, onCo
 
             <div className="rounded-[20px] overflow-hidden border border-[#0b0e16] shadow-sm bg-[#0b0e16] flex-1 min-h-0 relative">
               <ParkingMapViewer
-                floors={floors.filter((floor) => floor._id === formData.floorId)}
-                currentFloorId={formData.floorId}
+                floors={floors.filter((floor) => String(floor._id) === String(currentFloorId))}
+                currentFloorId={currentFloorId}
                 onFloorSelect={() => { }}
                 activeSessions={activeSessions}
                 dbSlots={dbSlots}

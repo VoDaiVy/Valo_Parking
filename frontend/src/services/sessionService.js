@@ -7,7 +7,7 @@ const authHeader = () => ({
 export const getAllSessions = ({ cache } = {}) => apiFetch('/sessions', {
   method: 'GET', headers: authHeader(), ...(cache ? { cache } : {}),
 });
-export const getActiveSessions = () => apiFetch('/sessions/active-status', { method: 'GET', headers: authHeader() });
+export const getActiveSessions = ({ cache } = {}) => apiFetch('/sessions/active-status', { method: 'GET', headers: authHeader(), ...(cache ? { cache } : {}) });
 export const getMyParkingHistory = () => apiFetch('/sessions/my-history', { method: 'GET', headers: authHeader() });
 export const reassignSessionSlot = (sessionId, data) =>
   apiFetch(`/sessions/${sessionId}/reassign-slot`, {

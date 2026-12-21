@@ -35,7 +35,7 @@ def _load_env_file():
 
 _load_env_file()
 
-SERIAL_PORT = '/dev/cu.usbserial-0001'
+SERIAL_PORT = os.getenv('IOT_SERIAL_PORT', '').strip()
 BAUD_RATE = 115200
 
 # 2 Môi trường Backend (Cloud Render + Localhost)
@@ -69,11 +69,17 @@ BRIDGE_TOKEN = os.getenv('IOT_BRIDGE_TOKEN') or os.getenv('JWT_SECRET') or os.ge
 
 
 def find_esp32_port():
+    if SERIAL_PORT:
+        return SERIAL_PORT
     ports = list(serial.tools.list_ports.comports())
     for p in ports:
-        dev = p.device
-        if any(k in dev for k in ['SLAB_USBtoUART', 'usbserial', 'CH340', 'CP210', 'ttyUSB', 'usbmodem', 'wchusbserial']):
-            return dev
+        # Windows exposes COM names; USB adapter details live in metadata.
+        description = ' '.join(str(getattr(p, field, '') or '') for field in
+                               ('device', 'description', 'manufacturer', 'product', 'hwid')).lower()
+        if any(marker in description for marker in
+               ('slab_usbtouart', 'usbserial', 'ch340', 'ch341', 'cp210',
+                'ttyusb', 'usbmodem', 'wchusbserial', 'esp32', 'espressif')):
+            return p.device
     return None
 
 def connect_serial():

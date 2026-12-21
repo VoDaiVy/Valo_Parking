@@ -737,6 +737,7 @@ router.post('/kiosk-entry-sync', protect, authorize('staff', 'admin'), (req, res
     verifyData,
     session,
     entryImageBase64,
+    assignmentAt: req.body.assignmentAt || verifyData?.verifiedAt || Date.now(),
     syncedAt: Date.now(),
   };
 

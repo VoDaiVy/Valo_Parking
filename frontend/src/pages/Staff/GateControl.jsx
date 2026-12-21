@@ -150,12 +150,12 @@ export default function GateControl() {
 
   const refreshActiveSessions = useCallback(async () => {
     try {
-      const res = await getAllSessions({ cache: 'no-store' });
+      const res = await getActiveSessions({ cache: 'no-store' });
       let list = [];
       if (res?.ok && res.data?.success && Array.isArray(res.data.data)) {
         list = res.data.data;
       } else {
-        const fallbackRes = await getActiveSessions();
+        const fallbackRes = await getAllSessions({ cache: 'no-store' });
         if (fallbackRes?.ok && fallbackRes.data?.success && Array.isArray(fallbackRes.data.data)) {
           list = fallbackRes.data.data;
         }
@@ -773,6 +773,7 @@ export default function GateControl() {
     const enrichedPayload = {
       ...payload,
       gate: String(payload.gate || 'ENTRY_1').toUpperCase(),
+      assignmentAt: payload.assignmentAt || payload.verifyData?.verifiedAt || Date.now(),
     };
     if (typeof BroadcastChannel !== 'undefined') {
       try {
@@ -978,7 +979,7 @@ export default function GateControl() {
       toast.dismiss('gate-scan-EXIT_1');
       toast.dismiss('exit-lookup-EXIT_1');
     }
-    staffCamera?.clearGateLaneState?.(gate);
+    staffCamera?.clearGateLaneState?.(norm);
   }, [leftCtrl, rightCtrl, setEntrySnapshot, setExitSnapshot, staffCamera]);
 
   useEffect(() => {
@@ -1164,6 +1165,7 @@ export default function GateControl() {
     const handleRemoteVehicleDetected = (payload) => {
       if (!payload || !payload.licensePlate) return;
       const targetGate = String(payload.gate || 'ENTRY_1').toUpperCase();
+      if (!['ENTRY_1', 'EXIT_1'].includes(targetGate)) return;
       const detectedPlate = normalizeLicensePlate(payload.licensePlate);
       if (!detectedPlate) return;
 
@@ -1174,11 +1176,22 @@ export default function GateControl() {
       const targetCtrl = isLeftGate ? leftCtrl : rightCtrl;
       const targetRole = isLeftGate ? leftRole : rightRole;
 
+      if (targetRole === 'entry' && (payload.verifyData || payload.session)) {
+        if (targetCtrl.applySyncedEntry(payload)) {
+          lastRemoteDetectedPlateRef.current[targetGate] = detectedPlate;
+          kioskReturnedReadyRef.current[targetGate] = false;
+          barrierClosedReadyRef.current[targetGate] = false;
+        }
+        return;
+      }
+
       // Only skip if this gate already has this vehicle populated and loaded
       if (
         targetCtrl.plate &&
         normalizeLicensePlate(targetCtrl.plate) === detectedPlate &&
-        lastRemoteDetectedPlateRef.current[targetGate] === detectedPlate
+        lastRemoteDetectedPlateRef.current[targetGate] === detectedPlate &&
+        (!payload.assignedSlot || String(targetCtrl.slotCode || '').toUpperCase() === String(payload.assignedSlot).toUpperCase()) &&
+        (!payload.assignedFloorId || String(targetCtrl.floorId || '') === String(payload.assignedFloorId?._id || payload.assignedFloorId))
       ) {
         return;
       }
@@ -1190,7 +1203,6 @@ export default function GateControl() {
       if (targetRole === 'entry') {
         targetCtrl.setPlate(formattedPlate);
         if (payload.phone) targetCtrl.setPhone(payload.phone);
-        if (payload.assignedSlot) targetCtrl.setSlotCode(payload.assignedSlot);
         targetCtrl.verifyPlate(detectedPlate, payload.entryImageBase64 || null, false, payload.phone || null);
       } else {
         targetCtrl.setPlate(formattedPlate);

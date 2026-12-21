@@ -79,7 +79,8 @@ export function EntryLaneConsole({
         ctrl.activeMapBookings,
         ctrl.activeHoldsList,
         ctrl.verifyData,
-        otherSelectedSlotKey
+        otherSelectedSlotKey,
+        ctrl.plate
       )
     )
     .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
@@ -302,6 +303,7 @@ export function EntryLaneConsole({
               <label className="text-xs font-medium capitalize leading-5 text-white/75">{t('gateControlUi.parkingFloor')}</label>
               <select
                 value={ctrl.floorId}
+                disabled={Boolean(ctrl.verifyData?.isActive)}
                 onChange={(e) => {
                   const nextFloorId = e.target.value;
                   ctrl.setFloorId(nextFloorId);
@@ -329,6 +331,7 @@ export function EntryLaneConsole({
               <label className="text-xs font-medium capitalize leading-5 text-white/75">{t('gateControlUi.parkingSlot')}</label>
               <button
                 aria-expanded={ctrl.slotPickerOpen}
+                disabled={Boolean(ctrl.verifyData?.isActive)}
                 type="button"
                 onClick={() => {
                   const nextOpen = !ctrl.slotPickerOpen;
@@ -831,6 +834,7 @@ export function ExitLaneConsole({
           </div>
 
           {/* 5. Payment Methods & Cash Collection */}
+          {Number(ctrl.invoiceData.violationAmount || 0) > 0 && <div className="p-3 text-sm text-amber-300"><p>Parking fee: {formatGateCurrency(ctrl.invoiceData.parkingAmountToPay || 0)}</p>{(ctrl.invoiceData.violationCharges || []).map(charge => <p key={charge.violationId}>{charge.title}: {formatGateCurrency(charge.amount)}</p>)}</div>}
           {ctrl.invoiceData.totalAmount > 0 ? (
             <div className="space-y-2">
               {ctrl.invoiceData.canAutoPay && (
@@ -908,7 +912,7 @@ export function ExitLaneConsole({
                         {formatGateCurrency(Number(ctrl.cashReceivedAmount) - Number(ctrl.invoiceData.totalAmount))}
                       </span>
                     </div>
-                    {Number(ctrl.cashReceivedAmount) > Number(ctrl.invoiceData.totalAmount) && ctrl.invoiceData.hasWallet && (
+                    {Number(ctrl.cashReceivedAmount) > Number(ctrl.invoiceData.totalAmount) && ctrl.invoiceData.hasWallet && !Number(ctrl.invoiceData.violationAmount || 0) && (
                       <label className="flex items-center gap-1 cursor-pointer text-[10px] text-cyan-200">
                         <input
                           type="checkbox"
