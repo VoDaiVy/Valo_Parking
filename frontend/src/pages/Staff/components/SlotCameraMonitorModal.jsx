@@ -1117,12 +1117,23 @@ export default function SlotCameraMonitorModal({
           onSlotStatusUpdate(smoothedSlots, currentFloorKey);
         }
 
-        // Smart Audio Alert: trigger distinct cyber alert if violations are detected
-        const activeViolations = smoothedSlots.filter((s) => s.status === 'WRONG_SLOT_VIOLATION' || s.status === 'UNAUTHORIZED_PARKING');
-        const vKey = activeViolations.map((v) => `${v.slotCode}:${v.plate || v.detectedPlate || ''}:${v.status}`).sort().join('|');
+        // Smart Audio & Background Toast Alert: notify Staff even when working on other tabs
+        const activeViolations = smoothedSlots.filter((s) =>
+          ['WRONG_SLOT_VIOLATION', 'UNAUTHORIZED_PARKING', 'DOUBLE_PARKING_VIOLATION', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(s.status) ||
+          ['WRONG_SLOT_VIOLATION', 'UNAUTHORIZED_PARKING', 'DOUBLE_PARKING_VIOLATION', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(s.violationType)
+        );
+        const vKey = activeViolations.map((v) => `${v.slotCode}:${v.plate || v.detectedPlate || v.expectedPlate || ''}:${v.violationType || v.status}`).sort().join('|');
         if (activeViolations.length > 0 && vKey !== lastAlertedViolationsRef.current) {
           lastAlertedViolationsRef.current = vKey;
           playAlertSound('violation');
+          if (!isOpen) {
+            const first = activeViolations[0];
+            const plateInfo = first.plate || first.detectedPlate || first.expectedPlate || '';
+            toast.error(
+              `Parking Alert (${activeViolations.length}): Slot ${first.slotCode}${plateInfo ? ` • ${formatLicensePlateDisplay(plateInfo)}` : ''}`,
+              { id: 'bg-lot-alert', duration: 5000 }
+            );
+          }
         } else if (activeViolations.length === 0) {
           lastAlertedViolationsRef.current = '';
         }

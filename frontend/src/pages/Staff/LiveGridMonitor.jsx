@@ -25,7 +25,7 @@ import { useSocket } from "../../hooks/useSocket";
 import { getRequiredSourcesAvailability } from "../../utils/staffOperationalAvailability";
 import StaffDropdown from "./components/StaffDropdown.jsx";
 import { STAFF_THEME } from "./components/staffTheme.js";
-import SlotCameraMonitorModal from "./components/SlotCameraMonitorModal.jsx";
+import { useStaffCamera } from "../../contexts/StaffCameraContext";
 import ViolationResolutionModal from "./components/ViolationResolutionModal.jsx";
 import GlobalViolationHistoryModal from "./components/GlobalViolationHistoryModal.jsx";
 import { formatLicensePlateDisplay } from "../../utils/licensePlate";
@@ -128,19 +128,42 @@ export default function LiveGridMonitor() {
     }
   }, [floors, queryFloorId, searchParams, setSearchParams]);
 
-  // AI Surveillance & Global History States
-  const [showSurveillanceModal, setShowSurveillanceModal] = useState(false);
+  // AI Surveillance & Global History States (connected to StaffCameraContext so 8s Auto-Scan persists across routes)
+  const staffCamera = useStaffCamera();
   const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [floorAiStatusesMap, setFloorAiStatusesMap] = useState({});
   const [selectedViolation, setSelectedViolation] = useState(null);
-  const captureSlotSnapshotRef = useRef(null);
-  const [bgAutoScanActive, setBgAutoScanActive] = useState(() => {
-    try {
-      return localStorage.getItem('valo_parking_lot_auto_scan') === 'true';
-    } catch {
-      return false;
+  const floorAiStatusesMap = useMemo(() => staffCamera?.lotFloorAiStatusesMap || {}, [staffCamera?.lotFloorAiStatusesMap]);
+  const captureSlotSnapshotRef = staffCamera?.lotCaptureSnapshotRef || { current: null };
+  const bgAutoScanActive = Boolean(staffCamera?.lotAutoScanEnabled);
+
+  const setShowSurveillanceModal = useCallback((open) => {
+    if (open) {
+      staffCamera?.openLotCameraModal?.(currentFloorId);
+    } else {
+      staffCamera?.closeLotCameraModal?.();
     }
-  });
+  }, [staffCamera, currentFloorId]);
+
+  const setFloorAiStatusesMap = useCallback((valOrUpdater) => {
+    if (typeof valOrUpdater === 'function') {
+      staffCamera?.resetLotScanResults?.();
+    } else if (!valOrUpdater || Object.keys(valOrUpdater).length === 0) {
+      staffCamera?.resetLotScanResults?.();
+    }
+  }, [staffCamera]);
+
+  useEffect(() => {
+    staffCamera?.setLotContextData?.({ floors, activeSessions, currentFloorId });
+  }, [staffCamera, floors, activeSessions, currentFloorId]);
+
+  useEffect(() => {
+    if (staffCamera?.lotCheckoutRequest) {
+      const req = staffCamera.lotCheckoutRequest;
+      staffCamera.setLotCheckoutRequest?.(null);
+      setSelectedSlot({ id: req.parkingSlot, session: req });
+      setShowCheckoutModal(true);
+    }
+  }, [staffCamera]);
 
   // Staff resolution drawer states (Confirm Parked / Cancel Session / Overdue Exit)
   const [drawerActionMode, setDrawerActionMode] = useState(null);
@@ -1398,64 +1421,13 @@ export default function LiveGridMonitor() {
           onSuccess={() => {
             const targetCode = String(selectedSlot.id || '').trim().toUpperCase();
             const targetPlate = String(selectedSlot.session?.licensePlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-            setFloorAiStatusesMap((prev) => {
-              const updated = {};
-              Object.entries(prev).forEach(([fId, slots]) => {
-                updated[fId] = (slots || []).filter((s) => {
-                  const sCode = String(s.slotCode || '').trim().toUpperCase();
-                  const sPlate = String(s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-                  return sCode !== targetCode && (!targetPlate || sPlate !== targetPlate);
-                });
-              });
-              return updated;
-            });
+            staffCamera?.clearLotScanSlot?.(new Set([targetCode]), targetPlate);
             setShowCheckoutModal(false);
             setSelectedSlot(null);
             fetchLiveStatus(false);
           }}
         />
       )}
-
-      {/* AI Overhead Camera Surveillance Modal (stays mounted in background when Auto-Scan 8s is active) */}
-      <SlotCameraMonitorModal
-        isOpen={showSurveillanceModal}
-        onClose={() => setShowSurveillanceModal(false)}
-        floors={floors}
-        currentFloorId={currentFloorId}
-        activeSessions={activeSessions}
-        keepAliveInBackground={true}
-        onAutoScanChange={setBgAutoScanActive}
-        captureSnapshotRef={captureSlotSnapshotRef}
-        onSlotStatusUpdate={(results, floorId) => {
-          if (!floorId) return;
-          setFloorAiStatusesMap((prev) => {
-            const currentPlates = new Set(
-              results
-                .filter((r) => r.occupied && (r.plate || r.detectedPlate))
-                .map((r) => (r.plate || r.detectedPlate).replace(/[^A-Z0-9]/gi, '').toUpperCase())
-            );
-
-            const updated = {};
-            Object.entries(prev).forEach(([fId, fSlots]) => {
-              if (fId === floorId) return;
-              updated[fId] = fSlots.filter((s) => {
-                const p = (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-                return !p || !currentPlates.has(p);
-              });
-            });
-            updated[floorId] = results;
-            return updated;
-          });
-          fetchLiveStatus(false);
-        }}
-        onCheckoutSlot={(sessionOrSlot) => {
-          setSelectedSlot({
-            id: sessionOrSlot.parkingSlot,
-            session: sessionOrSlot
-          });
-          setShowCheckoutModal(true);
-        }}
-      />
 
       {/* Wrong-Slot Violation Resolution Modal */}
       {selectedViolation && (
@@ -1470,15 +1442,7 @@ export default function LiveGridMonitor() {
                 .filter(Boolean)
                 .map((c) => String(c).trim().toUpperCase())
             );
-            setFloorAiStatusesMap((prev) => {
-              const updated = {};
-              Object.entries(prev).forEach(([fId, slots]) => {
-                updated[fId] = (slots || []).filter(
-                  (s) => !codesToClear.has(String(s.slotCode || '').trim().toUpperCase())
-                );
-              });
-              return updated;
-            });
+            staffCamera?.clearLotScanSlot?.(codesToClear, null);
             fetchLiveStatus(false);
           }}
           onCheckout={(session) => {
@@ -1501,18 +1465,9 @@ export default function LiveGridMonitor() {
         onViolationResolved={(slotCode, expectedSlot) => {
           const codes = [slotCode, expectedSlot].filter(Boolean).map((c) => String(c).trim().toUpperCase());
           if (codes.length > 0) {
-            const codeSet = new Set(codes);
-            setFloorAiStatusesMap((prev) => {
-              const updated = {};
-              Object.entries(prev).forEach(([fId, slots]) => {
-                updated[fId] = (slots || []).filter(
-                  (s) => !codeSet.has(String(s.slotCode || '').trim().toUpperCase())
-                );
-              });
-              return updated;
-            });
+            staffCamera?.clearLotScanSlot?.(new Set(codes), null);
           } else {
-            setFloorAiStatusesMap({});
+            staffCamera?.resetLotScanResults?.();
           }
           fetchLiveStatus(false);
         }}
