@@ -165,12 +165,14 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
 
   const appliedPricing = formData.pricingPackage || { name: 'Standard' };
   const hourlyRate = formData.pricingPackage?.price ? Number(formData.pricingPackage.price) : calculateCurrentHourlyRate();
-  const isFreeReallocation = Boolean(formData.isVipReallocation || formData.isBookingReallocation);
-  const pricingDisplayName = formData.isVipReallocation
-    ? 'VIP Subscription (Replacement)'
-    : formData.isBookingReallocation
-      ? 'Pre-Booked (Replacement)'
-      : appliedPricing.name;
+  const isFreeReallocation = Boolean(formData.isVipReallocation || formData.isBookingReallocation || formData.requiresVipSlotSelection);
+  const pricingDisplayName = formData.requiresVipSlotSelection
+    ? 'VIP Subscription'
+    : formData.isVipReallocation
+      ? 'VIP Subscription (Replacement)'
+      : formData.isBookingReallocation
+        ? 'Pre-Booked (Replacement)'
+        : appliedPricing.name;
 
   useEffect(() => {
     const fetchDbSlots = async () => {
@@ -316,6 +318,19 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
       String(activeHoldRef.current.floorId) === String(floorId) &&
       String(activeHoldRef.current.slotCode).toUpperCase() === slotCode
     );
+
+    if (formData.requiresVipSlotSelection && Array.isArray(formData.vipAvailableSlots) && formData.vipAvailableSlots.length > 1) {
+      const isAllowedVipSlot = formData.vipAvailableSlots.some(
+        (vSlot) =>
+          String(vSlot.slotCode).trim().toUpperCase() === slotCode &&
+          (!vSlot.floorId || String(vSlot.floorId) === String(floorId))
+      );
+      if (!isAllowedVipSlot) {
+        const listStr = formData.vipAvailableSlots.map((vSlot) => vSlot.slotCode).join(', ');
+        setError(`Please choose one of your available VIP slots: ${listStr}`);
+        return;
+      }
+    }
 
     // Kiểm tra nhanh xem ô này có đang bị người/Kiosk khác Hold không
     const isHeldByOther = activeHolds.some((h) => {
@@ -586,9 +601,14 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
                 <span>{error}</span>
               </div>
             )}
-            {(formData.isVipReallocation || formData.isBookingReallocation || formData.quotaExhausted || formData.upcomingBookingTooEarly) && (
+            {(formData.isVipReallocation || formData.requiresVipSlotSelection || formData.isBookingReallocation || formData.quotaExhausted || formData.upcomingBookingTooEarly) && (
               <div className="bg-[#181c23]/95 backdrop-blur border border-amber-400/40 text-amber-200 px-5 py-2 rounded-2xl text-xs font-semibold shadow-lg max-w-2xl text-center pointer-events-auto">
-                {formData.isVipReallocation && (
+                {formData.requiresVipSlotSelection && formData.vipAvailableSlots?.length > 1 && (
+                  <span>
+                    You have multiple free VIP slots available (<strong>{formData.vipAvailableSlots.map((s) => s.slotCode).join(', ')}</strong>). Select your preferred VIP slot below at <strong>0 VND/hr</strong>.
+                  </span>
+                )}
+                {!formData.requiresVipSlotSelection && formData.isVipReallocation && (
                   <span>VIP slot <strong>{formData.originalSlot || ''}</strong> is currently occupied. Please choose any available replacement slot at <strong>0 VND/hr</strong>.</span>
                 )}
                 {formData.isBookingReallocation && (
