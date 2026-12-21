@@ -33,6 +33,10 @@ export function openNotification(item: UserNotification, role?: string) {
     return;
   }
   const target = getNotificationNavigationTarget(item);
+  if (item.type === 'VIOLATION' && typeof item.metadata?.incidentId === 'string') {
+    navigationRef.navigate('ProfileTab', { screen: 'Violations', params: { incidentId: item.metadata.incidentId } });
+    return;
+  }
   if (!target) {
     navigationRef.navigate('NotificationsTab', { screen: 'Notifications' });
     return;

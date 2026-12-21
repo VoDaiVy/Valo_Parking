@@ -5,7 +5,7 @@ import { API_BASE } from '../../services/api';
 import { getAvailableBookingSlots, getActiveHolds, createBookingHold, releaseBookingHold } from '../../services/bookingService';
 import { useSocket } from '../../hooks/useSocket';
 
-export default function KioskStep2({ formData, updateFormData, onNext, onBack, isHoldingSlot = false }) {
+export default function KioskStep2({ formData, updateFormData, onNext, onBack, isHoldingSlot = false, targetGate = 'ENTRY_1' }) {
   const socket = useSocket();
   const [floors, setFloors] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
@@ -48,7 +48,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
         const ch = new BroadcastChannel('valo_slot_holds');
         ch.postMessage(payload);
         ch.close();
-      } catch (_) { }
+      } catch { /* Socket.IO also delivers hold updates. */ }
     }
   }, []);
 
@@ -124,7 +124,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
             handleRemoteHoldReleased(event.data);
           }
         };
-      } catch (_) { }
+      } catch { /* Socket.IO also delivers hold updates. */ }
     }
 
     const handleSlotsUpdated = () => {
@@ -390,6 +390,7 @@ export default function KioskStep2({ formData, updateFormData, onNext, onBack, i
             endTime: endTime.toISOString(),
             ...(prevHold?.holdId ? { replaceHoldId: prevHold.holdId } : {}),
             clientRequestId,
+            entryGate: targetGate,
             ...(formData.isBookingReallocation && formData.bookingId
               ? { bookingSource: 'KIOSK_REALLOCATION', reallocateBookingId: formData.bookingId }
               : { bookingSource: 'KIOSK_WALK_IN' }),

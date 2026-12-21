@@ -208,9 +208,21 @@ const NOTIFICATION_TEMPLATES = {
   // VIOLATION
   VIOLATION_CREATED: {
     title: 'New parking violation',
-    content: 'A violation "{title}" was recorded. Fine amount: {amount} VND. Please pay within 72 hours.',
+    content: 'A violation "{title}" was recorded. Amount: {amount} VND. Open the record to review the evidence, payment deadline or submit an explanation.',
     type: 'VIOLATION',
     priority: 'WARNING',
+  },
+  VIOLATION_CREATED_PERCENTAGE: {
+    title: 'New parking violation',
+    content: 'A violation "{title}" was recorded at {rate}% of the parking fee. The amount will be calculated and paid at parking checkout. Open the record to review the evidence or submit an explanation.',
+    type: 'VIOLATION',
+    priority: 'WARNING',
+  },
+  VIOLATION_UPDATED_PERCENTAGE: {
+    title: 'Parking violation update',
+    content: '{title} Rate: {rate}% of the parking fee; amount calculated at parking checkout.',
+    type: 'VIOLATION',
+    priority: 'INFO',
   },
   VIOLATION_PAYMENT_REMINDER: {
     title: 'Violation payment reminder',
@@ -227,6 +239,12 @@ const NOTIFICATION_TEMPLATES = {
   VIOLATION_CANCELLED: {
     title: 'Violation cancelled',
     content: 'Violation {violationId} has been cancelled.',
+    type: 'VIOLATION',
+    priority: 'INFO',
+  },
+  VIOLATION_UPDATED: {
+    title: 'Parking violation update',
+    content: '{title}',
     type: 'VIOLATION',
     priority: 'INFO',
   },

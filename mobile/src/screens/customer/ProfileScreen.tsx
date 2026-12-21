@@ -587,6 +587,13 @@ export default function ProfileScreen({ navigation }: { navigation?: any }) {
               label: 'Policies and terms',
               onPress: () => navigation?.navigate?.('Policies'),
             },
+            {
+              icon: 'warning-outline',
+              iconBg: COLORS.surfaceElevated,
+              iconColor: COLORS.gold,
+              label: language === 'vi' ? 'Vi phạm đỗ xe' : 'Parking violations',
+              onPress: () => navigation?.navigate?.('Violations'),
+            },
           ]}
         />
 

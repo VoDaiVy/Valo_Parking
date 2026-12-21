@@ -5,6 +5,8 @@ const axios = require('axios');
 const { assertCredentialCurrent, recordPassCommit } = require('../services/parkingTransitionService');
 const parkingPassService = require('../services/parkingPassService');
 const checkoutAttempts = require('../services/checkoutAttemptService');
+const checkoutViolations = require('../services/checkoutViolationService');
+const { buildParkingFeeBase } = require('../services/violationParkingBaseService');
 const CheckoutAttempt = require('../models/CheckoutAttempt');
 const Session = require('../models/Session');
 const UserDetail = require('../models/UserDetail');
@@ -51,6 +53,13 @@ const {
 
 const normalizeSlotCode = (slotCode = '') => String(slotCode || '').trim().toUpperCase();
 const sameObjectId = (a, b) => String(a || '') === String(b || '');
+const checkoutPaymentSummary = (intent) => ({
+  amountDue: intent.amount,
+  amountToPay: intent.amount,
+  parkingAmountToPay: intent.metadata?.parkingAmountToPay ?? intent.amount,
+  violationAmount: intent.metadata?.violationQuote?.total || 0,
+  violationCharges: intent.metadata?.violationQuote?.items || [],
+});
 
 const findNextBookingHandoff = async (booking, parkingSession, at = new Date()) => {
   if (!booking?._id || !booking.userId || !booking.licensePlate) return null;
@@ -98,54 +107,7 @@ const findApprovedVehicleForOwner = async (ownerId) => {
     .lean();
 };
 
-const findActiveMembershipAccess = async (userId, now = new Date(), plate = null) => {
-  const vehicle = plate
-    ? await Vehicle.findOne({
-      owner: userId,
-      status: 'approved',
-      licensePlate: normalizeLicensePlate(plate),
-    }).select('_id')
-    : null;
-  const entitlements = await MembershipSlotEntitlement.find({
-    ownerId: userId,
-    $or: [
-      { vehicleId: { $exists: false } },
-      { vehicleId: null },
-      ...(vehicle ? [{ vehicleId: vehicle._id }] : []),
-    ],
-    validFrom: { $lte: now },
-    status: { $in: ['active', 'transfer_locked'] },
-    expireAt: { $gt: now },
-  }).sort({ vehicleId: -1, expireAt: 1 }).populate('floorId', 'name floorNumber');
-  const matchingEntitlements = vehicle && entitlements.some((item) => item.vehicleId)
-    ? entitlements.filter((item) => item.vehicleId)
-    : entitlements;
-  if (matchingEntitlements.length) {
-    return {
-      _id: matchingEntitlements[0].sourceSubscriptionId,
-      user: userId,
-      expireAt: matchingEntitlements.reduce(
-        (latest, item) => (item.expireAt > latest ? item.expireAt : latest),
-        matchingEntitlements[0].expireAt
-      ),
-      slots: matchingEntitlements.map((item) => ({
-        floorId: item.floorId,
-        slotCode: item.slotCode,
-        entitlementId: item._id,
-        sourceSubscriptionId: item.sourceSubscriptionId,
-      })),
-      entitlementBacked: true,
-    };
-  }
-  return mongoose.model('Subscription').findOne({
-    user: userId,
-    bindingVersion: { $ne: 1 },
-    validFrom: { $lte: now },
-    status: 'active',
-    paymentStatus: 'paid',
-    expireAt: { $gt: now },
-  }).populate('slots.floorId');
-};
+const { findActiveMembershipAccess } = require('../services/membershipEntryAccessService');
 
 const findLatestExpiredMembershipForSession = async (session, now = new Date()) => {
   if (!session) return null;
@@ -317,6 +279,7 @@ const lookupPlateViolations = async (cleanPlate, registeredVehicle = null, { ses
  * POST /api/sessions/verify-plate
  */
 exports.verifyPlate = async (req, res, next) => {
+  const verifiedAt = Date.now();
   try {
     const { licensePlate, phone: inputPhone } = req.body;
     if (!licensePlate) {
@@ -337,11 +300,14 @@ exports.verifyPlate = async (req, res, next) => {
           io.emit('gate:vehicle_detected', {
             gate: String(req.body?.gate || 'ENTRY_1').toUpperCase(),
             mode: 'entry',
+            assignmentAt: verifiedAt,
+            verifyData: { isActive: true, licensePlate: cleanPlate, parkingSlot: activeSession.parkingSlot, floorId: activeSession.floorId, verifiedAt },
             licensePlate: cleanPlate,
             vehicleModelInfo: 'Vehicle already in parking lot',
             registeredOwnerName: null,
             phone: activeSession.phone || null,
             assignedSlot: activeSession.parkingSlot || null,
+            assignedFloorId: activeSession.floorId?._id || activeSession.floorId || null,
             floorName: 'Floor 1',
             isPreBooked: false,
             isRegisteredVehicle: false,
@@ -357,6 +323,8 @@ exports.verifyPlate = async (req, res, next) => {
         success: true,
         data: {
           isActive: true,
+          verifiedAt,
+          licensePlate: cleanPlate,
           sessionType: activeSession.type || null,
           parkingSlot: activeSession.parkingSlot || null,
           floorId: activeSession.floorId || null,
@@ -852,29 +820,43 @@ exports.verifyPlate = async (req, res, next) => {
       }
     }
 
-    const effectiveAssignedSlot =
+    let effectiveAssignedSlot =
       (booking && (slotAutoReallocated ? autoAssignedSlot : (!requiresSlotReallocation ? booking.parkingSlot : null)))
       || (!requiresVipSlotSelection ? subscription?.assignedSlot?.slotCode : null)
       || null;
-    const effectiveAssignedFloorId =
+    let effectiveAssignedFloorId =
       (booking && (slotAutoReallocated ? autoAssignedFloorId : (!requiresSlotReallocation ? (booking.floorId?._id || booking.floorId) : null)))
       || (!requiresVipSlotSelection ? (subscription?.assignedSlot?.floorId?._id || subscription?.assignedSlot?.floorId) : null)
       || null;
-    const effectiveAssignedFloorName =
+    let effectiveAssignedFloorName =
       (booking && (slotAutoReallocated ? autoAssignedFloorName : (!requiresSlotReallocation ? booking.floorId?.name : null)))
       || (!requiresVipSlotSelection ? subscription?.assignedSlot?.floorId?.name : null)
       || null;
 
+    let membershipAccess = null;
+    if (effectiveAssignedSlot && effectiveAssignedFloorId) {
+      try {
+        await authorizeSlotReservation({ floorId: effectiveAssignedFloorId, slotCode: effectiveAssignedSlot,
+          userId: registeredVehicle?.owner || userId, licensePlate: cleanPlate, at: now });
+        if (isMonthly && registeredVehicle) membershipAccess = { allowed: true, licensePlate: cleanPlate,
+          floorId: String(effectiveAssignedFloorId?._id || effectiveAssignedFloorId), slotCode: effectiveAssignedSlot };
+      } catch (error) {
+        if (!['SLOT_RESERVATION_OWNER_MISMATCH', 'SLOT_RESERVATION_VEHICLE_MISMATCH', 'SLOT_RESERVATION_INCONSISTENT', 'RESERVATION_SLOT_NOT_FOUND'].includes(error.code)) throw error;
+        effectiveAssignedSlot = null; effectiveAssignedFloorId = null; effectiveAssignedFloorName = null;
+        requiresSlotReallocation = true;
+        isMonthly = false;
+      }
+    }
     const remainingMs = booking && booking.scheduledEnd ? Math.max(0, new Date(booking.scheduledEnd).getTime() - now.getTime()) : 0;
     const remainingHours = Math.floor(remainingMs / 3600000);
     const remainingMinutes = Math.floor((remainingMs % 3600000) / 60000);
 
     const violations = await lookupPlateViolations(cleanPlate, registeredVehicle);
 
-    res.status(200).json({
-      success: true,
-      data: {
+    const verificationData = {
+        verifiedAt,
         isActive: false,
+        licensePlate: cleanPlate,
         isFull,
         isMonthly,
         hasPreBooking,
@@ -911,6 +893,7 @@ exports.verifyPlate = async (req, res, next) => {
           isSufficientForFastExit: walletBalance >= 20000,
         },
         assignedSlot: effectiveAssignedSlot,
+        membershipAccess,
         assignedFloorId: effectiveAssignedFloorId,
         assignedFloorName: effectiveAssignedFloorName,
         suggestedSlot: vipAssignedSlot || null,
@@ -926,8 +909,8 @@ exports.verifyPlate = async (req, res, next) => {
         sameOwnerAlternateBooking,
         quotaExhausted,
         violations,
-      }
-    });
+    };
+    res.status(200).json({ success: true, data: verificationData });
 
     try {
       const io = req.app?.get('io');
@@ -939,8 +922,11 @@ exports.verifyPlate = async (req, res, next) => {
           vehicleModelInfo: vehicleModelInfo || 'Vehicle',
           registeredOwnerName: registeredOwnerName || null,
           phone: phone || null,
-          assignedSlot: assignedSlot || (booking ? booking.parkingSlot : null) || vipAssignedSlot || null,
-          floorName: assignedFloorName || (booking?.floorId?.name) || vipAssignedFloorName || 'Floor 1',
+          assignedSlot: effectiveAssignedSlot,
+          assignedFloorId: effectiveAssignedFloorId,
+          floorName: effectiveAssignedFloorName,
+          verifyData: verificationData,
+          assignmentAt: verifiedAt,
           isPreBooked: hasPreBooking,
           isRegisteredVehicle,
           hasWallet,
@@ -2076,6 +2062,7 @@ exports.createKioskSession = async (req, res, next) => {
       }
     }
 
+    let reservationUserId = userId;
     if (normalizedFinalSlot && finalFloorId) {
       const occupiedSlot = await Session.findOne({
         floorId: finalFloorId,
@@ -2091,46 +2078,7 @@ exports.createKioskSession = async (req, res, next) => {
         });
       }
 
-      // Check if slot is reserved for someone else's VIP package
-      const isVIPReserved = await MembershipSlotEntitlement.findOne({
-        floorId: finalFloorId,
-        slotCode: normalizedFinalSlot,
-        status: { $in: ['active', 'transfer_locked'] },
-        expireAt: { $gt: now },
-      });
-
-      const isSubReserved = await mongoose.model('Subscription').findOne({
-        status: 'active',
-        expireAt: { $gt: now },
-        slots: {
-          $elemMatch: {
-            floorId: finalFloorId,
-            slotCode: normalizedFinalSlot,
-          },
-        },
-      });
-
-      if (isVIPReserved || isSubReserved) {
-        let isOwnVipSlot = false;
-
-        if (userId) {
-          if (isVIPReserved && String(isVIPReserved.ownerId) === String(userId)) {
-            isOwnVipSlot = true;
-          } else if (isSubReserved && String(isSubReserved.user) === String(userId)) {
-            isOwnVipSlot = true;
-          }
-        }
-
-        if (!isOwnVipSlot) {
-          return res.status(400).json({
-            success: false,
-            code: 'SLOT_VIP_RESERVED',
-            message: 'Ô đỗ này đã được đăng ký cố định cho khách hàng VIP. Vui lòng chọn ô khác.',
-          });
-        }
-      }
-
-      let reservationUserId = userId;
+      reservationUserId = userId;
       const isOperatorCheckIn = Boolean(req.user && ['staff', 'admin'].includes(req.user.role));
       if ((!reservationUserId || isOperatorCheckIn) && cleanPlate) {
         const matchedVehicle = await Vehicle.findOne({
@@ -2170,6 +2118,8 @@ exports.createKioskSession = async (req, res, next) => {
 
         let slotDoc = null;
         if (normalizedFinalSlot && finalFloorId) {
+          await authorizeSlotReservation({ floorId: finalFloorId, slotCode: normalizedFinalSlot,
+            userId: reservationUserId, licensePlate: cleanPlate, at: new Date(), session: entryDbSession });
           slotDoc = await Slot.findOne({
             floorID: finalFloorId,
             slotNumber: normalizedFinalSlot,
@@ -2327,6 +2277,18 @@ exports.createKioskSession = async (req, res, next) => {
     } finally {
       await entryDbSession.endSession();
     }
+    // Publish only committed assignments; preview requests cannot override this session.
+    const committedEntry = {
+      mode: 'checked_in',
+      gate: String(req.kioskDevice?.gate || entryGate || 'ENTRY_1').toUpperCase(),
+      licensePlate: newSession.licensePlate,
+      session: { ...toKioskSession(newSession), exitQrPayload: buildSessionExitQrPayload(newSession),
+        pass: pass ? { id: pass._id, payload: require('../services/parkingPassQrService').buildParkingPassQrPayload(pass) } : null },
+      assignmentAt: Date.now(),
+    };
+    const entryIo = req.app?.get('io');
+    entryIo?.emit('kiosk:entry_plate_synced', committedEntry);
+    entryIo?.emit('gate:vehicle_detected', { ...committedEntry, mode: 'entry', entryStage: 'checked_in' });
     aiNotificationEvents.notifySessionCreatedSafely(newSession, req.app);
 
     // Gửi email check-in thành công
@@ -2395,9 +2357,10 @@ exports.createKioskSession = async (req, res, next) => {
           : 'Check-in thành công',
       data: {
         ...toKioskSession(newSession),
-        exitQrPayload: buildSessionExitQrPayload(newSession),
+        exitQrPayload: committedEntry.session.exitQrPayload,
       },
-      pass: pass ? { id: pass._id, payload: require('../services/parkingPassQrService').buildParkingPassQrPayload(pass) } : null,
+      pass: committedEntry.session.pass,
+      assignmentAt: committedEntry.assignmentAt,
       vipRedirected,
       originalVipSlot,
       bookingSlotReallocated: Boolean(bookingSlotChange),
@@ -2674,12 +2637,14 @@ exports.kioskExitScan = async (req, res, next) => {
       : await pricingEngine.calculatePrice(session.checkInTime, now);
 
     let walletBalance = 0;
+    let walletCanDebit = false;
     let isEarlyExit = false;
     let remainingHours = 0;
     let bookingEnd = null;
     let amountToPay = pricing.finalTotal;
     let refundAmount = 0;
     let refundBreakdown = null;
+    let checkoutBooking = null;
     let subscriptionExpiredAt = null;
     let nextBookingHandoff = null;
 
@@ -2687,11 +2652,13 @@ exports.kioskExitScan = async (req, res, next) => {
     if (walletOwnerId) {
       const wallet = await walletService.getOrCreateWallet(walletOwnerId);
       walletBalance = wallet.balance;
+      walletCanDebit = wallet.status !== 'frozen';
     }
 
     // Kiểm tra Booking trả sớm / trễ / Subscription
     if (session.type === 'BOOKING' && session.bookingId) {
       const booking = await Booking.findById(session.bookingId);
+      checkoutBooking = booking;
       if (booking) {
         refundBreakdown = await earlyCheckInService.quoteBookingSessionSettlement(
           booking,
@@ -2745,10 +2712,17 @@ exports.kioskExitScan = async (req, res, next) => {
       }
     }
 
+    const parkingAmountToPay = amountToPay;
+    const parkingFeeBase = await buildParkingFeeBase({ parkingSession: session, booking: checkoutBooking, pricing, settlement: refundBreakdown, asOf: now,
+      keepPaused: req.body.keepPaused === true || req.body.keepPaused === 'true', strict: false });
+    const violationQuote = await checkoutViolations.quoteSessionViolations(session._id, { parkingFeeBase });
+    amountToPay += violationQuote.total;
     const isWalletOwner = Boolean(req.user && walletOwnerId && sameObjectId(req.user._id, walletOwnerId));
     const isExitVerified = Boolean(req.kioskDevice || resolvedBySessionQr || exitImageBase64 || isStaff);
     const canUseWallet = Boolean(walletOwnerId && (isWalletOwner || isExitVerified));
-    const canAutoPay = Boolean(canUseWallet && walletBalance >= amountToPay);
+    const canAutoPay = Boolean(canUseWallet && walletCanDebit && walletBalance >= amountToPay
+      && (violationQuote.total === 0 || parkingAmountToPay === 0 || parkingAmountToPay >= 1000)
+      && await checkoutViolations.canPaySessionViolationsWithWallet(session._id, violationQuote, walletOwnerId));
 
     let registeredVehicle = null;
     let registeredOwner = null;
@@ -2821,6 +2795,9 @@ exports.kioskExitScan = async (req, res, next) => {
         totalPrice: pricing.finalTotal,
         amountToPay,
         walletBalance: canUseWallet ? walletBalance : 0,
+        parkingAmountToPay,
+        violationAmount: violationQuote.total,
+        violationCharges: violationQuote.items,
         hasWallet: canUseWallet,
         isRegisteredVehicle: Boolean(registeredVehicle),
         isMemberAccount: Boolean(registeredVehicle || walletOwnerId || session.userId || canUseWallet),
@@ -2949,6 +2926,9 @@ exports.kioskCheckout = async (req, res, next) => {
     } = req.body;
     paymentMethod = String(paymentMethod || '').trim().toLowerCase();
     if (paymentMethod === 'payos') paymentMethod = 'vietqr';
+    if (paymentMethod === 'wallet' && (paymentIntentId || req.body.checkoutAttemptId)) {
+      return res.status(400).json({ success: false, message: 'Choose wallet payment or an existing checkout receipt, not both.' });
+    }
 
     const isStaff = ['staff', 'admin'].includes(req.user?.role);
     const isInternalSettlement = req.internalPaymentSettlement === true;
@@ -2977,7 +2957,7 @@ exports.kioskCheckout = async (req, res, next) => {
           });
         }
       }
-    } else if (!isStaff && !isInternalSettlement) {
+    } else if (!isStaff && !isInternalSettlement && !hasVerifiedCheckoutChallenge) {
       const activeCheck = sessionId && mongoose.Types.ObjectId.isValid(sessionId) ? await Session.findOne({ _id: sessionId, status: 'active' }) : null;
       if (activeCheck) {
         hasVerifiedCheckoutChallenge = true;
@@ -3063,10 +3043,25 @@ exports.kioskCheckout = async (req, res, next) => {
       }
     }
 
+    if (paymentMethod === 'cash') {
+      if (!req.user || !['staff', 'admin'].includes(req.user.role)) return res.status(403).json({ success: false, message: 'Staff cash confirmation is required.' });
+      await require('../services/checkoutCashSwitchService').prepareCashCheckout(session._id, req.user._id);
+    }
     let now = new Date();
     const verifiedAttempt = paymentMethod === 'qr' && req.body.checkoutAttemptId
       ? await checkoutAttempts.verifyAttempt({ attemptId: req.body.checkoutAttemptId, sessionId: session._id })
       : null;
+    const paidIntent = paymentMethod === 'qr' && !verifiedAttempt && paymentIntentId
+      ? await require('../models/PaymentIntent').findOne({ _id: paymentIntentId, sessionId: session._id, purpose: 'KIOSK_CHECKOUT', provider: 'PAYOS', status: { $in: ['PAID', 'SETTLED'] } })
+      : null;
+    if (paymentMethod === 'qr' && !verifiedAttempt && !paidIntent) {
+      return res.status(402).json({ success: false, message: 'A verified checkout payment is required.' });
+    }
+    const cashSnapshot = paymentMethod === 'cash'
+      ? await require('../models/PaymentIntent').findOne({ sessionId: session._id, purpose: 'KIOSK_CHECKOUT', provider: 'CASH', status: { $in: ['CREATED', 'PAID'] }, 'metadata.violationQuote.total': { $gt: 0 } })
+      : null;
+    const paymentSnapshot = paidIntent || cashSnapshot;
+    if (paymentSnapshot?.metadata?.quotedAt) now = new Date(paymentSnapshot.metadata.quotedAt);
     if (verifiedAttempt) now = verifiedAttempt.quoteTime;
     if (session.type === 'SUBSCRIPTION' && verifiedAttempt && !verifiedAttempt.pricingBreakdown) {
       return res.status(409).json({
@@ -3081,12 +3076,14 @@ exports.kioskCheckout = async (req, res, next) => {
         || new Date(pricing.quotedAt).getTime() !== now.getTime()
         || new Date(pricing.sessionCheckInTime).getTime() !== new Date(session.checkInTime).getTime()
         || (session.type === 'SUBSCRIPTION'
-          && (pricing.amountToPay !== verifiedAttempt.amountDue || pricing.finalTotal !== verifiedAttempt.amountDue))) {
+          && (pricing.amountToPay + (verifiedAttempt.settlementQuote?.violationQuote?.total || 0) !== verifiedAttempt.amountDue || pricing.finalTotal + (verifiedAttempt.settlementQuote?.violationQuote?.total || 0) !== verifiedAttempt.amountDue))) {
         return res.status(409).json({
           success: false,
           message: 'The paid parking quote does not match this session. Contact staff for payment reconciliation.',
         });
       }
+    } else if (paymentSnapshot?.metadata?.pricing) {
+      pricing = paymentSnapshot.metadata.pricing;
     } else {
       pricing = session.type === 'SUBSCRIPTION'
         ? await packageParking.quoteParking(session, now)
@@ -3120,7 +3117,7 @@ exports.kioskCheckout = async (req, res, next) => {
     if (session.type === 'BOOKING' && session.bookingId) {
       booking = await Booking.findById(session.bookingId);
       if (booking) {
-        refundBreakdown = verifiedAttempt?.settlementQuote?.refundBreakdown || await earlyCheckInService.quoteBookingSessionSettlement(
+        refundBreakdown = verifiedAttempt?.settlementQuote?.refundBreakdown || paymentSnapshot?.metadata?.refundBreakdown || await earlyCheckInService.quoteBookingSessionSettlement(
           booking,
           session,
           now
@@ -3140,6 +3137,18 @@ exports.kioskCheckout = async (req, res, next) => {
       amountToPay = pricing.amountToPay;
     }
 
+    const parkingFeeBase = verifiedAttempt?.settlementQuote?.violationQuote?.parkingFeeBase || paymentSnapshot?.metadata?.violationQuote?.parkingFeeBase
+      || verifiedAttempt?.pricingBreakdown?.parkingFeeBase || paymentSnapshot?.metadata?.pricing?.parkingFeeBase
+      || await buildParkingFeeBase({ parkingSession: session, booking, pricing, settlement: refundBreakdown, asOf: now, keepPaused: keepPaused === true || keepPaused === 'true', strict: false });
+    let parkingAmountToPay = verifiedAttempt?.settlementQuote?.parkingAmountToPay ?? paymentSnapshot?.metadata?.parkingAmountToPay ?? amountToPay;
+    let violationQuote = verifiedAttempt?.settlementQuote?.violationQuote
+      || paymentSnapshot?.metadata?.violationQuote
+      || (verifiedAttempt || paidIntent ? { total: 0, items: [] } : await checkoutViolations.quoteSessionViolations(session._id, { parkingFeeBase }));
+    amountToPay = parkingAmountToPay + violationQuote.total;
+    pricing = { ...pricing, ...(parkingFeeBase ? { parkingFeeBase } : {}), sessionId: String(session._id), sessionCheckInTime: session.checkInTime, quotedAt: now, violationQuote };
+    if (paymentMethod === 'wallet' && violationQuote.total > 0 && parkingAmountToPay > 0 && parkingAmountToPay < 1000) {
+      return res.status(400).json({ success: false, message: 'The parking fee is below the wallet transaction minimum. Use bank payment or staff cash confirmation for this combined invoice.' });
+    }
     if (verifiedAttempt?.settlementQuote
       && (verifiedAttempt.settlementQuote.amountToPay !== amountToPay
         || verifiedAttempt.settlementQuote.refundAmount !== refundAmount
@@ -3148,6 +3157,10 @@ exports.kioskCheckout = async (req, res, next) => {
         success: false,
         message: 'The paid quote does not match this checkout choice. Use the original payment flow.',
       });
+    }
+    if (paymentSnapshot?.metadata?.violationQuote?.items?.some(item => item.chargeType === 'percentage')
+      && Boolean(paymentSnapshot.metadata.keepPaused) !== (keepPaused === true || keepPaused === 'true')) {
+      return res.status(409).json({ success: false, message: 'The paid or reserved quote does not match this checkout choice. Use the original payment flow.' });
     }
     if (nextBookingHandoff && (keepPaused === true || keepPaused === 'true')) {
       return res.status(409).json({
@@ -3166,12 +3179,22 @@ exports.kioskCheckout = async (req, res, next) => {
         message: 'Wallet payments require at least 1,000 VND. Use bank payment or staff cash confirmation.',
       });
     }
+    if (paymentMethod === 'wallet' && violationQuote.items.some(item => item.amount > 0 && item.amount < 1000)) {
+      return res.status(400).json({ success: false, message: 'One percentage charge is below the wallet transaction minimum. Use bank payment or staff cash confirmation.' });
+    }
+    if (!verifiedAttempt && !paidIntent && violationQuote.items.some(item => item.chargeType === 'percentage')
+      && ((keepPaused === true || keepPaused === 'true') || req.body.expectedAmount !== undefined)
+      && Number(req.body.expectedAmount) !== Number(amountToPay)) {
+      return res.status(409).json({ success: false, code: 'PERCENTAGE_CHECKOUT_REQUOTE_REQUIRED',
+        message: 'The parking basis or checkout choice changed. Review the updated percentage charge before confirming payment.',
+        data: { amountToPay, parkingAmountToPay, violationAmount: violationQuote.total, violationCharges: violationQuote.items, pricingBreakdown: pricing } });
+    }
     if (paymentMethod === 'cash' && req.body.expectedAmount !== undefined
       && Number(req.body.expectedAmount) !== Number(amountToPay)) {
       return res.status(409).json({
         success: false,
         message: 'The parking fee has changed. Refresh the invoice before confirming cash received.',
-        data: { amountToPay, pricingBreakdown: pricing },
+        data: { amountToPay, parkingAmountToPay, violationAmount: violationQuote.total, violationCharges: violationQuote.items, pricingBreakdown: pricing },
       });
     }
 
@@ -3183,6 +3206,9 @@ exports.kioskCheckout = async (req, res, next) => {
     if (amountToPay > 0) {
       if (paymentMethod === 'wallet') {
         const authorizedWalletOwner = walletOwnerId || await resolveWalletOwnerForSession(session);
+        if (booking && !sameObjectId(booking.userId, authorizedWalletOwner)) {
+          return res.status(409).json({ success: false, message: 'The booking and parking session accounts do not match. Staff must review the checkout before using a wallet.' });
+        }
         const isWalletOwner = Boolean(req.user && sameObjectId(req.user._id, authorizedWalletOwner));
         const isKioskOrQrVerified = hasVerifiedCheckoutChallenge || Boolean(req.parkingQrCredential);
         if (!authorizedWalletOwner || (!isWalletOwner && !isKioskOrQrVerified)) {
@@ -3203,7 +3229,7 @@ exports.kioskCheckout = async (req, res, next) => {
 
         session.paymentStatus = 'paid';
       } else if (paymentMethod === 'vietqr') {
-        if (req.parkingPassAction || req.body.useCheckoutAttempt) {
+        if (req.parkingPassAction || req.body.useCheckoutAttempt || violationQuote.total > 0) {
           const payment = await checkoutAttempts.createAttempt({
             sessionId: session._id,
             amountDue: amountToPay,
@@ -3211,6 +3237,8 @@ exports.kioskCheckout = async (req, res, next) => {
             pricingBreakdown: pricing,
             settlementQuote: {
               amountToPay,
+              parkingAmountToPay,
+              violationQuote,
               refundAmount,
               refundBreakdown,
               keepPaused: keepPaused === true || keepPaused === 'true',
@@ -3231,6 +3259,9 @@ exports.kioskCheckout = async (req, res, next) => {
             refundBreakdown,
             pricing,
             quotedAmount: amountToPay,
+            quotedAt: now,
+            parkingAmountToPay,
+            violationQuote,
           },
         });
 
@@ -3240,6 +3271,7 @@ exports.kioskCheckout = async (req, res, next) => {
             message: 'Please scan the VietQR code to open the exit barrier.',
             requiresPayment: true,
             data: {
+              ...checkoutPaymentSummary(paymentIntent),
               paymentIntentId: paymentIntent._id,
               orderCode: paymentIntent.providerOrderCode,
               checkoutUrl: paymentIntent.checkoutUrl,
@@ -3255,7 +3287,7 @@ exports.kioskCheckout = async (req, res, next) => {
         if (!checkoutUrl || !qrCode) {
           try {
             const clientUrl = getPrimaryClientUrl();
-            const integerAmount = Math.round(Number(amountToPay));
+            const integerAmount = Math.round(Number(paymentIntent.amount));
             const paymentData = {
               orderCode: paymentIntent.providerOrderCode,
               amount: integerAmount,
@@ -3285,7 +3317,7 @@ exports.kioskCheckout = async (req, res, next) => {
             if (bankBin && bankAcc) {
               const cleanPlate = (session.licensePlate || '').replace(/[^A-Z0-9]/g, '');
               const desc = encodeURIComponent(`VALO ${cleanPlate}`);
-              qrCode = `https://img.vietqr.io/image/${bankBin}-${bankAcc}-qr_only.png?amount=${Math.round(Number(amountToPay))}&addInfo=${desc}&accountName=VALO%20PARKING`;
+              qrCode = `https://img.vietqr.io/image/${bankBin}-${bankAcc}-qr_only.png?amount=${Math.round(Number(paymentIntent.amount))}&addInfo=${desc}&accountName=VALO%20PARKING`;
               checkoutUrl = qrCode;
             } else {
               return res.status(503).json({
@@ -3302,6 +3334,7 @@ exports.kioskCheckout = async (req, res, next) => {
           message: 'Please scan the VietQR code to open the exit barrier.',
           requiresPayment: true,
           data: {
+            ...checkoutPaymentSummary(paymentIntent),
             paymentIntentId: paymentIntent._id,
             orderCode: paymentIntent.providerOrderCode,
             checkoutUrl,
@@ -3371,7 +3404,7 @@ exports.kioskCheckout = async (req, res, next) => {
         changeDeposited = false;
         changeDepositedAmount = 0;
 
-        if (changeAmount > 0 && (req.body.depositChangeToWallet === true || req.body.depositChangeToWallet === 'true')) {
+        if (violationQuote.total === 0 && changeAmount > 0 && (req.body.depositChangeToWallet === true || req.body.depositChangeToWallet === 'true')) {
           const changeWalletOwnerId = await resolveWalletOwnerForSession(session);
           if (changeWalletOwnerId) {
             try {
@@ -3408,12 +3441,21 @@ exports.kioskCheckout = async (req, res, next) => {
           confirmedBy: req.user._id,
           metadata: {
             staffId: req.user._id,
+            violationQuote,
+            parkingAmountToPay,
+            quotedAt: now,
+            pricing,
+            refundBreakdown,
+            keepPaused: keepPaused === true || keepPaused === 'true',
             cashReceiptId: cashReceiptId || null,
             depositChangeToWallet: changeDeposited,
             changeDepositedAmount,
             changeHandedOver: changeDeposited ? 0 : changeAmount,
           },
         });
+        if (Number(cashIntent.amount) !== amountToPay || Number(cashIntent.cashReceivedAmount) !== receivedAmount) {
+          return res.status(409).json({ success: false, message: 'The cash receipt has changed. Reconcile the existing receipt before collecting again.' });
+        }
         await markPaymentIntentPaidById({
           intentId: cashIntent._id,
           amount: amountToPay,
@@ -3429,6 +3471,22 @@ exports.kioskCheckout = async (req, res, next) => {
 
     if (amountToPay > 0 && !['wallet', 'vietqr', 'qr', 'cash'].includes(paymentMethod)) return res.status(400).json({ success: false, message: 'Payment method is required' });
 
+    const settleViolationPayment = async (transaction) => {
+      if (booking && parkingFeeBase) await Session.updateOne({ _id: session._id }, { $set: { violationParkingFeeBase: parkingFeeBase } }, { session: transaction });
+      await checkoutViolations.assertNoUnverifiedViolations(session._id, transaction);
+      if (!violationQuote.items.length) return;
+      if (paymentIntentId) {
+        const result = await require('../models/PaymentIntent').updateOne({ _id: paymentIntentId, sessionId: session._id, amount: amountToPay, status: 'PAID' }, { $set: { status: 'SETTLED', settledAt: new Date() } }, { session: transaction });
+        if (!result.modifiedCount) throw Object.assign(new Error('Checkout payment is not available for settlement'), { statusCode: 409 });
+      } else if (violationQuote.total > 0 && !verifiedAttempt && paymentMethod !== 'wallet') {
+        throw Object.assign(new Error('A verified checkout receipt is required'), { statusCode: 409 });
+      }
+      await checkoutViolations.settleSessionViolations({ sessionId: session._id, quote: violationQuote, paymentMethod, paymentIntentId, checkoutAttemptId: verifiedAttempt?._id, confirmedBy: req.user?._id, walletOwnerId, session: transaction });
+      if (session.type !== 'BOOKING' && parkingAmountToPay > 0) {
+        await recordParkingRevenue({ session, amount: parkingAmountToPay, paymentMethod, paymentIntentId, createdBy: req.user?._id || null, mongoSession: transaction });
+      }
+    };
+
     // 2. Xử lý trả sớm Booking
     let sessionFinalizedAtomically = false;
     if (booking) {
@@ -3440,10 +3498,10 @@ exports.kioskCheckout = async (req, res, next) => {
           pauseSession.startTransaction();
           await assertCredentialCurrent(req, pauseSession);
 
-          if (amountToPay >= 1000 && paymentMethod === 'wallet') {
+          if (parkingAmountToPay >= 1000 && paymentMethod === 'wallet') {
             await walletService.debitWallet(
               session.userId,
-              amountToPay,
+              parkingAmountToPay,
               `Settle paused kiosk checkout for booking ${booking._id}`,
               {
                 refSource: 'parking',
@@ -3464,7 +3522,7 @@ exports.kioskCheckout = async (req, res, next) => {
                   $push: {
                     paidOverageAdjustments: {
                       eventKey: `booking:${booking._id}:session:${session._id}:kiosk-extra`,
-                      amount: amountToPay,
+                      amount: parkingAmountToPay,
                       paymentMethod,
                       sessionId: session._id,
                       paidAt: now,
@@ -3502,6 +3560,7 @@ exports.kioskCheckout = async (req, res, next) => {
           }
 
           await recordPassCommit(req, completedSession, pauseSession);
+          await settleViolationPayment(pauseSession);
           if (verifiedAttempt) {
             const paid = await CheckoutAttempt.updateOne({
               _id: verifiedAttempt._id,
@@ -3541,7 +3600,7 @@ exports.kioskCheckout = async (req, res, next) => {
           description: `Settle kiosk checkout for booking ${booking._id}`,
           walletNetAmount:
             paymentMethod === 'wallet'
-              ? refundAmount - amountToPay
+              ? refundAmount - parkingAmountToPay
               : refundAmount,
           applyState: async ({ booking: currentBooking, session: mongoSession }) => {
             await assertCredentialCurrent(req, mongoSession);
@@ -3554,7 +3613,7 @@ exports.kioskCheckout = async (req, res, next) => {
             if (paymentMethod !== 'wallet' && amountToPay > 0) {
               currentBooking.paidOverageAdjustments.push({
                 eventKey: `booking:${currentBooking._id}:session:${session._id}:checkout-extra`,
-                amount: amountToPay, paymentMethod, sessionId: session._id, paidAt: now,
+                amount: parkingAmountToPay, paymentMethod, sessionId: session._id, paidAt: now,
               });
             }
             if (verifiedAttempt) {
@@ -3573,7 +3632,7 @@ exports.kioskCheckout = async (req, res, next) => {
                 status: 'completed',
                 checkOutTime: now,
                 totalPrice: refundBreakdown.actualParkingCharge,
-                settledPaidAmount: amountToPay,
+                settledPaidAmount: parkingAmountToPay,
                 pricingBreakdown: pricing,
                 paymentStatus: session.paymentStatus,
                 ...(exitImage_url ? { exitImage_url } : {}),
@@ -3588,6 +3647,7 @@ exports.kioskCheckout = async (req, res, next) => {
               });
             }
             await recordPassCommit(req, updatedSession, mongoSession);
+            await settleViolationPayment(mongoSession);
           },
         });
         booking = settled.booking;
@@ -3612,7 +3672,7 @@ exports.kioskCheckout = async (req, res, next) => {
                 status: 'completed',
                 checkOutTime: now,
                 totalPrice: refundBreakdown?.actualParkingCharge ?? pricing.finalTotal,
-                settledPaidAmount: amountToPay,
+                settledPaidAmount: parkingAmountToPay,
                 paymentStatus: session.paymentStatus,
                 ...(walletOwnerId ? { userId: walletOwnerId } : {}),
                 pricingBreakdown: pricing,
@@ -3641,10 +3701,11 @@ exports.kioskCheckout = async (req, res, next) => {
             );
           }
           await recordPassCommit(req, updated, transaction);
-          if (amountToPay > 0 && paymentMethod === 'wallet') {
+          await settleViolationPayment(transaction);
+          if (parkingAmountToPay > 0 && paymentMethod === 'wallet') {
             await walletService.debitWallet(
               walletOwnerId,
-              amountToPay,
+              parkingAmountToPay,
               `Parking checkout ${session._id}`,
               {
                 refSource: 'parking',
@@ -3686,17 +3747,17 @@ exports.kioskCheckout = async (req, res, next) => {
       session.status = 'completed';
       session.checkOutTime = now;
       session.totalPrice = refundBreakdown?.actualParkingCharge ?? pricing.finalTotal;
-      session.settledPaidAmount = amountToPay;
+      session.settledPaidAmount = parkingAmountToPay;
       session.pricingBreakdown = pricing;
       if (exitImage_url) session.exitImage_url = exitImage_url;
       if (exitCamera) session.exitCamera = exitCamera;
       if (exitGate) session.exitGate = exitGate;
     }
 
-    if (session.type !== 'BOOKING' && amountToPay > 0) {
+    if (session.type !== 'BOOKING' && parkingAmountToPay > 0 && !violationQuote.items.length) {
       await recordParkingRevenue({
         session,
-        amount: amountToPay,
+        amount: parkingAmountToPay,
         paymentMethod,
         paymentIntentId,
         createdBy: req.user?._id || null,
@@ -3903,6 +3964,9 @@ exports.kioskCheckout = async (req, res, next) => {
         isPaused: isPausedSession,
         nextBookingHandoff,
         amountToPay,
+        parkingAmountToPay,
+        violationAmount: violationQuote.total,
+        violationCharges: violationQuote.items,
         refundAmount,
         refundBreakdown: refundBreakdown
           ? { ...refundBreakdown, payoutStatus, suppressionReason }

@@ -41,7 +41,7 @@ const QUARTERS = ['Q1 (Jan–Mar)', 'Q2 (Apr–Jun)', 'Q3 (Jul–Sep)', 'Q4 (Oct
 
 const SOURCE_COLORS = {
   parkingRevenue: '#F97316',
-  parkingRevenue: '#F97316',
+  violationRevenue: '#F43F5E',
   bookingRevenue: '#3B82F6', // blue-500
   serviceRevenue: '#A855F7', // purple-500
   packageRevenue: '#FACC15', // yellow-400
@@ -55,11 +55,15 @@ const safe = (v) => {
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
-const formatCurrency = (value, unavailable = 'Unavailable') => safe(value) === null ? unavailable : `${safe(value).toLocaleString('vi-VN')} VND`;
+const signed = value => {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const number = Number(value); return Number.isFinite(number) ? number : null;
+};
+const formatCurrency = (value, unavailable = 'Unavailable') => signed(value) === null ? unavailable : `${signed(value).toLocaleString('vi-VN')} VND`;
 const formatNumber = (value, unavailable = 'Unavailable') => safe(value) === null ? unavailable : safe(value).toLocaleString('vi-VN');
 
 const formatAxisCurrency = (value) => {
-  const number = safe(value);
+  const number = signed(value);
   if (Math.abs(number) >= 1_000_000) {
     return `${new Intl.NumberFormat('vi-VN', {
       maximumFractionDigits: 1,
@@ -459,7 +463,7 @@ function RevenueTrendChart({ trend, granularity, reduceMotion }) {
     ? t('adminPages.revenueUi.cards.total')
     : key === 'refunds'
       ? t('adminPages.revenueUi.refundsDeducted', { defaultValue: 'Refunds (already deducted)' })
-      : t(`adminPages.revenueUi.source.${key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : key === 'parkingRevenue' ? 'parking' : 'transfer'}`);
+      : t(`adminPages.revenueUi.source.${key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : key === 'parkingRevenue' ? 'parking' : key === 'violationRevenue' ? 'violation' : 'transfer'}`);
   const [viewMode, setViewMode] = useState('total');
   const [hoveredIndex, setHoveredIndex] = useState(null);
   const points = trend || [];
@@ -469,13 +473,14 @@ function RevenueTrendChart({ trend, granularity, reduceMotion }) {
   const plotWidth = width - pad.left - pad.right; const plotHeight = height - pad.top - pad.bottom;
   const band = plotWidth / Math.max(points.length, 1);
   const barWidth = Math.min(64, band * .7);
-  const max = Math.max(1, ...points.map((point) => keys.reduce((sum, key) => sum + safe(point[key]), 0))) * 1.1;
+  const max = Math.max(1, ...points.map((point) => keys.reduce((sum, key) => sum + Math.max(0, signed(point[key]) || 0), 0))) * 1.1;
+  const min = Math.min(0, ...points.map((point) => keys.reduce((sum, key) => sum + Math.min(0, signed(point[key]) || 0), 0))) * 1.1;
   const x = (i) => pad.left + band * (i + .5);
-  const y = (value) => pad.top + plotHeight * (1 - value / max);
+  const y = (value) => pad.top + plotHeight * (max - value) / (max - min);
   const active = hoveredIndex !== null ? points[hoveredIndex] : null;
   const tooltipKeys = viewMode === 'total' ? ['totalRevenue'] : [...Object.keys(SOURCE_COLORS), 'refunds', 'totalRevenue'];
   const tooltipDate = active && /^\d{4}-\d{2}-\d{2}$/.test(active.period) ? new Date(`${active.period}T00:00:00Z`).toLocaleDateString(language === 'vi' ? 'vi-VN' : 'en-GB', {day:'numeric', month:'short', year:'numeric', timeZone:'UTC'}) : active?.period;
-  const hasActivity = points.some((point) => keys.some((key) => safe(point[key]) > 0));
+  const hasActivity = points.some((point) => keys.some((key) => signed(point[key]) !== null && signed(point[key]) !== 0));
   return <section className="ra-trend">
     <div className="ra-section-heading"><div><h2><BarChart3 size={20} />{t('adminPages.revenueUi.trend.title')}</h2><p>{t('adminPages.revenueUi.trend.totalDescription')} {t('adminPages.revenueUi.trend.overPeriod')}</p></div>
       <div className="ra-switch" aria-label={t('adminPages.revenueUi.trend.chartView', { defaultValue: 'Revenue chart view' })}>
@@ -492,15 +497,15 @@ function RevenueTrendChart({ trend, granularity, reduceMotion }) {
         </linearGradient>)}</defs>
         {[0, .333, .666, 1].map((ratio) => <g key={ratio}>
           <line x1={pad.left} x2={width-pad.right} y1={pad.top+plotHeight*ratio} y2={pad.top+plotHeight*ratio} stroke="#24313A" strokeWidth="1" />
-          <text x={pad.left-10} y={pad.top+plotHeight*ratio+4} textAnchor="end" fill="#9AADC0" fontSize="12">{formatAxisCurrency(max*(1-ratio))}</text>
+          <text x={pad.left-10} y={pad.top+plotHeight*ratio+4} textAnchor="end" fill="#9AADC0" fontSize="12">{formatAxisCurrency(max-(max-min)*ratio)}</text>
         </g>)}
         {points.map((point,i) => <g key={point.period} className={hoveredIndex === i ? 'ra-trend-active' : undefined}>
           {keys.map((key,j) => {
-            const amount = safe(point[key]);
-            const base = keys.slice(0,j).reduce((sum, source) => sum + safe(point[source]), 0);
-            const top = y(base + amount);
-            return amount > 0 ? <g key={key}>
-              <rect data-series={key} data-amount={amount} x={x(i)-barWidth/2} y={top} width={barWidth} height={y(base)-top} rx={viewMode === 'total' ? 3 : 0} fill={`url(#ra-revenue-${key})`} opacity={hoveredIndex===null || hoveredIndex===i ? 1 : .55}><title>{`${point.period} - ${sourceLabel(key)}: ${formatCurrency(amount, unavailable)}`}</title></rect>
+            const amount = signed(point[key]);
+            const base = keys.slice(0,j).reduce((sum, source) => sum + (amount < 0 ? Math.min(0, signed(point[source]) || 0) : Math.max(0, signed(point[source]) || 0)), 0);
+            const top = Math.min(y(base), y(base + amount));
+            return amount !== null && amount !== 0 ? <g key={key}>
+              <rect data-series={key} data-amount={amount} x={x(i)-barWidth/2} y={top} width={barWidth} height={Math.abs(y(base)-y(base+amount))} rx={viewMode === 'total' ? 3 : 0} fill={`url(#ra-revenue-${key})`} opacity={hoveredIndex===null || hoveredIndex===i ? 1 : .55}><title>{`${point.period} - ${sourceLabel(key)}: ${formatCurrency(amount, unavailable)}`}</title></rect>
               <line x1={x(i)-barWidth/2+2} x2={x(i)+barWidth/2-2} y1={top+1} y2={top+1} stroke={key==='totalRevenue' ? '#FFF0B0' : SOURCE_COLORS[key]} opacity=".7" />
             </g> : null;
           })}
@@ -510,7 +515,7 @@ function RevenueTrendChart({ trend, granularity, reduceMotion }) {
         {active && <foreignObject x={Math.min(width-300,Math.max(pad.left,x(hoveredIndex)-140))} y={pad.top} width="285" height={viewMode === 'total' ? 100 : 280} pointerEvents="none"><div className="ra-tooltip" role="tooltip"><strong>{tooltipDate}</strong>{tooltipKeys.map((key) => <div key={key}><span>{sourceLabel(key)}</span><b>{formatCurrency(active[key], unavailable)}</b></div>)}</div></foreignObject>}
       </svg>
     </div> : <EmptyState text={t('adminPages.revenueUi.trend.empty')} />}
-    {viewMode === 'bySource' && <div className="ra-chart-legend ra-trend-legend" aria-label={t('adminPages.revenueUi.source.title')}>{Object.keys(SOURCE_COLORS).map((key) => <span key={key}><i style={{background:SOURCE_COLORS[key]}} />{t(`adminPages.revenueUi.source.${key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : key === 'parkingRevenue' ? 'parking' : 'transfer'}`)}</span>)}</div>}
+    {viewMode === 'bySource' && <div className="ra-chart-legend ra-trend-legend" aria-label={t('adminPages.revenueUi.source.title')}>{Object.keys(SOURCE_COLORS).map((key) => <span key={key}><i style={{background:SOURCE_COLORS[key]}} />{t(`adminPages.revenueUi.source.${key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : key === 'parkingRevenue' ? 'parking' : key === 'violationRevenue' ? 'violation' : 'transfer'}`)}</span>)}</div>}
     <span className="sr-only">{reduceMotion ? t('adminPages.revenueUi.reducedMotion', { defaultValue: 'Reduced motion enabled.' }) : ''}</span>
   </section>;
 }
@@ -520,16 +525,16 @@ function RevenueTrendChart({ trend, granularity, reduceMotion }) {
 function RevenueBySourceSection({ summary }) {
   const { t } = useLanguage();
   const unavailable = t('adminPages.revenueUi.unavailable', { defaultValue: 'Unavailable' });
-  const total = safe(summary.sourceCompositionTotal);
+  const total = signed(summary.sourceCompositionTotal);
   const sources = Object.keys(SOURCE_COLORS);
-  const valid = total !== null && sources.every((key) => safe(summary[key]) !== null);
+  const valid = total !== null && sources.every((key) => signed(summary[key]) !== null);
 
   return <section className="ra-sources"><div className="ra-section-heading"><div><h2><BarChart3 size={20} />{t('adminPages.revenueUi.source.title')}</h2><p>{t('adminPages.revenueUi.source.description', { defaultValue: 'Same selected period; refunds already deducted from booking/service.' })}</p></div></div>
     {valid && total > 0 ? <div className="ra-donut-layout"><div className="ra-donut">
       <svg viewBox="0 0 200 200" role="img" aria-label={t('adminPages.revenueUi.source.compositionAria', { defaultValue: 'Revenue composition' })}><circle cx="100" cy="100" r="78" fill="none" stroke="#16212A" strokeWidth="26" />
-        {sources.map((key,index) => {const length=Number(summary[key])/total*100; const start=sources.slice(0,index).reduce((sum,item)=>sum+Number(summary[item])/total*100,0); const sourceKey = key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : key === 'parkingRevenue' ? 'parking' : 'transfer'; return length>0 ? <circle key={key} cx="100" cy="100" r="78" fill="none" stroke={SOURCE_COLORS[key]} strokeWidth="26" pathLength="100" strokeDasharray={`${length} ${100-length}`} strokeDashoffset={-start} transform="rotate(-90 100 100)"><title>{`${t(`adminPages.revenueUi.source.${sourceKey}`)}: ${formatCurrency(summary[key], unavailable)}`}</title></circle> : null;})}
+        {sources.map((key,index) => {const length=Number(summary[key])/total*100; const start=sources.slice(0,index).reduce((sum,item)=>sum+Number(summary[item])/total*100,0); const sourceKey = key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : key === 'parkingRevenue' ? 'parking' : key === 'violationRevenue' ? 'violation' : 'transfer'; return length>0 && !sources.some(source => Number(summary[source]) < 0) ? <circle key={key} cx="100" cy="100" r="78" fill="none" stroke={SOURCE_COLORS[key]} strokeWidth="26" pathLength="100" strokeDasharray={`${length} ${100-length}`} strokeDashoffset={-start} transform="rotate(-90 100 100)"><title>{`${t(`adminPages.revenueUi.source.${sourceKey}`)}: ${formatCurrency(summary[key], unavailable)}`}</title></circle> : null;})}
       </svg><div><strong>{formatNumber(total, unavailable)}</strong><span>VND</span><small>{t('adminPages.revenueUi.cards.total')}</small></div>
-    </div><div className="ra-source-legend">{sources.map((key) => { const sourceKey = key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : key === 'parkingRevenue' ? 'parking' : 'transfer'; return <div key={key}><span><i style={{background:SOURCE_COLORS[key]}} />{t(`adminPages.revenueUi.source.${sourceKey}`)}</span><span>{pct(summary[key],total).toFixed(1)}%</span><b>{formatCurrency(summary[key], unavailable)}</b></div>; })}</div></div> : <EmptyState text={valid ? t('adminPages.revenueUi.trend.empty') : t('adminPages.revenueUi.source.empty', { defaultValue: 'Revenue composition unavailable.' })} />}
+    </div><div className="ra-source-legend">{sources.map((key) => { const sourceKey = key === 'bookingRevenue' ? 'booking' : key === 'serviceRevenue' ? 'service' : key === 'packageRevenue' ? 'package' : key === 'parkingRevenue' ? 'parking' : key === 'violationRevenue' ? 'violation' : 'transfer'; return <div key={key}><span><i style={{background:SOURCE_COLORS[key]}} />{t(`adminPages.revenueUi.source.${sourceKey}`)}</span><span>{pct(summary[key],total).toFixed(1)}%</span><b>{formatCurrency(summary[key], unavailable)}</b></div>; })}</div></div> : <EmptyState text={valid ? t('adminPages.revenueUi.trend.empty') : t('adminPages.revenueUi.source.empty', { defaultValue: 'Revenue composition unavailable.' })} />}
   </section>;
 }
 
@@ -664,6 +669,7 @@ function RecentRevenueTransactions({ transactions, pagination, onPageChange, loa
         const shortDate = new Date(row.paidAt).toLocaleString(dateLocale, { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
         const typeLabel = {
           PAYMENT: t('adminPages.revenueAnalyticsExtra.transactions.payment'), REFUND: t('adminPages.revenueAnalyticsExtra.transactions.refund'), TRANSFER_FEE: t('adminPages.revenueAnalyticsExtra.transactions.transferFee'),
+          VIOLATION: t('adminPages.revenueUi.source.violation'), VIOLATION_REFUND: `${t('adminPages.revenueAnalyticsExtra.transactions.refund')} · ${t('adminPages.revenueUi.source.violation')}`,
           PACKAGE_PURCHASE: t('adminPages.revenueAnalyticsExtra.transactions.packagePurchase'), PACKAGE_RENEWAL: t('adminPages.revenueAnalyticsExtra.transactions.packageRenewal'),
         }[row.type] || row.type?.replaceAll('_', ' ').toLowerCase();
         const detail = row.description || '';

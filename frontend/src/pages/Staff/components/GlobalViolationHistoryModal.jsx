@@ -1,3 +1,4 @@
+import StaffViolationPolicyPanel from './StaffViolationPolicyPanel';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   X,
@@ -34,7 +35,6 @@ import {
 } from '../../../services/aiSurveillanceService';
 import { formatLicensePlateDisplay } from '../../../utils/licensePlate';
 import toast from 'react-hot-toast';
-import ViolationNotifyModal from './ViolationNotifyModal';
 
 const PAGE_SIZE = 30;
 
@@ -93,7 +93,8 @@ export default function GlobalViolationHistoryModal({
   onClose,
   floors = [],
   currentFloorId,
-  onViolationResolved
+  onViolationResolved,
+  onPolicyUpdated
 }) {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -105,8 +106,6 @@ export default function GlobalViolationHistoryModal({
   const [serverEmptySlotPendingCount, setServerEmptySlotPendingCount] = useState(0);
 
   const [selectedLog, setSelectedLog] = useState(null);
-  const [notificationLogId, setNotificationLogId] = useState(null);
-  const closeNotification = useCallback(() => setNotificationLogId(null), []);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -250,7 +249,6 @@ export default function GlobalViolationHistoryModal({
 
   useEffect(() => {
     if (!isOpen) {
-      setNotificationLogId(null);
       if (listAbortRef.current) listAbortRef.current.abort();
       if (evidenceAbortRef.current) evidenceAbortRef.current.abort();
       setTimeFilter('today');
@@ -572,48 +570,6 @@ export default function GlobalViolationHistoryModal({
     return Math.max(serverEmptySlotPendingCount, localCount);
   }, [logs, serverEmptySlotPendingCount]);
 
-  const handleDismissOrWarning = async (log, actionType) => {
-    if (!log) return;
-    if (actionType === 'ISSUE_WARNING') {
-      setNotificationLogId(log._id);
-      return;
-    }
-    setActionLoading(true);
-    try {
-      let defaultNote = '';
-      if (actionType === 'SELF_CORRECTED') {
-        const correctSlot = log.vehicleCurrentStatus?.slotNumber || log.expectedSlot || '';
-        defaultNote = `Confirmed driver self-corrected and moved to assigned slot${correctSlot ? ` (${correctSlot})` : ''}`;
-      } else if (actionType === 'DISMISS') {
-        defaultNote = 'Violation alert dismissed by staff';
-      } else if (actionType === 'MANUAL_RESOLVE') {
-        defaultNote = 'Staff manually reviewed the evidence and resolved this alert as an AI detection error.';
-      } else {
-        defaultNote = 'Staff contacted driver / issued warning to move vehicle';
-      }
-
-      const res = await resolveViolation({
-        logId: log._id,
-        slotCode: log.slotCode,
-        floorId: log.floorId?._id || log.floorId,
-        action: actionType,
-        note: defaultNote,
-      });
-
-      if (res.success) {
-        toast.success(res.message || 'Violation status updated!');
-        fetchLogs({ targetPage: 1, append: false, clearCache: true });
-        if (onViolationResolved) onViolationResolved(log.slotCode);
-      } else {
-        toast.error(res.message || 'Action failed');
-      }
-    } catch (err) {
-      toast.error(err.message || 'Connection error');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
   const handleDismissEmptySlots = async () => {
     if (!window.confirm(`Close ${emptySlotPendingCount} pending violation alerts where the vehicle has already left the slot?`)) return;
     setActionLoading(true);
@@ -687,14 +643,6 @@ export default function GlobalViolationHistoryModal({
                 </span>
               </h2>
               <p className="text-xs text-slate-400">Monitor camera snapshots, vehicle matching, and violation audit logs</p>
-              {notificationLogId && (
-                <ViolationNotifyModal
-                  key={notificationLogId}
-                  logId={notificationLogId}
-                  onClose={closeNotification}
-                  onNotified={() => fetchLogs({ targetPage: 1, append: false })}
-                />
-              )}
             </div>
           </div>
 
@@ -1448,170 +1396,12 @@ export default function GlobalViolationHistoryModal({
                 )}
 
                 {/* Quick Action Buttons if PENDING */}
-                {selectedLog.status === 'PENDING' && (
-                  <div className="pt-2 border-t border-white/10 space-y-2.5">
-                    <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                      Resolution Actions:
-                    </div>
+                <div className="min-w-0">
+                  <StaffViolationPolicyPanel key={selectedLog._id} logId={selectedLog._id} incidentId={selectedLog.incidentId} pending={selectedLog.status === 'PENDING'}
+                    onAllowSlot={selectedLog.status === 'PENDING' && !actionLoading ? () => handleReassign(selectedLog) : undefined}
+                    onUpdated={() => { void fetchLogs({ targetPage: 1, append: false, clearCache: true }); onPolicyUpdated?.(); }} />
+                </div>
 
-                    {/* Scenario A: Customer self-corrected and moved to the correct expected slot */}
-                    {selectedLog.isNowInCorrectSlot || selectedLog.vehicleCurrentStatus?.status === 'SELF_CORRECTED' ? (
-                      <div className="space-y-3">
-                        <div className="p-3.5 rounded-xl bg-gradient-to-r from-emerald-950/40 via-teal-950/30 to-black border border-emerald-500/40 text-xs text-emerald-200 flex items-start gap-3 shadow-lg">
-                          <div className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 shrink-0">
-                            <Sparkles size={18} />
-                          </div>
-                          <div className="space-y-1">
-                            <p className="font-bold text-white text-sm flex items-center gap-2">
-                              <span>Driver self-corrected to assigned slot</span>
-                              <span className="font-mono text-emerald-300 font-black px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30">
-                                Slot {selectedLog.currentVehicleSlot || selectedLog.expectedSlot}
-                              </span>
-                            </p>
-                            <p className="text-[11px] text-slate-300">
-                              AI Camera confirms the vehicle has vacated slot {selectedLog.slotCode} and moved into its assigned slot ({selectedLog.expectedSlot}).
-                              Recommended to confirm self-correction and close this alert without penalty.
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                          <button
-                            type="button"
-                            onClick={() => handleDismissOrWarning(selectedLog, 'SELF_CORRECTED')}
-                            disabled={actionLoading}
-                            className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black font-extrabold text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 active:scale-95 cursor-pointer"
-                          >
-                            <CheckCircle2 size={16} />
-                            <span>Confirm Self-Correction</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDismissOrWarning(selectedLog, 'DISMISS')}
-                            disabled={actionLoading}
-                            className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 border border-white/10 shadow disabled:opacity-50 active:scale-95 cursor-pointer"
-                          >
-                            <span>Close / Dismiss Alert</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : selectedLog.isRoamingMismatch || selectedLog.vehicleCurrentStatus?.status === 'ROAMING_MISMATCH' ? (
-                      /* Scenario B: Vehicle left this slot but moved to another WRONG slot */
-                      <div className="space-y-3">
-                        <div className="p-3.5 rounded-xl bg-gradient-to-r from-amber-950/40 via-orange-950/30 to-black border border-amber-500/40 text-xs text-amber-200 flex items-start gap-3 shadow-lg">
-                          <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400 shrink-0">
-                            <AlertTriangle size={18} />
-                          </div>
-                          <div className="space-y-1">
-                            <p className="font-bold text-white text-sm flex items-center gap-2">
-                              <span>Vehicle is still parked in another wrong slot</span>
-                              <span className="font-mono text-amber-300 font-black px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/30">
-                                Slot {selectedLog.currentVehicleSlot}
-                              </span>
-                            </p>
-                            <p className="text-[11px] text-slate-300">
-                              Vehicle left slot {selectedLog.slotCode} but has not moved to {selectedLog.expectedSlot}; currently parked at slot {selectedLog.currentVehicleSlot}.
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setSearchTerm(selectedLog.currentVehicleSlot || '')}
-                            disabled={actionLoading}
-                            className="py-2.5 px-4 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 shadow disabled:opacity-50 active:scale-95 cursor-pointer"
-                          >
-                            <Search size={15} />
-                            <span>Inspect Slot {selectedLog.currentVehicleSlot}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDismissOrWarning(selectedLog, 'ISSUE_WARNING')}
-                            disabled={actionLoading}
-                            className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-extrabold text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 active:scale-95 cursor-pointer"
-                          >
-                            <Phone size={15} />
-                            <span>Issue Warning / Log</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : selectedLog.isVehicleGone || selectedLog.isSlotEmpty || selectedLog.isSessionEnded ? (
-                      /* Scenario C: Vehicle left or already checked out */
-                      <div className="space-y-2.5">
-                        <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700/60 text-xs text-slate-300 flex items-start gap-2.5 shadow-inner">
-                          <Info size={16} className="text-cyan-400 flex-shrink-0 mt-0.5" />
-                          <div className="space-y-0.5">
-                            <p className="font-bold text-white">
-                              {selectedLog.isSessionEnded
-                                ? 'Vehicle has completed checkout and exited the parking lot.'
-                                : `AI Camera confirms slot ${selectedLog.slotCode} is now empty (vehicle left).`}
-                            </p>
-                            <p className="text-[11px] text-slate-400">
-                              Slot reassignment is unavailable because the vehicle is no longer at this slot.
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                          <button
-                            type="button"
-                            onClick={() => handleDismissOrWarning(selectedLog, 'DISMISS')}
-                            disabled={actionLoading}
-                            className="py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 shadow disabled:opacity-50 active:scale-95 cursor-pointer"
-                          >
-                            <span>Close / Dismiss Alert</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDismissOrWarning(selectedLog, 'ISSUE_WARNING')}
-                            disabled={actionLoading}
-                            className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-extrabold text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 active:scale-95 cursor-pointer"
-                          >
-                            <Phone size={15} />
-                            <span>Issue Warning / Log</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      /* Scenario D: Vehicle is physically still at the wrong slot */
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <button
-                          type="button"
-                          onClick={() => handleReassign(selectedLog)}
-                          disabled={actionLoading}
-                          className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black font-extrabold text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 active:scale-95 cursor-pointer"
-                        >
-                          <RotateCw size={15} className={actionLoading ? 'animate-spin' : ''} />
-                          <span>Allow Slot {selectedLog.slotCode}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDismissOrWarning(selectedLog, 'ISSUE_WARNING')}
-                          disabled={actionLoading}
-                          className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-extrabold text-xs uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 active:scale-95 cursor-pointer"
-                        >
-                          <Phone size={15} />
-                          <span>Notify / Issue Warning</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDismissOrWarning(selectedLog, 'MANUAL_RESOLVE')}
-                          disabled={actionLoading}
-                          title="Manually resolve this alert after reviewing an AI detection error"
-                          className="flex items-center justify-center gap-2 rounded-xl border border-sky-400/25 bg-slate-800 px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-sky-200 transition hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:opacity-50 cursor-pointer"
-                        >
-                          <CheckCircle2 size={15} />
-                          <span>Resolve</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
             ) : (
               <div className="h-full flex items-center justify-center text-slate-500 text-xs">

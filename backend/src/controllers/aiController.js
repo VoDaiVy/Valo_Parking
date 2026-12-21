@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
 const { scheduleViolationSnapshotUpload } = require('../utils/violationSnapshotStorage');
+const { violationLogFilter } = require('../utils/violationLogEligibility');
 
 const isLikelyVietnamesePlate = (plate = '') => {
   const clean = normalizeLicensePlate(plate);
@@ -1068,7 +1069,8 @@ If isParkingLotScene is false:
       }
 
       const [activeSessions, allVehicles, allBookings, activeVipEntitlements, existingSlots] = await Promise.all([
-        Session.find({ status: 'active' }).select('licensePlate parkingSlot userId checkInTime').populate('userId', 'fullName phone').lean().catch(() => []),
+        Session.find({ status: 'active', ...(targetFloorId ? { floorId: targetFloorId } : {}) })
+          .select('licensePlate parkingSlot userId checkInTime floorId earlyCheckIn').populate('userId', 'fullName phone').lean().catch(() => []),
         Vehicle.find().select('licensePlate brand color owner userId').lean().catch(() => []),
         Booking.find().select('licensePlate parkingSlot status').lean().catch(() => []),
         MembershipSlotEntitlement.find({
@@ -1364,7 +1366,9 @@ If isParkingLotScene is false:
             if (normDetected !== normExpected) {
               isViolation = true;
               violationType = 'WRONG_SLOT_VIOLATION';
-              expectedSlot = expectedSession.parkingSlot;
+              const identity = require('../utils/violationObservationIdentity').observationIdentity(slot.plate, actualSession, actualBooking);
+              expectedSlot = identity.expectedSlot;
+              matchedSession = identity.session;
               violationMessage = `Slot ${slot.slotCode} is registered for ${expectedPlate}, but vehicle ${slot.plate} was detected!`;
             }
           }
@@ -1543,7 +1547,8 @@ If isParkingLotScene is false:
               dbWritePromises.push(Slot.updateOne({ _id: slotDoc._id }, { $set: slotSetFields }));
 
               // Write Audit Log for EVERY meaningful slot status transition (including becoming vacant)
-              if (newIsViolation && (violChanged || violTypeChanged || plateChanged || occChanged)) {
+              // Match main's live alert without inventing a billable identity when OCR fails.
+              if (newIsViolation && (newPlate || ['OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(newViolationType)) && (violChanged || violTypeChanged || plateChanged || occChanged)) {
                 const auditLogId = new mongoose.Types.ObjectId();
                 dbWritePromises.push(SlotAuditLog.create({
                   _id: auditLogId,
@@ -1569,9 +1574,11 @@ If isParkingLotScene is false:
                     cropImage: cropImg || null,
                   });
                 }
-              } else if (currObs.isViolation && !newIsViolation) {
+              } else if (!newIsViolation && newViolationType !== 'UNIDENTIFIED_OCCUPANCY'
+                && (currObs.isViolation || (!newOccupied && occChanged)
+                  || (newOccupied && newPlate && (plateChanged || violTypeChanged)))) {
                 dbWritePromises.push(SlotAuditLog.updateMany(
-                  { slotId: slotDoc._id, status: 'PENDING' },
+                  { slotId: slotDoc._id, status: 'PENDING', changeType: 'VIOLATION_DETECTED' },
                   {
                     status: 'RESOLVED',
                     resolutionAction: 'AUTO_CLEARED_BY_SCAN',
@@ -1865,13 +1872,6 @@ exports.downloadArucoMarkersSheet = async (req, res) => {
   }
 };
 
-const VIOLATION_CHANGE_TYPES = [
-  'VIOLATION_DETECTED',
-  'VIOLATION_RESOLVED',
-  'WARNING_ISSUED',
-  'SLOT_REASSIGNED',
-];
-
 const DERIVED_VIOLATION_STATUSES = new Set([
   'ACTIVE_OCCUPIED',
   'SELF_CORRECTED',
@@ -2158,9 +2158,7 @@ exports.getViolationLogs = async (req, res) => {
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 30));
     const skip = (pageNum - 1) * limitNum;
 
-    const filter = {
-      changeType: { $in: VIOLATION_CHANGE_TYPES },
-    };
+    const filter = violationLogFilter();
 
     if (floorId) {
       if (!mongoose.isValidObjectId(floorId)) {
@@ -2204,7 +2202,7 @@ exports.getViolationLogs = async (req, res) => {
     const baseProjection = '-fullSnapshot -evidenceSnapshot -evidencePublicId -fullSnapshotPublicId';
 
     const pendingBaseFilter = {
-      changeType: { $in: VIOLATION_CHANGE_TYPES },
+      ...violationLogFilter(),
       status: 'PENDING',
       ...(floorId ? { floorId } : {}),
     };
@@ -2468,6 +2466,7 @@ exports.resolveViolation = async (req, res) => {
     const SlotAuditLog = require('../models/SlotAuditLog');
     const Session = require('../models/Session');
     const { logId, slotCode, floorId, action, note, newSlotCode, sessionId } = req.body;
+    if (action === 'ISSUE_WARNING') return res.status(409).json({ success: false, code: 'INCIDENT_WARNING_REQUIRED', message: 'Send warnings through the incident notification workflow; sending a warning does not resolve a parking incident.' });
 
     const resolvedByName = req.user?.fullName || req.user?.username || 'Staff Operator';
     const resolvedById = req.user?._id || null;
@@ -2961,61 +2960,15 @@ exports.sendViolationEmail = async (req, res) => {
     const cleanPlate = (detectedPlate || 'N/A').toUpperCase();
     const cleanSlot = (slotCode || 'N/A').toUpperCase();
 
-    const subject = isVipSlot
-      ? `🚨 [KHẨN CẤP] Xe ${cleanPlate} đang chiếm dụng trái phép Ô VIP ${cleanSlot} - Valo Parking`
-      : `⚠️ [CẢNH BÁO] Xe ${cleanPlate} đỗ không đúng vị trí tại Ô ${cleanSlot} - Valo Parking`;
-
-    const htmlContent = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #0f172a; color: #f8fafc; border-radius: 16px; overflow: hidden; border: 1px solid #334155;">
-        <div style="background: linear-gradient(135deg, #b91c1c, #dc2626); padding: 24px; text-align: center;">
-          <h1 style="color: #ffffff; margin: 0; font-size: 20px; text-transform: uppercase; letter-spacing: 2px;">
-            🚨 THÔNG BÁO VI PHẠM ĐỖ XE
-          </h1>
-          <p style="color: #fecaca; margin: 6px 0 0; font-size: 13px;">Hệ Thống Giám Sát Bãi Xe Tự Động Valo Parking</p>
-        </div>
-
-        <div style="padding: 24px; background: #1e293b;">
-          <p style="font-size: 15px; line-height: 1.6; margin-top: 0;">
-            Kính gửi Quý khách chủ phương tiện biển kiểm soát <strong>${cleanPlate}</strong>,
-          </p>
-          <p style="font-size: 14px; line-height: 1.6; color: #cbd5e1;">
-            Camera AI giám sát bãi đỗ xe đã phát hiện phương tiện của Quý khách đang đỗ tại 
-            <strong style="color: #f87171; font-size: 16px;">Ô ${cleanSlot}</strong> 
-            ${isVipSlot ? '<span style="color: #fbbf24; font-weight: bold;">(Ô đỗ VIP độc quyền đã được đăng ký cố định cho khách hàng khác)</span>' : 'không đúng vị trí quy định'}.
-          </p>
-
-          <div style="background: #0f172a; border-left: 4px solid #ef4444; border-radius: 8px; padding: 16px; margin: 20px 0;">
-            <p style="margin: 0 0 8px; font-size: 13px; color: #94a3b8; text-transform: uppercase; font-weight: bold;">Chi Tiết Vi Phạm:</p>
-            <p style="margin: 4px 0; font-size: 14px;">• <strong>Biển số xe:</strong> <span style="font-family: monospace; color: #38bdf8; font-size: 15px;">${cleanPlate}</span></p>
-            <p style="margin: 4px 0; font-size: 14px;">• <strong>Vị trí đang đỗ:</strong> <span style="color: #f87171; font-weight: bold;">${cleanSlot}</span></p>
-            <p style="margin: 4px 0; font-size: 14px;">• <strong>Thời điểm phát hiện:</strong> ${new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>
-            ${customNote ? `<p style="margin: 4px 0; font-size: 14px; color: #fbbf24;">• <strong>Ghi chú:</strong> ${customNote}</p>` : ''}
-          </div>
-
-          <div style="background: rgba(239, 68, 68, 0.1); border: 1px dashed #ef4444; border-radius: 8px; padding: 14px; text-align: center; margin: 20px 0;">
-            <p style="margin: 0; font-size: 14px; color: #fca5a5; font-weight: bold;">
-              ⏳ YÊU CẦU: Vui lòng di dời xe trong vòng 10 - 15 phút.
-            </p>
-            <p style="margin: 4px 0 0; font-size: 12px; color: #94a3b8;">
-              Sau thời gian trên, ban quản lý sẽ tiến hành cẩu/khóa bánh và áp dụng phụ phí vi phạm theo quy định bãi xe.
-            </p>
-          </div>
-
-          <p style="font-size: 13px; color: #64748b; margin-bottom: 0;">
-            Nếu Quý khách cần hỗ trợ điều hướng sang ô đỗ trống khác, vui lòng liên hệ trực tiếp nhân viên bảo vệ tại sảnh hoặc Hotline bãi đỗ xe.
-          </p>
-        </div>
-
-        <div style="background: #0f172a; padding: 16px 24px; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid #1e293b;">
-          VALO PARKING SYSTEM • Smart AI Management • Hotline: 1900-VALO
-        </div>
-      </div>
-    `;
+    const { subject, html: htmlContent, text } = require('../utils/violationWarningEmail').buildViolationWarningEmail({
+      plate: cleanPlate, actualSlot: cleanSlot, isVipSlot, customNote,
+    });
 
     await transporter.sendMail({
       from: `"VALO Parking Alert" <${process.env.EMAIL_USER}>`,
       to: toEmail,
       subject,
+      text,
       html: htmlContent,
     });
 

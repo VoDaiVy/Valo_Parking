@@ -1,3 +1,4 @@
+import ViolationIncidents from './pages/Staff/ViolationIncidents';
 import { MEMBERSHIP_SERVICES_ENABLED } from './config/features.js';
 import { useLayoutEffect } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation, matchPath } from "react-router-dom";
@@ -167,6 +168,7 @@ export default function App() {
               </ProtectedRoute>
             }
           >
+            <Route path="/admin/violation-exceptions" element={<ViolationIncidents role="admin" />} />
             <Route path="/admin/dashboard" element={<AdminDashboard />} />
             <Route path="/admin/feedbacks" element={<FeedbackManagement />} />
             <Route path="/admin/accounts" element={<AccountManagement />} />
@@ -207,6 +209,7 @@ export default function App() {
               </ProtectedRoute>
             }
           >
+            <Route path="/staff/violations" element={<Navigate to="/staff/dashboard" replace />} />
             <Route path="/staff/dashboard" element={<StaffDashboard />} />
             <Route
               path="/staff/accounts"
@@ -255,6 +258,7 @@ export default function App() {
               path="/customer/membership-transfer-marketplace/:transferId"
               element={<RedirectLegacyMembershipMarketplace />}
             />
+            <Route path="/customer/violations" element={<ViolationIncidents role="customer" />} />
             <Route path="/customer/vehicles" element={<MyVehicles />} />
             <Route path="/customer/wallet" element={<WalletPage />} />
             <Route path="/customer/rewards" element={<LoyaltyRewards />} />

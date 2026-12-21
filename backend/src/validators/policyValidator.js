@@ -1,3 +1,4 @@
+const { normalizeViolationRule } = require('../utils/parkingViolationPolicy');
 const { body, query } = require('express-validator');
 const { POLICY_CATEGORIES } = require('../models/Policy');
 const { BOOKING_LIMIT_FIELDS } = require('../utils/bookingCreationLimits');
@@ -94,6 +95,7 @@ const policyVersionValidator = [
   ...bookingCreationLimitsValidators(),
   optionalRefundRuleValidator(),
   earlyArrivalRuleValidator(),
+  body('violationRule').optional().custom(value => { normalizeViolationRule(value); return true; }),
 ];
 
 const createPolicyValidator = [
@@ -130,6 +132,7 @@ const createPolicyValidator = [
   ...bookingCreationLimitsValidators(),
   optionalRefundRuleValidator(),
   earlyArrivalRuleValidator(),
+  body('violationRule').optional().custom(value => { normalizeViolationRule(value); return true; }),
 ];
 
 const acceptanceQueryValidator = [

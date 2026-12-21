@@ -130,7 +130,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
         totalAmount,
         parkingFee: Number(invoice.totalPrice || 0),
       });
-      if (invoice.canAutoPay && totalAmount > 0) {
+      if (invoice.canAutoPay && !Number(invoice.violationAmount || 0) && totalAmount > 0) {
         setPaymentMethod('WALLET');
       } else {
         setPaymentMethod('CASH');
@@ -163,6 +163,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
           exitImageBase64,
           paymentMethod: paymentMethod === 'CASH' ? 'cash' : paymentMethod === 'WALLET' ? 'wallet' : 'vietqr',
           cashReceivedAmount: paymentMethod === 'CASH' ? Number(cashReceivedAmount) : null,
+          expectedAmount: Number(invoiceData?.totalAmount || 0),
           checkoutToken: invoiceData?.checkoutToken || null,
           keepPaused,
         })
@@ -170,7 +171,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
       const data = await res.json();
 
       if (!data.success) {
-        if (data.data?.pricingBreakdown) {
+        if (data.data?.amountToPay != null) {
           setInvoiceData((current) => ({
             ...current,
             ...data.data,
@@ -356,6 +357,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
 
                 <div className="flex justify-between items-center pt-2">
                   <span className="text-gray-300 font-bold uppercase tracking-wide">Final Amount</span>
+                  {Number(invoiceData.violationAmount || 0) > 0 && <div className="text-sm text-amber-300"><p>Parking fee: {Number(invoiceData.parkingAmountToPay || 0).toLocaleString()} VND</p>{(invoiceData.violationCharges || []).map(charge => <p key={charge.violationId}>{charge.title}{charge.calculationSnapshot?.rateBasisPoints ? ` (${charge.calculationSnapshot.rateBasisPoints / 100}% ? ${Number(charge.calculationSnapshot.parkingFeeBase?.amount || 0).toLocaleString()} VND)` : ""}: {Number(charge.amount).toLocaleString()} VND</p>)}</div>}
                   <span className="text-3xl font-black text-[#ffd555]">{(invoiceData.amountToPay || 0).toLocaleString()} VND</span>
                 </div>
               </div>

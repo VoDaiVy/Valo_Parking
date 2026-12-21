@@ -1,7 +1,7 @@
 const Revenue = require('../models/Revenue');
 const PaymentIntent = require('../models/PaymentIntent');
 
-const recordParkingRevenue = async ({ session, amount, paymentMethod, paymentIntentId = null, createdBy = null }) => {
+const recordParkingRevenue = async ({ session, amount, paymentMethod, paymentIntentId = null, createdBy = null, mongoSession = null }) => {
   const normalizedAmount = Number(amount || 0);
   if (!session?._id || normalizedAmount <= 0) return null;
 
@@ -28,17 +28,18 @@ const recordParkingRevenue = async ({ session, amount, paymentMethod, paymentInt
           },
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, new: true, setDefaultsOnInsert: true, ...(mongoSession ? { session: mongoSession } : {}) }
     );
     if (paymentIntentId) {
       await PaymentIntent.findOneAndUpdate(
         { _id: paymentIntentId, purpose: 'KIOSK_CHECKOUT' },
-        { $set: { revenueRecordedAt: new Date() } }
+        { $set: { revenueRecordedAt: new Date() } },
+        mongoSession ? { session: mongoSession } : {}
       );
     }
     return revenue;
   } catch (error) {
-    if (error?.code !== 11000) throw error;
+    if (error?.code !== 11000 || mongoSession) throw error;
     return Revenue.findOne({ type: 'PARKING', sourceModel: 'Session', sourceId: session._id });
   }
 };

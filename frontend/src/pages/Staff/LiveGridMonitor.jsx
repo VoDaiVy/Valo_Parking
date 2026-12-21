@@ -1463,6 +1463,7 @@ export default function LiveGridMonitor() {
           isOpen={Boolean(selectedViolation)}
           onClose={() => setSelectedViolation(null)}
           violation={selectedViolation}
+          onPolicyUpdated={() => fetchLiveStatus(false)}
           onReassignSuccess={(sessionId, newSlotCode) => {
             const codesToClear = new Set(
               [selectedViolation?.slotCode, selectedViolation?.expectedSlot, newSlotCode]
@@ -1496,6 +1497,7 @@ export default function LiveGridMonitor() {
         onClose={() => setShowHistoryModal(false)}
         floors={floors}
         currentFloorId={currentFloorId}
+        onPolicyUpdated={() => fetchLiveStatus(false)}
         onViolationResolved={(slotCode, expectedSlot) => {
           const codes = [slotCode, expectedSlot].filter(Boolean).map((c) => String(c).trim().toUpperCase());
           if (codes.length > 0) {

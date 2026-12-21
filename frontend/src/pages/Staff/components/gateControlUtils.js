@@ -1,3 +1,4 @@
+import { normalizeLicensePlate } from '../../../utils/licensePlate';
 export const normalizeSlotCodeLocal = (code) => String(code || '').replace(/[^A-Z0-9-]/gi, '').trim().toUpperCase();
 
 export const formatFloorName = (name) => {
@@ -49,7 +50,8 @@ export function classifyFloorSlot(
   activeBookings,
   activeHolds,
   entryVerifyData,
-  otherSelectedSlotKey = ''
+  otherSelectedSlotKey = '',
+  vehiclePlate = entryVerifyData?.licensePlate
 ) {
   const code = normalizeSlotCodeLocal(slot.slotNumber);
   const floorStr = String(floorId || '');
@@ -61,8 +63,12 @@ export function classifyFloorSlot(
   const isAssignedMatch = Boolean(
     assignedCode &&
     assignedCode === code &&
-    (!entryVerifyData?.assignedFloorId || String(entryVerifyData.assignedFloorId) === floorStr)
+    entryVerifyData?.assignedFloorId && String(entryVerifyData.assignedFloorId?._id || entryVerifyData.assignedFloorId) === floorStr
   );
+  const access = entryVerifyData?.membershipAccess;
+  const canUseMembershipSlot = Boolean(isAssignedMatch && entryVerifyData?.isMonthly && access?.allowed
+    && normalizeLicensePlate(vehiclePlate) && normalizeLicensePlate(vehiclePlate) === normalizeLicensePlate(access.licensePlate)
+    && String(access.floorId?._id || access.floorId) === floorStr && normalizeSlotCodeLocal(access.slotCode) === code);
 
   const sessionMatch = activeSessions.find(
     (s) => String(s.floorId?._id || s.floorId || '') === floorStr && normalizeSlotCodeLocal(s.parkingSlot) === code
@@ -98,12 +104,12 @@ export function classifyFloorSlot(
     statusLabel = 'Other Gate';
     detail = 'Selected on other entry lane';
     selectable = false;
-  } else if (hasVipPassOwner && !isAssignedMatch) {
+  } else if (hasVipPassOwner && !canUseMembershipSlot) {
     state = 'vip_reserved';
     statusLabel = 'VIP Reserved';
     detail = slot.subscriptionDetail?.user?.username || 'Monthly Pass';
     selectable = false;
-  } else if (bookingMatch && !isAssignedMatch) {
+  } else if (bookingMatch && !(isAssignedMatch && normalizeLicensePlate(vehiclePlate) && normalizeLicensePlate(bookingMatch.licensePlate) === normalizeLicensePlate(vehiclePlate))) {
     state = 'booked';
     statusLabel = 'Booked';
     detail = bookingMatch.licensePlate || 'Pre-booked';

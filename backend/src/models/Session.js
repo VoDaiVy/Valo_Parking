@@ -3,6 +3,7 @@ const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
 
 const sessionSchema = new mongoose.Schema(
   {
+    violationParkingFeeBase: mongoose.Schema.Types.Mixed,
     licensePlate: {
       type: String,
       required: true,
@@ -66,6 +67,7 @@ const sessionSchema = new mongoose.Schema(
     // matches zero atomically so it cannot race a service being started.
     activeServiceJobs: { type: Number, min: 0, default: 0 },
     serviceSelectionRevision: { type: Number, min: 0, default: 0 },
+    violationEnforcementRevision: { type: Number, min: 0, default: 0 },
     paymentStatus: {
       type: String,
       enum: ['unpaid', 'paid', 'refunded'],

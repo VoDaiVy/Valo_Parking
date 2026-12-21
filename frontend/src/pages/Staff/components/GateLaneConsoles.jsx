@@ -79,7 +79,8 @@ export function EntryLaneConsole({
         ctrl.activeMapBookings,
         ctrl.activeHoldsList,
         ctrl.verifyData,
-        otherSelectedSlotKey
+        otherSelectedSlotKey,
+        ctrl.plate
       )
     )
     .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
@@ -349,6 +350,7 @@ export function EntryLaneConsole({
               <label className="text-xs font-medium capitalize leading-5 text-white/75">{t('gateControlUi.parkingFloor')}</label>
               <select
                 value={ctrl.floorId}
+                disabled={Boolean(ctrl.verifyData?.isActive)}
                 onChange={(e) => {
                   const nextFloorId = e.target.value;
                   ctrl.setFloorId(nextFloorId);
@@ -376,6 +378,7 @@ export function EntryLaneConsole({
               <label className="text-xs font-medium capitalize leading-5 text-white/75">{t('gateControlUi.parkingSlot')}</label>
               <button
                 aria-expanded={ctrl.slotPickerOpen}
+                disabled={Boolean(ctrl.verifyData?.isActive)}
                 type="button"
                 onClick={() => {
                   const nextOpen = !ctrl.slotPickerOpen;
@@ -677,7 +680,7 @@ export function ExitLaneConsole({
         {ctrl.statusInfo && !ctrl.statusInfo.found && (
           <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-200 flex items-center gap-2">
             <AlertCircle size={14} className="shrink-0 text-red-400" />
-            <span>No active parking session found for plate <strong>{formatLicensePlateDisplay(ctrl.plate)}</strong> inside the lot.</span>
+            <span>{ctrl.statusInfo.message || `Unable to prepare checkout for ${formatLicensePlateDisplay(ctrl.plate)}. Refresh the session and retry.`}</span>
           </div>
         )}
       </div>
@@ -878,6 +881,14 @@ export function ExitLaneConsole({
           </div>
 
           {/* 5. Payment Methods & Cash Collection */}
+          {Number(ctrl.invoiceData.violationAmount || 0) > 0 && <div className="space-y-2 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-sm">
+            <p className="flex justify-between gap-3 text-slate-300"><span>Parking fee</span><strong>{formatGateCurrency(ctrl.invoiceData.parkingAmountToPay || 0)}</strong></p>
+            {(ctrl.invoiceData.violationCharges || []).map(charge => <div key={charge.violationId} className="text-amber-300"><p className="flex justify-between gap-3"><span>{charge.title}</span><strong>{formatGateCurrency(charge.amount)}</strong></p>
+              {charge.rateBasisPoints && <p className="mt-1 text-xs text-slate-400">{charge.rateBasisPoints / 100}% × {formatGateCurrency(charge.calculationSnapshot?.parkingFeeBase?.amount || 0)}</p>}
+            </div>)}
+            <p className="flex justify-between gap-3 border-t border-white/10 pt-2 text-white"><span>Total to collect</span><strong>{formatGateCurrency(ctrl.invoiceData.totalAmount)}</strong></p>
+            <p className="text-xs leading-relaxed text-slate-400">Cash confirmation will close an unpaid checkout QR first. If bank payment is already received, verify that payment instead.</p>
+          </div>}
           {ctrl.invoiceData.totalAmount > 0 ? (
             <div className="space-y-2">
               {ctrl.invoiceData.canAutoPay && (
@@ -955,7 +966,7 @@ export function ExitLaneConsole({
                         {formatGateCurrency(Number(ctrl.cashReceivedAmount) - Number(ctrl.invoiceData.totalAmount))}
                       </span>
                     </div>
-                    {Number(ctrl.cashReceivedAmount) > Number(ctrl.invoiceData.totalAmount) && ctrl.invoiceData.hasWallet && (
+                    {Number(ctrl.cashReceivedAmount) > Number(ctrl.invoiceData.totalAmount) && ctrl.invoiceData.hasWallet && !Number(ctrl.invoiceData.violationAmount || 0) && (
                       <label className="flex items-center gap-1 cursor-pointer text-[10px] text-cyan-200">
                         <input
                           type="checkbox"

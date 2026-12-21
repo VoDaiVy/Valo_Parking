@@ -119,6 +119,7 @@ const NAV_CONFIG = {
       to: "/admin/revenue",
     },
     { label: "Policies", icon: <ScrollText size={18} />, to: "/admin/policies" },
+    { label: "Parking violations", icon: <AlertTriangle size={18} />, to: "/admin/violation-exceptions" },
   ],
   staff: [
     {
@@ -181,6 +182,7 @@ const NAV_CONFIG = {
     { label: "History", icon: <History size={18} />, to: "/customer/history" },
     { label: "Wallet", icon: <Wallet size={18} />, to: "/customer/wallet" },
     { label: "Rewards", icon: <Gift size={18} />, to: "/customer/rewards" },
+    { label: "Parking violations", icon: <AlertTriangle size={18} />, to: "/customer/violations" },
   ],
 };
 
