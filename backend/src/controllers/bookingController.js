@@ -3969,9 +3969,20 @@ exports.getAllBookings = async (req, res, next) => {
       filter._id = bookingId;
     }
 
+    const isSummary = String(req.query.summary || '').toLowerCase() === 'true';
     const paginated = req.query.page !== undefined || req.query.limit !== undefined;
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
     const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 20)));
+
+    if (isSummary) {
+      let summaryQuery = Booking.find(filter)
+        .select('licensePlate parkingSlot floorId status scheduledStart scheduledEnd createdAt updatedAt')
+        .sort({ scheduledStart: 1, _id: 1 });
+      if (paginated) summaryQuery = summaryQuery.skip((page - 1) * limit).limit(limit);
+      const bookings = await summaryQuery.lean();
+      return res.status(200).json({ success: true, data: bookings });
+    }
+
     let query = Booking.find(filter)
       .populate('userId', 'username email')
       .populate('vehicleId', 'licensePlate brand color')

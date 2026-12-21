@@ -667,6 +667,10 @@ export default function GateControl() {
       }),
       onForegroundToggle: async (enable) => {
         if (enable) {
+          setAutoScanDual(true);
+          try {
+            localStorage.setItem('valo_auto_scan', 'true');
+          } catch {}
           await startCamera('entry', entryDeviceId);
           await startCamera('exit', exitDeviceId);
         } else {
@@ -680,11 +684,21 @@ export default function GateControl() {
           if (exitVideoRef.current) exitVideoRef.current.srcObject = null;
           setEntryCameraActive(false);
           setExitCameraActive(false);
-          staffCamera?.stopAllCameras?.();
+          staffCamera?.stopGateCameras?.();
         }
       },
     });
   }, [staffCamera, entryDeviceId, exitDeviceId, leftRole, rightRole, startCamera]);
+
+  useEffect(() => {
+    const onAutoScanEvent = (e) => {
+      if (typeof e?.detail?.enabled === 'boolean') {
+        setAutoScanDual(e.detail.enabled);
+      }
+    };
+    window.addEventListener('valo:gate_auto_scan_changed', onAutoScanEvent);
+    return () => window.removeEventListener('valo:gate_auto_scan_changed', onAutoScanEvent);
+  }, []);
 
   useEffect(() => {
     const claimed = staffCamera?.claimFromBackground?.();

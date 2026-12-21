@@ -1,20 +1,22 @@
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { ShieldAlert, AlertTriangle, Clock, X, MonitorCheck, Camera } from 'lucide-react';
-import { useStaffCamera } from '../../contexts/StaffCameraContext';
+import { useStaffCamera, useStaffLotState } from '../../contexts/StaffCameraContext';
 import { formatLicensePlateDisplay } from '../../utils/licensePlate';
+import { formatConflictSummary } from '../../utils/surveillanceSlotState';
 
 export default function RealtimeLotAlertModal() {
   const navigate = useNavigate();
   const staffCamera = useStaffCamera();
-  const alertData = staffCamera?.lotBackgroundAlert;
+  const lotState = useStaffLotState();
+  const alertData = lotState?.lotBackgroundAlert;
 
   if (!alertData || !Array.isArray(alertData.violations) || alertData.violations.length === 0) {
     return null;
   }
 
   // Do not show background popup if the full Surveillance Modal is already open
-  if (staffCamera?.lotModalOpen) {
+  if (lotState?.lotModalOpen) {
     return null;
   }
 
@@ -23,18 +25,16 @@ export default function RealtimeLotAlertModal() {
   };
 
   const openMonitor = () => {
-    const targetFloorId = alertData.floorId || staffCamera?.lotFloorId;
+    const targetFloorId = alertData.floorId || lotState?.lotFloorId;
     staffCamera?.setLotBackgroundAlert?.(null);
+    staffCamera?.openLotCameraModal?.(targetFloorId);
     navigate('/staff/live-grid');
-    setTimeout(() => {
-      staffCamera?.openLotCameraModal?.(targetFloorId);
-    }, 150);
   };
 
   return createPortal(
     <div
       style={{ zIndex: 9998 }}
-      className="fixed inset-0 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 flex items-center justify-center bg-black/75 p-4"
     >
       <div className="w-full max-w-lg rounded-2xl bg-[#111622] border border-rose-500/50 shadow-[0_0_50px_rgba(244,63,94,0.28)] overflow-hidden text-gray-100 font-sans">
         <div className="flex items-center justify-between px-5 py-4 bg-gradient-to-r from-rose-950/90 via-red-950/80 to-[#111622] border-b border-rose-500/30">
@@ -64,40 +64,60 @@ export default function RealtimeLotAlertModal() {
         <div className="p-4 space-y-2.5 max-h-[320px] overflow-y-auto">
           {alertData.violations.map((v, idx) => {
             const vType = v.violationType || v.status;
-            const plate = v.plate || v.detectedPlate || v.expectedPlate || v.session?.licensePlate;
+            const isUnauth = vType === 'UNAUTHORIZED_PARKING';
+            const plate = isUnauth
+              ? (v.plate || v.detectedPlate || null)
+              : (v.plate || v.detectedPlate || v.expectedPlate || v.session?.licensePlate);
+            const isDouble = vType === 'DOUBLE_PARKING_VIOLATION' || Boolean(v.occupiedByOverlap);
+            const isBookingConflict = vType === 'BOOKING_SLOT_CONFLICT';
             const isOverdue = vType === 'OVERDUE_TRANSIT' || vType === 'OVERDUE_EXIT';
+            const isAmber = isUnauth || isOverdue;
+            const conflictBadge = formatConflictSummary(v.slotConflict);
             const badgeLabel =
               vType === 'WRONG_SLOT_VIOLATION'
                 ? 'Wrong Slot'
-                : vType === 'DOUBLE_PARKING_VIOLATION'
-                  ? 'Double Parked'
-                  : vType === 'UNAUTHORIZED_PARKING'
-                    ? 'Unregistered'
-                    : vType === 'OVERDUE_TRANSIT'
-                      ? 'Overdue Transit'
-                      : vType === 'OVERDUE_EXIT'
-                        ? 'Overdue Exit'
-                        : 'Violation';
+                : isBookingConflict
+                  ? 'Booking Conflict'
+                  : isDouble
+                    ? 'Double Parked'
+                    : isUnauth
+                      ? 'Unregistered'
+                      : vType === 'OVERDUE_TRANSIT'
+                        ? 'Overdue Transit'
+                        : vType === 'OVERDUE_EXIT'
+                          ? 'Overdue Exit'
+                          : 'Violation';
 
             return (
               <div
                 key={`${v.slotCode || idx}-${vType}`}
                 className={`p-3 rounded-xl border space-y-1.5 ${
-                  isOverdue
-                    ? 'bg-amber-950/35 border-amber-500/45'
-                    : 'bg-rose-950/35 border-rose-500/45'
+                  isDouble
+                    ? 'bg-orange-950/35 border-orange-500/50'
+                    : isAmber
+                      ? 'bg-amber-950/35 border-amber-500/50'
+                      : 'bg-rose-950/35 border-rose-500/50'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-mono text-sm font-black text-white">{v.slotCode}</span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                        isOverdue ? 'bg-amber-500 text-black' : 'bg-rose-500 text-white'
+                        isDouble
+                          ? 'bg-orange-500 text-white'
+                          : isAmber
+                            ? 'bg-amber-500 text-black font-black'
+                            : 'bg-rose-500 text-white'
                       }`}
                     >
                       {badgeLabel}
                     </span>
+                    {conflictBadge && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                        {conflictBadge}
+                      </span>
+                    )}
                   </div>
                   {plate && (
                     <span className="font-mono text-xs font-black px-2 py-0.5 rounded bg-black/50 border border-white/15 text-white">
@@ -109,7 +129,10 @@ export default function RealtimeLotAlertModal() {
                   {isOverdue ? (
                     <Clock size={13} className="text-amber-400 shrink-0 mt-0.5" />
                   ) : (
-                    <AlertTriangle size={13} className="text-rose-400 shrink-0 mt-0.5" />
+                    <AlertTriangle
+                      size={13}
+                      className={`${isDouble ? 'text-orange-400' : isUnauth ? 'text-amber-400' : 'text-rose-400'} shrink-0 mt-0.5`}
+                    />
                   )}
                   <span>{v.violationMessage || `Policy alert detected at slot ${v.slotCode}.`}</span>
                 </div>
