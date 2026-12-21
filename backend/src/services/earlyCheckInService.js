@@ -41,7 +41,7 @@ async function quoteEarlyArrivalFee(scheduledStart, now = new Date(), config = n
 
 async function checkSlotAvailabilityForWindow(
   floorId, slotCode, startTime, endTime, excludeBookingId = null,
-  { ignoreUntrackedPhysical = false } = {},
+  { excludeHoldId = null, ignoreUntrackedPhysical = false } = {},
 ) {
   const normSlot = normalizeSlotCode(slotCode);
   if (!floorId || !normSlot) {
@@ -68,6 +68,7 @@ async function checkSlotAvailabilityForWindow(
       scheduledEnd: { $gt: startTime },
     }).select('_id scheduledStart scheduledEnd').lean(),
     BookingHold.findOne({
+      ...(excludeHoldId ? { _id: { $ne: excludeHoldId } } : {}),
       floorId,
       slotCode: normSlot,
       status: 'active',

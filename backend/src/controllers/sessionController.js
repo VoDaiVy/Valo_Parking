@@ -1787,7 +1787,8 @@ exports.createKioskSession = async (req, res, next) => {
           targetSlotCode,
           now,
           activeBooking.scheduledEnd,
-          activeBooking._id
+          activeBooking._id,
+          { excludeHoldId: bookingHoldId || null }
         )).available;
 
         if (earlyCheckInMode === 'SWAP_BOOKING_SLOT' || (earlyCheckInMode !== 'TEMP_SLOT_MOVE' && fullWindowAvailable)) {
