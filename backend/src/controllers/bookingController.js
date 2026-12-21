@@ -28,11 +28,12 @@ const contractService = require('../services/contractService');
 const { getPrimaryClientUrl } = require('../utils/clientUrlUtils');
 const bookingRefundService = require('../services/bookingRefundService');
 const earlyCheckInService = require('../services/earlyCheckInService');
+const { getEffectiveEarlyArrivalPolicy } = require('../services/earlyArrivalPolicyService');
 const { reserveBookingCreation, sendBookingCreationLimit } = require('../services/bookingCreationLimitService');
 const {
   quoteBookingTimeModification, supportsBookingTimeModification,
-  assertBookingContinuation, BOOKING_LATE_CHECK_IN_MS,
-  quoteBookingExtension, assertExtensionState, EXTENSION_SLOT_BUFFER_MINUTES,
+  assertBookingContinuation,
+  quoteBookingExtension, assertExtensionState, EXTENSION_SLOT_BUFFER_MINUTES, ADJACENT_MERGE_OPERATION,
 } = require('../services/bookingTimeModificationService');
 const { notifyBookingPaidSafely, notifyBookingCancelledSafely, notifySessionCreatedSafely } = require('../services/aiCopilot/notificationEvents');
 const {
@@ -55,7 +56,6 @@ const {
 } = require('../utils/bookingVehicleOverlap');
 const MAX_PENDING_BOOKINGS_PER_USER = 3;
 const MAX_ACTIVE_BOOKINGS_PER_USER = 5;
-const ADJACENT_BOOKING_MAX_GAP_MINUTES = 60;
 const { emitToUser } = require('../sockets/notificationSocket');
 const {
   buildBookingQrPayload,
@@ -676,32 +676,46 @@ const findVehicleUsageConflict = async ({ licensePlate, start, end }) => {
   return null;
 };
 
-const buildEarlyArrivalPolicyNotice = (start, now = new Date()) => {
+const buildEarlyArrivalPolicyNotice = async (start, now = new Date()) => {
   const minutesUntilStart = Math.ceil((start.getTime() - now.getTime()) / 60000);
-  if (minutesUntilStart < 0 || minutesUntilStart > ADJACENT_BOOKING_MAX_GAP_MINUTES) return null;
+  if (minutesUntilStart < 0) return null;
+  const { rule, policyVersionId } = await getEffectiveEarlyArrivalPolicy(now);
+  let previousLimit = rule.graceMinutes;
+  const tiers = [
+    {
+      tier: 'GRACE', minMinutes: 0, maxMinutes: rule.graceMinutes,
+      feeType: 'free', feeValue: 0,
+    },
+    ...rule.tiers.map((tier, index) => {
+      const normalized = {
+        tier: 'CUSTOM', tierIndex: index,
+        minMinutes: previousLimit + 1,
+        maxMinutes: tier.upToMinutes,
+        feeType: tier.feeType,
+        feeValue: tier.value,
+      };
+      if (tier.upToMinutes !== null) previousLimit = tier.upToMinutes;
+      return normalized;
+    }),
+  ];
   return {
     minutesUntilStart,
     settlementTiming: 'CHECKOUT',
-    tiers: [
-      { tier: 'GRACE_15M', minMinutes: 0, maxMinutes: 15, surchargePercent: 0 },
-      { tier: 'TIER_16_30', minMinutes: 16, maxMinutes: 30, surchargePercent: 10 },
-      { tier: 'TIER_31_60', minMinutes: 31, maxMinutes: 60, surchargePercent: 30 },
-      { tier: 'OVER_60M', minMinutes: 61, maxMinutes: null, surchargePercent: 100 },
-    ],
+    graceMinutes: rule.graceMinutes,
+    roundingStep: rule.roundingStep,
+    policyVersionId,
+    tiers,
   };
 };
 
 const findAdjacentBookingNotice = async ({ userId, licensePlate, start, end, now = new Date() }) => {
-  const boundary = ADJACENT_BOOKING_MAX_GAP_MINUTES * 60 * 1000;
   const candidates = await Booking.find({
     userId,
     licensePlate,
     status: { $in: BOOKING_STATUSES_THAT_BLOCK_SLOT },
-    scheduledStart: { $lte: new Date(end.getTime() + boundary) },
-    scheduledEnd: { $gte: new Date(start.getTime() - boundary) },
     $or: [
-      { scheduledEnd: { $lte: start } },
-      { scheduledStart: { $gte: end } },
+      { scheduledEnd: start },
+      { scheduledStart: end },
     ],
   })
     .select('_id floorId parkingSlot scheduledStart scheduledEnd status')
@@ -717,19 +731,26 @@ const findAdjacentBookingNotice = async ({ userId, licensePlate, start, end, now
         : existingStart.getTime() - end.getTime();
       return { booking, relation, gapMinutes: Math.max(0, Math.ceil(gapMs / 60000)) };
     })
-    .filter((item) => item.gapMinutes <= ADJACENT_BOOKING_MAX_GAP_MINUTES)
+    .filter((item) => item.gapMinutes === 0)
     .sort((a, b) => a.gapMinutes - b.gapMinutes)[0];
 
   if (!adjacent) return null;
   const { booking, relation, gapMinutes } = adjacent;
+  const existingStart = new Date(booking.scheduledStart);
+  const existingEnd = new Date(booking.scheduledEnd);
+  const { rule: earlyArrivalRule } = await getEffectiveEarlyArrivalPolicy(now);
+  // Adjacent merge ranges touch exactly, so only the newly added interval must
+  // be free. Unlike a standalone extension, a merge has no post-booking buffer.
+  const mergeAvailabilityStart = relation === 'AFTER_EXISTING' ? existingEnd : start;
+  const mergeAvailabilityEnd = relation === 'AFTER_EXISTING' ? end : existingStart;
   const slotAvailability = await earlyCheckInService.checkSlotAvailabilityForWindow(
     booking.floorId,
     booking.parkingSlot,
-    start,
-    end,
-    booking._id
+    mergeAvailabilityStart,
+    mergeAvailabilityEnd,
+    booking._id,
+    { ignoreUntrackedPhysical: true },
   );
-  const existingStart = new Date(booking.scheduledStart);
 
   return {
     existingBookingId: String(booking._id),
@@ -741,11 +762,14 @@ const findAdjacentBookingNotice = async ({ userId, licensePlate, start, end, now
     gapMinutes,
     isSameSlotAvailable: slotAvailability.available,
     sameSlotUnavailableReason: slotAvailability.reason,
+    mergeAvailabilityStart,
+    mergeAvailabilityEnd,
     graceEntryTime: relation === 'BEFORE_EXISTING'
-      ? new Date(existingStart.getTime() - earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000)
+      ? new Date(existingStart.getTime() - earlyArrivalRule.graceMinutes * 60 * 1000)
       : null,
     requiresMoveConfirmation: !slotAvailability.available,
-    requiresGraceMoveNotice: relation === 'BEFORE_EXISTING' && gapMinutes <= earlyCheckInService.EARLY_GRACE_MINUTES,
+    requiresGraceMoveNotice: relation === 'BEFORE_EXISTING' && gapMinutes <= earlyArrivalRule.graceMinutes,
+    earlyArrivalGraceMinutes: earlyArrivalRule.graceMinutes,
   };
 };
 
@@ -793,7 +817,7 @@ exports.validateBookingVehicle = async (req, res, next) => {
     }
     const [adjacentBookingNotice, earlyArrivalPolicy] = await Promise.all([
       findAdjacentBookingNotice({ userId: req.user._id, licensePlate: plate, start, end }),
-      Promise.resolve(buildEarlyArrivalPolicyNotice(start)),
+      buildEarlyArrivalPolicyNotice(start),
     ]);
     return res.json({
       success: true,
@@ -1522,7 +1546,9 @@ exports.quoteBookingTimeModification = async (req, res, next) => {
  * @route   PUT /api/bookings/:id/ai-time
  * @access  Private (Customer)
  */
-async function assertBookingTimeChangeAvailable(booking, start, end, session, isContinuation = false) {
+async function assertBookingTimeChangeAvailable(
+  booking, start, end, session, isContinuation = false, { adjacentMerge = false } = {},
+) {
   await assertBookingSlotAvailable({
     floorId: booking.floorId, slotCode: booking.parkingSlot, userId: booking.userId,
     vehicleId: booking.vehicleId, licensePlate: booking.licensePlate,
@@ -1550,7 +1576,7 @@ async function assertBookingTimeChangeAvailable(booking, start, end, session, is
     const untrackedOccupant = occupants.length === 0 && start <= new Date(+now + 2 * 3600000)
       && (slot.status === 'occupied' || slot.aiObservation?.occupied || slot.aiObservation?.sessionId
         || ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(slot.aiObservation?.violationType));
-    if (conflictingOccupant || untrackedOccupant) {
+    if (conflictingOccupant || (!adjacentMerge && untrackedOccupant)) {
       throw Object.assign(new Error('The original parking space is occupied for the extension.'), {
         statusCode: 409, code: 'BOOKING_CONTINUATION_SLOT_UNAVAILABLE',
       });
@@ -1564,9 +1590,17 @@ const extensionResponseError = (res, error) => res.status(error.statusCode || 40
   ...(error.code ? { code: error.code } : {}),
 });
 
-async function assertExtensionAvailable(booking, previousEnd, newEnd, session) {
-  const bufferedEnd = new Date(+newEnd + EXTENSION_SLOT_BUFFER_MINUTES * 60000);
-  await assertBookingTimeChangeAvailable(booking, previousEnd, bufferedEnd, session, true);
+async function assertExtensionAvailable(booking, quote, session) {
+  const availabilityStart = quote.direction === 'PREPEND' ? quote.newStart : quote.previousEnd;
+  const availabilityEnd = quote.direction === 'PREPEND'
+    ? quote.previousStart
+    : quote.operation === ADJACENT_MERGE_OPERATION
+      ? quote.newEnd
+      : new Date(+quote.newEnd + EXTENSION_SLOT_BUFFER_MINUTES * 60000);
+  await assertBookingTimeChangeAvailable(
+    booking, availabilityStart, availabilityEnd, session, true,
+    { adjacentMerge: quote.operation === ADJACENT_MERGE_OPERATION },
+  );
 }
 
 exports.quoteBookingExtension = async (req, res, next) => {
@@ -1575,10 +1609,15 @@ exports.quoteBookingExtension = async (req, res, next) => {
     const quote = await quoteBookingExtension({
       booking,
       userId: req.user._id,
+      newStart: req.body?.newStart,
       newEnd: req.body?.newEnd,
+      expectedPreviousStart: req.body?.expectedPreviousStart,
       expectedPreviousEnd: req.body?.expectedPreviousEnd,
+      operation: req.body?.operation,
+      adjacentStart: req.body?.adjacentStart,
+      adjacentEnd: req.body?.adjacentEnd,
     });
-    await assertExtensionAvailable(booking, quote.previousEnd, quote.newEnd, null);
+    await assertExtensionAvailable(booking, quote, null);
     return res.json({ success: true, data: quote });
   } catch (error) {
     if (error.statusCode) return extensionResponseError(res, error);
@@ -1604,8 +1643,13 @@ exports.extendBooking = async (req, res, next) => {
 
     const replay = booking.extensionHistory?.find((item) => item.idempotencyKey === idempotencyKey);
     if (replay) {
-      if (+new Date(replay.previousEnd) !== +new Date(req.body?.expectedPreviousEnd)
-        || +new Date(replay.newEnd) !== +new Date(req.body?.newEnd)) {
+      if ((req.body?.expectedPreviousStart !== undefined && replay.previousStart
+          && +new Date(replay.previousStart) !== +new Date(req.body.expectedPreviousStart))
+        || (req.body?.newStart !== undefined && replay.newStart
+          && +new Date(replay.newStart) !== +new Date(req.body.newStart))
+        || +new Date(replay.previousEnd) !== +new Date(req.body?.expectedPreviousEnd)
+        || +new Date(replay.newEnd) !== +new Date(req.body?.newEnd)
+        || (req.body?.operation && replay.operation !== req.body.operation)) {
         return res.status(409).json({
           success: false, code: 'BOOKING_EXTENSION_IDEMPOTENCY_CONFLICT',
           message: 'This idempotency key was already used for a different extension.',
@@ -1617,8 +1661,13 @@ exports.extendBooking = async (req, res, next) => {
     const quote = await quoteBookingExtension({
       booking,
       userId: req.user._id,
+      newStart: req.body?.newStart,
       newEnd: req.body?.newEnd,
+      expectedPreviousStart: req.body?.expectedPreviousStart,
       expectedPreviousEnd: req.body?.expectedPreviousEnd,
+      operation: req.body?.operation,
+      adjacentStart: req.body?.adjacentStart,
+      adjacentEnd: req.body?.adjacentEnd,
     });
     if (Number(req.body?.expectedExtraAmount) !== quote.extraAmount) {
       return res.status(409).json({
@@ -1636,8 +1685,16 @@ exports.extendBooking = async (req, res, next) => {
     const expectedRevision = Number(booking.extensionRevision || 0);
     dbSession = await mongoose.startSession();
     dbSession.startTransaction();
-    await assertExtensionAvailable(booking, quote.previousEnd, quote.newEnd, dbSession);
-    await assertExtensionState(booking, quote.previousEnd, quote.newEnd, new Date(), dbSession);
+    await assertExtensionAvailable(booking, quote, dbSession);
+    await assertExtensionState(
+      booking, quote.previousEnd, quote.newEnd, new Date(), dbSession,
+      {
+        newStart: quote.newStart, expectedPreviousStart: quote.previousStart,
+        operation: req.body?.operation,
+        adjacentStart: req.body?.adjacentStart,
+        adjacentEnd: req.body?.adjacentEnd,
+      },
+    );
 
     if (quote.extraAmount > 0) {
       await walletService.debitWallet(
@@ -1665,6 +1722,7 @@ exports.extendBooking = async (req, res, next) => {
     const updated = await Booking.findOneAndUpdate(
       {
         _id: booking._id, userId: req.user._id, status: booking.status,
+        scheduledStart: quote.previousStart,
         scheduledEnd: quote.previousEnd,
         ...(expectedRevision === 0
           ? { $or: [{ extensionRevision: 0 }, { extensionRevision: { $exists: false } }] }
@@ -1673,6 +1731,7 @@ exports.extendBooking = async (req, res, next) => {
       },
       {
         $set: {
+          scheduledStart: quote.newStart,
           scheduledEnd: quote.newEnd,
           durationHours: quote.durationHours,
           prepaidAmount: quote.newPrice,
@@ -1681,7 +1740,10 @@ exports.extendBooking = async (req, res, next) => {
         $inc: { extensionRevision: 1 },
         $push: {
           extensionHistory: {
-            idempotencyKey, previousEnd: quote.previousEnd, newEnd: quote.newEnd,
+            idempotencyKey, direction: quote.direction,
+            ...(quote.operation ? { operation: quote.operation } : {}),
+            previousStart: quote.previousStart, newStart: quote.newStart,
+            previousEnd: quote.previousEnd, newEnd: quote.newEnd,
             extraAmount: quote.extraAmount, extendedAt: new Date(),
           },
         },
@@ -1710,6 +1772,18 @@ exports.extendBooking = async (req, res, next) => {
     await dbSession.commitTransaction();
     booking = updated;
     emitBookingChanged(req.app, booking);
+    const vietnamTimeRange = new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    });
+    notifTriggers.notifyBookingExtended(req.app, booking.userId, {
+      bookingId: String(booking._id),
+      slotInfo: booking.parkingSlot,
+      timeRange: `${vietnamTimeRange.format(booking.scheduledStart)} - ${vietnamTimeRange.format(booking.scheduledEnd)}`,
+      direction: quote.direction,
+      extensionRevision: booking.extensionRevision,
+    }).catch(error => console.error('Failed to notify booking extension:', error));
     return res.json({ success: true, message: 'Booking extended successfully', data: booking });
   } catch (error) {
     if (dbSession?.inTransaction()) await dbSession.abortTransaction();
@@ -2295,20 +2369,26 @@ exports.checkInBooking = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Booking not found' });
     }
 
-    if (booking.status !== 'PAID') {
-      return res.status(400).json({ success: false, message: 'Can only check-in for paid bookings' });
-    }
-
     const now = new Date();
-    const earliestCheckIn = new Date(booking.scheduledStart.getTime() - 30 * 60 * 1000);
-    const latestCheckIn = new Date(booking.scheduledStart.getTime() + BOOKING_LATE_CHECK_IN_MS);
-
-    if (now < earliestCheckIn) {
-      return res.status(400).json({ success: false, message: 'You can only check-in up to 30 minutes early' });
+    const latestRecoveryCheckIn = new Date(booking.scheduledStart.getTime() + 30 * 60 * 1000);
+    if (!['PAID', 'EXPIRED'].includes(booking.status)) {
+      return res.status(400).json({ success: false, message: 'Can only check-in for a paid or recoverable expired booking' });
     }
 
-    if (now > latestCheckIn || now > booking.scheduledEnd) {
+    if (now > latestRecoveryCheckIn || now > booking.scheduledEnd) {
       return res.status(400).json({ success: false, message: 'Đặt chỗ đã quá thời gian check-in hợp lệ' });
+    }
+
+    const earlyQuote = booking.scheduledStart > now
+      ? await earlyCheckInService.quoteEarlyArrivalFee(booking.scheduledStart, now)
+      : null;
+    if (earlyQuote?.requiresConfirmation && req.body?.earlyCheckInAccepted !== true) {
+      return res.status(409).json({
+        success: false,
+        code: 'EARLY_CHECKIN_CONFIRMATION_REQUIRED',
+        message: 'Please confirm the early check-in charge before entering.',
+        data: { earlyCheckIn: earlyQuote },
+      });
     }
 
     const cleanPlate = normalizeLicensePlate(booking.licensePlate);
@@ -2359,7 +2439,11 @@ exports.checkInBooking = async (req, res, next) => {
     let session;
     try {
       await mongoSession.withTransaction(async () => {
-        const updated = await Booking.updateOne({ _id: booking._id, status: 'PAID' }, { $set: { status: 'ACTIVE' } }, { session: mongoSession });
+        const updated = await Booking.updateOne(
+          { _id: booking._id, status: previousStatus },
+          { $set: { status: 'ACTIVE' } },
+          { session: mongoSession },
+        );
         if (!updated.modifiedCount) throw Object.assign(new Error('Booking already checked in'), { statusCode: 409 });
         booking.status = 'ACTIVE';
 
@@ -2376,6 +2460,21 @@ exports.checkInBooking = async (req, res, next) => {
           expectedDurationHours: booking.durationHours || 1,
           paymentStatus: 'unpaid',
           status: 'active',
+          ...(earlyQuote?.isEarly ? {
+            earlyCheckIn: {
+              isEarlyCheckIn: true,
+              tier: earlyQuote.tier,
+              earlyMinutes: earlyQuote.earlyMinutes,
+              surchargePercent: earlyQuote.surchargePercent,
+              earlyFeeAmount: earlyQuote.earlyFeeAmount,
+              graceMinutes: earlyQuote.graceMinutes,
+              feeType: earlyQuote.feeType,
+              feeValue: earlyQuote.feeValue,
+              policyVersionId: earlyQuote.policyVersionId,
+              policyRuleSnapshot: earlyQuote.policyRuleSnapshot,
+              scheduledStartAtEntry: booking.scheduledStart,
+            },
+          } : {}),
           ...(evidenceImageUrl
             ? {
               entryImage_url: evidenceImageUrl,
@@ -2533,8 +2632,10 @@ exports.checkOutBooking = async (req, res, next) => {
       session.exitGate = 'EXIT_1';
     }
 
-    const adjacentHandoffStart = new Date(now.getTime() - earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000);
-    const adjacentHandoffEnd = new Date(now.getTime() + earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000);
+    const { rule: handoffEarlyArrivalRule } = await getEffectiveEarlyArrivalPolicy(now);
+    const handoffBoundaryMs = handoffEarlyArrivalRule.graceMinutes * 60 * 1000;
+    const adjacentHandoffStart = new Date(now.getTime() - handoffBoundaryMs);
+    const adjacentHandoffEnd = new Date(now.getTime() + handoffBoundaryMs);
     const nextBooking = await Booking.findOne({
       _id: { $ne: booking._id },
       userId: booking.userId,
@@ -2550,7 +2651,8 @@ exports.checkOutBooking = async (req, res, next) => {
       bookingId: String(nextBooking._id),
       scheduledStart: nextBooking.scheduledStart,
       graceEntryTime: new Date(new Date(nextBooking.scheduledStart).getTime()
-        - earlyCheckInService.EARLY_GRACE_MINUTES * 60 * 1000),
+        - handoffBoundaryMs),
+      graceMinutes: handoffEarlyArrivalRule.graceMinutes,
       floorId: String(nextBooking.floorId),
       parkingSlot: normalizeSlotCode(nextBooking.parkingSlot),
       sameSlot: sameSlotHandoff,

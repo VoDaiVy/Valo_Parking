@@ -7,8 +7,6 @@ const pricingEngine = require('./pricingEngine');
 
 const { DEFAULT_EARLY_ARRIVAL_RULE, normalizeEarlyArrivalRule } = require('../utils/earlyArrivalPolicy');
 const { getEffectiveEarlyArrivalPolicy } = require('./earlyArrivalPolicyService');
-const EARLY_GRACE_MINUTES = 15;
-
 const normalizeSlotCode = (value) => String(value || '').trim().toUpperCase();
 
 function classifyEarlyArrival(scheduledStart, now = new Date(), rule = DEFAULT_EARLY_ARRIVAL_RULE) {
@@ -18,7 +16,7 @@ function classifyEarlyArrival(scheduledStart, now = new Date(), rule = DEFAULT_E
   const common = { isEarly: earlyMinutes > 0, earlyMinutes, graceMinutes: rule.graceMinutes,
     graceEntryTime: Number.isFinite(startMs) ? new Date(startMs - rule.graceMinutes * 60000) : null };
   if (earlyMinutes <= rule.graceMinutes) {
-    return { ...common, tier: earlyMinutes ? 'GRACE_15M' : 'ON_TIME', feeType: 'free', feeValue: 0,
+    return { ...common, tier: earlyMinutes ? 'GRACE' : 'ON_TIME', feeType: 'free', feeValue: 0,
       surchargePercent: 0, requiresConfirmation: false };
   }
   const index = rule.tiers.findIndex(t => t.upToMinutes == null || earlyMinutes <= t.upToMinutes);
@@ -41,23 +39,26 @@ async function quoteEarlyArrivalFee(scheduledStart, now = new Date(), config = n
   return { ...classification, baseBlockPrice, earlyFeeAmount, policyVersionId, policyRuleSnapshot: rule };
 }
 
-async function checkSlotAvailabilityForWindow(floorId, slotCode, startTime, endTime, excludeBookingId = null) {
+async function checkSlotAvailabilityForWindow(
+  floorId, slotCode, startTime, endTime, excludeBookingId = null,
+  { ignoreUntrackedPhysical = false } = {},
+) {
   const normSlot = normalizeSlotCode(slotCode);
   if (!floorId || !normSlot) {
     return { available: false, reason: 'INVALID_SLOT' };
   }
 
   const now = new Date();
-  const [activeSession, slotDoc, overlappingBooking, activeHold] = await Promise.all([
-    Session.findOne({
+  const [activeSessions, slotDoc, overlappingBooking, activeHold] = await Promise.all([
+    Session.find({
       floorId,
       parkingSlot: normSlot,
       status: 'active',
-    }).select('_id').lean(),
+    }).select('_id bookingId checkInTime expectedDurationHours').lean(),
     Slot.findOne({
       floorID: floorId,
       slotNumber: normSlot,
-    }).select('status aiObservation').lean(),
+    }).select('status retired aiObservation').lean(),
     Booking.findOne({
       ...(excludeBookingId ? { _id: { $ne: excludeBookingId } } : {}),
       floorId,
@@ -76,8 +77,28 @@ async function checkSlotAvailabilityForWindow(floorId, slotCode, startTime, endT
     }).select('_id').lean(),
   ]);
 
-  if (activeSession) return { available: false, reason: 'OCCUPIED_SESSION' };
-  if (slotDoc && (['maintenance', 'occupied'].includes(slotDoc.status) || slotDoc.aiObservation?.occupied)) {
+  // Published layouts are the source of truth for bookable spaces. Some valid
+  // layout spaces do not have a physical Slot document yet; the final quote
+  // still validates the space against the published floor layout. Only an
+  // existing physical record may explicitly close or retire the space here.
+  if (slotDoc && (slotDoc.retired || slotDoc.status === 'maintenance')) {
+    return { available: false, reason: 'MAINTENANCE_OR_CLOSED' };
+  }
+  const conflictingSession = activeSessions.some((parkingSession) => {
+    if (excludeBookingId && String(parkingSession.bookingId) === String(excludeBookingId)) return false;
+    const checkIn = new Date(parkingSession.checkInTime);
+    const hours = Math.max(Number(parkingSession.expectedDurationHours) || 1, 0);
+    const expectedCheckout = new Date(checkIn.getTime() + hours * 3600000);
+    // An overdue active session has no trustworthy departure time and keeps
+    // blocking until checkout. Otherwise it only blocks ranges that begin
+    // before its declared checkout.
+    return Number.isNaN(+expectedCheckout) || expectedCheckout <= now || expectedCheckout > startTime;
+  });
+  if (conflictingSession) return { available: false, reason: 'OCCUPIED_SESSION' };
+  const physicallyOccupied = slotDoc?.status === 'occupied' || slotDoc?.aiObservation?.occupied;
+  const hasTrackedSession = activeSessions.length > 0;
+  if (!ignoreUntrackedPhysical && physicallyOccupied && !hasTrackedSession
+    && startTime <= new Date(+now + 2 * 3600000)) {
     return { available: false, reason: 'OCCUPIED_PHYSICAL' };
   }
   if (overlappingBooking) return { available: false, reason: 'OVERLAPPING_BOOKING' };
@@ -154,10 +175,12 @@ async function quoteBookingSessionSettlement(booking, currentSession, asOf = new
   }
 
   const scheduledStart = new Date(earlyInfo.scheduledStartAtEntry || booking.scheduledStart);
-  const earlyFee = earlyInfo.tier === 'GRACE_15M' ? 0 : Number(earlyInfo.earlyFeeAmount || 0);
+  const isGraceTier = ['GRACE', 'GRACE_15M'].includes(earlyInfo.tier);
+  const earlyFee = isGraceTier ? 0 : Number(earlyInfo.earlyFeeAmount || 0);
 
-  // Within <= 15m grace window: anchor check-in to scheduledStart so grace entry is 0 VND
-  if (earlyInfo.tier === 'GRACE_15M') {
+  // Within the snapshotted grace window: anchor check-in to scheduledStart so
+  // free early entry remains 0 VND even if the live policy changes later.
+  if (isGraceTier) {
     const anchoredSession = {
       ...(currentSession.toObject ? currentSession.toObject() : currentSession),
       checkInTime: asOf >= scheduledStart ? scheduledStart : asOf,
@@ -199,7 +222,6 @@ async function quoteBookingSessionSettlement(booking, currentSession, asOf = new
 }
 
 module.exports = {
-  EARLY_GRACE_MINUTES,
   classifyEarlyArrival,
   quoteEarlyArrivalFee,
   checkSlotAvailabilityForWindow,

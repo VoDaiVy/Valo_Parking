@@ -139,7 +139,7 @@ const sessionSchema = new mongoose.Schema(
       isEarlyCheckIn: { type: Boolean, default: false },
       tier: {
         type: String,
-        enum: ['NONE', 'GRACE_15M', 'TIER_16_30', 'TIER_31_60', 'OVER_60M', 'CUSTOM'],
+        enum: ['NONE', 'GRACE', 'GRACE_15M', 'TIER_16_30', 'TIER_31_60', 'OVER_60M', 'CUSTOM'],
         default: 'NONE',
       },
       earlyMinutes: { type: Number, default: 0 },

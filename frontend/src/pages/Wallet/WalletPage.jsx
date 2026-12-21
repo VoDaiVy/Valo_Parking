@@ -566,9 +566,12 @@ function BalancePanel({ wallet, loading, onTopUp, onRefresh, refreshing }) {
     <div className="wallet-balance">
       <div className="pointer-events-none absolute right-0 top-0 h-80 w-80 rounded-full bg-yellow-500/10 blur-[100px]" />
       <div className="pointer-events-none absolute bottom-0 left-0 h-72 w-72 rounded-full bg-amber-500/10 blur-[90px]" />
+      <button type="button" onClick={onRefresh} className="wallet-balance-refresh flex h-11 w-11 items-center justify-center text-white/70 transition hover:text-white" title={t('walletPage.refresh')} aria-label={t('walletPage.refresh')}>
+        <RefreshCw className={'h-4 w-4 ' + (refreshing ? 'animate-spin' : '')} />
+      </button>
 
       <div className="wallet-balance-layout">
-        <div className="wallet-balance-heading flex items-start justify-between gap-4">
+        <div className="wallet-balance-heading">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-white/45">
               {t('walletPage.totalBalance')}
@@ -580,11 +583,6 @@ function BalancePanel({ wallet, loading, onTopUp, onRefresh, refreshing }) {
               <TrendingUp className="h-4 w-4 text-[#DCA11D]" />
               {wallet && !loading ? <AnimatedNumber value={displayMoney(wallet.monthlyTopUp)} /> : displayMoney(null)} {t('walletPage.topUpThisMonth')}
             </p>
-          </div>
-          <div>
-            <button type="button" onClick={onRefresh} className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 text-white/70 transition hover:bg-white/5 hover:text-white" title={t('walletPage.refresh')} aria-label={t('walletPage.refresh')}>
-              <RefreshCw className={'h-4 w-4 ' + (refreshing ? 'animate-spin' : '')} />
-            </button>
           </div>
         </div>
 
@@ -951,7 +949,16 @@ function AnalyticsPanel({ wallet, loading }) {
               <p className="wallet-activity-empty" role="status">{t('walletPage.activityEmptyRange', { period: t(`walletPage.ranges.${activityRange}`) })}</p>
             )}
             {activity.bars.map((item, index) => (
-              <div key={item.start} className="min-w-0 flex-1 text-center">
+              <div
+                key={item.start}
+                className={`min-w-0 flex-1 text-center ${
+                  index < Math.ceil(activity.bars.length / 3)
+                    ? "wallet-activity-slot-start"
+                    : index >= Math.floor(activity.bars.length * 2 / 3)
+                      ? "wallet-activity-slot-end"
+                      : ""
+                }`}
+              >
                 <div className="wallet-chart-track relative flex h-40 w-full items-end" tabIndex={0} aria-label={`${intervalLabel(item)}: ${formatMoney(item.spent + item.topUp)}`}>
                   <span className="wallet-chart-tooltip" role="tooltip">{intervalLabel(item)}<br />{formatMoney(item.spent + item.topUp)}</span>
                   <div className="wallet-chart-bar w-full rounded-t bg-gradient-to-t from-[#916509] via-[#e6ad18] to-[#ffda55]" style={{ height: `${item.height}%` }} />
@@ -1083,7 +1090,7 @@ function TopUpModal({ wallet, onClose, onStartPolling, onPolicyRequired }) {
             </p>
             <div className="wallet-topup-amount mt-2 flex items-baseline gap-3 border-b border-yellow-500/30 pb-3 transition-colors focus-within:border-yellow-300">
               <input
-                value={amount}
+                value={amount.replace(/\B(?=(\d{3})+(?!\d))/g, ".")}
                 onChange={(event) =>
                   setAmount(event.target.value.replace(/[^0-9]/g, ""))
                 }

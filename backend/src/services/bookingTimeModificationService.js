@@ -17,6 +17,7 @@ const EXTENSION_MINUTES = 30;
 const EXTENSION_STEP_MINUTES = 15;
 const EXTENSION_MAX_TOTAL_HOURS = 24;
 const EXTENSION_SLOT_BUFFER_MINUTES = 10;
+const ADJACENT_MERGE_OPERATION = 'ADJACENT_MERGE';
 
 async function assertBookingContinuation(booking, expectedPreviousEnd, end, now = new Date(), session = null) {
   const previousEnd = new Date(expectedPreviousEnd);
@@ -57,35 +58,81 @@ const calculateModifiedBookingPrice = ({ booking, parkingPrice }) => {
   };
 };
 
-const validateExtensionWindow = ({ booking, newEnd, expectedPreviousEnd, now = new Date() }) => {
+const validateExtensionWindow = ({
+  booking, newStart, newEnd, expectedPreviousStart, expectedPreviousEnd,
+  operation, adjacentStart, adjacentEnd, now = new Date(),
+}) => {
   if (!booking) fail('Booking not found', 404, 'BOOKING_NOT_FOUND');
   if (!['PAID', 'ACTIVE', 'PAUSED'].includes(booking.status)) {
     fail('This booking can no longer be extended.', 409, 'BOOKING_EXTENSION_STATUS_INVALID');
   }
+  const previousStart = new Date(booking.scheduledStart);
   const previousEnd = new Date(expectedPreviousEnd);
+  const start = newStart === undefined ? previousStart : new Date(newStart);
   const end = new Date(newEnd);
-  if (Number.isNaN(+previousEnd) || Number.isNaN(+end)) fail('Invalid extension time.', 400, 'BOOKING_EXTENSION_TIME_INVALID');
+  if ([previousStart, previousEnd, start, end].some((value) => Number.isNaN(+value))) {
+    fail('Invalid extension time.', 400, 'BOOKING_EXTENSION_TIME_INVALID');
+  }
+  if (expectedPreviousStart !== undefined
+    && +new Date(expectedPreviousStart) !== +previousStart) {
+    fail('The booking start time changed. Please request a new quote.', 409, 'BOOKING_CONTINUATION_CHANGED');
+  }
   if (+previousEnd !== +booking.scheduledEnd) {
     fail('The booking end time changed. Please request a new quote.', 409, 'BOOKING_CONTINUATION_CHANGED');
   }
-  if (now >= previousEnd) fail('The booking has already ended.', 409, 'BOOKING_CONTINUATION_ENDED');
-  if (+end - +previousEnd < EXTENSION_MINUTES * 60000) {
-    fail(`An extension must add at least ${EXTENSION_MINUTES} minutes.`, 400, 'BOOKING_EXTENSION_TOO_SHORT');
+  const append = +start === +previousStart && end > previousEnd;
+  const prepend = start < previousStart && +end === +previousEnd;
+  if (!append && !prepend) {
+    fail('The requested time must extend exactly one side of the booking.', 400, 'BOOKING_EXTENSION_TIME_INVALID');
   }
-  if ((end.getTime() / 60000) % EXTENSION_STEP_MINUTES !== 0) {
-    fail(`The new end time must use ${EXTENSION_STEP_MINUTES}-minute intervals.`, 400, 'BOOKING_EXTENSION_STEP_INVALID');
+  const direction = prepend ? 'PREPEND' : 'APPEND';
+  const isAdjacentMerge = operation === ADJACENT_MERGE_OPERATION;
+  if (isAdjacentMerge) {
+    const requestedStart = new Date(adjacentStart);
+    const requestedEnd = new Date(adjacentEnd);
+    const validAdjacentRange = !Number.isNaN(+requestedStart) && !Number.isNaN(+requestedEnd)
+      && requestedStart < requestedEnd
+      && (prepend
+        ? +requestedStart === +start && +requestedEnd === +previousStart
+        : +requestedStart === +previousEnd && +requestedEnd === +end);
+    if (!validAdjacentRange) {
+      fail('The booking ranges must touch exactly to be merged.', 400, 'ADJACENT_MERGE_NOT_CONTIGUOUS');
+    }
   }
-  if (+end - +booking.scheduledStart > EXTENSION_MAX_TOTAL_HOURS * 3600000) {
+  if (prepend && booking.status !== 'PAID') {
+    fail('Only a paid booking that has not started can be extended earlier.', 409, 'BOOKING_EXTENSION_STATUS_INVALID');
+  }
+  if (prepend && start <= now) {
+    fail('The earlier start time must still be in the future.', 409, 'BOOKING_CONTINUATION_STARTED');
+  }
+  if (append && now >= previousEnd) fail('The booking has already ended.', 409, 'BOOKING_CONTINUATION_ENDED');
+  const addedMilliseconds = prepend ? +previousStart - +start : +end - +previousEnd;
+  const minimumAddedMinutes = isAdjacentMerge ? EXTENSION_MINUTES
+    : prepend ? EXTENSION_STEP_MINUTES : EXTENSION_MINUTES;
+  if (addedMilliseconds < minimumAddedMinutes * 60000) {
+    fail(`The added time must be at least ${minimumAddedMinutes} minutes.`, 400, 'BOOKING_EXTENSION_TOO_SHORT');
+  }
+  const changedBoundary = prepend ? start : end;
+  if ((changedBoundary.getTime() / 60000) % EXTENSION_STEP_MINUTES !== 0) {
+    fail(`The new time must use ${EXTENSION_STEP_MINUTES}-minute intervals.`, 400, 'BOOKING_EXTENSION_STEP_INVALID');
+  }
+  if (+end - +start > EXTENSION_MAX_TOTAL_HOURS * 3600000) {
     fail(`A booking may not exceed ${EXTENSION_MAX_TOTAL_HOURS} hours.`, 400, 'BOOKING_EXTENSION_TOO_LONG');
   }
-  if (booking.status === 'PAID' && now > new Date(+booking.scheduledStart + BOOKING_LATE_CHECK_IN_MS)) {
+  if (append && booking.status === 'PAID' && now > new Date(+previousStart + BOOKING_LATE_CHECK_IN_MS)) {
     fail('The check-in window for the booking has ended.', 409, 'BOOKING_CONTINUATION_CHECK_IN_EXPIRED');
   }
-  return { previousEnd, end };
+  return { previousStart, previousEnd, start, end, direction, operation: isAdjacentMerge ? operation : null };
 };
 
-const assertExtensionState = async (booking, expectedPreviousEnd, end, now = new Date(), session = null) => {
-  const window = validateExtensionWindow({ booking, newEnd: end, expectedPreviousEnd, now });
+const assertExtensionState = async (
+  booking, expectedPreviousEnd, end, now = new Date(), session = null,
+  { newStart, expectedPreviousStart, operation, adjacentStart, adjacentEnd } = {},
+) => {
+  const window = validateExtensionWindow({
+    booking, newStart, newEnd: end, expectedPreviousStart, expectedPreviousEnd,
+    operation, adjacentStart, adjacentEnd, now,
+  });
   if (booking.status === 'ACTIVE' && !await Session.exists({
     bookingId: booking._id, status: 'active', checkOutTime: null,
   }).session(session)) {
@@ -96,47 +143,107 @@ const assertExtensionState = async (booking, expectedPreviousEnd, end, now = new
   return window;
 };
 
-const calculateExtensionParkingAmount = async ({ booking, previousEnd, end }) => {
-  const ownership = await findActiveSlotOwnership({
-    floorId: booking.floorId, slotCode: booking.parkingSlot, at: previousEnd,
+const calculateExtensionParkingQuote = async ({
+  booking, start, end, direction,
+  ownershipFinder = findActiveSlotOwnership,
+  priceCalculator = pricingEngine.calculatePrice,
+  pricingConfig,
+}) => {
+  const addedStart = direction === 'PREPEND' ? start : booking.scheduledEnd;
+  const addedEnd = direction === 'PREPEND' ? booking.scheduledStart : end;
+  const ownership = await ownershipFinder({
+    floorId: booking.floorId, slotCode: booking.parkingSlot, at: addedStart,
   });
   if (ownership && String(ownership.ownerId) === String(booking.userId)) {
-    const entitlementEnd = ownership.expireAt ? new Date(ownership.expireAt) : end;
-    if (entitlementEnd >= end) return 0;
-    const pricing = await pricingEngine.calculatePrice(
-      entitlementEnd > previousEnd ? entitlementEnd : previousEnd,
-      end
+    const entitlementEnd = ownership.expireAt ? new Date(ownership.expireAt) : addedEnd;
+    if (entitlementEnd >= addedEnd) return {
+      extraAmount: 0,
+      pricingBreakdown: {
+        basis: 'MEMBERSHIP_COVERAGE', dynamicMultiplier: 1,
+        marginalTariffPrice: 0, roundingStep: 1000, additionalCharge: 0,
+      },
+    };
+    const effectiveConfig = pricingConfig || await pricingEngine.getActivePricingConfig();
+    const pricing = await priceCalculator(
+      entitlementEnd > addedStart ? entitlementEnd : addedStart,
+      addedEnd,
+      true,
+      effectiveConfig,
     );
     const multiplier = Number(booking.paymentBreakdownSnapshot?.dynamicMultiplier || 1);
-    return Math.max(0, Math.ceil((pricing.finalTotal * multiplier) / 1000) * 1000);
+    const extraAmount = Math.max(0, Math.ceil((pricing.finalTotal * multiplier) / 1000) * 1000);
+    return {
+      extraAmount,
+      pricingBreakdown: {
+        basis: 'MEMBERSHIP_PARTIAL_COVERAGE',
+        currentTariffPrice: null,
+        mergedTariffPrice: null,
+        marginalTariffPrice: Number(pricing.finalTotal || 0),
+        dynamicMultiplier: multiplier,
+        roundingStep: 1000,
+        additionalCharge: extraAmount,
+      },
+    };
   }
   // Use the marginal price under the current tariff. Repricing both ranges with
   // the same config makes historical tariff changes cancel out, and avoids
   // charging the same time block twice when an extension stays inside it.
+  const effectiveConfig = pricingConfig || await pricingEngine.getActivePricingConfig();
   const [before, after] = await Promise.all([
-    pricingEngine.calculatePrice(booking.scheduledStart, previousEnd),
-    pricingEngine.calculatePrice(booking.scheduledStart, end),
+    priceCalculator(booking.scheduledStart, booking.scheduledEnd, true, effectiveConfig),
+    priceCalculator(start, end, true, effectiveConfig),
   ]);
   const multiplier = Number(booking.paymentBreakdownSnapshot?.dynamicMultiplier || 1);
   const marginal = Math.max(0, Number(after.finalTotal || 0) - Number(before.finalTotal || 0));
-  return Math.max(0, Math.ceil((marginal * multiplier) / 1000) * 1000);
+  const extraAmount = Math.max(0, Math.ceil((marginal * multiplier) / 1000) * 1000);
+  return {
+    extraAmount,
+    pricingBreakdown: {
+      basis: 'MARGINAL_CURRENT_TARIFF',
+      currentTariffPrice: Number(before.finalTotal || 0),
+      mergedTariffPrice: Number(after.finalTotal || 0),
+      marginalTariffPrice: marginal,
+      dynamicMultiplier: multiplier,
+      roundingStep: 1000,
+      additionalCharge: extraAmount,
+      voucherReapplied: false,
+      servicesRepriced: false,
+    },
+  };
 };
 
-const quoteBookingExtension = async ({ booking, userId, newEnd, expectedPreviousEnd, now = new Date() }) => {
-  const { previousEnd, end } = await assertExtensionState(booking, expectedPreviousEnd, newEnd, now);
-  const extraAmount = await calculateExtensionParkingAmount({ booking, previousEnd, end });
+const calculateExtensionParkingAmount = async (options) => (
+  await calculateExtensionParkingQuote(options)
+).extraAmount;
+
+const quoteBookingExtension = async ({
+  booking, userId, newStart, newEnd, expectedPreviousStart, expectedPreviousEnd,
+  operation, adjacentStart, adjacentEnd, now = new Date(),
+}) => {
+  const window = await assertExtensionState(
+    booking, expectedPreviousEnd, newEnd, now, null,
+    { newStart, expectedPreviousStart, operation, adjacentStart, adjacentEnd },
+  );
+  const { previousStart, previousEnd, start, end, direction } = window;
+  const parkingQuote = await calculateExtensionParkingQuote({ booking, start, end, direction });
+  const { extraAmount, pricingBreakdown } = parkingQuote;
   const wallet = extraAmount > 0 ? await walletService.getOrCreateWallet(userId) : null;
   const walletBalance = Number(wallet?.balance || 0);
   return {
+    direction,
+    operation: window.operation,
+    previousStart,
     previousEnd,
+    newStart: start,
     newEnd: end,
     extraAmount,
     refundAmount: 0,
     newPrice: Number(booking.prepaidAmount || 0) + extraAmount,
     walletBalance,
     hasEnoughBalance: walletBalance >= extraAmount,
-    durationHours: (+end - +booking.scheduledStart) / 3600000,
-    bufferMinutes: EXTENSION_SLOT_BUFFER_MINUTES,
+    durationHours: (+end - +start) / 3600000,
+    bufferMinutes: window.operation === ADJACENT_MERGE_OPERATION ? 0 : EXTENSION_SLOT_BUFFER_MINUTES,
+    pricingBreakdown,
   };
 };
 
@@ -242,6 +349,9 @@ module.exports = {
   calculateModifiedBookingPrice, quoteBookingTimeModification, supportsBookingTimeModification,
   assertBookingContinuation, BOOKING_LATE_CHECK_IN_MS,
   validateExtensionWindow, assertExtensionState, quoteBookingExtension,
+  calculateExtensionParkingAmount,
+  calculateExtensionParkingQuote,
   EXTENSION_MINUTES, EXTENSION_STEP_MINUTES, EXTENSION_MAX_TOTAL_HOURS,
   EXTENSION_SLOT_BUFFER_MINUTES,
+  ADJACENT_MERGE_OPERATION,
 };

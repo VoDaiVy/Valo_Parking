@@ -118,10 +118,11 @@ export const getBookingCancellationQuote = (bookingId) =>
     headers: authHeader(),
   });
 
-export const checkInBooking = (bookingId) =>
+export const checkInBooking = (bookingId, payload = {}) =>
   apiFetch(`/bookings/${bookingId}/check-in`, {
     method: 'POST',
     headers: authHeader(),
+    body: JSON.stringify(payload),
   });
 
 export const checkOutBooking = (bookingId) =>
@@ -168,8 +169,13 @@ export const quoteBookingTimeModification = (bookingId, payload) =>
 // Retry only the read-only quote and carry its accepted source into confirmation.
 export async function quoteManualBookingContinuation(bookingId, times) {
   const payload = {
+    ...(times.newStart ? { newStart: times.newStart } : {}),
     newEnd: times.newEnd,
+    ...(times.expectedPreviousStart ? { expectedPreviousStart: times.expectedPreviousStart } : {}),
     expectedPreviousEnd: times.expectedPreviousEnd,
+    ...(times.operation ? { operation: times.operation } : {}),
+    ...(times.adjacentStart ? { adjacentStart: times.adjacentStart } : {}),
+    ...(times.adjacentEnd ? { adjacentEnd: times.adjacentEnd } : {}),
     idempotencyKey: globalThis.crypto?.randomUUID?.()
       || `extension-${bookingId}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
   };
