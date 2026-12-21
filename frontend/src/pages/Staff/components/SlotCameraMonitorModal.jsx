@@ -140,6 +140,7 @@ export default function SlotCameraMonitorModal({
   keepAliveInBackground = false,
   onAutoScanChange = null,
   captureSnapshotRef = null,
+  onBackgroundViolation = null,
 }) {
   const [selectedFloorId, setSelectedFloorId] = useState(currentFloorId || (floors[0]?._id ?? null));
   const [mode, setMode] = useState('monitor'); // 'monitor' | 'calibrate'
@@ -1034,6 +1035,13 @@ export default function SlotCameraMonitorModal({
         setActiveAiEngine(data.model);
       }
 
+      if (data.aiServiceOffline || (!response.ok && data.message)) {
+        if (isOpen) {
+          toast.error(data.message || 'AI Vision Service (port 8000) is offline or unreachable.', { id: 'ai-service-offline' });
+        }
+        return;
+      }
+
       // Check 1: Camera Misalignment (looking at user face or wall)
       if (data.isCameraMisaligned) {
         let msg = data.warningMessage || 'Camera angle is misaligned or not facing the parking lot!';
@@ -1134,6 +1142,14 @@ export default function SlotCameraMonitorModal({
           lastAlertedViolationsRef.current = vKey;
           playAlertSound('violation');
           if (!isOpen) {
+            if (onBackgroundViolation) {
+              onBackgroundViolation({
+                violations: activeViolations,
+                floorId: activeFloor?._id || null,
+                floorName: activeFloor?.name || 'Parking Floor',
+                detectedAt: new Date().toISOString(),
+              });
+            }
             const first = activeViolations[0];
             const plateInfo = first.plate || first.detectedPlate || first.expectedPlate || '';
             toast.error(
@@ -1151,7 +1167,7 @@ export default function SlotCameraMonitorModal({
       isScanningRef.current = false;
       setIsScanning(false);
     }
-  }, [activeFloor, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, playAlertSound, cameraRotation, isOpen]);
+  }, [activeFloor, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, onBackgroundViolation, playAlertSound, cameraRotation, isOpen]);
 
   // Auto-switch floor when AI detects camera is pointing at another floor
   const handleAutoSwitchFloor = useCallback((targetFloorNumber, targetFloorName) => {

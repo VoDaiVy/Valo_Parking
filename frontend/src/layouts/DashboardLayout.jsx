@@ -18,6 +18,7 @@ import { getIssueReportLink, getSafeStaffDeepLink } from "../utils/staffDeepLink
 import ValoAICopilot from "../features/valo-ai/components/ValoAICopilot";
 import { getSafeCustomerNotificationLink } from "../utils/notificationLinks";
 import RealtimeGateSpotlightModal from '../components/staff/RealtimeGateSpotlightModal';
+import RealtimeLotAlertModal from '../components/staff/RealtimeLotAlertModal';
 import SlotCameraMonitorModal from '../pages/Staff/components/SlotCameraMonitorModal';
 import { StaffCameraProvider, useStaffCamera } from '../contexts/StaffCameraContext';
 import { scopeAdminTypography } from './adminTypography';
@@ -880,6 +881,9 @@ function DashboardLayoutInner() {
       {/* Realtime Gate Spotlight Live Modal (Staff only) */}
       {role === 'staff' && <RealtimeGateSpotlightModal />}
 
+      {/* Realtime Parking Lot Background Alert Popup (Staff/Admin when Auto-Scan 8s finds violations on another tab) */}
+      {(role === 'staff' || role === 'admin') && <RealtimeLotAlertModal />}
+
       {/* Global Parking Lot AI Surveillance Camera (persists 8s Auto-Scan across all Staff/Admin tabs) */}
       {(role === 'staff' || role === 'admin') && (staffCamera?.lotModalOpen || staffCamera?.lotAutoScanEnabled) && (
         <SlotCameraMonitorModal
@@ -893,6 +897,9 @@ function DashboardLayoutInner() {
           captureSnapshotRef={staffCamera?.lotCaptureSnapshotRef}
           onSlotStatusUpdate={(results, floorId) => {
             staffCamera?.updateLotScanResults?.(results, floorId);
+          }}
+          onBackgroundViolation={(alertPayload) => {
+            staffCamera?.setLotBackgroundAlert?.(alertPayload);
           }}
           onCheckoutSlot={(sessionOrSlot) => {
             staffCamera?.setLotCheckoutRequest?.(sessionOrSlot);

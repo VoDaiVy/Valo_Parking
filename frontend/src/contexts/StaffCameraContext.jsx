@@ -31,6 +31,7 @@ export function StaffCameraProvider({ children }) {
   const [lotActiveSessions, setLotActiveSessions] = useState([]);
   const [lotFloorAiStatusesMap, setLotFloorAiStatusesMap] = useState({});
   const [lotCheckoutRequest, setLotCheckoutRequest] = useState(null);
+  const [lotBackgroundAlert, setLotBackgroundAlert] = useState(null);
   const [lotAutoScanEnabled, setLotAutoScanEnabled] = useState(() => {
     try {
       return localStorage.getItem('valo_parking_lot_auto_scan') === 'true';
@@ -763,6 +764,8 @@ export function StaffCameraProvider({ children }) {
         lotCaptureSnapshotRef,
         lotCheckoutRequest,
         setLotCheckoutRequest,
+        lotBackgroundAlert,
+        setLotBackgroundAlert,
         openLotCameraModal,
         closeLotCameraModal,
         setLotContextData,
