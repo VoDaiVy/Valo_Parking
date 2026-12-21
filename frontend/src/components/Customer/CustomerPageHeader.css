@@ -1,0 +1,10 @@
+.customer-page-header{display:flex;align-items:center;justify-content:space-between;gap:20px;min-width:0;text-align:left}
+.customer-page-header__heading{display:flex;align-items:center;gap:16px;min-width:0}
+.customer-page-header__icon{display:flex;align-items:center;justify-content:center;width:56px;height:56px;flex-shrink:0;border-radius:16px;border:1px solid #eab30840;background:#eab3081a;color:#facc15;box-shadow:0 0 20px #eab3081f}
+.customer-page-header .customer-page-header__title{margin:0;color:#fff;font-size:32px;font-weight:900;line-height:1.2;letter-spacing:-.03em;overflow-wrap:anywhere}
+.customer-page-header .customer-page-header__description{margin:4px 0 0;color:#afc2d8b3;font-size:14px;font-weight:500;line-height:24px;overflow-wrap:anywhere}
+.customer-page-header__actions{display:flex;justify-content:flex-end;flex-shrink:0;max-width:100%}
+.customer-page-header__actions>div{flex-wrap:wrap;justify-content:flex-end;max-width:100%}
+.customer-page-header__actions button{max-width:100%;white-space:normal}
+@media(min-width:640px) and (max-width:900px){.customer-page-header{flex-wrap:wrap}.customer-page-header__actions{flex:0 1 auto}}
+@media(max-width:639px){.customer-page-header{align-items:stretch;flex-direction:column;gap:16px}.customer-page-header .customer-page-header__title{font-size:28px}.customer-page-header__actions{align-self:flex-end}}

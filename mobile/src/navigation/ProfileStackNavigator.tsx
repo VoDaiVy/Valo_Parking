@@ -15,6 +15,7 @@ import { BookingListScreen }       from '../screens/booking/BookingListScreen';
 import { BookingDetailScreen }     from '../screens/booking/BookingDetailScreen';
 import type { ProfileStackParamList } from './types';
 import { TelegramSettingsScreen } from '../screens/profile/TelegramSettingsScreen';
+import { ViolationsScreen } from '../screens/profile/ViolationsScreen';
 
 const Stack = createNativeStackNavigator<ProfileStackParamList>();
 
@@ -36,6 +37,7 @@ export const ProfileStackNavigator = () => (
     <Stack.Screen name="EditVehicle"     component={EditVehicleScreen} />
     <Stack.Screen name="Services"        component={ServiceListScreen} />
     <Stack.Screen name="Policies"        component={PoliciesListScreen} />
+    <Stack.Screen name="Violations" component={ViolationsScreen} />
     <Stack.Screen name="PolicyDetail"    component={PolicyDetailScreen} />
     <Stack.Screen name="ParkingHistory"  component={ParkingHistoryScreen} />
     <Stack.Screen name="BookingList"     component={BookingListScreen} />

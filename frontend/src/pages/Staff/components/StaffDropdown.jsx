@@ -22,7 +22,7 @@ export default function StaffDropdown({
   const verticalPosition = placement === 'top' ? 'bottom-full mb-2' : 'mt-2';
 
   return (
-    <Menu as="div" className={`relative z-40 inline-block min-w-0 text-left ${className}`}>
+    <Menu as="div" className={`staff-dropdown relative z-40 inline-block min-w-0 text-left ${className}`}>
       {({ open }) => (
         <>
           <Menu.Button

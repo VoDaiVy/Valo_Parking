@@ -1,7 +1,7 @@
 import {
   ShieldCheck, Sparkles, RefreshCw, CheckCircle2, AlertTriangle,
   PauseCircle, User, Zap, ChevronRight, AlertCircle, Check,
-  Loader2, Maximize2, Wallet, Banknote
+  Loader2, Maximize2, Wallet, Banknote, X
 } from 'lucide-react';
 import { normalizeLicensePlate, formatLicensePlateDisplay } from '../../../utils/licensePlate';
 import LaneCameraPreview from '../../../components/LaneCameraPreview';
@@ -79,7 +79,8 @@ export function EntryLaneConsole({
         ctrl.activeMapBookings,
         ctrl.activeHoldsList,
         ctrl.verifyData,
-        otherSelectedSlotKey
+        otherSelectedSlotKey,
+        ctrl.plate
       )
     )
     .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
@@ -90,10 +91,14 @@ export function EntryLaneConsole({
 
   return (
     <>
-      <div className="mt-4 space-y-3 rounded-xl border border-white/10 bg-[#161618] p-4">
-        <div className="grid grid-cols-2 gap-3">
+      <div className="mt-4 space-y-4">
+        <h3 className="flex items-center gap-2 text-xs font-semibold leading-5 text-white/80">
+          <User size={14} aria-hidden="true" className="text-emerald-400/80" />
+          <span>{t('gateControlUi.vehicleInformation', { defaultValue: 'Vehicle Information' })}</span>
+        </h3>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="text-[10px] font-black uppercase text-white/40">{t('gateControlUi.detectedPlate')}</label>
+            <label className="text-xs font-medium capitalize leading-5 text-white/75">{t('gateControlUi.detectedPlate')}</label>
             <div className="relative mt-1">
               <input
                 type="text"
@@ -117,13 +122,13 @@ export function EntryLaneConsole({
                   }
                 }}
                 placeholder={t('gateControlUi.platePlaceholder')}
-                className="w-full rounded-lg border border-white/15 bg-black/60 px-3 py-2 text-sm font-black tracking-wider text-emerald-400 placeholder:text-white/20 focus:border-emerald-400 focus:outline-none"
+                className="h-10 w-full rounded-[8px] border border-white/15 bg-[#0d1117] px-3 text-sm font-semibold tracking-wide text-emerald-300 placeholder:font-normal placeholder:text-white/45 transition-colors duration-200 focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/10"
               />
             </div>
           </div>
 
           <div>
-            <label className="text-[10px] font-black uppercase text-white/40">
+            <label className="text-xs font-medium capitalize leading-5 text-white/75">
               {t('gateControlUi.phoneNumber')}{' '}
               {!ctrl.verifyData?.isMonthly &&
                 !ctrl.verifyData?.hasPreBooking &&
@@ -153,7 +158,7 @@ export function EntryLaneConsole({
                   ? 'Guest phone (required)'
                   : t('gateControlUi.customerPhoneOptional')
               }
-              className="mt-1 w-full rounded-lg border border-white/15 bg-black/60 px-3 py-2 text-sm font-medium text-white placeholder:text-white/20 focus:border-emerald-400 focus:outline-none"
+              className="mt-1 h-10 w-full rounded-[8px] border border-white/15 bg-[#0d1117] px-3 text-sm font-normal text-white/90 placeholder:text-white/45 transition-colors duration-200 focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/10"
             />
           </div>
         </div>
@@ -340,11 +345,12 @@ export function EntryLaneConsole({
 
         {/* Slot & Floor Assignment */}
         <div className="space-y-2.5 pt-1">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="text-[10px] font-black uppercase text-white/40">{t('gateControlUi.parkingFloor')}</label>
+              <label className="text-xs font-medium capitalize leading-5 text-white/75">{t('gateControlUi.parkingFloor')}</label>
               <select
                 value={ctrl.floorId}
+                disabled={Boolean(ctrl.verifyData?.isActive)}
                 onChange={(e) => {
                   const nextFloorId = e.target.value;
                   ctrl.setFloorId(nextFloorId);
@@ -359,7 +365,8 @@ export function EntryLaneConsole({
                   }
                   ctrl.setSlotPickerOpen(true);
                 }}
-                className="mt-1 w-full rounded-lg border border-white/15 bg-black/60 px-3 py-2 text-xs font-semibold text-white focus:outline-none"
+                aria-label={t('gateControlUi.parkingFloor')}
+                className="mt-1 h-10 w-full cursor-pointer rounded-[8px] border border-white/15 bg-[#0d1117] px-3 text-sm font-normal text-white/90 [color-scheme:dark] transition-colors duration-200 focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/10 [&_option]:bg-[#111820] [&_option]:text-white"
               >
                 {floors.map(f => (
                   <option key={f._id} value={f._id}>{formatFloorName(f.name || f.floorNumber)}</option>
@@ -368,8 +375,10 @@ export function EntryLaneConsole({
             </div>
 
             <div>
-              <label className="text-[10px] font-black uppercase text-white/40">{t('gateControlUi.parkingSlot')}</label>
+              <label className="text-xs font-medium capitalize leading-5 text-white/75">{t('gateControlUi.parkingSlot')}</label>
               <button
+                aria-expanded={ctrl.slotPickerOpen}
+                disabled={Boolean(ctrl.verifyData?.isActive)}
                 type="button"
                 onClick={() => {
                   const nextOpen = !ctrl.slotPickerOpen;
@@ -378,11 +387,11 @@ export function EntryLaneConsole({
                     ctrl.fetchFloorSlotOptions(ctrl.floorId);
                   }
                 }}
-                className={`mt-1 w-full flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition ${ctrl.slotPickerOpen
-                  ? 'border-emerald-400/60 bg-emerald-500/10 text-emerald-300'
+                className={`mt-1 h-10 w-full flex items-center justify-between gap-2 rounded-[8px] border px-3 text-sm font-normal transition-colors duration-200 focus-visible:border-emerald-400/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/10 ${ctrl.slotPickerOpen
+                  ? 'border-emerald-400/50 bg-[#0d1117] text-emerald-300'
                   : ctrl.slotCode
-                    ? 'border-emerald-500/40 bg-black/60 text-emerald-400 hover:border-emerald-400/60'
-                    : 'border-white/15 bg-black/60 text-white/60 hover:border-white/30 hover:text-white'
+                    ? 'border-emerald-500/30 bg-[#0d1117] text-emerald-300 hover:border-emerald-400/50'
+                    : 'border-white/15 bg-[#0d1117] text-white/70 hover:border-white/30 hover:text-white'
                   }`}
               >
                 <span className="flex items-center gap-1.5 truncate">
@@ -401,7 +410,7 @@ export function EntryLaneConsole({
                       )}
                     </>
                   ) : (
-                    <span className="font-semibold text-white/40">
+                    <span className="font-normal text-white/50">
                       {t('gateControlUi.selectSlot', { count: availableSlotsList.length })}
                     </span>
                   )}
@@ -422,15 +431,16 @@ export function EntryLaneConsole({
           )}
 
           {ctrl.slotPickerOpen && (
-            <div className="rounded-xl border border-white/15 bg-[#0d0d0f] p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-2.5 rounded-xl border border-white/15 bg-[#111820] p-3 [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-emerald-400">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => ctrl.setSlotFilterMode('available')}
-                    className={`rounded-md px-2.5 py-1 text-[10px] font-bold transition ${ctrl.slotFilterMode === 'available'
-                      ? 'bg-emerald-500 text-black'
-                      : 'bg-white/5 text-white/60 hover:bg-white/10 hover:text-white'
+                    aria-pressed={ctrl.slotFilterMode === 'available'}
+                    className={`border-b-2 px-2 py-2 text-xs font-medium transition-colors ${ctrl.slotFilterMode === 'available'
+                      ? 'border-emerald-400 text-emerald-300'
+                      : 'border-transparent text-white/50 hover:text-white'
                       }`}
                   >
                     Available ({availableSlotsList.length})
@@ -438,9 +448,10 @@ export function EntryLaneConsole({
                   <button
                     type="button"
                     onClick={() => ctrl.setSlotFilterMode('all')}
-                    className={`rounded-md px-2.5 py-1 text-[10px] font-bold transition ${ctrl.slotFilterMode === 'all'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-white/5 text-white/60 hover:bg-white/10 hover:text-white'
+                    aria-pressed={ctrl.slotFilterMode === 'all'}
+                    className={`border-b-2 px-2 py-2 text-xs font-medium transition-colors ${ctrl.slotFilterMode === 'all'
+                      ? 'border-emerald-400 text-emerald-300'
+                      : 'border-transparent text-white/50 hover:text-white'
                       }`}
                   >
                     All Slots ({classifiedSlots.length})
@@ -452,18 +463,20 @@ export function EntryLaneConsole({
                     type="button"
                     onClick={() => ctrl.floorId && ctrl.fetchFloorSlotOptions(ctrl.floorId)}
                     disabled={ctrl.isLoadingFloorSlots}
-                    className="flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-semibold text-white/70 hover:text-white disabled:opacity-50"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/60 transition-colors hover:bg-white/5 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-label={t('gateControlUi.refresh')}
                     title="Refresh live slot availability"
                   >
-                    <RefreshCw size={11} className={ctrl.isLoadingFloorSlots ? 'animate-spin' : ''} />
-                    <span>{t('gateControlUi.refresh')}</span>
+                    <RefreshCw size={14} aria-hidden="true" className={ctrl.isLoadingFloorSlots ? 'animate-spin' : ''} />
                   </button>
                   <button
                     type="button"
                     onClick={() => ctrl.setSlotPickerOpen(false)}
-                    className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-semibold text-white/60 hover:text-white"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/60 transition-colors hover:bg-white/5 hover:text-white"
+                    title="Close parking spaces"
+                    aria-label="Close parking spaces"
                   >
-                    Close
+                    <X size={14} aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -480,23 +493,23 @@ export function EntryLaneConsole({
                     : 'No free slots on this floor right now. Switch to "All Slots" to inspect occupied/VIP spots or choose another floor.'}
                 </div>
               ) : (
-                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-1">
+                <div className="grid max-h-56 grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3 lg:grid-cols-4">
                   {visibleSlots.map((item) => {
                     const isSelected = normalizeSlotCodeLocal(ctrl.slotCode) === item.code;
                     const cardTheme = !item.selectable
                       ? item.state === 'vip_reserved'
-                        ? 'border-purple-500/25 bg-purple-500/5 text-purple-200/70 opacity-75 cursor-not-allowed'
+                        ? 'border-white/10 bg-[#161d25] text-white/65 opacity-75 cursor-not-allowed'
                         : item.state === 'booked' || item.state === 'held'
-                          ? 'border-amber-500/25 bg-amber-500/5 text-amber-200/70 opacity-75 cursor-not-allowed'
+                          ? 'border-white/10 bg-[#161d25] text-white/65 opacity-75 cursor-not-allowed'
                           : item.state === 'occupied'
-                            ? 'border-red-500/25 bg-red-500/5 text-red-200/70 opacity-75 cursor-not-allowed'
+                            ? 'border-white/10 bg-[#161d25] text-white/65 opacity-75 cursor-not-allowed'
                             : 'border-white/10 bg-white/[0.03] text-white/40 opacity-65 cursor-not-allowed'
                       : isSelected
-                        ? 'border-emerald-400 bg-emerald-500/20 text-white shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                        ? 'border-emerald-400/70 bg-emerald-500/10 text-white'
                         : item.state === 'assigned'
-                          ? 'border-sky-400/50 bg-sky-500/15 text-sky-100 hover:border-sky-300'
+                          ? 'border-white/15 bg-[#161d25] text-white/85 hover:border-emerald-400/50'
                           : item.isVipSlot
-                            ? 'border-amber-400/35 bg-amber-500/10 text-amber-100 hover:border-amber-300 hover:bg-amber-500/15'
+                            ? 'border-white/15 bg-[#161d25] text-white/85 hover:border-emerald-400/50 hover:bg-white/5'
                             : 'border-emerald-500/25 bg-emerald-500/5 text-white hover:border-emerald-400/60 hover:bg-emerald-500/10';
 
                     return (
@@ -508,7 +521,8 @@ export function EntryLaneConsole({
                           ctrl.setSlotCode(item.rawCode || item.code);
                           ctrl.setSlotPickerOpen(false);
                         }}
-                        className={`rounded-lg border p-2 text-left transition flex flex-col justify-between gap-1 ${cardTheme}`}
+                        aria-pressed={isSelected}
+                        className={`rounded-[8px] border p-2.5 text-left transition-colors flex flex-col justify-between gap-1.5 ${cardTheme}`}
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span className="text-xs font-black tracking-wide truncate">{item.code}</span>
@@ -527,7 +541,8 @@ export function EntryLaneConsole({
                           </div>
                         </div>
                         <div className="space-y-0.5">
-                          <p className="text-[9px] font-bold uppercase tracking-wider opacity-90 truncate">
+                          <p className={`flex items-center gap-1.5 text-[10px] font-medium leading-4 ${item.state === 'occupied' ? 'text-red-300' : item.state === 'booked' || item.state === 'held' ? 'text-amber-300' : item.state === 'vip_reserved' ? 'text-purple-300' : item.state === 'assigned' ? 'text-sky-300' : item.selectable ? 'text-emerald-300' : 'text-white/45'}`}>
+                            <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
                             {item.statusLabel}
                           </p>
                           <p className="text-[9px] opacity-65 truncate" title={item.detail}>
@@ -546,11 +561,11 @@ export function EntryLaneConsole({
 
       {/* Entry Action Buttons */}
       <div className="mt-4 flex flex-col gap-2.5">
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,35fr)_minmax(0,65fr)] sm:gap-2.5">
           <button
             type="button"
             onClick={onOpenAiAssistant}
-            className="flex items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-gradient-to-r from-amber-400/15 to-yellow-500/15 py-3 text-xs font-bold text-amber-300 hover:bg-amber-400 hover:text-black transition shadow-sm active:scale-95 cursor-pointer"
+            className="flex h-11 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-[8px] px-2 text-xs font-semibold leading-4 text-amber-400 transition-[background-color,color,transform] duration-200 hover:bg-amber-400/10 hover:text-amber-300 active:translate-y-px active:bg-amber-400/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 [&>svg]:shrink-0"
           >
             <Sparkles size={15} className="text-amber-400" />
             <span>{t('gateControlUi.aiAssistant')}</span>
@@ -560,7 +575,7 @@ export function EntryLaneConsole({
             type="button"
             onClick={() => ctrl.checkIn()}
             disabled={ctrl.isCheckingIn || !ctrl.plate || ctrl.verifyData?.isActive}
-            className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 text-xs font-black text-black hover:brightness-110 disabled:opacity-50 transition shadow-lg shadow-emerald-500/20 active:scale-95 cursor-pointer"
+            className="flex h-11 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-[8px] bg-emerald-600 px-3 text-xs font-semibold leading-4 text-white transition-[background-color,transform] duration-200 enabled:hover:bg-emerald-500 enabled:active:translate-y-px enabled:active:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 [&>svg]:shrink-0"
           >
             {ctrl.isCheckingIn ? <Loader2 size={15} className="animate-spin" /> : <Zap size={15} />}
             <span>{t('gateControlUi.checkinOpen')}</span>
@@ -591,10 +606,14 @@ export function ExitLaneConsole({
 
   return (
     <>
-      <div className="mt-4 space-y-3 rounded-xl border border-white/10 bg-[#161618] p-4">
-        <div className="grid grid-cols-2 gap-3">
+      <div className="mt-4 space-y-4">
+        <h3 className="flex items-center gap-2 text-xs font-semibold leading-5 text-white/80">
+          <User size={14} aria-hidden="true" className="text-sky-400/80" />
+          <span>{t('gateControlUi.vehicleInformation', { defaultValue: 'Vehicle Information' })}</span>
+        </h3>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="text-[10px] font-black uppercase text-white/40">Verified License Plate</label>
+            <label className="text-xs font-medium leading-5 text-white/75">Verified License Plate</label>
             <div className="relative mt-1">
               <input
                 type="text"
@@ -618,13 +637,13 @@ export function ExitLaneConsole({
                   }
                 }}
                 placeholder="e.g. 43AB-091.91"
-                className="w-full rounded-lg border border-white/15 bg-black/60 px-3 py-2 text-sm font-black tracking-wider text-sky-400 placeholder:text-white/20 focus:border-sky-400 focus:outline-none"
+                className="h-10 w-full rounded-[8px] border border-white/15 bg-[#0d1117] px-3 text-sm font-semibold tracking-wide text-sky-300 placeholder:font-normal placeholder:text-white/45 transition-colors duration-200 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/10"
               />
             </div>
           </div>
 
           <div>
-            <label className="text-[10px] font-black uppercase text-white/40">Active Vehicles in Lot ({activeSessionsList.length})</label>
+            <label className="text-xs font-medium leading-5 text-white/75">Active Vehicles in Lot ({activeSessionsList.length})</label>
             <div className="relative mt-1">
               <select
                 value={activeSessionsList.find(s => normalizeLicensePlate(s.licensePlate) === normalizeLicensePlate(ctrl.plate))?.licensePlate || ''}
@@ -638,7 +657,8 @@ export function ExitLaneConsole({
                     ctrl.reset();
                   }
                 }}
-                className="w-full rounded-lg border border-white/15 bg-black/60 px-3 py-2 text-xs font-bold text-sky-300 focus:border-sky-400 focus:outline-none cursor-pointer truncate"
+                aria-label="Active Vehicles in Lot"
+                className="h-10 w-full cursor-pointer rounded-[8px] border border-white/15 bg-[#0d1117] px-3 text-sm font-normal text-sky-300 [color-scheme:dark] transition-colors duration-200 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/10 [&_option]:bg-[#111820] [&_option]:text-white"
               >
                 <option value="">-- Choose active vehicle --</option>
                 {activeSessionsList.map(s => {
@@ -660,7 +680,7 @@ export function ExitLaneConsole({
         {ctrl.statusInfo && !ctrl.statusInfo.found && (
           <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-200 flex items-center gap-2">
             <AlertCircle size={14} className="shrink-0 text-red-400" />
-            <span>No active parking session found for plate <strong>{formatLicensePlateDisplay(ctrl.plate)}</strong> inside the lot.</span>
+            <span>{ctrl.statusInfo.message || `Unable to prepare checkout for ${formatLicensePlateDisplay(ctrl.plate)}. Refresh the session and retry.`}</span>
           </div>
         )}
       </div>
@@ -861,6 +881,14 @@ export function ExitLaneConsole({
           </div>
 
           {/* 5. Payment Methods & Cash Collection */}
+          {Number(ctrl.invoiceData.violationAmount || 0) > 0 && <div className="space-y-2 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-sm">
+            <p className="flex justify-between gap-3 text-slate-300"><span>Parking fee</span><strong>{formatGateCurrency(ctrl.invoiceData.parkingAmountToPay || 0)}</strong></p>
+            {(ctrl.invoiceData.violationCharges || []).map(charge => <div key={charge.violationId} className="text-amber-300"><p className="flex justify-between gap-3"><span>{charge.title}</span><strong>{formatGateCurrency(charge.amount)}</strong></p>
+              {charge.rateBasisPoints && <p className="mt-1 text-xs text-slate-400">{charge.rateBasisPoints / 100}% × {formatGateCurrency(charge.calculationSnapshot?.parkingFeeBase?.amount || 0)}</p>}
+            </div>)}
+            <p className="flex justify-between gap-3 border-t border-white/10 pt-2 text-white"><span>Total to collect</span><strong>{formatGateCurrency(ctrl.invoiceData.totalAmount)}</strong></p>
+            <p className="text-xs leading-relaxed text-slate-400">Cash confirmation will close an unpaid checkout QR first. If bank payment is already received, verify that payment instead.</p>
+          </div>}
           {ctrl.invoiceData.totalAmount > 0 ? (
             <div className="space-y-2">
               {ctrl.invoiceData.canAutoPay && (
@@ -938,7 +966,7 @@ export function ExitLaneConsole({
                         {formatGateCurrency(Number(ctrl.cashReceivedAmount) - Number(ctrl.invoiceData.totalAmount))}
                       </span>
                     </div>
-                    {Number(ctrl.cashReceivedAmount) > Number(ctrl.invoiceData.totalAmount) && ctrl.invoiceData.hasWallet && (
+                    {Number(ctrl.cashReceivedAmount) > Number(ctrl.invoiceData.totalAmount) && ctrl.invoiceData.hasWallet && !Number(ctrl.invoiceData.violationAmount || 0) && (
                       <label className="flex items-center gap-1 cursor-pointer text-[10px] text-cyan-200">
                         <input
                           type="checkbox"
@@ -1014,11 +1042,11 @@ export function ExitLaneConsole({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,35fr)_minmax(0,65fr)] sm:gap-2.5">
           <button
             type="button"
             onClick={onOpenAiAssistant}
-            className="flex items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-gradient-to-r from-amber-400/15 to-yellow-500/15 py-3 text-xs font-bold text-amber-300 hover:bg-amber-400 hover:text-black transition shadow-sm active:scale-95 cursor-pointer"
+            className="flex h-11 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-[8px] px-2 text-xs font-semibold leading-4 text-amber-400 transition-[background-color,color,transform] duration-200 hover:bg-amber-400/10 hover:text-amber-300 active:translate-y-px active:bg-amber-400/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 [&>svg]:shrink-0"
           >
             <Sparkles size={15} className="text-amber-400" />
             <span>{t('gateControlUi.aiAssistant')}</span>
@@ -1035,7 +1063,7 @@ export function ExitLaneConsole({
                   && !ctrl.invoiceData.canAutoPay
                   && Number(ctrl.cashReceivedAmount || ctrl.invoiceData.totalAmount) < Number(ctrl.invoiceData.totalAmount))
               }
-              className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 py-3 text-xs font-black text-black hover:brightness-110 disabled:opacity-50 transition shadow-lg shadow-sky-500/20 active:scale-95 cursor-pointer"
+              className="flex h-11 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-[8px] bg-sky-600 px-3 text-xs font-semibold leading-4 text-white transition-[background-color,transform] duration-200 enabled:hover:bg-sky-500 enabled:active:translate-y-px enabled:active:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 [&>svg]:shrink-0"
             >
               {ctrl.isCheckingOut ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
               <span>
@@ -1047,7 +1075,7 @@ export function ExitLaneConsole({
               </span>
             </button>
           ) : (
-            <div className="flex items-center justify-center rounded-xl bg-white/5 border border-white/10 px-2 py-3 text-[11px] font-semibold text-white/50 text-center">
+            <div className="flex h-11 min-w-0 items-center justify-center rounded-[8px] border border-white/10 bg-white/5 px-2 text-center text-[11px] font-semibold leading-4 text-white/50">
               Select Pause or End above
             </div>
           )}

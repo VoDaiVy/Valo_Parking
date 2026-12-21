@@ -346,69 +346,55 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
     }
   };
 
-  const inputCls = `w-full rounded-lg px-3 py-2 text-sm font-medium outline-none
+  const inputCls = `w-full min-h-11 rounded-lg px-3 py-2 text-sm font-medium outline-none
     border transition-all duration-200
-    bg-gray-50 border-gray-300 text-gray-900
+    bg-black/25 border-white/15 text-white
     focus:border-yellow-500 focus:ring-1 focus:ring-yellow-500/30
     dark:bg-black/40 dark:border-white/15 dark:text-white
     dark:focus:border-yellow-500 dark:focus:ring-yellow-500/20
     placeholder:text-gray-400 dark:placeholder:text-gray-500`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-lg bg-white dark:bg-[#111111]
-        border border-gray-200 dark:border-white/10 rounded-2xl shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm">
+      <div className="flex w-full max-w-[880px] max-h-[calc(100dvh-24px)] sm:max-h-[calc(100dvh-48px)] flex-col bg-[#111111] text-white
+        border border-white/10 rounded-2xl shadow-2xl overflow-hidden">
 
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4
-          border-b border-gray-200 dark:border-white/10">
-          <h2 className="font-bold text-base text-gray-900 dark:text-white">
+        <div className="flex items-center justify-between shrink-0 px-5 sm:px-8 py-4
+          border-b border-white/10">
+          <h2 className="font-semibold text-xl text-white">
             {isEdit ? t('vehiclesPage.editVehicle') : t('vehiclesPage.addNewVehicle')}
           </h2>
-          <button onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 dark:hover:text-white transition-colors p-1">
+          <button onClick={onClose} aria-label={t('common.close')}
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-gray-400 hover:text-white focus-visible:outline focus-visible:outline-yellow-400 transition-colors">
             <X size={18} />
           </button>
         </div>
 
-        <div className="scrollbar-hidden px-6 py-5 overflow-y-auto max-h-[calc(100vh-160px)]">
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-8 py-5">
           {/* AI Scan Section */}
           {!isEdit && (
-            <div className={`mb-5 rounded-xl border border-dashed p-4
-              ${scanPreview
-                ? 'border-green-500/40 bg-green-500/5'
-                : 'border-yellow-500/30 bg-yellow-500/5'}`}>
-              <div className="flex items-center gap-2 mb-1">
-                <ScanLine size={15} className="text-yellow-500 dark:text-yellow-400" />
-                <span className="text-xs font-bold text-yellow-600 dark:text-yellow-400 uppercase tracking-wider">
+            <div className="mb-5 grid grid-cols-1 items-center gap-3 rounded-xl border border-dashed border-yellow-500/30 bg-yellow-500/5 p-4 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                <ScanLine size={15} className="shrink-0 text-yellow-400" />
+                <span className="text-xs font-bold uppercase tracking-wide text-yellow-400">
                   {t('vehiclesPage.scanVehicleRegistrationCardWithAi')}
                 </span>
-                <span className="text-[10px] text-red-400 font-semibold ml-auto">{t('vehiclesPage.required')}</span>
+                <span className="text-xs text-red-400 font-medium">{t('vehiclesPage.required')}</span>
               </div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+              <p className="text-sm leading-5 text-gray-400">
                 {t('vehiclesPage.uploadTheRegistrationImageToAutomatically')}
               </p>
+              </div>
 
-              {scanPreview && (
-                <div className="relative mb-3">
-                  <img src={scanPreview} alt="preview"
-                    className="w-full h-32 object-cover rounded-lg border border-gray-200 dark:border-white/10" />
-                  <div className="absolute top-2 right-2 flex items-center gap-1
-                    bg-green-500/20 border border-green-500/40 text-green-400
-                    text-[10px] font-bold px-2 py-0.5 rounded-full backdrop-blur-sm">
-                    <Check size={10} />
-                    {t('vehiclesPage.scanned')}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-col items-start justify-center gap-2 sm:items-end">
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
                   disabled={scanning}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold
-                    bg-yellow-500 hover:bg-yellow-400 text-black
+                  className="flex min-h-11 max-w-full whitespace-normal break-words items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold
+                    bg-yellow-500 text-black hover:bg-yellow-400 [&>svg]:shrink-0
                     transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {scanning
@@ -428,15 +414,28 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
                   </div>
                 )}
               </div>
+              {scanPreview && (
+                <div className="relative sm:col-span-2">
+                  <img src={scanPreview} alt="preview"
+                    className="w-full h-32 object-contain rounded-lg border border-gray-200 dark:border-white/10" />
+                  <div className="absolute top-2 right-2 flex items-center gap-1
+                    bg-green-500/20 border border-green-500/40 text-green-400
+                    text-[10px] font-bold px-2 py-0.5 rounded-full backdrop-blur-sm">
+                    <Check size={10} />
+                    {t('vehiclesPage.scanned')}
+                  </div>
+                </div>
+              )}
+
               <input ref={fileRef} type="file" accept="image/*" className="hidden"
                 onChange={handleScanFile} />
             </div>
           )}
 
           {/* Form */}
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <form id="vehicle-modal-form" onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
             {error && (
-              <div className="flex items-start gap-2 text-xs text-red-500 dark:text-red-400
+              <div className="sm:col-span-2 flex items-start gap-2 text-xs text-red-500 dark:text-red-400
                 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
                 <AlertCircle size={13} className="shrink-0 mt-0.5" />
                 {error}
@@ -445,7 +444,7 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
 
             {/* License plate */}
             <div>
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest font-semibold mb-1 block">
+              <label className="text-xs text-gray-300 font-medium mb-1.5 block">
                 {t('vehiclesPage.licensePlate')}
               </label>
               <input name="licensePlate" value={form.licensePlate}
@@ -456,19 +455,19 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
 
             {/* Vehicle type */}
             <div>
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest font-semibold mb-1.5 block">
+              <label className="text-xs text-gray-300 font-medium mb-1.5 block">
                 {t('vehiclesPage.vehicleType')}
               </label>
-              <div className="flex gap-2">
+              <div role="radiogroup" aria-label={t('vehiclesPage.vehicleType')} className="flex flex-wrap gap-x-5">
                 {VEHICLE_TYPES.map((type) => (
-                  <button key={type.value} type="button"
+                  <button key={type.value} type="button" role="radio" aria-checked={form.vehicleType === type.value}
                     onClick={() => setForm((f) => ({ ...f, vehicleType: type.value }))}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold
-                      border transition-all duration-200
+                    className={`flex min-h-11 items-center gap-2 rounded text-sm font-medium focus-visible:outline focus-visible:outline-yellow-400 transition-colors
                       ${form.vehicleType === type.value
-                        ? 'bg-yellow-500/15 border-yellow-500/40 text-yellow-600 dark:text-yellow-400'
-                        : 'bg-gray-50 dark:bg-white/5 border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-400 hover:border-yellow-500/30'
+                        ? 'text-yellow-400'
+                        : 'text-gray-400 hover:text-white'
                       }`}>
+                    <span aria-hidden="true" className={`h-4 w-4 rounded-full border ${form.vehicleType === type.value ? 'border-yellow-400 bg-yellow-400 shadow-[inset_0_0_0_3px_#111111]' : 'border-gray-500'}`} />
                     {type.icon}
                     {t(type.label)}
                   </button>
@@ -477,9 +476,9 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
             </div>
 
             {/* Brand + Model */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="contents">
               <div>
-                <label className="text-[10px] text-gray-400 uppercase tracking-widest font-semibold mb-1 block">
+                <label className="text-xs text-gray-300 font-medium mb-1.5 block">
                   {t('vehiclesPage.brand')}
                 </label>
                 <input name="brand" value={form.brand} onChange={handleChange}
@@ -487,17 +486,17 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
                   className={inputCls} />
               </div>
               <div>
-                <label className="text-[10px] text-gray-400 uppercase tracking-widest font-semibold mb-1 block">
+                <label className="text-xs text-gray-300 font-medium mb-1.5 block">
                   {t('vehiclesPage.model')}
                 </label>
                 <input name="model" value={form.model} onChange={handleChange}
-                  placeholder="Orangery, Civic..."
+                  placeholder="Fortuner, Civic..."
                   className={inputCls} />
               </div>
             </div>
 
             <div>
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest font-semibold mb-1 block">
+              <label className="text-xs text-gray-300 font-medium mb-1.5 block">
                 {t('vehiclesPage.paintColorOnRegistration')}
               </label>
               <input name="color" value={form.color} onChange={handleChange}
@@ -507,7 +506,7 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
 
             {/* Nickname */}
             <div>
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest font-semibold mb-1 block">
+              <label className="text-xs text-gray-300 font-medium mb-1.5 block">
                 {t('vehiclesPage.nickname')}
               </label>
               <input name="nickname" value={form.nickname} onChange={handleChange}
@@ -516,17 +515,17 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
             </div>
 
             {/* 3D paint color - auto from AI and adjustable */}
-            <div>
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest font-semibold mb-1 block">
+            <div className="sm:col-span-2 border-t border-white/10 pt-4">
+              <label className="text-xs text-gray-300 font-medium mb-1.5 block">
                 {t('vehiclesPage.3dPaintColorHexAutoFrom')}
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex max-w-[260px] items-center gap-2">
                 <input
                   type="color"
                   name="hexColor"
                   value={form.hexColor}
                   onChange={handleChange}
-                  className="h-9 w-9 cursor-pointer rounded-lg border border-gray-300 dark:border-white/15 bg-transparent p-0.5 shrink-0"
+                  className="h-11 w-11 cursor-pointer rounded-lg border border-gray-300 dark:border-white/15 bg-transparent p-0.5 shrink-0"
                   title={t('vehiclesPage.adjustVehiclePaintColor')}
                 />
                 <input
@@ -539,17 +538,16 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
               </div>
             </div>
 
+          </form>
+        </div>
             {/* Actions */}
-            <div className="flex gap-3 pt-1">
+            <div className="flex shrink-0 justify-end gap-3 border-t border-white/10 px-5 sm:px-8 py-4">
               <button type="button" onClick={onClose}
-                className="flex-1 py-2.5 rounded-xl text-sm font-semibold
-                  border border-gray-200 dark:border-white/10
-                  text-gray-600 dark:text-gray-400
-                  hover:bg-gray-100 dark:hover:bg-white/5 transition-colors">
+                className="min-h-11 px-4 py-2.5 rounded-lg text-sm font-medium text-gray-300 hover:text-white transition-colors">
                 {t('common.cancel')}
               </button>
-              <button type="submit" disabled={saving}
-                className="flex-1 py-2.5 rounded-xl text-sm font-bold
+              <button type="submit" form="vehicle-modal-form" disabled={saving}
+                className="min-h-11 px-5 py-2.5 rounded-lg text-sm font-bold
                   bg-yellow-500 hover:bg-yellow-400 text-black
                   transition-colors disabled:opacity-60 disabled:cursor-not-allowed
                   flex items-center justify-center gap-2">
@@ -559,8 +557,6 @@ function VehicleModal({ editVehicle, onClose, onSaved }) {
                 {isEdit ? t('vehiclesPage.saveChanges') : t('vehiclesPage.add')}
               </button>
             </div>
-          </form>
-        </div>
       </div>
     </div>
   );
@@ -759,7 +755,7 @@ export default function MyVehicles() {
         icon={Car}
         title={t('vehiclesPage.title')}
         description={vehicles.length > 0 ? t('vehiclesPage.count', { count: vehicles.length, max: MAX_VEHICLES_PER_USER }) : t('vehiclesPage.emptyTitle')}
-        className="relative z-10 px-6 pb-4 pt-5"
+        className="relative z-10 px-4 py-6 sm:px-6 sm:py-8"
         action={
           <button
             onClick={openAdd}

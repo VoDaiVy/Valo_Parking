@@ -35,7 +35,7 @@ export default function KioskLayout() {
           }
         `}
       </style>
-      <div className="relative flex w-full h-full bg-[#fcfcfc] overflow-hidden kiosk-font">
+      <div className="kiosk-steps relative flex w-full h-full bg-[#fcfcfc] overflow-hidden kiosk-font">
 
         {/* ─── GLOBAL BACKGROUND SLANT & POLYGONS ─── */}
         {/* The slanted yellow background that divides the screen */}
@@ -72,7 +72,7 @@ export default function KioskLayout() {
         </div>
 
         {/* ─── LEFT CONTENT (Logo, Clock, Car) ─── */}
-        <div className="w-[42%] shrink-0 relative h-full flex flex-col z-20 pointer-events-none">
+        <div className="kiosk-steps-brand w-[42%] shrink-0 relative h-full flex flex-col z-20 pointer-events-none">
           {/* Content (Logo & Clock) */}
           <div className="relative flex flex-col items-center pt-4 w-full pr-16 pl-2">
             {/* Logo */}
@@ -100,7 +100,7 @@ export default function KioskLayout() {
         </div>
 
         {/* ─── RIGHT PANEL (Form Content) ─── */}
-        <div className="flex-1 flex flex-col h-full px-12 py-6 overflow-hidden z-30">
+        <div className="kiosk-steps-panel min-w-0 flex-1 flex flex-col h-full px-12 py-6 overflow-hidden z-30">
 
           {/* Stepper Header */}
           <div className="flex items-center justify-center max-w-[500px] mx-auto w-full mb-10">
@@ -116,7 +116,7 @@ export default function KioskLayout() {
           </div>
 
           {/* Main Content Area */}
-          <div className="flex-1 flex flex-col min-h-0">
+          <div className="kiosk-step-content flex-1 flex flex-col min-h-0">
             <Outlet />
           </div>
 

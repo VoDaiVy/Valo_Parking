@@ -13,9 +13,10 @@ export const getAllSessions = ({ cache, excludeImages = false, signal } = {}) =>
     ...(signal ? { signal } : {}),
   });
 };
-export const getActiveSessions = ({ signal } = {}) => apiFetch('/sessions/active-status', {
+export const getActiveSessions = ({ cache, signal } = {}) => apiFetch('/sessions/active-status', {
   method: 'GET',
   headers: authHeader(),
+  ...(cache ? { cache } : {}),
   ...(signal ? { signal } : {}),
 });
 export const getMyParkingHistory = () => apiFetch('/sessions/my-history', { method: 'GET', headers: authHeader() });

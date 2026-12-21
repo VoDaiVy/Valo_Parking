@@ -3,3 +3,37 @@ body[data-valo-typography="admin"],
 body[data-valo-typography="admin"] * { scrollbar-width: none !important; }
 body[data-valo-typography="admin"]::-webkit-scrollbar,
 body[data-valo-typography="admin"] *::-webkit-scrollbar { display: none !important; }
+
+/* Only these table regions expose scrollbars; other Admin pages stay unchanged. */
+body[data-valo-typography="admin"] :is(
+  .admin-account-management .account-table-scroll,
+  .admin-session-management .g3-table-scroll,
+  .admin-services .services-table-scroll
+) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+  scrollbar-width: thin !important;
+  scrollbar-color: #756951 #171717;
+}
+body[data-valo-typography="admin"] :is(
+  .admin-account-management .account-table-scroll,
+  .admin-session-management .g3-table-scroll,
+  .admin-services .services-table-scroll
+)::-webkit-scrollbar {
+  display: block !important;
+  width: 8px;
+  height: 8px;
+}
+body[data-valo-typography="admin"] :is(
+  .admin-account-management .account-table-scroll,
+  .admin-session-management .g3-table-scroll,
+  .admin-services .services-table-scroll
+)::-webkit-scrollbar-thumb { background: #756951; border-radius: 8px; }
+body[data-valo-typography="admin"] :is(
+  .admin-account-management .account-table-scroll,
+  .admin-session-management .g3-table-scroll,
+  .admin-services .services-table-scroll
+)::-webkit-scrollbar-track { background: #171717; }
+
+body[data-valo-typography="admin"] :is(.admin-account-management, .admin-session-management, .admin-services) { min-width: 0; max-width: 100%; }

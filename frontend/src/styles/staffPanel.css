@@ -6,6 +6,47 @@ body[data-valo-typography="staff"] .staff-dashboard-shell.staff-density-active {
   font-family: Montserrat, sans-serif;
 }
 body[data-valo-typography="staff"] .staff-dashboard-main { min-width: 0; }
+body[data-valo-typography="staff"] .valo-ai-anchor {
+  left: 4px !important;
+  top: auto !important;
+  right: auto;
+  bottom: 2px;
+  transform: scale(.7);
+  transform-origin: left bottom;
+}
+@media (min-width: 1024px) {
+  body[data-valo-typography="staff"] .staff-dashboard-shell:has(.staff-sidebar-expanded) .valo-ai-anchor { left: 74px !important; transform: none; }
+  body[data-valo-typography="staff"] .staff-dashboard-sidebar nav { margin-bottom: 104px; }
+}
+/* Keep intrinsic text/control sizes inside the available workspace during resize. */
+body[data-valo-typography="staff"] .dashboard-page-content :where(.flex, .grid) > :where(div, section, article, label, input, select, textarea) { min-width: 0; }
+body[data-valo-typography="staff"] .dashboard-page-content :where(h2, h3, p, dd, label) { overflow-wrap: anywhere; }
+body[data-valo-typography="staff"] .staff-dropdown { max-width: 100%; }
+body[data-valo-typography="staff"] .staff-dropdown [role="menu"] {
+  width: max-content;
+  max-width: min(100%, calc(100vw - 32px));
+  max-height: min(256px, 50dvh);
+  overscroll-behavior: contain;
+}
+body[data-valo-typography="staff"] .staff-dropdown [role="menu"] button { white-space: normal; overflow-wrap: anywhere; }
+body[data-valo-typography="staff"] .staff-dropdown:focus-within { z-index: 70; }
+body[data-valo-typography="staff"] .staff-dashboard-shell .g3-customer-main .g3-customer-metrics { width: 100%; min-width: 0; }
+body[data-valo-typography="staff"] .staff-dashboard-shell .dashboard-page-content:has(.snm-feed[data-paginated="true"]) { overflow-y: auto; }
+body[data-valo-typography="staff"] .staff-dashboard-shell.staff-density-active .staff-dashboard-main .dashboard-page-content .staff-notification-management .snm-event-list { flex: 0 0 auto; height: auto; overflow: visible; }
+/* Real scroll space lets bottom actions move clear of the draggable launcher. */
+body[data-valo-typography="staff"] .dashboard-page-content::after { content: ''; display: block; height: 116px; flex-shrink: 0; pointer-events: none; }
+body[data-valo-typography="staff"] .dashboard-page-content { scroll-padding-bottom: 116px; }
+body[data-valo-typography="staff"] .valo-ai-panel :is(.valo-ai-conversation, .valo-ai-notification-view) { min-height: 0; overscroll-behavior: contain; }
+body[data-valo-typography="staff"] .valo-ai-panel :is(.valo-ai-header, .valo-ai-tabs, .valo-ai-compose, footer) { flex-shrink: 0; }
+body[data-valo-typography="staff"] .valo-ai-panel :is(.valo-ai-draft-header, .valo-ai-draft-actions, .valo-ai-filters) { flex-wrap: wrap; }
+body[data-valo-typography="staff"] .valo-ai-panel :is(input, textarea, .valo-ai-message-stack) { min-width: 0; }
+body[data-valo-typography="staff"] .dashboard-page-content .fixed.inset-0 > :is(div, section),
+body[data-valo-typography="staff"] .staff-overlay-root > .fixed > div {
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 body[data-valo-typography="staff"] .staff-dashboard-topbar {
   position: relative;
   z-index: 60;
@@ -89,6 +130,25 @@ body[data-valo-typography="staff"] .staff-live-toolbar {
 body[data-valo-typography="staff"] .staff-live-monitor > .flex-1 { min-height: 0; }
 body[data-valo-typography="staff"] .staff-live-monitor > .absolute.right-0 { max-width: 100%; padding: 20px; }
 /* Existing status colors remain semantic; legacy gold is replaced only here. */
+/* Staff topbar presentation; shared Admin and Customer controls are untouched. */
+body[data-valo-typography="staff"] .staff-dashboard-topbar { height: auto; min-height: 70px; gap: 8px; padding-block: 8px; }
+body[data-valo-typography="staff"] .staff-shell-toolbar { flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 0; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-control { width: auto; padding-inline: 8px; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > :is(.staff-shell-role-badge, .staff-topbar-language, .staff-topbar-camera) { background: transparent; border: 0; box-shadow: none; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-role-badge { display: flex; color: #34DDA5; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-topbar-camera { color: #9CA3AF; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-topbar-camera[aria-checked="true"] { color: #34DDA5; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-report-button { border-radius: 8px; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > button[title="Logout"],
+body[data-valo-typography="staff"] .staff-shell-toolbar > .relative > button { background: transparent; border: 0; box-shadow: none; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > :is(.staff-topbar-language, .staff-topbar-camera):hover,
+body[data-valo-typography="staff"] .staff-shell-toolbar > button[title="Logout"]:hover,
+body[data-valo-typography="staff"] .staff-shell-toolbar > .relative > button:hover { background: rgb(255 255 255 / 5%); }
+body[data-valo-typography="staff"] .staff-topbar-divider { width: 1px; height: 24px; background: var(--staff-border); flex-shrink: 0; }
+@media (max-width: 639px) {
+  body[data-valo-typography="staff"] .staff-shell-toolbar { flex: 1; gap: 4px; }
+  body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-control { padding-inline: 4px; font-size: 11px; gap: 5px; }
+}
 body[data-valo-typography="staff"] .staff-live-monitor :is(.text-\[\#ffd555\], .text-\[\#d7b94a\]) { color: var(--staff-accent); }
 body[data-valo-typography="staff"] .staff-live-monitor .staff-live-toolbar > button {
   min-height: 40px;
@@ -143,6 +203,70 @@ body[data-valo-typography="staff"] .staff-camera-header button { min-height: 40p
 body[data-valo-typography="staff"] .staff-camera-dialog :is(.text-amber-300, .text-amber-400) { color: var(--staff-accent); }
 body[data-valo-typography="staff"] .staff-camera-dialog :is(.bg-amber-400, .bg-yellow-400) { background: var(--staff-accent); }
 body[data-valo-typography="staff"] .staff-camera-dialog .from-amber-400 { background: var(--staff-accent); }
+@media (max-height: 600px) {
+  body[data-valo-typography="staff"] .valo-ai-panel {
+    top: 12px !important;
+    height: calc(100dvh - 24px) !important;
+    overflow-y: auto;
+  }
+  body[data-valo-typography="staff"] .valo-ai-panel > * { flex-shrink: 0; }
+}
+@media (max-width: 1199px) {
+  body[data-valo-typography="staff"] .staff-gate-responsive > .lg\:grid-cols-2 { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="staff"] .staff-profile { height: auto; min-height: 100%; overflow: visible; }
+  body[data-valo-typography="staff"] .staff-profile > .grid-cols-12 { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="staff"] .staff-profile > .grid-cols-12 > div { grid-column: 1 / -1; }
+}
+@media (max-width: 1023px) {
+  /* A reserved dock keeps the launcher clear of Staff content on narrow screens. */
+  body[data-valo-typography="staff"] .staff-dashboard-shell.staff-density-active { padding-bottom: 76px; }
+  body[data-valo-typography="staff"] .valo-ai-anchor {
+    left: auto !important;
+    top: auto !important;
+    right: 12px;
+    bottom: 2px;
+    transform: scale(.7);
+    transform-origin: right bottom;
+  }
+  body[data-valo-typography="staff"] .staff-dashboard-sidebar { height: 100dvh; max-height: 100dvh; }
+  body[data-valo-typography="staff"] .staff-dashboard-topbar { padding-inline: 12px; align-items: flex-start; }
+  body[data-valo-typography="staff"] .staff-dashboard-topbar > button { flex-shrink: 0; min-height: 36px; }
+  body[data-valo-typography="staff"] .staff-live-responsive { height: 100%; min-height: 480px; }
+  body[data-valo-typography="staff"] .staff-live-responsive-toolbar { position: relative; inset: auto; margin: 12px; flex-shrink: 0; gap: 8px; }
+  body[data-valo-typography="staff"] .staff-live-responsive-toolbar > div { max-width: 100%; }
+  body[data-valo-typography="staff"] .staff-live-responsive-toolbar > .min-w-\[190px\] { min-width: 0; flex: 1 1 150px; }
+  body[data-valo-typography="staff"] .staff-live-responsive > .flex-1 { min-height: 0; }
+}
+@media (max-width: 639px) {
+  body[data-valo-typography="staff"] :is(.staff-dropdown, .g3-customer-main) [role="menu"] {
+    position: fixed;
+    inset: auto 16px 88px;
+    width: auto;
+    min-width: 0;
+    max-width: calc(100vw - 32px);
+    max-height: min(256px, calc(100dvh - 120px));
+    margin: 0;
+    overflow-y: auto;
+    z-index: 90;
+  }
+  body[data-valo-typography="staff"] .staff-shell-toolbar > * { flex-shrink: 0; }
+  body[data-valo-typography="staff"] .staff-shell-toolbar { max-width: calc(100% - 32px); }
+  body[data-valo-typography="staff"] .staff-dashboard-shell .dashboard-page-content :is(.g3-pagination, .stp-pagination, .g3-header-line, .snm-message-heading, .staff-dash-section-heading) { flex-wrap: wrap; gap: 8px; }
+  body[data-valo-typography="staff"] .staff-dashboard-shell .dashboard-page-content :is(.sbm-toolbar, .stp-toolbar, .snm-toolbar) > div { min-width: 0; max-width: 100%; }
+  body[data-valo-typography="staff"] .staff-dashboard-shell .dashboard-page-content :is(.sbm-stats, .stp-metrics, .snm-metrics, .staff-session-metrics) { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="staff"] .staff-profile > section { padding-inline: 16px; }
+  body[data-valo-typography="staff"] .staff-profile .grid-cols-2 { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="staff"] .staff-profile input { min-width: 0; max-width: 100%; }
+  body[data-valo-typography="staff"] .staff-profile .flex.items-center { flex-wrap: wrap; }
+  body[data-valo-typography="staff"] .staff-profile .fixed.bottom-6 { width: max-content; max-width: calc(100vw - 32px); }
+  body[data-valo-typography="staff"] .staff-gate-responsive .grid-cols-3 { grid-template-columns: minmax(0, 1fr); }
+  body[data-valo-typography="staff"] .staff-gate-responsive .flex-\[1_1_320px\] { flex-basis: 100%; }
+  body[data-valo-typography="staff"] .staff-gate-responsive h1 { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  body[data-valo-typography="staff"] .staff-gate-responsive :is(button, select) { max-width: 100%; }
+  body[data-valo-typography="staff"] .staff-gate-responsive button { height: auto; min-height: 36px; white-space: normal; overflow-wrap: anywhere; }
+  body[data-valo-typography="staff"] .staff-shell-notifications { top: 8px; max-height: calc(100dvh - 16px); }
+  body[data-valo-typography="staff"] .valo-ai-panel { left: 12px !important; top: 12px !important; width: calc(100vw - 24px) !important; height: calc(100dvh - 24px) !important; }
+}
 @media (max-width: 1023px) {
   body[data-valo-typography="staff"] .staff-camera-dialog { overflow-y: auto; }
   body[data-valo-typography="staff"] .staff-camera-dialog > div { flex-shrink: 0; padding-inline: 12px; }

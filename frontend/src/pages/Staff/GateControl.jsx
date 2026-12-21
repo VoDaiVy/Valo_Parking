@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Camera, Car, ShieldCheck, RefreshCw,
-  AlertTriangle, Lock, Unlock,
-  Pause, Activity, Radio,
+  Camera, Car, LogIn, LogOut, ShieldCheck, RefreshCw,
+  AlertTriangle, Siren, Lock, Unlock,
+  Pause, Radio,
   Upload, AlertCircle, Loader2, Maximize2,
-  RotateCw, ArrowLeftRight, ScanLine, SlidersHorizontal, ZoomIn, ZoomOut, X
+  RotateCw, ArrowLeftRight, ScanLine, SlidersHorizontal, AlignHorizontalJustifyCenter, ChevronDown, ChevronUp, ZoomIn, ZoomOut, X
 } from 'lucide-react';
 import toast, { Toaster, ToastBar } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
@@ -13,7 +13,7 @@ import { API_BASE, apiFetch } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
 import { useGateCameraConfig } from '../../hooks/useGateCameraConfig';
 import { getAllFloors } from '../../services/parkingFloorService';
-import { getActiveSessions } from '../../services/sessionService';
+import { getActiveSessions, getAllSessions } from '../../services/sessionService';
 import { normalizeLicensePlate, formatLicensePlateDisplay } from '../../utils/licensePlate';
 import {
   captureVideoLaneBase64,
@@ -173,9 +173,19 @@ export default function GateControl() {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 4500);
     try {
-      const res = await getActiveSessions({ signal: controller.signal });
+      const res = await getActiveSessions({ cache: 'no-store', signal: controller.signal });
+      let list = null;
       if (res?.ok && res.data?.success && Array.isArray(res.data.data)) {
-        const active = res.data.data.filter((s) => {
+        list = res.data.data;
+      } else {
+        const fallbackRes = await getAllSessions({ cache: 'no-store', excludeImages: true, signal: controller.signal });
+        if (fallbackRes?.ok && fallbackRes.data?.success && Array.isArray(fallbackRes.data.data)) {
+          list = fallbackRes.data.data;
+        }
+      }
+
+      if (Array.isArray(list)) {
+        const active = list.filter((s) => {
           const st = String(s.status || '').toLowerCase();
           return st === 'active' || (!s.checkOutTime && st !== 'completed' && st !== 'cancelled');
         });
@@ -766,6 +776,7 @@ export default function GateControl() {
     const enrichedPayload = {
       ...payload,
       gate: String(payload.gate || 'ENTRY_1').toUpperCase(),
+      assignmentAt: payload.assignmentAt || payload.verifyData?.verifiedAt || Date.now(),
     };
     if (typeof BroadcastChannel !== 'undefined') {
       try {
@@ -1158,6 +1169,7 @@ export default function GateControl() {
     const handleRemoteVehicleDetected = (payload) => {
       if (!payload || !payload.licensePlate) return;
       const targetGate = String(payload.gate || 'ENTRY_1').toUpperCase();
+      if (!['ENTRY_1', 'EXIT_1'].includes(targetGate)) return;
       const detectedPlate = normalizeLicensePlate(payload.licensePlate);
       if (!detectedPlate) return;
 
@@ -1168,11 +1180,22 @@ export default function GateControl() {
       const targetCtrl = isLeftGate ? leftCtrl : rightCtrl;
       const targetRole = isLeftGate ? leftRole : rightRole;
 
+      if (targetRole === 'entry' && (payload.verifyData || payload.session)) {
+        if (targetCtrl.applySyncedEntry(payload)) {
+          lastRemoteDetectedPlateRef.current[targetGate] = detectedPlate;
+          kioskReturnedReadyRef.current[targetGate] = false;
+          barrierClosedReadyRef.current[targetGate] = false;
+        }
+        return;
+      }
+
       // Only skip if this gate already has this vehicle populated and loaded
       if (
         targetCtrl.plate &&
         normalizeLicensePlate(targetCtrl.plate) === detectedPlate &&
-        lastRemoteDetectedPlateRef.current[targetGate] === detectedPlate
+        lastRemoteDetectedPlateRef.current[targetGate] === detectedPlate &&
+        (!payload.assignedSlot || String(targetCtrl.slotCode || '').toUpperCase() === String(payload.assignedSlot).toUpperCase()) &&
+        (!payload.assignedFloorId || String(targetCtrl.floorId || '') === String(payload.assignedFloorId?._id || payload.assignedFloorId))
       ) {
         return;
       }
@@ -1184,7 +1207,6 @@ export default function GateControl() {
       if (targetRole === 'entry') {
         targetCtrl.setPlate(formattedPlate);
         if (payload.phone) targetCtrl.setPhone(payload.phone);
-        if (payload.assignedSlot) targetCtrl.setSlotCode(payload.assignedSlot);
         targetCtrl.verifyPlate(detectedPlate, payload.entryImageBase64 || null, false, payload.phone || null);
       } else {
         targetCtrl.setPlate(formattedPlate);
@@ -1273,7 +1295,7 @@ export default function GateControl() {
   };
 
   return (
-    <div className={`p-4 sm:p-6 lg:p-8 ${STAFF_THEME.page}`}>
+    <div className={`staff-gate-responsive p-4 sm:p-6 lg:p-8 ${STAFF_THEME.page}`}>
       <Toaster
         position="top-right"
         toastOptions={{
@@ -1314,27 +1336,27 @@ export default function GateControl() {
       ═══════════════════════════════════════════════════════════════════════ */}
       <div className="mb-6 flex flex-col gap-3.5">
         {/* ── Tier 1: Title, Subtitle, Hardware Status & Emergency Trigger ── */}
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl font-black tracking-tight text-[#ffd555]">
+        <div className="mx-[calc(var(--staff-page-gutter,24px)-1rem)] mt-2 flex flex-wrap items-start justify-between gap-x-6 gap-y-3 sm:mx-[calc(var(--staff-page-gutter,24px)-1.5rem)] sm:mt-0 lg:mx-[calc(var(--staff-page-gutter,24px)-2rem)] lg:-mt-2">
+          <div className="min-w-0 flex-[1_1_320px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="text-[28px] font-bold leading-9 tracking-[-0.03em] text-white">
                 {t('gateControlUi.title')}
               </h1>
-              <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-400">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold leading-5 text-emerald-400">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
                 {t('gateControlUi.live')}
               </span>
             </div>
-            <p className="mt-1 text-xs font-medium text-white/45">
+            <p className="mt-0.5 text-[13px] font-medium leading-5 text-[#9AADC0]">
               {t('gateControlUi.subtitle')}
             </p>
           </div>
 
           {/* Right Status Group: Hardware Status & Emergency Trigger */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex max-w-full flex-wrap items-center gap-x-4 gap-y-3">
             {/* ESP32 Bridge Status */}
             <div
-              className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#121214] px-3 py-2 shadow-sm"
+              className="flex shrink-0 items-center gap-2.5"
               title={
                 isEspOnline
                   ? 'ESP32 hardware connected via USB Serial bridge'
@@ -1376,16 +1398,18 @@ export default function GateControl() {
                 triggerBarrier('open', 'EXIT_1', 'EMERGENCY_OPEN');
                 toast.success(t('gateControlUi.emergencySent'));
               }}
-              className="flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 hover:bg-red-500 px-3.5 py-2 font-bold text-xs text-red-300 hover:text-white transition shadow-sm active:scale-95 cursor-pointer"
+              className="group inline-flex h-11 w-[220px] shrink-0 cursor-pointer items-center gap-3 rounded-[12px] border border-[#713039] bg-[#151216] p-1 text-xs font-bold text-white shadow-[inset_0_1px_0_rgb(255_255_255_/_0.04)] transition-[background-color,border-color] duration-200 hover:border-red-500/80 hover:bg-red-500/10 active:border-red-500 active:bg-red-950 disabled:cursor-not-allowed motion-reduce:transition-none"
             >
-              <AlertTriangle size={14} />
-              <span>{t('gateControlUi.emergencyOpen')}</span>
+              <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[8px] bg-[#B42332] text-white transition-[background-color] duration-200 group-hover:bg-red-500 group-active:bg-red-600 motion-reduce:transition-none">
+                <Siren size={18} aria-hidden="true" />
+              </span>
+              <span className="flex-1 pr-2 text-center leading-4">{t('gateControlUi.emergencyOpen')}</span>
             </button>
           </div>
         </div>
 
         {/* ── Tier 2: Unified Operations Toolbar (Tidal Flow & Dual AI) ── */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#141416] p-2.5 shadow-lg">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Group 1: Tidal Flow Mode Segmented Control */}
           <div className="flex items-center gap-2">
             <span className="flex items-center gap-1 text-[11px] uppercase font-black tracking-wider text-white/50 pl-1">
@@ -1445,18 +1469,25 @@ export default function GateControl() {
           </div>
 
           {/* Group 2: Dual AI Scanning & Station Utilities */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-l border-white/10 pl-3 max-sm:w-full max-sm:border-l-0 max-sm:border-t max-sm:pl-0 max-sm:pt-2 [&>button]:focus-visible:outline [&>button]:focus-visible:outline-2 [&>button]:focus-visible:outline-offset-2 [&>button]:focus-visible:outline-sky-400">
             <button
               type="button"
               onClick={handleDualScanBothLanes}
               disabled={leftCtrl.isScanning || rightCtrl.isScanning}
-              className="flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-2 font-bold text-xs text-emerald-300 disabled:opacity-50 transition cursor-pointer active:scale-95"
+              aria-busy={leftCtrl.isScanning || rightCtrl.isScanning}
+              className="inline-grid h-9 shrink-0 items-center justify-items-center rounded-[8px] border border-emerald-400/25 bg-emerald-950 px-3 text-xs font-bold text-emerald-200 transition-[background-color,border-color,opacity] duration-200 enabled:hover:border-emerald-400/50 enabled:hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <ScanLine size={13} />
-              <span>
+              <span aria-hidden={leftCtrl.isScanning || rightCtrl.isScanning} className={`col-start-1 row-start-1 inline-flex items-center gap-2 ${leftCtrl.isScanning || rightCtrl.isScanning ? 'invisible' : ''}`}>
+                <ScanLine size={13} aria-hidden="true" />
+                <span>
                 {laneMode === 'STANDARD'
                   ? t('gateControlUi.scanBothLanes')
                   : `${t('gateControlUi.scanBothLanes')} (${getLaneModeLabel(laneMode)})`}
+                </span>
+              </span>
+              <span aria-hidden={!(leftCtrl.isScanning || rightCtrl.isScanning)} className={`col-start-1 row-start-1 inline-flex items-center gap-2 ${leftCtrl.isScanning || rightCtrl.isScanning ? '' : 'invisible'}`}>
+                <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                <span>{t('gateControlUi.scanning')}</span>
               </span>
             </button>
 
@@ -1478,37 +1509,47 @@ export default function GateControl() {
                 }
                 toast(next ? t('gateControlUi.autoScanEnabled') : t('gateControlUi.autoScanDisabled'));
               }}
-              className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 font-bold text-xs transition cursor-pointer ${autoScanDual
-                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
-                : 'border-white/10 bg-white/5 text-white/65 hover:text-white'
-                }`}
+              role="switch"
+              aria-checked={autoScanDual}
+              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-xs font-bold text-white transition-opacity duration-200 hover:opacity-80"
             >
-              <Activity size={13} className={autoScanDual ? 'animate-pulse text-emerald-400' : ''} />
+              <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${autoScanDual ? 'bg-emerald-500' : 'bg-zinc-600'}`}>
+                <span className={`absolute left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${autoScanDual ? 'translate-x-4' : 'translate-x-0'}`} />
+              </span>
               <span>{t('gateControlUi.autoScan', { state: autoScanDual ? t('gateControlUi.on') : t('gateControlUi.off') })}</span>
             </button>
 
-            <div className="h-5 w-px bg-white/10 mx-1 hidden sm:block" />
+            <div aria-hidden="true" className="mx-1 h-5 w-px bg-white/10" />
 
             <button
               type="button"
               onClick={() => setShowCameraSetup(prev => !prev)}
-              className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 font-bold text-xs transition cursor-pointer ${showCameraSetup || dualLaneSplitMode
-                ? 'border-sky-400/45 bg-sky-500/15 text-sky-300'
-                : 'border-white/10 bg-white/5 text-white/65 hover:text-white'
+              aria-expanded={showCameraSetup}
+              className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-xs font-bold text-sky-400 transition-colors duration-200 ${showCameraSetup
+                ? 'bg-sky-500/15 hover:bg-sky-500/20'
+                : 'hover:text-sky-300'
                 }`}
               title={t('gateControlUi.cameraSetupTitle')}
             >
               <SlidersHorizontal size={13} />
               <span>{t('gateControlUi.cameraSetup')}</span>
+              {showCameraSetup ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
             </button>
+
+            <div aria-hidden="true" className="mx-1 h-5 w-px bg-white/10" />
 
             <button
               type="button"
               onClick={() => setShowBarrierLogsModal(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 px-3.5 py-2 font-bold text-xs text-amber-300 transition cursor-pointer shadow-sm active:scale-95"
+              aria-haspopup="dialog"
+              aria-expanded={showBarrierLogsModal}
+              className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors duration-200 ${showBarrierLogsModal
+                ? 'border-amber-500 bg-amber-500 text-black hover:bg-amber-400'
+                : 'border-amber-400/50 bg-[#121214] text-amber-400 hover:border-amber-400 hover:bg-amber-500/10'
+                }`}
               title="View Barrier Activity & Camera Snapshot Audit Logs"
             >
-              <ShieldCheck size={13} className="text-amber-400" />
+              <ShieldCheck size={13} />
               <span>Barrier Logs</span>
             </button>
           </div>
@@ -1516,12 +1557,17 @@ export default function GateControl() {
 
         {/* Collapsible Camera Calibration Drawer (Synced across Gate Control & Kiosks) */}
         {showCameraSetup && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#111111] px-3.5 py-2.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-white/45">
-              {t('gateControlUi.cameraCalibration')}
-            </span>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl bg-white/[0.025] px-3 py-3">
+            <div className="shrink-0 space-y-0.5">
+              <p className="text-xs font-semibold leading-5 text-white/80">
+                {t('gateControlUi.cameraCalibration').split(' (')[0]}
+              </p>
+              <p className="text-[11px] leading-4 text-white/40">
+                {t('gateControlUi.cameraCalibration').split(' (')[1]?.replace(/\)$/, '')}
+              </p>
+            </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 [&>button]:h-9 [&>button]:whitespace-nowrap [&>button]:transition-colors [&>button]:duration-200 [&>button]:focus-visible:outline [&>button]:focus-visible:outline-2 [&>button]:focus-visible:outline-offset-2 [&>button]:focus-visible:outline-sky-400 [&>button]:disabled:cursor-not-allowed [&>button]:disabled:opacity-50">
               <button
                 type="button"
                 onClick={async () => {
@@ -1531,15 +1577,21 @@ export default function GateControl() {
                     ? 'Split 1 Camera ON: Dividing 1 camera frame into Entry & Exit halves.'
                     : 'Split 1 Camera OFF: Each station uses its full camera frame.');
                 }}
-                className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-bold text-xs transition ${dualLaneSplitMode
-                  ? 'border-sky-400/50 bg-sky-500/15 text-sky-300'
-                  : 'border-white/15 bg-black/50 text-white/70 hover:text-white'
+                role="switch"
+                aria-checked={dualLaneSplitMode}
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-2 text-xs font-semibold hover:bg-white/5 ${dualLaneSplitMode
+                  ? 'text-sky-300'
+                  : 'text-white/60'
                   }`}
                 title="ON = split 1 shared camera into left/right halves for Entry & Exit; OFF = full frame per station"
               >
-                <Camera size={13} />
+                <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${dualLaneSplitMode ? 'bg-sky-500' : 'bg-zinc-600'}`}>
+                  <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform duration-200 ${dualLaneSplitMode ? 'translate-x-4' : 'translate-x-0'}`} />
+                </span>
                 <span>{t('gateControlUi.splitCamera', { state: dualLaneSplitMode ? t('gateControlUi.on') : t('gateControlUi.off') })}</span>
               </button>
+
+              <span aria-hidden="true" className="mx-1 h-5 w-px bg-white/10" />
 
               <button
                 type="button"
@@ -1583,7 +1635,7 @@ export default function GateControl() {
                     );
                   }
                 }}
-                className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-black/50 px-3 py-1.5 font-bold text-xs text-white/80 hover:border-sky-400/50 hover:text-sky-300 transition"
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 text-xs font-semibold text-white/70 hover:border-white/30 hover:bg-white/5 hover:text-white"
                 title="Swap camera feeds and rotation angles between Entry and Exit stations"
               >
                 <ArrowLeftRight size={13} />
@@ -1602,7 +1654,7 @@ export default function GateControl() {
                       await updateCameraConfig({ laneOverlap: nextOverlap });
                       toast.success(`Lane crop width: ${Math.round((0.5 + nextOverlap) * 100)}% of frame.`);
                     }}
-                    className="flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/10 px-3 py-1.5 font-bold text-xs text-sky-200 hover:bg-sky-500/20 transition"
+                    className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/15 px-3 text-xs font-semibold text-sky-300 hover:border-sky-400/50 hover:bg-sky-500/25"
                     title="Expand each lane sideways toward the center (50% = exact half, 65% = wider angle)"
                   >
                     <Maximize2 size={13} />
@@ -1619,13 +1671,16 @@ export default function GateControl() {
                       await updateCameraConfig({ splitRatio: nextRatio });
                       toast.success(`Split boundary: ${Math.round(nextRatio * 100)}% / ${Math.round((1 - nextRatio) * 100)}%.`);
                     }}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-black/50 px-3 py-1.5 font-bold text-xs text-white/75 hover:border-white/30 hover:text-white transition"
+                    className="inline-flex items-center gap-2 rounded-lg px-3 text-xs font-semibold text-white/60 hover:bg-white/5 hover:text-white"
                     title="Shift the left/right dividing line when the webcam is placed slightly off-center"
                   >
+                    <AlignHorizontalJustifyCenter size={14} aria-hidden="true" />
                     <span>Center Split: {Math.round(Number(cameraConfig.splitRatio ?? 0.5) * 100)}/{Math.round((1 - Number(cameraConfig.splitRatio ?? 0.5)) * 100)}</span>
                   </button>
                 </>
               )}
+
+              <span aria-hidden="true" className="mx-1 h-5 w-px bg-white/10" />
 
               <button
                 type="button"
@@ -1638,7 +1693,7 @@ export default function GateControl() {
                   }));
                   toast.success('Flipped all cameras 180° and synced to Kiosks.');
                 }}
-                className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-black/50 px-3 py-1.5 font-bold text-xs text-white/80 hover:border-[#ffd555]/50 hover:text-[#ffd555] transition"
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 text-xs font-semibold text-white/70 hover:border-white/30 hover:bg-white/5 hover:text-white"
                 title="Invert all cameras 180° when mounted upside down"
               >
                 <RotateCw size={13} />
@@ -1667,39 +1722,25 @@ export default function GateControl() {
           />
 
           {/* Lane Header */}
-          <div className="mb-3 border-b border-white/10 pb-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border shadow-sm ${leftRole === 'exit'
-                    ? 'bg-sky-500/20 text-sky-400 border-sky-500/30'
-                    : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-                    }`}
-                >
-                  <Car size={18} />
-                </div>
+          <div className="relative mb-3 border-b border-white/10 pb-3 pl-8">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+              <div className="flex min-w-0 items-start">
+                <span className={`absolute left-0 top-0.5 shrink-0 transition-colors duration-200 ${leftRole === 'exit' ? 'text-sky-400' : 'text-emerald-400'}`}>
+                  {leftRole === 'entry' ? <LogIn size={22} aria-hidden="true" /> : <LogOut size={22} aria-hidden="true" />}
+                </span>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2
-                      className={`text-sm sm:text-base font-black uppercase tracking-wider ${leftRole === 'exit' ? 'text-sky-400' : 'text-emerald-400'
-                        }`}
-                    >
-                      {t('gateControlUi.entryGate')}
-                    </h2>
-                    <span
-                      className={`rounded-md px-2 py-0.5 text-[10px] font-mono font-bold border ${leftRole === 'exit'
-                        ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                        }`}
-                    >
-                      ENTRY_1
-                    </span>
-                    {leftRole === 'exit' ? (
-                      <span className="rounded-md bg-sky-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-sky-300 border border-sky-400/40 animate-pulse">
+                  <h2 className={`text-sm font-semibold leading-6 tracking-normal transition-colors duration-200 sm:text-base ${leftRole === 'exit' ? 'text-sky-400' : 'text-emerald-400'}`}>
+                    {t('gateControlUi.entryGate')}
+                  </h2>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4">
+                    <span className="font-mono font-medium text-white/45">ENTRY_1</span>
+                    <span aria-hidden="true" className="text-white/20">&middot;</span>
+                    {laneMode === 'PEAK_EXIT' ? (
+                      <span className="text-sky-300 transition-colors duration-200">
                         Reversed to Exit
                       </span>
                     ) : (
-                      <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-300/80 border border-emerald-500/20">
+                      <span className="text-emerald-300/80 transition-colors duration-200">
                         Entry Lane
                       </span>
                     )}
@@ -1708,7 +1749,7 @@ export default function GateControl() {
               </div>
 
               {/* Barrier status & lane rotate button */}
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
                 <button
                   type="button"
                   onClick={async () => {
@@ -1718,13 +1759,10 @@ export default function GateControl() {
                     }));
                     toast.success(`${leftRole === 'exit' ? 'OUT' : 'IN'} preset rotated to ${updated[roleKey]}°.`);
                   }}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase border transition cursor-pointer ${entryTransform.rotation !== 0
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
-                    : 'bg-white/5 text-white/70 border-white/15 hover:text-white'
-                    }`}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-white/20 bg-transparent px-2.5 text-[11px] font-semibold tabular-nums text-white/65 transition-colors duration-200 hover:border-white/35 hover:bg-white/5 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
                   title={`Rotate ${leftRole === 'exit' ? 'OUT' : 'IN'} mode preset in 90° steps`}
                 >
-                  <RotateCw size={11} />
+                  <RotateCw size={13} aria-hidden="true" className="transition-transform duration-200" style={{ transform: `rotate(${entryTransform.rotation}deg)` }} />
                   <span>{entryTransform.rotation}°</span>
                 </button>
                 <button
@@ -1744,12 +1782,14 @@ export default function GateControl() {
                   Flip
                 </button>
 
+                <span aria-hidden="true" className="h-4 w-px bg-white/15" />
+
                 <span
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase border whitespace-nowrap shadow-sm ${gatesState.ENTRY_1?.open
-                    ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/60 shadow-emerald-500/20'
+                  className={`inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold transition-colors duration-200 ${gatesState.ENTRY_1?.open
+                    ? 'text-emerald-400'
                     : gatesState.ENTRY_1?.holdOpen
-                      ? 'bg-amber-500/25 text-amber-300 border-amber-400/60 shadow-amber-500/20'
-                      : 'bg-red-500/20 text-red-300 border-red-500/40'
+                      ? 'text-amber-300'
+                      : 'text-red-400'
                     }`}
                 >
                   {gatesState.ENTRY_1?.open ? <Unlock size={11} /> : <Lock size={11} />}
@@ -1758,7 +1798,7 @@ export default function GateControl() {
               </div>
             </div>
 
-            <div className="mt-2 flex items-center justify-between text-[11px] text-white/45 pl-11">
+            <div className="mt-2 flex items-center justify-between text-[11px] text-white/45">
               <span>
                 {leftRole === 'exit'
                   ? 'Reversed mode: Exit verification & fee collection via ENTRY_1'
@@ -1805,9 +1845,9 @@ export default function GateControl() {
                 <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-2">
                   <div className="flex justify-end">
                     <span
-                      className={`rounded px-2 py-0.5 text-[9px] font-black uppercase text-black ${leftRole === 'exit' ? 'bg-sky-400/90' : 'bg-emerald-500/90'
-                        }`}
+                      className={`inline-flex items-center gap-1.5 rounded-md bg-[#0d1117]/90 px-2 py-1 text-[10px] font-semibold leading-4 ${leftRole === 'exit' ? 'text-sky-300' : 'text-emerald-300'}`}
                     >
+                      <Camera size={12} aria-hidden="true" />
                       {leftRole === 'exit' ? 'EXIT (REVERSED)' : 'ENTRY'} · {entryTransform.side === 'left' ? 'LEFT' : 'RIGHT'} ({entryTransform.rotation}°)
                     </span>
                   </div>
@@ -1832,9 +1872,9 @@ export default function GateControl() {
             </div>
 
             {/* Camera Control Footer */}
-            <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-[#0d0d0f] px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#0d0d0f] px-3 py-2 [&_button]:h-8 [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-sky-400">
               <div className="flex items-center gap-2 min-w-0">
-                <span className={`h-2 w-2 shrink-0 rounded-full animate-ping ${leftRole === 'exit' ? 'bg-sky-400' : 'bg-emerald-400'}`} />
+                <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${entryCameraActive ? `animate-pulse [animation-duration:2s] motion-reduce:animate-none ${leftRole === 'exit' ? 'bg-sky-400' : 'bg-emerald-400'}` : 'bg-zinc-500'}`} />
                 <select
                   value={entryDeviceId}
                   onChange={(e) => {
@@ -1844,7 +1884,8 @@ export default function GateControl() {
                     localStorage.setItem('valo_entry_cam_label', chosenLabel);
                     setEntryDeviceId(newId);
                   }}
-                  className="bg-transparent text-[10px] font-mono text-white/90 border-0 focus:outline-none cursor-pointer truncate max-w-[155px]"
+                  aria-label={t('gateControlUi.cameraSetup')}
+                  className={`h-8 min-w-0 max-w-[min(260px,55vw)] cursor-pointer rounded-[8px] border-0 bg-transparent px-0 text-xs font-medium text-white/90 [color-scheme:dark] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 [&_option]:bg-[#111820] [&_option]:text-white ${leftRole === 'exit' ? 'focus-visible:outline-sky-400' : 'focus-visible:outline-emerald-400'}`}
                 >
                   {availableCameras.length > 0 ? (
                     availableCameras.map((cam, idx) => (
@@ -1864,7 +1905,7 @@ export default function GateControl() {
                     setModalZoom(1);
                     setExpandedCamera('entry');
                   }}
-                  className="flex items-center justify-center rounded border border-white/15 bg-white/5 p-1.5 text-white/80 hover:border-emerald-400/40 hover:text-emerald-300 transition"
+                  className="inline-flex w-8 items-center justify-center rounded-lg text-white/65 transition-colors duration-200 hover:bg-white/5 hover:text-white"
                   title={t('gateControlUi.expandEntry')}
                   aria-label={t('gateControlUi.expandEntry')}
                 >
@@ -1887,11 +1928,17 @@ export default function GateControl() {
                     type="button"
                     onClick={() => leftCtrl.scanPlate()}
                     disabled={leftCtrl.isScanning}
-                    className={`flex items-center gap-1 rounded px-2.5 py-1 text-[10px] font-bold text-black ${leftRole === 'exit' ? 'bg-sky-500 hover:bg-sky-400' : 'bg-emerald-500 hover:bg-emerald-400'
-                      }`}
+                    aria-busy={leftCtrl.isScanning}
+                    className={`inline-grid shrink-0 items-center justify-items-center rounded-[8px] border px-2.5 text-xs font-semibold transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50 ${leftRole === 'exit' ? 'border-sky-400/25 bg-sky-950 text-sky-200 enabled:hover:bg-sky-900' : 'border-emerald-400/25 bg-emerald-950 text-emerald-200 enabled:hover:bg-emerald-900'}`}
                   >
-                    {leftCtrl.isScanning ? <Loader2 size={11} className="animate-spin" /> : <Camera size={11} />}
-                    <span>{t('gateControlUi.scanPlateAi')}</span>
+                    <span aria-hidden={leftCtrl.isScanning} className={`col-start-1 row-start-1 inline-flex items-center gap-1.5 ${leftCtrl.isScanning ? 'invisible' : ''}`}>
+                      <Camera size={13} aria-hidden="true" />
+                      <span>{t('gateControlUi.scanPlateAi')}</span>
+                    </span>
+                    <span aria-hidden={!leftCtrl.isScanning} className={`col-start-1 row-start-1 inline-flex items-center gap-1.5 ${leftCtrl.isScanning ? '' : 'invisible'}`}>
+                      <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                      <span>{t('gateControlUi.scanning')}</span>
+                    </span>
                   </button>
                 )}
               </div>
@@ -1899,7 +1946,7 @@ export default function GateControl() {
           </div>
 
           {/* Quick Upload Test Option */}
-          <div className="mt-2 flex items-center justify-between text-[11px] text-white/40 px-1">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[11px] text-white/40">
             <span>{t('gateControlUi.uploadVehiclePhoto')}</span>
             <label className={`flex items-center gap-1 cursor-pointer font-semibold ${leftRole === 'exit' ? 'text-sky-400 hover:text-sky-300' : 'text-emerald-400 hover:text-emerald-300'}`}>
               <Upload size={12} />
@@ -2036,39 +2083,25 @@ export default function GateControl() {
           />
 
           {/* Lane Header */}
-          <div className="mb-3 border-b border-white/10 pb-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border shadow-sm ${rightRole === 'entry'
-                    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-                    : 'bg-sky-500/20 text-sky-400 border-sky-500/30'
-                    }`}
-                >
-                  <Car size={18} />
-                </div>
+          <div className="relative mb-3 border-b border-white/10 pb-3 pl-8">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+              <div className="flex min-w-0 items-start">
+                <span className={`absolute left-0 top-0.5 shrink-0 transition-colors duration-200 ${rightRole === 'entry' ? 'text-emerald-400' : 'text-sky-400'}`}>
+                  {rightRole === 'entry' ? <LogIn size={22} aria-hidden="true" /> : <LogOut size={22} aria-hidden="true" />}
+                </span>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2
-                      className={`text-sm sm:text-base font-black uppercase tracking-wider ${rightRole === 'entry' ? 'text-emerald-400' : 'text-sky-400'
-                        }`}
-                    >
-                      {t('gateControlUi.exitGate')}
-                    </h2>
-                    <span
-                      className={`rounded-md px-2 py-0.5 text-[10px] font-mono font-bold border ${rightRole === 'entry'
-                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                        : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                        }`}
-                    >
-                      EXIT_1
-                    </span>
-                    {rightRole === 'entry' ? (
-                      <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-emerald-300 border border-emerald-400/40 animate-pulse">
+                  <h2 className={`text-sm font-semibold leading-6 tracking-normal transition-colors duration-200 sm:text-base ${rightRole === 'entry' ? 'text-emerald-400' : 'text-sky-400'}`}>
+                    {t('gateControlUi.exitGate')}
+                  </h2>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4">
+                    <span className="font-mono font-medium text-white/45">EXIT_1</span>
+                    <span aria-hidden="true" className="text-white/20">&middot;</span>
+                    {laneMode === 'PEAK_ENTRY' ? (
+                      <span className="text-emerald-300 transition-colors duration-200">
                         Reversed to Entry
                       </span>
                     ) : (
-                      <span className="rounded-md bg-sky-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300/80 border border-sky-500/20">
+                      <span className="text-sky-300/80 transition-colors duration-200">
                         Exit Lane
                       </span>
                     )}
@@ -2077,7 +2110,7 @@ export default function GateControl() {
               </div>
 
               {/* Barrier status & lane rotate button */}
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
                 <button
                   type="button"
                   onClick={async () => {
@@ -2087,13 +2120,10 @@ export default function GateControl() {
                     }));
                     toast.success(`${rightRole === 'entry' ? 'IN' : 'OUT'} preset rotated to ${updated[roleKey]}°.`);
                   }}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase border transition cursor-pointer ${exitTransform.rotation !== 0
-                    ? 'bg-sky-500/20 text-sky-300 border-sky-400/50'
-                    : 'bg-white/5 text-white/70 border-white/15 hover:text-white'
-                    }`}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-white/20 bg-transparent px-2.5 text-[11px] font-semibold tabular-nums text-white/65 transition-colors duration-200 hover:border-white/35 hover:bg-white/5 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
                   title={`Rotate ${rightRole === 'entry' ? 'IN' : 'OUT'} mode preset in 90° steps`}
                 >
-                  <RotateCw size={11} />
+                  <RotateCw size={13} aria-hidden="true" className="transition-transform duration-200" style={{ transform: `rotate(${exitTransform.rotation}deg)` }} />
                   <span>{exitTransform.rotation}°</span>
                 </button>
                 <button
@@ -2113,12 +2143,14 @@ export default function GateControl() {
                   Flip
                 </button>
 
+                <span aria-hidden="true" className="h-4 w-px bg-white/15" />
+
                 <span
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase border whitespace-nowrap shadow-sm ${gatesState.EXIT_1?.open
-                    ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/60 shadow-emerald-500/20'
+                  className={`inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold transition-colors duration-200 ${gatesState.EXIT_1?.open
+                    ? 'text-emerald-400'
                     : gatesState.EXIT_1?.holdOpen
-                      ? 'bg-amber-500/25 text-amber-300 border-amber-400/60 shadow-amber-500/20'
-                      : 'bg-red-500/20 text-red-300 border-red-500/40'
+                      ? 'text-amber-300'
+                      : 'text-red-400'
                     }`}
                 >
                   {gatesState.EXIT_1?.open ? <Unlock size={11} /> : <Lock size={11} />}
@@ -2127,7 +2159,7 @@ export default function GateControl() {
               </div>
             </div>
 
-            <div className="mt-2 flex items-center justify-between text-[11px] text-white/45 pl-11">
+            <div className="mt-2 flex items-center justify-between text-[11px] text-white/45">
               <span>
                 {rightRole === 'entry'
                   ? 'Reversed mode: Entry OCR scan & slot assignment via EXIT_1'
@@ -2174,9 +2206,9 @@ export default function GateControl() {
                 <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-2">
                   <div className="flex justify-start">
                     <span
-                      className={`rounded px-2 py-0.5 text-[9px] font-black uppercase text-black ${rightRole === 'entry' ? 'bg-emerald-500/90' : 'bg-sky-400/90'
-                        }`}
+                      className={`inline-flex items-center gap-1.5 rounded-md bg-[#0d1117]/90 px-2 py-1 text-[10px] font-semibold leading-4 ${rightRole === 'entry' ? 'text-emerald-300' : 'text-sky-300'}`}
                     >
+                      <Camera size={12} aria-hidden="true" />
                       {rightRole === 'entry' ? 'ENTRY (REVERSED)' : 'EXIT'} · {exitTransform.side === 'left' ? 'LEFT' : 'RIGHT'} ({exitTransform.rotation}°)
                     </span>
                   </div>
@@ -2201,9 +2233,9 @@ export default function GateControl() {
             </div>
 
             {/* Camera Control Footer */}
-            <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-[#0d0d0f] px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#0d0d0f] px-3 py-2 [&_button]:h-8 [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-sky-400">
               <div className="flex items-center gap-2 min-w-0">
-                <span className={`h-2 w-2 shrink-0 rounded-full animate-ping ${rightRole === 'entry' ? 'bg-emerald-400' : 'bg-sky-400'}`} />
+                <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${exitCameraActive ? `animate-pulse [animation-duration:2s] motion-reduce:animate-none ${rightRole === 'entry' ? 'bg-emerald-400' : 'bg-sky-400'}` : 'bg-zinc-500'}`} />
                 <select
                   value={exitDeviceId}
                   onChange={(e) => {
@@ -2213,7 +2245,8 @@ export default function GateControl() {
                     localStorage.setItem('valo_exit_cam_label', chosenLabel);
                     setExitDeviceId(newId);
                   }}
-                  className="bg-transparent text-[10px] font-mono text-white/90 border-0 focus:outline-none cursor-pointer truncate max-w-[155px]"
+                  aria-label={t('gateControlUi.cameraSetup')}
+                  className={`h-8 min-w-0 max-w-[min(260px,55vw)] cursor-pointer rounded-[8px] border-0 bg-transparent px-0 text-xs font-medium text-white/90 [color-scheme:dark] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 [&_option]:bg-[#111820] [&_option]:text-white ${rightRole === 'entry' ? 'focus-visible:outline-emerald-400' : 'focus-visible:outline-sky-400'}`}
                 >
                   {availableCameras.length > 0 ? (
                     availableCameras.map((cam, idx) => (
@@ -2233,7 +2266,7 @@ export default function GateControl() {
                     setModalZoom(1);
                     setExpandedCamera('exit');
                   }}
-                  className="flex items-center justify-center rounded border border-white/15 bg-white/5 p-1.5 text-white/80 hover:border-sky-400/40 hover:text-sky-300 transition"
+                  className="inline-flex w-8 items-center justify-center rounded-lg text-white/65 transition-colors duration-200 hover:bg-white/5 hover:text-white"
                   title={t('gateControlUi.expandExit')}
                   aria-label={t('gateControlUi.expandExit')}
                 >
@@ -2256,11 +2289,17 @@ export default function GateControl() {
                     type="button"
                     onClick={() => rightCtrl.scanPlate()}
                     disabled={rightCtrl.isScanning}
-                    className={`flex items-center gap-1 rounded px-2.5 py-1 text-[10px] font-bold text-black ${rightRole === 'entry' ? 'bg-emerald-500 hover:bg-emerald-400' : 'bg-sky-500 hover:bg-sky-400'
-                      }`}
+                    aria-busy={rightCtrl.isScanning}
+                    className={`inline-grid shrink-0 items-center justify-items-center rounded-[8px] border px-2.5 text-xs font-semibold transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50 ${rightRole === 'entry' ? 'border-emerald-400/25 bg-emerald-950 text-emerald-200 enabled:hover:bg-emerald-900' : 'border-sky-400/25 bg-sky-950 text-sky-200 enabled:hover:bg-sky-900'}`}
                   >
-                    {rightCtrl.isScanning ? <Loader2 size={11} className="animate-spin" /> : <Camera size={11} />}
-                    <span>{t('gateControlUi.scanPlateAi')}</span>
+                    <span aria-hidden={rightCtrl.isScanning} className={`col-start-1 row-start-1 inline-flex items-center gap-1.5 ${rightCtrl.isScanning ? 'invisible' : ''}`}>
+                      <Camera size={13} aria-hidden="true" />
+                      <span>{t('gateControlUi.scanPlateAi')}</span>
+                    </span>
+                    <span aria-hidden={!rightCtrl.isScanning} className={`col-start-1 row-start-1 inline-flex items-center gap-1.5 ${rightCtrl.isScanning ? '' : 'invisible'}`}>
+                      <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                      <span>{t('gateControlUi.scanning')}</span>
+                    </span>
                   </button>
                 )}
               </div>
@@ -2268,7 +2307,7 @@ export default function GateControl() {
           </div>
 
           {/* Quick Upload Test Option */}
-          <div className="mt-2 flex items-center justify-between text-[11px] text-white/40 px-1">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-[11px] text-white/40">
             <span>{t('gateControlUi.uploadVehiclePhoto')}</span>
             <label className={`flex items-center gap-1 cursor-pointer font-semibold ${rightRole === 'entry' ? 'text-emerald-400 hover:text-emerald-300' : 'text-sky-400 hover:text-sky-300'}`}>
               <Upload size={12} />

@@ -47,3 +47,57 @@
 .feedback-management .feedback-header { flex-direction:row; }
 .feedback-date-heading { display:flex; align-items:center; justify-content:space-between; min-height:20px; }
 .feedback-clear-date { display:inline-flex; color:var(--pricing-muted); padding:2px; }
+
+/* Native modal dialog uses the top layer; only its body can scroll. */
+.feedback-management .admin-feedback-dialog { position: fixed; inset: 0; margin: auto; width: calc(100% - 48px); max-width: 850px; max-height: calc(100dvh - 48px); padding: 0; overflow: hidden; border: 1px solid #c6a76e40; border-radius: 14px; background: #121211; color: #eeece6; box-shadow: none; }
+.feedback-management .admin-feedback-dialog[open] { display: flex; flex-direction: column; }
+.admin-feedback-dialog :is(.feedback-detail-header,.feedback-detail-footer) { display: flex; flex-shrink: 0; align-items: center; padding: 10px 20px; }
+.admin-feedback-dialog .feedback-detail-header { justify-content: space-between; gap: 12px; border-bottom: 1px solid #ffffff14; }
+.admin-feedback-dialog h2 { color: #e8dcc4; font-size: 18px; line-height: 1.4; }
+.admin-feedback-dialog .feedback-detail-dismiss { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; border-radius: 8px; color: #aaa69d; }
+.admin-feedback-dialog .feedback-detail-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px 12px; }
+.admin-feedback-dialog .feedback-detail-meta { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px 20px; margin-top: 12px; font-size: 13px; }
+.admin-feedback-dialog .feedback-detail-meta > div { min-width: 0; overflow-wrap: anywhere; }
+.admin-feedback-dialog .feedback-detail-label { display: block; margin-bottom: 3px; color: #aaa69d; font-size: 12px; }
+.admin-feedback-dialog .feedback-detail-rating-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr); align-items: center; gap: 20px; margin-top: 12px; font-size: 13px; }
+.admin-feedback-dialog .feedback-detail-rating-row > div { min-width: 0; overflow-wrap: anywhere; }
+.admin-feedback-dialog .feedback-detail-rating { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; color: #e8d5ad; }
+.admin-feedback-dialog .feedback-detail-rating svg { flex-shrink: 0; }
+.admin-feedback-dialog .feedback-detail-rating span { margin-left: 5px; font-size: 12px; }
+.admin-feedback-dialog .feedback-detail-comment { margin-top: 10px; padding: 10px 0; border-bottom: 1px solid #ffffff14; line-height: 1.65; font-size: 14px; }
+.admin-feedback-dialog :is(.feedback-booking-section,.feedback-readonly-section,.feedback-response-history) { margin-top: 12px; }
+.admin-feedback-dialog h3 { color: #e8dcc4; font-size: 14px; font-weight: 600; }
+.admin-feedback-dialog .feedback-booking-meta { margin-top: 8px; }
+.admin-feedback-dialog .feedback-detail-booking { margin-top: 6px; color: #93908a; font-size: 11px; overflow-wrap: anywhere; }
+.admin-feedback-dialog .feedback-response-form { display: flow-root; margin-top: 12px; padding-top: 10px; }
+.admin-feedback-dialog .feedback-response-form textarea { background: #191816; border-color: #c6a76e40; font-size: 13px; }
+.admin-feedback-dialog .feedback-response-form .feedback-response-send { display: block; margin-left: auto; background: #c6a76e; padding-block: 7px; font-size: 12px; }
+.admin-feedback-dialog .feedback-published-response { margin-top: 8px; padding: 0; line-height: 1.6; }
+.admin-feedback-dialog .feedback-readonly-section { border-top: 1px solid #ffffff14; padding-top: 10px; }
+.admin-feedback-dialog .feedback-readonly-note { font-size: 12px; line-height: 1.5; }
+.admin-feedback-dialog .feedback-readonly-section h3 { margin-top: 10px; }
+.admin-feedback-dialog .feedback-response-history { padding-top: 10px; border-top: 1px solid #ffffff14; }
+.admin-feedback-dialog .feedback-history-entry { margin-top: 8px; padding: 8px 0; border-top: 1px solid #ffffff0d; }
+.admin-feedback-dialog .feedback-detail-footer { justify-content: flex-end; border-top: 1px solid #ffffff14; padding-block: 8px; }
+.admin-feedback-dialog .feedback-detail-close { flex-shrink: 0; border: 1px solid #c6a76e70; border-radius: 7px; padding: 7px 16px; color: #e8dcc4; font-size: 12px; background: transparent; }
+.admin-feedback-dialog :is(.feedback-detail-dismiss,.feedback-detail-close):hover { background: #c6a76e14; }
+.admin-feedback-dialog button:focus-visible { outline: 1px solid #c6a76e; outline-offset: 2px; }
+@media (max-width: 600px) { .admin-feedback-dialog .feedback-detail-meta { grid-template-columns: minmax(0,1fr); gap: 8px; } .admin-feedback-dialog .feedback-detail-rating-row { grid-template-columns: minmax(0,1fr); gap: 8px; } }
+
+/* Response and native expandable history, scoped to Admin feedback details. */
+.admin-feedback-dialog .feedback-response-heading { display: flex; align-items: center; gap: 7px; margin: 0; }
+.admin-feedback-dialog .feedback-response-heading svg { flex-shrink: 0; }
+.admin-feedback-dialog .feedback-response-heading + p { margin-top: 8px; }
+.admin-feedback-dialog .feedback-readonly-note { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; color: #d6bf87; font-size: 12px; line-height: 1.5; }
+.admin-feedback-dialog .feedback-readonly-note svg { flex-shrink: 0; margin-top: 2px; }
+.admin-feedback-dialog .feedback-response-history > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; list-style: none; }
+.admin-feedback-dialog .feedback-response-history > summary::marker { content: ''; }
+.admin-feedback-dialog .feedback-response-history > summary::-webkit-details-marker { display: none; }
+.admin-feedback-dialog .feedback-response-history > summary svg { flex-shrink: 0; }
+.admin-feedback-dialog .feedback-response-history[open] > summary svg { transform: rotate(180deg); }
+.admin-feedback-dialog .feedback-history-entry { margin: 10px 0 0 4px; padding: 0 0 2px 12px; border-top: 0; border-left: 1px solid #c6a76e40; overflow-wrap: anywhere; }
+.admin-feedback-dialog .feedback-history-timestamp { color: #93908a; font-size: 11px; line-height: 1.5; }
+.admin-feedback-dialog .feedback-history-entry > p:last-child { color: #eeece6; line-height: 1.65; }
+
+.admin-feedback-dialog .feedback-response-heading { flex-wrap: wrap; }
+.admin-feedback-dialog .feedback-current-response-time { margin-left: auto; color: #93908a; font-size: 11px; font-weight: 400; line-height: 1.5; text-align: right; }

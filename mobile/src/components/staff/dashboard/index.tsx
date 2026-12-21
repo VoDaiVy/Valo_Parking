@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
 import type React from 'react';
 import { useEffect, useMemo, useRef } from 'react';
 import {
@@ -16,12 +17,14 @@ import {
 import { SkeletonBlock } from '@/components/staff';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { StaffAvatar } from './StaffAvatar';
+import { useStaffAnimatedColor } from '@/hooks/useStaffAnimatedColor';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 type Tone = 'brand' | 'success' | 'warning' | 'danger' | 'info' | 'muted';
 
 const toneColors: Record<Tone, string> = {
-  brand: COLORS.gold,
+  brand: '#E8D5A8',
   success: COLORS.success,
   warning: COLORS.warning,
   danger: COLORS.error,
@@ -30,8 +33,8 @@ const toneColors: Record<Tone, string> = {
 };
 
 const entrance = {
-  distance: 14,
-  duration: 280,
+  distance: 8,
+  duration: 220,
 };
 
 function colorForTone(tone: Tone) {
@@ -48,16 +51,21 @@ export function DashboardEntry({
   style?: StyleProp<ViewStyle>;
 }) {
   const progress = useRef(new Animated.Value(0)).current;
+  const focused = useIsFocused();
 
   useEffect(() => {
-    Animated.timing(progress, {
-      delay,
+    if (!focused) return;
+    progress.setValue(0);
+    const animation = Animated.timing(progress, {
+      delay: Math.min(delay, 120),
       duration: entrance.duration,
       easing: Easing.out(Easing.cubic),
       toValue: 1,
       useNativeDriver: true,
-    }).start();
-  }, [delay, progress]);
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [delay, focused, progress]);
 
   return (
     <Animated.View
@@ -81,7 +89,7 @@ export function DashboardEntry({
   );
 }
 
-function DashboardPressable({
+export function DashboardPressable({
   children,
   disabled,
   onPress,
@@ -99,10 +107,9 @@ function DashboardPressable({
   const opacity = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.92] });
 
   const animate = (toValue: number) => {
-    Animated.spring(press, {
-      damping: 18,
-      mass: 0.55,
-      stiffness: 340,
+    Animated.timing(press, {
+      duration: 180,
+      easing: Easing.out(Easing.quad),
       toValue,
       useNativeDriver: true,
     }).start();
@@ -126,9 +133,12 @@ function DashboardPressable({
 
 export function StatusPulse({ tone = 'success' }: { tone?: Tone }) {
   const progress = useRef(new Animated.Value(0)).current;
+  const focused = useIsFocused();
   const color = colorForTone(tone);
+  const animatedColor = useStaffAnimatedColor(color);
 
   useEffect(() => {
+    if (!focused) return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(progress, {
@@ -147,15 +157,15 @@ export function StatusPulse({ tone = 'success' }: { tone?: Tone }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [progress]);
+  }, [focused, progress]);
 
-  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, 1.75] });
-  const opacity = progress.interpolate({ inputRange: [0, 1], outputRange: [0.42, 0] });
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, 1.4] });
+  const opacity = progress.interpolate({ inputRange: [0, 1], outputRange: [0.25, 0] });
 
   return (
     <View style={styles.pulseWrap}>
       <Animated.View style={[styles.pulseHalo, { borderColor: color, opacity, transform: [{ scale }] }]} />
-      <View style={[styles.pulseDot, { backgroundColor: color }]} />
+      <Animated.View style={[styles.pulseDot, { backgroundColor: animatedColor }]} />
     </View>
   );
 }
@@ -163,30 +173,28 @@ export function StatusPulse({ tone = 'success' }: { tone?: Tone }) {
 export function StaffCommandHeader({
   dateLabel,
   displayName,
+  avatar,
   onAvatarPress,
 }: {
   dateLabel: string;
   displayName: string;
+  avatar?: string;
   onAvatarPress?: () => void;
 }) {
   const { t: translateUi } = useLanguage();
   const { t } = useLanguage();
   const { width } = useWindowDimensions();
   const titleSize = useMemo(() => {
-    if (width < 360) return 26;
-    if (width < 410) return 28;
-    return 30;
+    if (width < 360) return 22;
+    if (width < 410) return 24;
+    return 26;
   }, [width]);
-  const initial = displayName.charAt(0).toUpperCase();
 
   return (
     <DashboardEntry style={styles.header}>
-      <Text style={styles.eyebrow}>{t('commandCenter').toUpperCase()}</Text>
       <View style={styles.commandRow}>
         <View style={styles.headerCopy}>
           <Text
-            ellipsizeMode="tail"
-            numberOfLines={1}
             style={[styles.headerTitle, { fontSize: titleSize, lineHeight: titleSize + 5 }]}
           >
             {`${t('readyForShift')}, ${displayName}`}
@@ -194,18 +202,16 @@ export function StaffCommandHeader({
           <Text numberOfLines={1} style={styles.dateText}>{dateLabel}</Text>
         </View>
         <DashboardPressable accessibilityLabel={translateUi("Open staff profile")} onPress={onAvatarPress} style={styles.avatarPress}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initial}</Text>
-          </View>
+          <StaffAvatar name={displayName} uri={avatar} />
         </DashboardPressable>
       </View>
       <View style={styles.headerMetaRow}>
         <View style={styles.metaSpacer} />
-        <View style={[styles.livePill, styles.staffPill]}>
-          <StatusPulse tone="brand" />
-          <Text style={[styles.liveText, styles.staffText]}>STAFF</Text>
+        <View style={styles.headerStatus}>
+          <Ionicons name="shield-checkmark-outline" size={15} color={COLORS.success} />
+          <Text style={styles.liveText}>STAFF</Text>
         </View>
-        <View style={styles.livePill}>
+        <View style={styles.headerStatus}>
           <StatusPulse />
           <Text style={styles.liveText}>{t('liveLabel').toUpperCase()}</Text>
         </View>
@@ -231,7 +237,7 @@ function MetricCell({
     <View style={styles.metricCell}>
       <View style={styles.metricLabelRow}>
         <Ionicons name={icon} size={15} color={color} />
-        <Text numberOfLines={1} style={styles.metricLabel}>{translateUi(label)}</Text>
+        <Text style={styles.metricLabel}>{translateUi(label)}</Text>
       </View>
       <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.metricValue, { color }]}>{value}</Text>
     </View>
@@ -276,8 +282,8 @@ function PrimaryButton({
   return (
     <DashboardPressable accessibilityLabel={translateUi(label)} onPress={onPress} style={secondary ? styles.secondaryActionWrap : styles.scanActionWrap}>
       <View style={secondary ? styles.secondaryAction : styles.scanAction}>
-        <Ionicons name={icon} size={secondary ? 19 : 22} color={secondary ? COLORS.gold : COLORS.textInverse} />
-        <Text adjustsFontSizeToFit minimumFontScale={0.86} numberOfLines={1} style={secondary ? styles.secondaryActionText : styles.scanActionText}>
+        <Ionicons name={icon} size={secondary ? 19 : 22} color={secondary ? '#E8D5A8' : COLORS.textInverse} />
+        <Text style={secondary ? styles.secondaryActionText : styles.scanActionText}>
           {translateUi(label)}
         </Text>
       </View>
@@ -352,19 +358,20 @@ export function StaffLiveStatus({
 }) {
   const { t } = useLanguage();
   const color = colorForTone(tone);
+  const animatedColor = useStaffAnimatedColor(color);
   return (
     <DashboardEntry delay={380} style={styles.liveBlock}>
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>{t('liveStatus')}</Text>
         <Text style={styles.sectionMeta}>{capacity} {t('spaces')}</Text>
       </View>
-      <View style={[styles.capacityStrip, { borderLeftColor: color }]}>
+      <Animated.View style={[styles.capacityStrip, { borderLeftColor: animatedColor }]}>
         <StatusPulse tone={tone === 'danger' ? 'danger' : tone === 'warning' ? 'warning' : 'success'} />
         <View style={styles.headerCopy}>
-          <Text style={[styles.capacityLabel, { color }]}>{capacityLabel}</Text>
+          <Animated.Text style={[styles.capacityLabel, { color: animatedColor }]}>{capacityLabel}</Animated.Text>
           <Text numberOfLines={1} style={styles.capacityValue}>{available} {t('availableSpaces')}</Text>
         </View>
-      </View>
+      </Animated.View>
       <View style={styles.utilityRow}>
         <UtilityStat icon="bookmark-outline" label={t('reserved')} tone="warning" value={reserved} />
         <UtilityStat icon="construct-outline" label={t('maintenance')} tone={maintenance > 0 ? 'danger' : 'muted'} value={maintenance} />
@@ -499,18 +506,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
   },
   capacityValue: { color: COLORS.textPrimary, fontSize: FONT_SIZES.lg, fontWeight: '700', marginTop: 2 },
-  avatar: {
-    alignItems: 'center',
-    backgroundColor: COLORS.gold,
-    borderColor: 'rgba(244,244,240,0.18)',
-    borderRadius: RADIUS.round,
-    borderWidth: 1,
-    height: 48,
-    justifyContent: 'center',
-    width: 48,
-  },
   avatarPress: { borderRadius: RADIUS.round, flexShrink: 0 },
-  avatarText: { color: COLORS.textInverse, fontSize: FONT_SIZES.lg, fontWeight: '700' },
   commandRow: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -528,16 +524,9 @@ const styles = StyleSheet.create({
   },
   emptySubtitle: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs, lineHeight: 17, marginTop: 2 },
   emptyTitle: { color: COLORS.textPrimary, fontSize: FONT_SIZES.sm, fontWeight: '700' },
-  eyebrow: {
-    color: COLORS.gold,
-    fontSize: FONT_SIZES.xs,
-    fontWeight: '700',
-    letterSpacing: 0.9,
-    marginBottom: 4,
-  },
   header: {
     gap: 6,
-    paddingBottom: SPACING.xs,
+    paddingBottom: 0,
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.sm,
   },
@@ -545,7 +534,7 @@ const styles = StyleSheet.create({
   headerMetaRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: SPACING.sm,
+    gap: SPACING.md,
     marginTop: 0,
   },
   headerTitle: {
@@ -555,22 +544,15 @@ const styles = StyleSheet.create({
   },
   headerTop: { alignItems: 'center', flexDirection: 'row' },
   liveBlock: { gap: SPACING.md },
-  livePill: {
+  headerStatus: {
     alignItems: 'center',
-    backgroundColor: 'rgba(76,175,80,0.12)',
-    borderColor: 'rgba(76,175,80,0.32)',
-    borderRadius: RADIUS.round,
-    borderWidth: 1,
     flexDirection: 'row',
-    gap: 7,
-    minHeight: 42,
-    paddingHorizontal: SPACING.md,
+    gap: 5,
   },
   liveText: { color: COLORS.success, fontSize: FONT_SIZES.xs, fontWeight: '700' },
-  staffPill: { backgroundColor: COLORS.goldTint, borderColor: `${COLORS.gold}55` },
-  staffText: { color: COLORS.gold },
   metaSpacer: { flex: 1 },
   metricCell: {
+    alignItems: 'center',
     flex: 1,
     justifyContent: 'center',
     minHeight: 82,
@@ -586,12 +568,11 @@ const styles = StyleSheet.create({
   },
   metricLabel: {
     color: COLORS.textMuted,
-    flex: 1,
     fontSize: FONT_SIZES.xs,
-    fontWeight: '800',
-    textTransform: 'uppercase',
+    fontWeight: '600',
+    textAlign: 'center',
   },
-  metricLabelRow: { alignItems: 'center', flexDirection: 'row', gap: 5 },
+  metricLabelRow: { alignItems: 'center', alignSelf: 'stretch', justifyContent: 'center', minHeight: 44, gap: 5 },
   metricsStrip: {
     borderBottomColor: COLORS.border,
     borderTopColor: COLORS.border,
@@ -630,30 +611,32 @@ const styles = StyleSheet.create({
   recentTop: { alignItems: 'center', flexDirection: 'row' },
   scanAction: {
     alignItems: 'center',
-    backgroundColor: COLORS.gold,
+    backgroundColor: '#E8D5A8',
     borderRadius: RADIUS.md,
     flexDirection: 'row',
     gap: SPACING.sm,
     justifyContent: 'center',
-    minHeight: 66,
+    minHeight: 60,
     paddingHorizontal: SPACING.md,
+    paddingVertical: 12,
   },
-  scanActionText: { color: COLORS.textInverse, fontSize: FONT_SIZES.lg, fontWeight: '700' },
+  scanActionText: { color: COLORS.textInverse, flexShrink: 1, fontSize: FONT_SIZES.lg, fontWeight: '700', textAlign: 'center' },
   scanActionWrap: { borderRadius: RADIUS.md },
   secondaryAction: {
     alignItems: 'center',
     backgroundColor: COLORS.surface,
-    borderColor: 'rgba(226,186,75,0.32)',
+    borderColor: '#E8D5A830',
     borderRadius: RADIUS.md,
     borderWidth: 1,
     flexDirection: 'row',
     gap: SPACING.sm,
     justifyContent: 'center',
-    minHeight: 58,
+    minHeight: 54,
     paddingHorizontal: SPACING.sm,
+    paddingVertical: 12,
   },
   secondaryActionRow: { flexDirection: 'row', gap: SPACING.sm },
-  secondaryActionText: { color: COLORS.gold, flexShrink: 1, fontSize: FONT_SIZES.md, fontWeight: '700' },
+  secondaryActionText: { color: '#E8D5A8', flexShrink: 1, fontSize: FONT_SIZES.sm, fontWeight: '600', textAlign: 'center' },
   secondaryActionWrap: { borderRadius: RADIUS.md, flex: 1, minWidth: 0 },
   sectionHeader: {
     alignItems: 'center',

@@ -613,7 +613,7 @@ export default function KioskOutWelcome({ onScanSuccess, targetGate = 'EXIT_1' }
   }, [autoScanEnabled, streamError, targetGate, cameraLane, showQrModal]);
 
   return (
-    <div className="relative w-full h-full flex items-center justify-center bg-gradient-to-br from-[#151e34] via-[#0f172a] to-[#131b2e] overflow-hidden px-6 py-8 lg:px-12 text-white select-none">
+    <div className="kiosk-exit-welcome relative w-full h-full flex items-center justify-center bg-gradient-to-br from-[#151e34] via-[#0f172a] to-[#131b2e] overflow-hidden px-6 py-8 lg:px-12 text-white select-none">
       {/* Luminous Ambient Glows */}
       <div className="pointer-events-none absolute -top-32 -left-20 h-[560px] w-[560px] rounded-full bg-amber-400/[0.16] blur-[120px]" />
       <div className="pointer-events-none absolute -bottom-32 -right-20 h-[560px] w-[560px] rounded-full bg-sky-400/[0.14] blur-[120px]" />

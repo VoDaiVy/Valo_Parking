@@ -52,6 +52,7 @@ export const getFloorHistory = (id) => manageRequest(`/${id}/history`);
 export const getFloorSlots = async (id) => {
   return await apiFetch(`/parking-floors/${id}/slots`, {
     method: "GET",
+    cache: "no-store",
     headers: getAuthHeaders(),
   });
 };

@@ -1,8 +1,8 @@
 import { motion } from 'framer-motion';
-import { Languages } from 'lucide-react';
+import { Languages, ChevronDown } from 'lucide-react';
 import { useLanguage } from '../hooks/useLanguage';
 
-export default function LanguageSwitch({ variant = 'dark', size = 'md', className = '' }) {
+export default function LanguageSwitch({ variant = 'dark', size = 'md', className = '', showChevron = false }) {
   const { language, toggleLanguage, t } = useLanguage();
   const compact = size === 'sm';
   const dark = variant === 'dark';
@@ -18,6 +18,7 @@ export default function LanguageSwitch({ variant = 'dark', size = 'md', classNam
     >
       <Languages size={compact ? 13 : 15} aria-hidden="true" />
       <span>{language.toUpperCase()}</span>
+      {showChevron && <ChevronDown size={13} aria-hidden="true" />}
     </motion.button>
   );
 }

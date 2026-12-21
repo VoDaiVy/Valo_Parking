@@ -17,6 +17,7 @@ const telegramProfile = require('./telegramProfileService');
 const { createTransporter } = require('../utils/emailUtils');
 const { normalizePhone } = require('../utils/phoneUtils');
 const { formatLicensePlateDisplay } = require('../utils/licensePlateUtils');
+const { buildViolationWarningEmail } = require('../utils/violationWarningEmail');
 
 const CHANNELS = ['app', 'email', 'telegram'];
 const normalizePlate = value => String(value || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
@@ -208,7 +209,7 @@ async function dispatchChannel(name, context, delivery, options) {
     const notification = await notificationService.createForUser(context.user._id, {
       title: 'Parking violation warning', content: context.content,
       type: 'VIOLATION', priority: 'WARNING',
-      metadata: { violationLogId: String(context.log._id), plate: context.vehicle.plate, actualSlot: context.vehicle.actualSlot, expectedSlot: context.vehicle.expectedSlot },
+      metadata: { violationLogId: String(context.log._id), plate: context.vehicle.plate, actualSlot: context.vehicle.actualSlot, expectedSlot: context.vehicle.expectedSlot, ...(options.incidentId ? { incidentId: options.incidentId } : {}) },
     }, options.staffId, { requireActive: true });
     await Delivery.updateOne({ _id: delivery._id }, { $set: { notificationId: notification._id } });
     // Inbox persistence is the app result; realtime/push are best effort and
@@ -224,8 +225,10 @@ async function dispatchChannel(name, context, delivery, options) {
     await transporter.sendMail({
       from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
       to: context.recipient.email,
-      subject: '[VALO Parking] Parking violation warning',
-      text: `Hello ${context.recipient.name},\n\n${context.content}\n\nVALO Parking`,
+      ...buildViolationWarningEmail({ plate: context.vehicle.plate, actualSlot: context.vehicle.actualSlot,
+        expectedSlot: context.vehicle.expectedSlot, floorName: context.vehicle.floorName,
+        detectedAt: context.log.createdAt, customNote: context.content,
+        correctionWindowMinutes: options.correctionWindowMinutes ?? null }),
     });
     return;
   }

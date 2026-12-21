@@ -1,0 +1,26 @@
+.parking-builder { min-width: 0; min-height: 0; }
+.parking-builder-properties { overflow-y: auto; }
+.parking-builder-canvas { touch-action: none; }
+.parking-builder-view-controls { position: absolute; top: 16px; left: 16px; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 32px); }
+.parking-builder-view-controls button { min-width: 44px; min-height: 44px; padding: 6px 10px; border-radius: 8px; background: #171717e6; color: #67e8f9; border: 1px solid #ffffff30; }
+.parking-builder-view-controls button:focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; }
+@media (max-width: 1199px) {
+  .parking-builder {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(400px, 60dvh) auto;
+    height: auto;
+    min-height: 100%;
+    align-content: start;
+  }
+  .parking-builder > .parking-builder-canvas { grid-column: 1 / -1; grid-row: 1; }
+  .parking-builder > :is(.parking-builder-tools, .parking-builder-properties) { width: auto !important; min-width: 0; max-height: 480px; overflow-y: auto; }
+  .parking-builder-tools > .cursor-col-resize, .parking-builder-properties > .cursor-col-resize { display: none; }
+  .parking-builder-tools > .flex-1 { min-height: 160px; }
+  .parking-builder-canvas > .absolute.top-4.right-4 { top: auto; bottom: 16px; }
+}
+@media (max-width: 639px) {
+  .parking-builder { grid-template-columns: minmax(0, 1fr); }
+  .parking-builder > :is(.parking-builder-tools, .parking-builder-properties) { max-height: 360px; border-top: 1px solid #ffffff20; border-inline: 0; }
+  .parking-builder-properties { padding: 16px; }
+}

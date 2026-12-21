@@ -4,6 +4,7 @@ import { Save, Box, Type, Minus, ArrowRight, Square, AlertCircle, Zap, Accessibi
 import AdminSelect from "../../../components/Admin/AdminSelect";
 import { constrainSlotToZone, constrainLayoutElements, constrainMapElement, hasInvalidZoneChange, findZoneCollision, getElementFrame, resizeElementFromFrame } from "./zoneBounds.mjs";
 import ParkingTrafficElement from '../../../components/ParkingTrafficElement';
+import './parkingLotsBuilder.css';
 import { trafficTools, getTrafficTool, orderMapElements } from '../../../components/parkingTraffic.mjs';
 import { filterElementsForFloor, isFirstFloorOnlyElement, isDownRamp } from '../../../utils/parkingFloorRules.mjs';
 
@@ -53,6 +54,26 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
   const canvasRef = useRef(null);
   const wrapperRef = useRef(null);
   const clipboardRef = useRef(null);
+  const touchPanRef = useRef(null);
+
+  const fitCanvas = () => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    setScale(Math.max(0.1, Math.min(1, (wrapper.clientWidth - 32) / 1000, (wrapper.clientHeight - 120) / 600)));
+    setPan({ x: 0, y: 0 });
+  };
+
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    // Fit once on mount and whenever the actual canvas viewport changes.
+    const observer = new ResizeObserver(() => {
+      setScale(Math.max(0.1, Math.min(1, (wrapper.clientWidth - 32) / 1000, (wrapper.clientHeight - 120) / 600)));
+      setPan({ x: 0, y: 0 });
+    });
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, []);
   
   // Sidebar Resizing State
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(288); // 72 * 4
@@ -725,10 +746,10 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
   };
 
   return (
-    <div className="flex h-full w-full bg-[#080808] text-white">
+    <div className="parking-builder flex h-full w-full bg-[#080808] text-white">
       {/* Left Sidebar Palette */}
       <div 
-        className="border-r border-white/10 bg-[#171717] flex flex-col relative shrink-0"
+        className="parking-builder-tools border-r border-white/10 bg-[#171717] flex flex-col relative shrink-0"
         style={{ width: leftSidebarWidth }}
       >
         <div className="p-4 border-b border-white/10">
@@ -794,7 +815,17 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
       {/* Center Canvas */}
       <div 
         ref={wrapperRef}
-        className="flex-1 overflow-hidden relative bg-[#0b0e16]"
+        className="parking-builder-canvas flex-1 min-w-0 overflow-hidden relative bg-[#0b0e16]"
+        onTouchStart={(event) => {
+          if (event.touches.length !== 2) return;
+          touchPanRef.current = { x: (event.touches[0].clientX + event.touches[1].clientX) / 2 - pan.x, y: (event.touches[0].clientY + event.touches[1].clientY) / 2 - pan.y };
+        }}
+        onTouchMove={(event) => {
+          if (event.touches.length !== 2 || !touchPanRef.current) return;
+          setPan({ x: (event.touches[0].clientX + event.touches[1].clientX) / 2 - touchPanRef.current.x, y: (event.touches[0].clientY + event.touches[1].clientY) / 2 - touchPanRef.current.y });
+        }}
+        onTouchEnd={() => { touchPanRef.current = null; }}
+        onTouchCancel={() => { touchPanRef.current = null; }}
         onMouseDown={(e) => {
           if (e.button === 1 || e.shiftKey || e.button === 2) {
              setIsPanning(true);
@@ -983,6 +1014,11 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
         </div>
         
         {/* Top Floating Controls */}
+        <div className="parking-builder-view-controls" role="group" aria-label="Map zoom">
+          <button type="button" aria-label="Zoom out" onClick={() => setScale(value => Math.max(0.1, value - 0.1))}>−</button>
+          <button type="button" aria-label="Fit map to screen" onClick={fitCanvas}>Fit</button>
+          <button type="button" aria-label="Zoom in" onClick={() => setScale(value => Math.min(3, value + 0.1))}>+</button>
+        </div>
         <div className="absolute top-4 right-4 flex gap-2">
           <button onClick={onCancel} className="bg-red-500/20 text-red-400 px-4 py-2 rounded font-bold hover:bg-red-500/40 transition">Cancel</button>
           <button onClick={handleSave} className="bg-cyan-500 text-black px-4 py-2 rounded font-bold hover:bg-cyan-400 transition flex items-center gap-2"><Save size={16}/> Save Map</button>
@@ -991,7 +1027,7 @@ export default function ParkingLotsBuilder({ floor, dbSlots = [], onSave, onCanc
 
       {/* Right Sidebar Properties */}
       <div 
-        className="border-l border-white/10 bg-[#171717] p-6 flex flex-col gap-4 relative shrink-0"
+        className="parking-builder-properties border-l border-white/10 bg-[#171717] p-6 flex flex-col gap-4 relative shrink-0"
         style={{ width: rightSidebarWidth }}
       >
         {/* Resizer Handle */}

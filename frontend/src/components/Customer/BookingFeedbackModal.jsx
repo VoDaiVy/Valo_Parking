@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from "framer-motion";
-import { Star, X, CarFront, Users, CreditCard, Smartphone, Ellipsis, ShieldCheck } from "lucide-react";
+import { Star, X, CarFront, Users, CreditCard, Smartphone, Ellipsis, ShieldCheck, MessageSquare, Quote, CalendarClock, MapPin } from "lucide-react";
 import { useLanguage } from "../../i18n/hooks/useLanguage";
 import "./BookingFeedbackModal.css";
 import { useEffect, useRef, useState } from "react";
@@ -16,6 +16,7 @@ export default function BookingFeedbackModal({
   onClose,
   onSubmitted,
   refreshKey,
+  floorLabel,
 }) {
   const socket = useSocket();
   const { t, language } = useLanguage();
@@ -119,6 +120,13 @@ export default function BookingFeedbackModal({
     setSaving(false);
     savingRef.current = false;
   };
+  const locale = language === "vi" ? "vi-VN" : "en-GB";
+  const formatDate = (value) => {
+    if (!value || Number.isNaN(new Date(value).getTime())) return null;
+    return new Date(value).toLocaleString(locale, { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" });
+  };
+  const period = [formatDate(booking.scheduledStart || booking.startTime), formatDate(booking.scheduledEnd || booking.endTime)].filter(Boolean).join(" – ");
+  const replyDate = formatDate(feedback?.reply?.updatedAt || feedback?.reply?.repliedAt);
   const shownRating = hover || rating;
   const dragRating = (event) => {
     if (savingRef.current || closing) return;
@@ -133,9 +141,10 @@ export default function BookingFeedbackModal({
       onAnimationComplete={() => { if (closing) onClose(); }}
       onCancel={(event) => { event.preventDefault(); close(); }}>
       <header className="vf-header">
-        <div><span className="vf-eyebrow">VALO &middot; {copy("eyebrow")}</span>
-          <h2 id="feedback-title">{copy("title")}</h2>
-          <p className="vf-reference">{copy("booking")} {booking._id}</p>
+        <div className="vf-heading">
+          <span className="vf-header-icon"><MessageSquare size={23} aria-hidden="true" /></span>
+          <h2 id="feedback-title">{copy("experienceTitle")}</h2>
+          <p className="vf-subtitle">{copy("title")}</p>
         </div>
         <button type="button" className="vf-close" disabled={saving || closing} onClick={close} aria-label={copy("close")}><X size={19} /></button>
       </header>
@@ -146,10 +155,27 @@ export default function BookingFeedbackModal({
             <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" /><motion.path d="m14 24 7 7 13-14" initial={{ pathLength: reducedMotion ? 1 : 0 }} animate={{ pathLength: 1 }} transition={{ duration: reducedMotion ? 0 : 0.5, delay: reducedMotion ? 0 : 0.15 }} /></svg>
             <h3>{copy("success")}</h3><p>{copy("successDetail")}</p>
           </div>}
-          <div className="vf-review-stars" aria-label={copy("stars", { count: feedback.rating })}>{[1,2,3,4,5].map(value => <Star key={value} size={25} aria-hidden="true" fill={value <= feedback.rating ? "currentColor" : "none"} />)}</div>
-          <p className="vf-comment">{feedback.comment || copy("noComment")}</p>
-          <p className="vf-muted">{(feedback.categories || []).map(item => categories[item] ? copy(`topics.${item}`) : item).join(" \u00b7 ")}</p>
-          <section className="vf-response"><h3>{copy("response")}</h3>{feedback.reply ? <><p className="vf-comment">{feedback.reply.content}</p><p className="vf-muted">{copy("updated")} {new Date(feedback.reply.updatedAt || feedback.reply.repliedAt).toLocaleString(language === "vi" ? "vi-VN" : "en-GB", { timeZone: "Asia/Ho_Chi_Minh" })}</p></> : <p className="vf-muted">{copy("awaiting")}</p>}</section>
+          <div className="vf-score">
+            <div className="vf-review-stars" aria-label={copy("stars", { count: feedback.rating })}>{[1,2,3,4,5].map(value => <Star key={value} size={28} aria-hidden="true" fill={value <= feedback.rating ? "currentColor" : "none"} />)}</div>
+            <p className="vf-score-number">{Number(feedback.rating).toFixed(1)} <span>/ 5</span></p>
+            <p className="vf-muted">{copy(`captions.${Math.round(feedback.rating)}`)}</p>
+          </div>
+          <div className="vf-booking-info">
+            <div><CarFront size={20} aria-hidden="true" /><strong>{booking.licensePlate || '—'}</strong></div>
+            {period && <div><CalendarClock size={17} aria-hidden="true" /><span>{period}</span></div>}
+            <div><MapPin size={17} aria-hidden="true" /><span>{booking.parkingSlot || booking.slotCode || '—'}{floorLabel ? ` · ${floorLabel}` : ''}</span></div>
+          </div>
+          <section className="vf-feedback-section">
+            <div className="vf-section-heading"><h3>{copy("yourFeedback")}</h3><div className="vf-tags">{(feedback.categories || []).map(item => <span key={item}>{categories[item] ? copy(`topics.${item}`) : item}</span>)}</div></div>
+            <div className="vf-quote"><Quote size={19} aria-hidden="true" /><p className="vf-comment">{feedback.comment || copy("noComment")}</p></div>
+          </section>
+          <section className="vf-response">
+            <div className="vf-section-heading"><h3>{copy("response")}</h3><MessageSquare size={17} aria-hidden="true" /></div>
+            {feedback.reply ? <div className="vf-reply">
+              <span className="vf-brand-avatar"><ShieldCheck size={21} aria-hidden="true" /></span>
+              <div className="vf-reply-body"><div className="vf-reply-meta"><strong>VALO Parking</strong>{replyDate && <time dateTime={feedback.reply.updatedAt || feedback.reply.repliedAt}>{replyDate}</time>}</div><p className="vf-comment vf-bubble">{feedback.reply.content}</p></div>
+            </div> : <div className="vf-empty"><MessageSquare size={27} aria-hidden="true" /><h4>{copy("noResponse")}</h4><p>{copy("responseHint")}</p></div>}
+          </section>
         </div>
       ) : loadFailed ? null : booking.canSubmitFeedback ? (
         <form onSubmit={submit}>

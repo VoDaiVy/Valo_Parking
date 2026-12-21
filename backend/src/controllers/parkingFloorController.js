@@ -392,18 +392,21 @@ exports.getFloorSlots = async (req, res) => {
       .populate('zoneID', 'zoneName zoneType')
       .lean();
 
-    const [rawEntitlements, activeMaintenanceLogs] = await Promise.all([
+    const now = new Date();
+    const [rawEntitlements, activeMaintenanceLogs, migratedSources] = await Promise.all([
       MembershipSlotEntitlement.find({
         floorId: id,
         status: { $in: ['active', 'transfer_locked'] },
-        expireAt: { $gt: new Date() },
+        validFrom: { $lte: now },
+        expireAt: { $gt: now },
       })
         .populate('packageId', 'type name price')
-        .populate('ownerId', 'username email phone'),
+        .populate({ path: 'ownerId', select: 'username email phone', match: { status: { $ne: false } } }),
       SlotMaintenanceLog.find({
         slotID: { $in: slots.map(s => s._id) },
         $or: [{ endTime: { $gte: new Date() } }, { endTime: null }]
-      }).select('slotID').lean()
+      }).select('slotID').lean(),
+      MembershipSlotEntitlement.find({ floorId: id }).select('sourceSubscriptionId').lean(),
     ]);
       
     // Filter orphaned entitlements
@@ -413,7 +416,7 @@ exports.getFloorSlots = async (req, res) => {
     const slotPackageMap = {};
     const slotSubscriptionMap = {};
     activeEntitlements.forEach((entitlement) => {
-      slotPackageMap[entitlement.slotCode] = entitlement.packageId?.type || null;
+      slotPackageMap[entitlement.slotCode] = entitlement.packageId?.type || 'reserved';
       slotSubscriptionMap[entitlement.slotCode] = {
         _id: entitlement.sourceSubscriptionId,
         entitlementId: entitlement._id,
@@ -423,6 +426,20 @@ exports.getFloorSlots = async (req, res) => {
         user: entitlement.ownerId,
       };
     });
+    const legacySubscriptions = await require('../models/Subscription').find({
+      _id: { $nin: migratedSources.map(item => item.sourceSubscriptionId) }, bindingVersion: { $ne: 1 },
+      status: 'active', paymentStatus: 'paid', expireAt: { $gt: now },
+      $or: [{ validFrom: { $lte: now } }, { validFrom: null }], 'slots.floorId': id,
+    }).populate({ path: 'user', select: 'username', match: { status: { $ne: false } } }).populate('ticketPackage', 'type name price').lean();
+    for (const subscription of legacySubscriptions) {
+      if (!subscription.user) continue;
+      for (const reserved of subscription.slots) {
+        if (String(reserved.floorId) !== String(id) || slotSubscriptionMap[reserved.slotCode]) continue;
+        slotPackageMap[reserved.slotCode] = subscription.ticketPackage?.type || 'reserved';
+        slotSubscriptionMap[reserved.slotCode] = { _id: subscription._id, status: subscription.status,
+          expireAt: subscription.expireAt, ticketPackage: subscription.ticketPackage, user: subscription.user };
+      }
+    }
 
     const enrichedSlots = slots.map(slot => {
       const isPhysicallyOccupied = Boolean(slot.aiObservation?.occupied);
@@ -441,6 +458,7 @@ exports.getFloorSlots = async (req, res) => {
       };
     });
 
+    res.set?.('Cache-Control', 'no-store');
     res.status(200).json({ success: true, data: enrichedSlots });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

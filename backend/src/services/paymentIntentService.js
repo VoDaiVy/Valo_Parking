@@ -1,4 +1,6 @@
 const PaymentIntent = require('../models/PaymentIntent');
+const mongoose = require('mongoose');
+const violationCheckout = require('./checkoutViolationService');
 
 const normalizeIdempotencyKey = (value, fallback) => {
   const key = String(value || fallback || '').trim();
@@ -23,6 +25,46 @@ const generateProviderOrderCode = () => {
   return Number(`${timestampPart}${randomPart}`);
 };
 
+// Keep the cancelled receipt for audit. Only a provider-confirmed, wholly unpaid
+// order may release its calculation and give the original request key a new order.
+async function replaceTerminalVariableViolationIntent(existing, { session, provider, metadata, cashReceivedAmount, changeAmount, confirmedBy }) {
+  if (['PAID', 'SETTLED'].includes(existing.status)) return null;
+  if (provider !== 'PAYOS' || !existing.providerOrderCode || !existing.metadata?.violationQuote?.items?.some(item => item.chargeType === 'percentage' || item.tierMode === 'elapsed_time')) return null;
+  if (!['EXPIRED', 'CANCELLED', 'FAILED'].includes(existing.status) && !(existing.expiresAt <= new Date())) return null;
+  const proof = await require('../config/payos').paymentRequests.get(existing.providerOrderCode);
+  if (!proof || Number(proof.orderCode) !== existing.providerOrderCode || Number(proof.amount) !== existing.amount)
+    throw Object.assign(new Error('The old checkout payment cannot be verified; retry or request staff reconciliation.'), { statusCode: 503 });
+  if (!['CANCELLED', 'EXPIRED', 'FAILED'].includes(proof.status) || Number(proof.amountPaid) !== 0) return null;
+  const transaction = await mongoose.startSession();
+  let replacement;
+  try {
+    await transaction.withTransaction(async () => {
+      const active = await require('../models/Session').findOneAndUpdate({ _id: session._id, status: 'active' }, { $inc: { violationEnforcementRevision: 1 } }, { new: true, session: transaction });
+      if (!active) throw Object.assign(new Error('Parking session is no longer active'), { statusCode: 409 });
+      const closed = await PaymentIntent.updateOne({ _id: existing._id, idempotencyKey: existing.idempotencyKey, status: { $in: ['CREATED', 'PENDING', 'CANCELLED', 'EXPIRED', 'FAILED'] } },
+        { $set: { status: 'CANCELLED', idempotencyKey: `closed:${existing._id}`, 'metadata.replacedAt': new Date() } }, { session: transaction });
+      if (!closed.modifiedCount) throw Object.assign(new Error('The old checkout changed concurrently; refresh before paying.'), { statusCode: 409 });
+      await violationCheckout.releaseSessionViolations({ reservation: { kind: 'intent', id: existing._id }, session: transaction });
+      const base = metadata?.pricing?.parkingFeeBase || metadata?.violationQuote?.parkingFeeBase;
+      const quote = await violationCheckout.quoteSessionViolations(session._id, { parkingFeeBase: base, session: transaction });
+      const parking = metadata?.parkingAmountToPay;
+      if (!Number.isSafeInteger(parking) || parking < 0) throw Object.assign(new Error('A fresh parking quote is required'), { statusCode: 409 });
+      const amount = parking + quote.total;
+      if (amount === 0) { replacement = { requoteOnly: true }; return; }
+      const pinned = { ...metadata, violationQuote: quote, quotedAmount: amount,
+        pricing: { ...metadata.pricing, violationQuote: quote } };
+      [replacement] = await PaymentIntent.create([{ purpose: 'KIOSK_CHECKOUT', sessionId: session._id, userId: session.userId || null,
+        provider, amount, status: 'CREATED', idempotencyKey: existing.idempotencyKey,
+        expiresAt: new Date(Date.now() + 15 * 60000), providerOrderCode: generateProviderOrderCode(), metadata: pinned,
+        cashReceivedAmount, changeAmount, confirmedBy }], { session: transaction });
+      await violationCheckout.reserveSessionViolations({ sessionId: session._id, quote, reservation: { kind: 'intent', id: replacement._id }, session: transaction });
+    });
+    if (replacement?.requoteOnly) throw Object.assign(new Error('The old unpaid QR was closed. Refresh the checkout invoice; no payment is now due.'),
+      { statusCode: 409, code: 'CHECKOUT_REQUOTE_REQUIRED' });
+    return replacement;
+  } finally { await transaction.endSession(); }
+}
+
 const createKioskPaymentIntent = async ({
   session,
   amount,
@@ -44,6 +86,14 @@ const createKioskPaymentIntent = async ({
   });
 
   if (existing) {
+    if (existing.metadata?.violationQuote?.items?.length || metadata?.violationQuote?.items?.length) {
+      // A local timeout is not evidence that the bank order is unpaid. Retain
+      // its immutable snapshot and reservation for verification/reconciliation.
+      if (existing.sessionId?.toString() !== session._id.toString() || existing.provider !== provider) throw Object.assign(new Error('Payment intent belongs to another checkout'), { statusCode: 409 });
+      const replacement = await replaceTerminalVariableViolationIntent(existing, { session, provider, metadata, cashReceivedAmount, changeAmount, confirmedBy });
+      if (replacement) return replacement;
+      return existing;
+    }
     const isExpired = Boolean(
       ['EXPIRED', 'CANCELLED'].includes(existing.status)
       || (provider === 'PAYOS'
@@ -84,6 +134,23 @@ const createKioskPaymentIntent = async ({
   }
 
   try {
+    if (metadata?.violationQuote?.items?.length) {
+      const transaction = await mongoose.startSession();
+      let intent;
+      try {
+        await transaction.withTransaction(async () => {
+          const active = await require('../models/Session').findOneAndUpdate({ _id: session._id, status: 'active' }, { $inc: { violationEnforcementRevision: 1 } }, { new: true, session: transaction });
+          if (!active) throw Object.assign(new Error('Parking session is no longer active'), { statusCode: 409 });
+          if (await require('../models/CheckoutAttempt').exists({ sessionId: session._id, status: { $in: ['pending', 'paid'] } }).session(transaction)
+            || await PaymentIntent.exists({ sessionId: session._id, purpose: 'KIOSK_CHECKOUT', status: { $in: ['CREATED', 'PENDING', 'PAID'] } }).session(transaction)) {
+            throw Object.assign(new Error('Another checkout payment is in progress. Verify it before collecting cash.'), { statusCode: 409 });
+          }
+          [intent] = await PaymentIntent.create([{ purpose: 'KIOSK_CHECKOUT', sessionId: session._id, userId: session.userId || null, provider, amount, status: 'CREATED', idempotencyKey: key, expiresAt: new Date(Date.now() + 15 * 60 * 1000), providerOrderCode: provider === 'PAYOS' ? generateProviderOrderCode() : null, metadata, cashReceivedAmount, changeAmount, confirmedBy }], { session: transaction });
+          await violationCheckout.reserveSessionViolations({ sessionId: session._id, quote: metadata.violationQuote, reservation: { kind: 'intent', id: intent._id }, session: transaction });
+        });
+      } finally { await transaction.endSession(); }
+      return intent;
+    }
     return await PaymentIntent.create({
       purpose: 'KIOSK_CHECKOUT',
       sessionId: session._id,
