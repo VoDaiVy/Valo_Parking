@@ -387,6 +387,8 @@ exports.verifyPlate = async (req, res, next) => {
     let quotaExhausted = false;
     let vipSlotOccupiedByOther = false;
     let vipOriginalSlot = null;
+    let requiresVipSlotSelection = false;
+    let vipAvailableSlots = [];
     let registeredOwnerName = null;
     let vehicleModelInfo = null;
     let walletBalance = 0;
@@ -425,7 +427,7 @@ exports.verifyPlate = async (req, res, next) => {
       const activeSubscription = await findActiveMembershipAccess(userId, new Date(), cleanPlate);
 
       if (activeSubscription && activeSubscription.slots && activeSubscription.slots.length > 0) {
-        let availableSlot = null;
+        const freeVipSlots = [];
         let occupiedBySelfCount = 0;
 
         for (const slot of activeSubscription.slots) {
@@ -457,8 +459,7 @@ exports.verifyPlate = async (req, res, next) => {
             });
 
             if (!occupyingSession && !physicallyBlockedSlot && !holding) {
-              availableSlot = slot;
-              break;
+              freeVipSlots.push(slot);
             } else if (occupyingSession && occupyingSession.userId && occupyingSession.userId.toString() === userId.toString()) {
               occupiedBySelfCount++;
             } else if (holding && holding.userId && holding.userId.toString() === userId.toString()) {
@@ -467,18 +468,26 @@ exports.verifyPlate = async (req, res, next) => {
           }
         }
 
-        if (availableSlot) {
+        if (occupiedBySelfCount >= activeSubscription.slots.length) {
+          quotaExhausted = true;
+        } else if (freeVipSlots.length > 0) {
           isMonthly = true;
           subscription = activeSubscription;
-          subscription.assignedSlot = availableSlot;
+          subscription.assignedSlot = freeVipSlots[0];
+          if (freeVipSlots.length > 1) {
+            requiresVipSlotSelection = true;
+            vipAvailableSlots = freeVipSlots.map((s) => ({
+              slotCode: normalizeSlotCode(s.slotCode),
+              floorId: s.floorId?._id || s.floorId,
+              floorName: s.floorId?.name || null,
+            }));
+          }
         } else if (occupiedBySelfCount < activeSubscription.slots.length) {
           // If all slots are occupied, but AT LEAST ONE is occupied by a stranger/blocked, allow free VIP reallocation
           isMonthly = true;
           vipSlotOccupiedByOther = true;
           vipOriginalSlot = activeSubscription.slots[0]?.slotCode || null;
           subscription = activeSubscription;
-        } else if (occupiedBySelfCount === activeSubscription.slots.length) {
-          quotaExhausted = true;
         }
       }
     }
@@ -845,16 +854,15 @@ exports.verifyPlate = async (req, res, next) => {
 
     const effectiveAssignedSlot =
       (booking && (slotAutoReallocated ? autoAssignedSlot : (!requiresSlotReallocation ? booking.parkingSlot : null)))
-      || subscription?.assignedSlot?.slotCode
+      || (!requiresVipSlotSelection ? subscription?.assignedSlot?.slotCode : null)
       || null;
     const effectiveAssignedFloorId =
       (booking && (slotAutoReallocated ? autoAssignedFloorId : (!requiresSlotReallocation ? (booking.floorId?._id || booking.floorId) : null)))
-      || subscription?.assignedSlot?.floorId?._id
-      || subscription?.assignedSlot?.floorId
+      || (!requiresVipSlotSelection ? (subscription?.assignedSlot?.floorId?._id || subscription?.assignedSlot?.floorId) : null)
       || null;
     const effectiveAssignedFloorName =
       (booking && (slotAutoReallocated ? autoAssignedFloorName : (!requiresSlotReallocation ? booking.floorId?.name : null)))
-      || subscription?.assignedSlot?.floorId?.name
+      || (!requiresVipSlotSelection ? subscription?.assignedSlot?.floorId?.name : null)
       || null;
 
     const remainingMs = booking && booking.scheduledEnd ? Math.max(0, new Date(booking.scheduledEnd).getTime() - now.getTime()) : 0;
@@ -909,6 +917,8 @@ exports.verifyPlate = async (req, res, next) => {
         suggestedFloorId: vipAssignedFloorId || null,
         suggestedFloorName: vipAssignedFloorName || null,
         requiresSlotReallocation: Boolean(requiresSlotReallocation || vipSlotOccupiedByOther),
+        requiresVipSlotSelection,
+        vipAvailableSlots,
         isBookingReallocation: Boolean(booking && (requiresSlotReallocation || slotAutoReallocated)),
         vipSlotOccupiedByOther,
         originalSlot: bookingOriginalSlot || vipOriginalSlot || null,
@@ -998,9 +1008,32 @@ exports.kioskVerifyQr = async (req, res) => {
   try {
     const { qrPayload, entryImageBase64 } = req.body;
     let detectedPlate = req.body.detectedPlate ? normalizeLicensePlate(req.body.detectedPlate) : null;
+    let aiUnavailable = false;
 
     if (!qrPayload) {
       return res.status(400).json({ success: false, message: 'QR Payload is required' });
+    }
+
+    // Quét AI biển số trước (nếu có ảnh) để nhận diện chính xác xe VIP nhiều xe hoặc đối chiếu chống gian lận
+    if (entryImageBase64 && !detectedPlate) {
+      try {
+        const base64Data = entryImageBase64.replace(/^data:image\/\w+;base64,/, '');
+        const aiServiceUrl = (process.env.AI_SERVICE_URL || 'http://localhost:8000').trim().replace(/\/+(scan|api)?\/?$/i, '');
+        const pythonRes = await axios.post(`${aiServiceUrl}/scan`, {
+          image: base64Data,
+          ...(req.body.lane ? { lane: req.body.lane } : {}),
+        }, {
+          headers: { 'ngrok-skip-browser-warning': 'true' },
+          timeout: 15000
+        });
+        const found = pythonRes.data?.plate || pythonRes.data?.licensePlate;
+        if (pythonRes.data && pythonRes.data.success && found) {
+          detectedPlate = normalizeLicensePlate(found);
+        }
+      } catch (aiErr) {
+        aiUnavailable = true;
+        console.warn('[kioskVerifyQr] AI camera plate scan failed/timeout:', aiErr.message);
+      }
     }
 
     const trimmedPayload = normalizeKioskQrPayload(qrPayload);
@@ -1104,28 +1137,115 @@ exports.kioskVerifyQr = async (req, res) => {
       const user = await User.findById(userId);
       if (!user) return res.status(404).json({ success: false, message: 'VIP account not found' });
 
-      const plate = normalizeLicensePlate(req.body.licensePlate || '');
-      const vehicles = await Vehicle.find({
+      const plate = normalizeLicensePlate(req.body.licensePlate || detectedPlate || '');
+      const allUserVehicles = await Vehicle.find({
         owner: userId,
         status: 'approved',
-        ...(plate ? { licensePlate: plate } : {}),
-      }).limit(2);
-      if (vehicles.length !== 1) {
+      }).lean();
+
+      const matchedVehicles = plate
+        ? allUserVehicles.filter((v) => arePlatesMatching(v.licensePlate, plate))
+        : allUserVehicles;
+
+      if (matchedVehicles.length === 0) {
         return res.status(409).json({
           success: false,
-          message: 'Capture or select the vehicle matching this membership QR.',
+          message: 'No approved vehicle found for this VIP membership QR.',
         });
       }
-      const vehicle = vehicles[0];
+
+      if (matchedVehicles.length > 1) {
+        const candidatePlates = matchedVehicles.map((v) => normalizeLicensePlate(v.licensePlate)).filter(Boolean);
+        const activeList = await Session.find({
+          licensePlate: { $in: candidatePlates },
+          status: 'active',
+        }).select('licensePlate').lean();
+        const activePlateSet = new Set(activeList.map((s) => normalizeLicensePlate(s.licensePlate)));
+
+        const availableVehicles = matchedVehicles.map((v) => ({
+          _id: v._id,
+          licensePlate: normalizeLicensePlate(v.licensePlate),
+          brand: v.brand || '',
+          model: v.model || '',
+          color: v.color || '',
+          isActiveInside: activePlateSet.has(normalizeLicensePlate(v.licensePlate)),
+        }));
+
+        return res.status(200).json({
+          success: true,
+          type: 'MEMBERSHIP',
+          requiresVehicleSelection: true,
+          availableVehicles,
+          aiFallbackMode: aiUnavailable,
+          licensePlate: '',
+          phone: await getCanonicalUserPhone(userId),
+          detectedPlate: detectedPlate || null,
+          hasDetectedPlate: Boolean(detectedPlate),
+          isPlateMatched: null,
+          mismatchReason: null,
+          allowedActions: ['CHECK_IN'],
+          membershipActive: true,
+        });
+      }
+
+      const vehicle = matchedVehicles[0];
       const activeSub = await findActiveMembershipAccess(userId, new Date(), vehicle.licensePlate);
+      let vipAvailableSlots = [];
+      let requiresVipSlotSelection = false;
+      let vipAssignedSlot = activeSub?.slots?.[0]?.slotCode || null;
+      let vipAssignedFloorId = activeSub?.slots?.[0]?.floorId?._id || activeSub?.slots?.[0]?.floorId || null;
+      let vipQuotaExhausted = false;
+
+      if (activeSub?.slots?.length > 0) {
+        const freeVipSlots = [];
+        let occupiedBySelfCount = 0;
+        for (const s of activeSub.slots) {
+          const sCode = normalizeSlotCode(s.slotCode);
+          const sFloor = s.floorId?._id || s.floorId;
+          if (!sCode || !sFloor) continue;
+          const [occSess, physBlocked, activeHold] = await Promise.all([
+            Session.findOne({ floorId: sFloor, parkingSlot: sCode, status: 'active' }).select('userId').lean(),
+            Slot.findOne({
+              floorID: sFloor,
+              slotNumber: sCode,
+              $or: [{ status: { $in: ['maintenance', 'occupied'] } }, { 'aiObservation.occupied': true }],
+            }).select('_id').lean(),
+            BookingHold.findOne({ floorId: sFloor, slotCode: sCode, status: 'active', expiresAt: { $gt: new Date() } }).select('userId').lean(),
+          ]);
+          if (!occSess && !physBlocked && !activeHold) {
+            freeVipSlots.push({ slotCode: sCode, floorId: sFloor, floorName: s.floorId?.name || null });
+          } else if (
+            (occSess?.userId && occSess.userId.toString() === userId.toString()) ||
+            (activeHold?.userId && activeHold.userId.toString() === userId.toString())
+          ) {
+            occupiedBySelfCount++;
+          }
+        }
+        if (occupiedBySelfCount >= activeSub.slots.length) {
+          vipQuotaExhausted = true;
+          vipAssignedSlot = null;
+          vipAssignedFloorId = null;
+        } else if (freeVipSlots.length > 1) {
+          requiresVipSlotSelection = true;
+          vipAvailableSlots = freeVipSlots;
+          vipAssignedSlot = null;
+          vipAssignedFloorId = null;
+        } else if (freeVipSlots.length === 1) {
+          vipAssignedSlot = freeVipSlots[0].slotCode;
+          vipAssignedFloorId = freeVipSlots[0].floorId;
+        }
+      }
 
       resolved = {
         type: 'MEMBERSHIP',
         licensePlate: vehicle?.licensePlate || '',
         phone: await getCanonicalUserPhone(userId),
         userId: user._id,
-        assignedSlot: activeSub?.slots?.[0]?.slotCode || null,
-        assignedFloorId: activeSub?.slots?.[0]?.floorId || null,
+        assignedSlot: vipAssignedSlot,
+        assignedFloorId: vipAssignedFloorId,
+        requiresVipSlotSelection,
+        vipAvailableSlots,
+        quotaExhausted: vipQuotaExhausted,
         membershipActive: Boolean(activeSub),
       };
     }
@@ -1196,33 +1316,11 @@ exports.kioskVerifyQr = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid Valo Parking QR code' });
     }
 
-    // -------------------------------------------------------------
-    // AI ALPR Image Plate Scan & Cross-Check Verification
-    // -------------------------------------------------------------
-    if (entryImageBase64 && !detectedPlate) {
-      try {
-        const base64Data = entryImageBase64.replace(/^data:image\/\w+;base64,/, '');
-        const aiServiceUrl = (process.env.AI_SERVICE_URL || 'http://localhost:8000').trim().replace(/\/+(scan|api)?\/?$/i, '');
-        const pythonRes = await axios.post(`${aiServiceUrl}/scan`, {
-          image: base64Data,
-          ...(req.body.lane ? { lane: req.body.lane } : {}),
-        }, {
-          headers: { 'ngrok-skip-browser-warning': 'true' },
-          timeout: 15000
-        });
-        const found = pythonRes.data?.plate || pythonRes.data?.licensePlate;
-        if (pythonRes.data && pythonRes.data.success && found) {
-          detectedPlate = normalizeLicensePlate(found);
-        }
-      } catch (aiErr) {
-        console.warn('[kioskVerifyQr] AI camera plate scan failed/timeout:', aiErr.message);
-      }
-    }
-
     const qrCleanPlate = normalizeLicensePlate(resolved.licensePlate);
     let isPlateMatched = null;
     let mismatchReason = null;
-    let hasDetectedPlate = !!detectedPlate;
+    const hasDetectedPlate = !!detectedPlate;
+    let aiFallbackMode = false;
 
     if (detectedPlate) {
       const isMatched = arePlatesMatching(qrCleanPlate, detectedPlate);
@@ -1233,9 +1331,15 @@ exports.kioskVerifyQr = async (req, res) => {
         mismatchReason = `Biển số xe thực tế (${detectedPlate}) không khớp với thông tin trên Mã QR (${qrCleanPlate})!`;
       }
     } else if (entryImageBase64) {
-      // Có chụp ảnh nhưng AI chưa thấy biển số rõ
-      isPlateMatched = false;
-      mismatchReason = 'Không phát hiện thấy biển số xe trước camera! Vui lòng dừng xe ngay ngắn trước camera rồi quét lại.';
+      if (aiUnavailable) {
+        // AI ALPR service lỗi/timeout nhưng camera vẫn chụp được ảnh + mã QR hợp lệ -> cho phép dự phòng
+        aiFallbackMode = true;
+        isPlateMatched = null;
+      } else {
+        // AI hoạt động bình thường nhưng không thấy xe/biển số trước camera
+        isPlateMatched = false;
+        mismatchReason = 'Không phát hiện thấy biển số xe trước camera! Vui lòng dừng xe ngay ngắn trước camera rồi quét lại.';
+      }
     }
 
     return res.status(200).json({
@@ -1247,6 +1351,12 @@ exports.kioskVerifyQr = async (req, res) => {
       hasDetectedPlate,
       isPlateMatched,
       mismatchReason,
+      aiFallbackMode,
+      requiresVehicleSelection: Boolean(resolved.requiresVehicleSelection),
+      availableVehicles: resolved.availableVehicles || [],
+      requiresVipSlotSelection: Boolean(resolved.requiresVipSlotSelection),
+      vipAvailableSlots: resolved.vipAvailableSlots || [],
+      quotaExhausted: Boolean(resolved.quotaExhausted),
       bookingId: resolved.bookingId || null,
       passId: resolved.passId || null,
       allowedActions: resolved.allowedActions || [],
@@ -1542,18 +1652,26 @@ exports.createKioskSession = async (req, res, next) => {
         let availableSlot = null;
         let occupiedBySelfCount = 0;
 
-        for (const slot of sub.slots) {
+        const requestedVipSlot = parkingSlot ? normalizeSlotCode(parkingSlot) : null;
+        const orderedVipSlots = requestedVipSlot
+          ? [
+              ...sub.slots.filter((s) => normalizeSlotCode(s.slotCode) === requestedVipSlot && (!floorId || sameObjectId(s.floorId?._id || s.floorId, floorId))),
+              ...sub.slots.filter((s) => normalizeSlotCode(s.slotCode) !== requestedVipSlot || (floorId && !sameObjectId(s.floorId?._id || s.floorId, floorId))),
+            ]
+          : sub.slots;
+
+        for (const slot of orderedVipSlots) {
           const slotCode = slot.slotCode;
-          const floorId = slot.floorId?._id || slot.floorId;
+          const slotFloorId = slot.floorId?._id || slot.floorId;
           const occupyingSession = await Session.findOne({
-            floorId,
+            floorId: slotFloorId,
             parkingSlot: normalizeSlotCode(slotCode),
             status: 'active'
           });
 
           // Check physical occupancy via camera ground truth or maintenance/occupied slot status
           const isPhysicallyBlocked = await Slot.findOne({
-            floorID: floorId,
+            floorID: slotFloorId,
             slotNumber: normalizeSlotCode(slotCode),
             $or: [{ status: { $in: ['occupied', 'maintenance'] } }, { 'aiObservation.occupied': true }]
           });
