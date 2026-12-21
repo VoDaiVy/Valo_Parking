@@ -132,6 +132,9 @@ const createPolicyWithDraft = async (payload, userId) => {
   if (!content) {
     throw Object.assign(new Error('Policy content is required'), { statusCode: 400 });
   }
+  if (payload.policyType === 'violation' && (!payload.violationCategory || !payload.violationSeverity || !payload.penaltyType)) {
+    throw Object.assign(new Error('Violation policies require a category, severity, and penalty type'), { statusCode: 400 });
+  }
 
   const controlsBookingRefunds = validateRefundDesignation(payload);
   const controlsBookingRestrictions = validateBookingRestrictionDesignation(payload);
@@ -143,6 +146,9 @@ const createPolicyWithDraft = async (payload, userId) => {
     requiresAcceptance: sanitizeBoolean(payload.requiresAcceptance),
     controlsBookingRefunds,
     controlsBookingRestrictions,
+      policyType: payload.policyType || 'general',
+      violationCategory: payload.policyType === 'violation' ? payload.violationCategory : null,
+      violationSeverity: payload.policyType === 'violation' ? payload.violationSeverity : null,
     status: 'draft',
     createdBy: userId,
     updatedBy: userId,
@@ -168,6 +174,11 @@ const createPolicyWithDraft = async (payload, userId) => {
       bookingCreationLimits: policy.category === BOOKING_LIMIT_CATEGORY
         ? normalizeBookingCreationLimits(payload.bookingCreationLimits)
         : null,
+      violationWindowMinutes: payload.violationWindowMinutes ?? null,
+      penaltyType: payload.penaltyType ?? null,
+      penaltyValue: payload.penaltyValue ?? null,
+      repeatThreshold: payload.repeatThreshold ?? 1,
+      escalationLevel: payload.escalationLevel ?? 1,
       createdBy: userId,
       updatedBy: userId,
     });
@@ -362,6 +373,9 @@ const updatePolicyMetadata = async (policyId, payload, userId) => {
     'requiresAcceptance',
     'controlsBookingRefunds',
     'controlsBookingRestrictions',
+    'policyType',
+    'violationCategory',
+    'violationSeverity',
   ]);
   if (updateData.slug !== undefined) updateData.slug = normalizeSlug(updateData.slug);
   if (updateData.requiresAcceptance !== undefined) {
@@ -432,7 +446,7 @@ const updateDraftVersion = async (policyId, versionId, payload, userId) => {
     throw Object.assign(new Error('Editable draft version not found'), { statusCode: 404 });
   }
 
-  const updateData = pickDefined(payload, ['title', 'summary', 'content', 'effectiveDate', 'changeNote', 'bookingCancellationLimit']);
+  const updateData = pickDefined(payload, ['title', 'summary', 'content', 'effectiveDate', 'changeNote', 'bookingCancellationLimit', 'violationWindowMinutes', 'penaltyType', 'penaltyValue', 'repeatThreshold', 'escalationLevel']);
   if (policy?.controlsBookingRestrictions && updateData.bookingCancellationLimit !== undefined) {
     updateData.bookingCancellationLimit = bookingCancellationLimitFor(payload);
   } else if (!policy?.controlsBookingRestrictions) {
@@ -535,6 +549,11 @@ const createNextDraftVersion = async (policyId, payload, userId) => {
     bookingCreationLimits: policy.category === BOOKING_LIMIT_CATEGORY
       ? normalizeBookingCreationLimits({ ...latestVersion?.bookingCreationLimits, ...payload.bookingCreationLimits })
       : null,
+    violationWindowMinutes: payload.violationWindowMinutes ?? latestVersion?.violationWindowMinutes ?? null,
+    penaltyType: payload.penaltyType ?? latestVersion?.penaltyType ?? null,
+    penaltyValue: payload.penaltyValue ?? latestVersion?.penaltyValue ?? null,
+    repeatThreshold: payload.repeatThreshold ?? latestVersion?.repeatThreshold ?? 1,
+    escalationLevel: payload.escalationLevel ?? latestVersion?.escalationLevel ?? 1,
     createdBy: userId,
     updatedBy: userId,
   });

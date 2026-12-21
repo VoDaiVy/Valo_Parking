@@ -32,4 +32,3 @@ export function getPolicySections(content) {
   }
   return sections;
 }
-

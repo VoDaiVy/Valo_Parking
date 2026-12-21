@@ -107,7 +107,7 @@ function cleanPayload(type, input) {
     if (timeCost !== undefined) allowed.timeCost = Number(timeCost);
     if (description !== undefined) allowed.description = typeof description === 'string' ? description.trim() : description;
     if (allowed.price !== undefined && (!Number.isFinite(allowed.price) || allowed.price < 0 || price === null || price === '')) fail('Service price must be a non-negative number.');
-    if (allowed.timeCost !== undefined && (!Number.isInteger(allowed.timeCost) || allowed.timeCost < 1)) fail('Service duration must be a positive whole number of minutes.');
+    if (allowed.timeCost !== undefined && (!Number.isInteger(allowed.timeCost) || allowed.timeCost < 1 || allowed.timeCost > 480)) fail('Service duration must be a whole number from 1 to 480 minutes.');
     if (allowed.name !== undefined && (typeof allowed.name !== 'string' || !allowed.name)) fail('Service name is required.');
     if (allowed.description !== undefined && (typeof allowed.description !== 'string' || !allowed.description)) fail('Service description is required.');
     if (type === 'UPDATE_SERVICE' && !Object.keys(allowed).length) fail('Specify a service field to change.');

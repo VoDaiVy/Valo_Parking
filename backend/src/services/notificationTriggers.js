@@ -555,6 +555,52 @@ async function notifyBookingCancelled(app, userId, bookingDetails = {}) {
   }
 }
 
+async function notifyServiceStatus(app, userId, details = {}, config = {}) {
+  try {
+    if (!userId || !details.serviceRequestId) return;
+    if (!(await shouldTriggerRule(config.eventKey, userId, config.eventType))) return;
+    const templateData = {
+      serviceName: details.serviceName || 'Parking service',
+      slotInfo: details.slotInfo || 'your parking slot',
+      licensePlate: details.licensePlate || '',
+      amount: Number.isFinite(Number(details.amount)) ? Number(details.amount) : null,
+      bookingId: details.bookingId || '',
+      estimatedCompletion: details.estimatedCompletionAt
+        ? new Date(details.estimatedCompletionAt).toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' })
+        : 'soon',
+      completedAt: details.completedAt
+        ? new Date(details.completedAt).toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' })
+        : '',
+    };
+    const notification = await notificationService.createAutoNotification(
+      config.eventType,
+      `booking_service_${details.serviceRequestId}_${config.suffix}`,
+      userId,
+      config.templateKey,
+      templateData
+    );
+    if (!notification) return;
+    const io = getIO(app);
+    if (io) await emitNotification(io, userId, notification);
+    queueNotificationEmail(userId, config.eventKey, templateData);
+    await updateRuleLastTriggered(config.eventKey);
+  } catch (err) {
+    console.error(`[NotifTrigger] ${config.eventType} error:`, err.message);
+  }
+}
+
+async function notifyServiceStarted(app, userId, details = {}) {
+  return notifyServiceStatus(app, userId, details, {
+    eventKey: 'booking.service_started', eventType: 'SERVICE_STARTED', templateKey: 'SERVICE_STARTED', suffix: 'started',
+  });
+}
+
+async function notifyServiceCompleted(app, userId, details = {}) {
+  return notifyServiceStatus(app, userId, details, {
+    eventKey: 'booking.service_completed', eventType: 'SERVICE_COMPLETED', templateKey: 'SERVICE_COMPLETED', suffix: 'completed',
+  });
+}
+
 function bookingTimestamp(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? 'unknown' : String(date.getTime());
@@ -1241,6 +1287,8 @@ module.exports = {
   notifyBookingSuccess,
   notifyBookingExtended,
   notifyBookingCancelled,
+  notifyServiceStarted,
+  notifyServiceCompleted,
   notifyBookingCheckinReminder,
   notifyBookingCheckinExpired,
   notifyBookingEndingSoon,

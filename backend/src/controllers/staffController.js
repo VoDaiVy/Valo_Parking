@@ -4,6 +4,7 @@ const Booking = require('../models/Booking');
 const Session = require('../models/Session');
 const StaffBookingAction = require('../models/StaffBookingAction');
 const bookingController = require('./bookingController');
+const { buildStaffOverviewSummary } = require('../services/staffOverviewService');
 const {
   getAllowedStaffActions,
   isBookingQrAvailable,
@@ -240,6 +241,20 @@ exports.updateCustomer = async (req, res, next) => {
     ]);
 
     res.status(200).json({ success: true, data: updatedUser[0] });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * @desc  Get lightweight operational summary for Staff Overview
+ * @route GET /api/staff/overview-summary
+ * @access Staff / Admin
+ */
+exports.getOverviewSummary = async (req, res, next) => {
+  try {
+    const data = await buildStaffOverviewSummary();
+    return res.status(200).json({ success: true, data });
   } catch (err) {
     next(err);
   }

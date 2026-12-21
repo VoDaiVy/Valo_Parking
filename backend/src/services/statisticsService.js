@@ -621,6 +621,8 @@ const getAdminPlatformRevenueStatisticsLegacy = async (filters = {}) => {
     subscriptionRenewals,
     entitlementRenewals,
     membershipTransferFees,
+    parkingRevenueSummary,
+    violationRevenueSummary,
   ] = await Promise.all([
     Booking.find({ status: 'COMPLETED', ...bookingDateMatch })
       .select(
@@ -644,16 +646,17 @@ const getAdminPlatformRevenueStatisticsLegacy = async (filters = {}) => {
       status: 'COMPLETED',
       ...buildCreatedAtMatch(period),
     }),
+    aggregatePaidAmount(Revenue, {
+      type: 'PARKING',
+      sourceModel: 'Session',
+      ...buildCreatedAtMatch(period),
+    }),
+    aggregatePaidAmount(Revenue, {
+      type: 'VIOLATION',
+      sourceModel: 'Violation',
+      ...buildCreatedAtMatch(period),
+    }),
   ]);
-
-  const parkingRevenueSummary = await aggregatePaidAmount(Revenue, {
-    type: 'PARKING',
-    sourceModel: 'Session',
-    ...buildCreatedAtMatch(period),
-  });
-  const violationRevenueSummary = await aggregatePaidAmount(Revenue, {
-    type: 'VIOLATION', sourceModel: 'Violation', ...buildCreatedAtMatch(period),
-  });
 
   const bookingIds = completedBookings.map((booking) => booking._id);
   const [financialSummaries, completedServiceRows] = await Promise.all([

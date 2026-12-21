@@ -25,7 +25,7 @@ import { useSocket } from "../../hooks/useSocket";
 import { getRequiredSourcesAvailability } from "../../utils/staffOperationalAvailability";
 import StaffDropdown from "./components/StaffDropdown.jsx";
 import { STAFF_THEME } from "./components/staffTheme.js";
-import SlotCameraMonitorModal from "./components/SlotCameraMonitorModal.jsx";
+import { useStaffCamera, useStaffLotState } from "../../contexts/StaffCameraContext";
 import ViolationResolutionModal from "./components/ViolationResolutionModal.jsx";
 import GlobalViolationHistoryModal from "./components/GlobalViolationHistoryModal.jsx";
 import { formatLicensePlateDisplay } from "../../utils/licensePlate";
@@ -128,25 +128,65 @@ export default function LiveGridMonitor() {
     }
   }, [floors, queryFloorId, searchParams, setSearchParams]);
 
-  // AI Surveillance & Global History States
-  const [showSurveillanceModal, setShowSurveillanceModal] = useState(false);
+  // AI Surveillance & Global History States (connected to StaffCameraContext so 8s Auto-Scan persists across routes)
+  const staffCamera = useStaffCamera();
+  const lotState = useStaffLotState();
   const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [floorAiStatusesMap, setFloorAiStatusesMap] = useState({});
   const [selectedViolation, setSelectedViolation] = useState(null);
-  const captureSlotSnapshotRef = useRef(null);
-  const [bgAutoScanActive, setBgAutoScanActive] = useState(() => {
-    try {
-      return localStorage.getItem('valo_parking_lot_auto_scan') === 'true';
-    } catch {
-      return false;
+  const floorAiStatusesMap = useMemo(() => lotState?.lotFloorAiStatusesMap || {}, [lotState?.lotFloorAiStatusesMap]);
+  const captureSlotSnapshotRef = staffCamera?.lotCaptureSnapshotRef || { current: null };
+  const bgAutoScanActive = Boolean(lotState?.lotAutoScanEnabled);
+  const isLotModalOpen = Boolean(lotState?.lotModalOpen);
+
+  const setShowSurveillanceModal = useCallback((open) => {
+    if (open) {
+      staffCamera?.openLotCameraModal?.(currentFloorId);
+    } else {
+      staffCamera?.closeLotCameraModal?.();
     }
-  });
+  }, [staffCamera, currentFloorId]);
+
+  const setFloorAiStatusesMap = useCallback((valOrUpdater) => {
+    if (typeof valOrUpdater === 'function') {
+      staffCamera?.resetLotScanResults?.();
+    } else if (!valOrUpdater || Object.keys(valOrUpdater).length === 0) {
+      staffCamera?.resetLotScanResults?.();
+    }
+  }, [staffCamera]);
+
+  useEffect(() => {
+    staffCamera?.setLotContextData?.({
+      floors,
+      activeSessions,
+      currentFloorId,
+      dbSlots,
+      activeBookings,
+      activeHolds,
+    });
+  }, [staffCamera, floors, activeSessions, currentFloorId, dbSlots, activeBookings, activeHolds]);
+
+  useEffect(() => {
+    if (lotState?.lotCheckoutRequest) {
+      const req = lotState.lotCheckoutRequest;
+      staffCamera?.setLotCheckoutRequest?.(null);
+      setSelectedSlot({ id: req.parkingSlot, session: req });
+      setShowCheckoutModal(true);
+    }
+  }, [lotState?.lotCheckoutRequest, staffCamera]);
 
   // Staff resolution drawer states (Confirm Parked / Cancel Session / Overdue Exit)
   const [drawerActionMode, setDrawerActionMode] = useState(null);
   const [confirmActualSlot, setConfirmActualSlot] = useState('');
   const [actionReason, setActionReason] = useState('');
   const [actionSubmitting, setActionSubmitting] = useState(false);
+
+  // Defer mounting heavy Three.js 3D WebGL map if LiveGridMonitor opens directly into Camera AI modal
+  const [hasMounted3DMap, setHasMounted3DMap] = useState(() => !isLotModalOpen);
+  useEffect(() => {
+    if (!isLotModalOpen) {
+      setHasMounted3DMap(true);
+    }
+  }, [isLotModalOpen]);
 
   // Persistence: Merge DB-saved slot observations with fresh camera scans
   const aiSlotStatuses = useMemo(() => {
@@ -289,13 +329,14 @@ export default function LiveGridMonitor() {
   }, [fetchLiveStatus]);
 
   useEffect(() => {
+    if (isLotModalOpen) return undefined;
     const interval = setInterval(() => {
       fetchLiveStatus(false);
     }, 5000);
     return () => {
       clearInterval(interval);
     };
-  }, [fetchLiveStatus]);
+  }, [fetchLiveStatus, isLotModalOpen]);
 
   // Realtime Socket.IO sync for Web & Kiosk slot holds and parking status
   const socket = useSocket();
@@ -325,7 +366,9 @@ export default function LiveGridMonitor() {
       fetchLiveStatus(false);
     };
     const handleSlotsUpdated = () => {
-      fetchLiveStatus(false);
+      if (!isLotModalOpen) {
+        fetchLiveStatus(false);
+      }
     };
 
     socket.on('booking:hold_created', handleHoldCreated);
@@ -336,15 +379,25 @@ export default function LiveGridMonitor() {
       socket.off('booking:hold_released', handleHoldReleased);
       socket.off('parking:slots_updated', handleSlotsUpdated);
     };
-  }, [socket, fetchLiveStatus]);
+  }, [socket, fetchLiveStatus, isLotModalOpen]);
 
-  // 1-second ticker for live hold countdown timers
+  // Refresh LiveGridMonitor once when Camera AI closes
+  const wasLotModalOpenRef = useRef(false);
+  useEffect(() => {
+    if (wasLotModalOpenRef.current && !isLotModalOpen) {
+      fetchLiveStatus(false);
+    }
+    wasLotModalOpenRef.current = isLotModalOpen;
+  }, [isLotModalOpen, fetchLiveStatus]);
+
+  // 1-second ticker for live hold countdown timers (paused while Camera AI is open)
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
-    if (activeHolds.length === 0 && !selectedSlot?.isHeld) return;
+    if (isLotModalOpen) return undefined;
+    if (activeHolds.length === 0 && !selectedSlot?.isHeld) return undefined;
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [activeHolds.length, selectedSlot?.isHeld]);
+  }, [activeHolds.length, selectedSlot?.isHeld, isLotModalOpen]);
 
   // Only show holds on Live Grid if unexpired and active for the current live window (now .. now + 60s)
   // Holds scheduled for a future time (e.g. 09:00) will appear as Held starting from their scheduled startTime.
@@ -502,12 +555,12 @@ export default function LiveGridMonitor() {
     return aiSlotStatuses.filter((s) => {
       const vType = s.violationType || s.status;
       if (['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE', 'MISPLACED_HELD'].includes(vType)) return false;
-      const isWrongSlot = vType === 'WRONG_SLOT_VIOLATION';
+      const isWrongSlot = vType === 'WRONG_SLOT_VIOLATION' || vType === 'BOOKING_SLOT_CONFLICT';
       const isUnauth = vType === 'UNAUTHORIZED_PARKING' || vType === 'UNAUTHORIZED_OCCUPANCY';
       const isDoubleParking = vType === 'DOUBLE_PARKING_VIOLATION' || Boolean(s.occupiedByOverlap);
       const isOverdue = vType === 'OVERDUE_TRANSIT' || vType === 'OVERDUE_EXIT';
-      // If expectedSlot matches current slot and not overlapping another, vehicle is in its assigned slot
-      if (isWrongSlot && !isDoubleParking && s.expectedSlot && s.slotCode && s.expectedSlot.toUpperCase() === s.slotCode.toUpperCase()) {
+      // If expectedSlot matches current slot and not BOOKING_SLOT_CONFLICT / double parking, vehicle is in its assigned slot
+      if (vType === 'WRONG_SLOT_VIOLATION' && !isDoubleParking && s.expectedSlot && s.slotCode && s.expectedSlot.toUpperCase() === s.slotCode.toUpperCase()) {
         return false;
       }
       return (isWrongSlot || isUnauth || isDoubleParking || isOverdue) && Boolean(s.isViolation);
@@ -574,11 +627,13 @@ export default function LiveGridMonitor() {
   };
 
   return (
-    <div className={`${STAFF_THEME.page} staff-live-responsive relative flex h-[calc(100vh-70px)] flex-col overflow-hidden font-sans`}
+    <div className={`${STAFF_THEME.page} staff-live-responsive relative flex h-full min-h-0 flex-col overflow-hidden font-sans`}
       style={{ backgroundImage: `linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)`, backgroundSize: '30px 30px' }}>
 
+      {/* Floating Top HUD (Toolbar + Violation Banner stacked cleanly without overlapping or clipping) */}
+      <div className="staff-live-responsive-hud pointer-events-none absolute inset-x-8 top-4 z-40 flex flex-col items-start gap-3">
       {/* Top Toolbar: Minimal, Clean, Focused */}
-      <div className="staff-live-responsive-toolbar absolute left-8 top-4 z-50 flex items-center gap-3 rounded-xl border border-[#ffd555]/15 bg-[#111111]/95 p-2 shadow-[0_18px_45px_rgba(0,0,0,0.35)] backdrop-blur flex-wrap">
+      <div className="staff-live-responsive-toolbar pointer-events-auto relative z-50 flex items-center gap-3 rounded-xl border border-[#ffd555]/15 bg-[#111111]/95 p-2 shadow-[0_18px_45px_rgba(0,0,0,0.35)] backdrop-blur flex-wrap">
         <div className="flex items-center gap-2 px-3 border-r border-white/10">
           <MonitorCheck size={18} className="text-[#ffd555]" />
           <span className="text-xs font-bold uppercase tracking-widest text-[#ffd555]">Live Monitor</span>
@@ -662,7 +717,7 @@ export default function LiveGridMonitor() {
 
       {/* Real-Time Violation Alert Banner */}
       {violations.length > 0 && (
-        <div className="absolute top-20 left-8 right-8 z-40 bg-gradient-to-r from-red-950/95 via-red-900/90 to-red-950/95 border border-red-500/60 backdrop-blur-md px-5 py-3 rounded-2xl shadow-[0_10px_35px_rgba(239,68,68,0.3)] flex items-center justify-between text-white animate-in slide-in-from-top-4 duration-300 flex-wrap gap-3">
+        <div className="pointer-events-auto w-full bg-gradient-to-r from-red-950/95 via-red-900/90 to-red-950/95 border border-red-500/60 backdrop-blur-md px-5 py-3 rounded-2xl shadow-[0_10px_35px_rgba(239,68,68,0.3)] flex items-center justify-between text-white animate-in slide-in-from-top-4 duration-300 flex-wrap gap-3">
           <div className="flex items-center gap-3.5 flex-1 min-w-0">
             <div className="p-2.5 rounded-xl bg-red-500/30 text-red-400 border border-red-500/50 shadow-inner shrink-0">
               <ShieldAlert size={22} className="animate-pulse" />
@@ -739,24 +794,32 @@ export default function LiveGridMonitor() {
           </div>
         </div>
       )}
+      </div>
 
-      {/* Main 3D Parking Map View */}
-      <div className="flex-1 overflow-hidden relative">
+      {/* Main 3D Parking Map View (paused from compositing while Camera AI modal is open to eliminate UI lag) */}
+      <div
+        className="flex-1 overflow-hidden relative"
+        style={isLotModalOpen ? { display: 'none' } : undefined}
+      >
         {liveDataAvailable ? (
-          <ParkingMapGrid
-            floors={floors}
-            currentFloorId={currentFloorId}
-            onFloorSelect={setCurrentFloorId}
-            onSlotClick={handleSlotClick}
-            activeSessions={activeSessions}
-            dbSlots={dbSlots}
-            availableSlots={availableSlots}
-            activeHolds={liveActiveHolds}
-            activeBookings={activeBookings}
-            aiSlotStatuses={aiSlotStatuses}
-            loading={loading}
-            isEditMode={false}
-          />
+          hasMounted3DMap ? (
+            <ParkingMapGrid
+              floors={floors}
+              currentFloorId={currentFloorId}
+              onFloorSelect={setCurrentFloorId}
+              onSlotClick={handleSlotClick}
+              activeSessions={activeSessions}
+              dbSlots={dbSlots}
+              availableSlots={availableSlots}
+              activeHolds={liveActiveHolds}
+              activeBookings={activeBookings}
+              aiSlotStatuses={aiSlotStatuses}
+              loading={loading}
+              isEditMode={false}
+            />
+          ) : (
+            <div className="h-full w-full bg-[#080808]" />
+          )
         ) : (
           <div className="flex h-full items-center justify-center p-6" role="alert">
             <div className="max-w-md rounded-2xl border border-red-500/30 bg-red-950/20 p-6 text-center shadow-lg">
@@ -1398,64 +1461,13 @@ export default function LiveGridMonitor() {
           onSuccess={() => {
             const targetCode = String(selectedSlot.id || '').trim().toUpperCase();
             const targetPlate = String(selectedSlot.session?.licensePlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-            setFloorAiStatusesMap((prev) => {
-              const updated = {};
-              Object.entries(prev).forEach(([fId, slots]) => {
-                updated[fId] = (slots || []).filter((s) => {
-                  const sCode = String(s.slotCode || '').trim().toUpperCase();
-                  const sPlate = String(s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-                  return sCode !== targetCode && (!targetPlate || sPlate !== targetPlate);
-                });
-              });
-              return updated;
-            });
+            staffCamera?.clearLotScanSlot?.(new Set([targetCode]), targetPlate);
             setShowCheckoutModal(false);
             setSelectedSlot(null);
             fetchLiveStatus(false);
           }}
         />
       )}
-
-      {/* AI Overhead Camera Surveillance Modal (stays mounted in background when Auto-Scan 8s is active) */}
-      <SlotCameraMonitorModal
-        isOpen={showSurveillanceModal}
-        onClose={() => setShowSurveillanceModal(false)}
-        floors={floors}
-        currentFloorId={currentFloorId}
-        activeSessions={activeSessions}
-        keepAliveInBackground={true}
-        onAutoScanChange={setBgAutoScanActive}
-        captureSnapshotRef={captureSlotSnapshotRef}
-        onSlotStatusUpdate={(results, floorId) => {
-          if (!floorId) return;
-          setFloorAiStatusesMap((prev) => {
-            const currentPlates = new Set(
-              results
-                .filter((r) => r.occupied && (r.plate || r.detectedPlate))
-                .map((r) => (r.plate || r.detectedPlate).replace(/[^A-Z0-9]/gi, '').toUpperCase())
-            );
-
-            const updated = {};
-            Object.entries(prev).forEach(([fId, fSlots]) => {
-              if (fId === floorId) return;
-              updated[fId] = fSlots.filter((s) => {
-                const p = (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-                return !p || !currentPlates.has(p);
-              });
-            });
-            updated[floorId] = results;
-            return updated;
-          });
-          fetchLiveStatus(false);
-        }}
-        onCheckoutSlot={(sessionOrSlot) => {
-          setSelectedSlot({
-            id: sessionOrSlot.parkingSlot,
-            session: sessionOrSlot
-          });
-          setShowCheckoutModal(true);
-        }}
-      />
 
       {/* Wrong-Slot Violation Resolution Modal */}
       {selectedViolation && (
@@ -1470,15 +1482,7 @@ export default function LiveGridMonitor() {
                 .filter(Boolean)
                 .map((c) => String(c).trim().toUpperCase())
             );
-            setFloorAiStatusesMap((prev) => {
-              const updated = {};
-              Object.entries(prev).forEach(([fId, slots]) => {
-                updated[fId] = (slots || []).filter(
-                  (s) => !codesToClear.has(String(s.slotCode || '').trim().toUpperCase())
-                );
-              });
-              return updated;
-            });
+            staffCamera?.clearLotScanSlot?.(codesToClear, null);
             fetchLiveStatus(false);
           }}
           onCheckout={(session) => {
@@ -1501,18 +1505,9 @@ export default function LiveGridMonitor() {
         onViolationResolved={(slotCode, expectedSlot) => {
           const codes = [slotCode, expectedSlot].filter(Boolean).map((c) => String(c).trim().toUpperCase());
           if (codes.length > 0) {
-            const codeSet = new Set(codes);
-            setFloorAiStatusesMap((prev) => {
-              const updated = {};
-              Object.entries(prev).forEach(([fId, slots]) => {
-                updated[fId] = (slots || []).filter(
-                  (s) => !codeSet.has(String(s.slotCode || '').trim().toUpperCase())
-                );
-              });
-              return updated;
-            });
+            staffCamera?.clearLotScanSlot?.(new Set(codes), null);
           } else {
-            setFloorAiStatusesMap({});
+            staffCamera?.resetLotScanResults?.();
           }
           fetchLiveStatus(false);
         }}

@@ -65,46 +65,39 @@ body[data-valo-typography="staff"] .staff-dash-error { color: var(--staff-error)
 body[data-valo-typography="staff"] .staff-dash-section-heading { flex-wrap: wrap; margin-bottom: 18px; }
 body[data-valo-typography="staff"] .staff-dash-section-heading .staff-dash-support { margin-top: 5px; }
 
-/* Deliberately asymmetric instruments: one capacity feature, one financial total. */
-body[data-valo-typography="staff"] .staff-dash-instruments { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 28px; }
-body[data-valo-typography="staff"] .staff-dash-operations,
-body[data-valo-typography="staff"] .staff-dash-revenue { min-width: 0; }
-body[data-valo-typography="staff"] .staff-dash-metrics { min-width: 0; }
-body[data-valo-typography="staff"] .staff-dash-metrics-operations { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); border-block: 1px solid var(--staff-border); }
-body[data-valo-typography="staff"] .staff-dash-metric { min-width: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
-body[data-valo-typography="staff"] .staff-dash-metrics-operations > .staff-dash-metric + .staff-dash-metric { border-left: 1px solid var(--staff-border); }
-body[data-valo-typography="staff"] .staff-dash-metrics-operations > .staff-dash-metric:last-child { border-top: 1px solid var(--staff-border); }
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="capacity"] { grid-row: span 2; position: relative; justify-content: center; padding: 24px; background: radial-gradient(ellipse at top left, #10B9810C, transparent 75%), var(--staff-surface); }
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="capacity"]::before { content: ''; position: absolute; top: 0; left: 0; width: 26px; height: 26px; border-top: 2px solid #10B98180; border-left: 2px solid #10B98180; pointer-events: none; }
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="capacity"] .staff-type-kpi { font-size: 42px; line-height: 1.1; margin-block: 8px; }
+/* Clean 4-column interactive KPI Command Strip */
+body[data-valo-typography="staff"] .staff-dash-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+body[data-valo-typography="staff"] .staff-dash-metric { min-width: 0; padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--staff-border); border-radius: 14px; background: var(--staff-surface); text-align: left; }
+body[data-valo-typography="staff"] .staff-dash-metric-interactive { cursor: pointer; transition: border-color 180ms, background-color 180ms, transform 180ms; }
+body[data-valo-typography="staff"] .staff-dash-metric-interactive:hover { background: var(--staff-surface-raised); border-color: #364957; transform: translateY(-2px); }
+body[data-valo-typography="staff"] .staff-dash-metric-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+body[data-valo-typography="staff"] .staff-dash-metric-arrow { color: var(--staff-text-secondary); opacity: 0.6; transition: opacity 180ms, transform 180ms; }
+body[data-valo-typography="staff"] .staff-dash-metric-interactive:hover .staff-dash-metric-arrow { opacity: 1; transform: translate(2px, -2px); }
+body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="capacity"] { position: relative; background: radial-gradient(ellipse at top left, #10B98112, transparent 75%), var(--staff-surface); }
+body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="capacity"]::before { content: ''; position: absolute; top: 0; left: 0; width: 24px; height: 24px; border-top: 2px solid #10B98180; border-left: 2px solid #10B98180; border-top-left-radius: 14px; pointer-events: none; }
+body[data-valo-typography="staff"] .staff-dash-metric .staff-type-kpi { font-size: 30px; line-height: 1.15; margin-block: 2px; overflow-wrap: anywhere; letter-spacing: -0.025em; }
 body[data-valo-typography="staff"] .staff-dash-metric-label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--staff-text-secondary); }
 body[data-valo-typography="staff"] .staff-dash-metric-label svg { color: var(--staff-text-secondary); flex-shrink: 0; }
-body[data-valo-typography="staff"] .staff-dash-metric .staff-type-kpi { overflow-wrap: anywhere; letter-spacing: -0.025em; }
-body[data-valo-typography="staff"] .staff-dash-metrics-revenue { border-top: 1px solid var(--staff-border); }
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="revenue"] { padding: 18px 0 22px; }
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="revenue"] .staff-type-kpi { font-size: 28px; line-height: 1.25; }
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--staff-border); }
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric { padding: 16px 12px; }
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric:first-child { padding-left: 0; }
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric + .staff-dash-metric { border-left: 1px solid var(--staff-border); }
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-type-kpi { font-size: 18px; }
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric-label svg { color: #7ECFCB; }
-
-/* Instrument accents establish hierarchy without changing values or geometry. */
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="capacity"] .staff-type-kpi,
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="capacity"] .staff-dash-metric-label svg { color: #54E3B0; }
-body[data-valo-typography="staff"] .staff-dash-metrics-operations > .staff-dash-metric:nth-child(2) .staff-type-kpi,
-body[data-valo-typography="staff"] .staff-dash-metrics-operations > .staff-dash-metric:nth-child(2) .staff-dash-metric-label svg { color: #72DDE4; }
-body[data-valo-typography="staff"] .staff-dash-metrics-operations > .staff-dash-metric:nth-child(3) .staff-dash-metric-label svg { color: #E7C278; }
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="revenue"] { background: linear-gradient(90deg, #10B98106, transparent 70%); }
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="revenue"] .staff-type-kpi,
-body[data-valo-typography="staff"] .staff-dash-metric[data-emphasis="revenue"] .staff-dash-metric-label svg { color: #54E3B0; }
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric:nth-child(1) .staff-type-kpi,
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric:nth-child(1) .staff-dash-metric-label svg { color: #D9C28F; }
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric:nth-child(2) .staff-type-kpi,
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric:nth-child(2) .staff-dash-metric-label svg { color: #72DDE4; }
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric:nth-child(3) .staff-type-kpi,
-body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric:nth-child(3) .staff-dash-metric-label svg { color: #ABC8E3; }
+body[data-valo-typography="staff"] .staff-dash-progress { width: 100%; height: 5px; border-radius: 999px; background: #1A232B; overflow: hidden; margin-top: 2px; }
+body[data-valo-typography="staff"] .staff-dash-progress > span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #10B981, #54E3B0); transition: width 400ms ease; }
+body[data-valo-typography="staff"] .staff-dash-metric[data-tone="emerald"] .staff-type-kpi,
+body[data-valo-typography="staff"] .staff-dash-metric[data-tone="emerald"] .staff-dash-metric-label svg { color: #54E3B0; }
+body[data-valo-typography="staff"] .staff-dash-metric[data-tone="cyan"] .staff-type-kpi,
+body[data-valo-typography="staff"] .staff-dash-metric[data-tone="cyan"] .staff-dash-metric-label svg { color: #72DDE4; }
+body[data-valo-typography="staff"] .staff-dash-metric[data-tone="amber"] .staff-type-kpi,
+body[data-valo-typography="staff"] .staff-dash-metric[data-tone="amber"] .staff-dash-metric-label svg { color: #E7C278; }
+body[data-valo-typography="staff"] .staff-dash-metric[data-tone="rose"] { border-color: #F2A5AF40; background: radial-gradient(ellipse at top right, #EF444414, transparent 70%), var(--staff-surface); }
+body[data-valo-typography="staff"] .staff-dash-metric[data-tone="rose"] .staff-type-kpi,
+body[data-valo-typography="staff"] .staff-dash-metric[data-tone="rose"] .staff-dash-metric-label svg { color: #FB7185; }
+body[data-valo-typography="staff"] .staff-dash-grid-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+body[data-valo-typography="staff"] .staff-dash-link-pill { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--staff-border); background: var(--staff-surface-raised); color: var(--staff-text-primary); font-size: 12px; font-weight: 600; cursor: pointer; transition: border-color 180ms, background-color 180ms, color 180ms; }
+body[data-valo-typography="staff"] .staff-dash-link-pill:hover { border-color: #54E3B070; color: #54E3B0; background: #15212A; }
+body[data-valo-typography="staff"] .staff-dash-cam-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
+body[data-valo-typography="staff"] .staff-dash-cam-pill { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--staff-border); background: var(--staff-surface-raised); color: var(--staff-text-secondary); font-size: 12px; cursor: pointer; }
+body[data-valo-typography="staff"] .staff-dash-cam-pill.is-gate-on { border-color: #10B98155; background: #10B98114; color: #34DDA5; }
+body[data-valo-typography="staff"] .staff-dash-cam-pill.is-lot-on { border-color: #06B6D455; background: #06B6D414; color: #22D3EE; }
+body[data-valo-typography="staff"] .staff-dash-slot-alert { border-color: #F43F5E; box-shadow: 0 0 0 1px #F43F5E40; }
+body[data-valo-typography="staff"] .staff-dash-slot-ai-alert { position: absolute; top: 6px; left: 6px; color: #FB7185; }
 
 body[data-valo-typography="staff"] .staff-dash-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 330px); gap: 28px; align-items: start; }
 body[data-valo-typography="staff"] .staff-dash-parking { min-width: 0; position: relative; padding: 24px; border: 1px solid var(--staff-border); border-radius: 16px; background: var(--staff-surface); box-shadow: 0 8px 24px #00000018; }
@@ -211,6 +204,7 @@ body[data-valo-typography="staff"] .staff-dash-state.staff-dash-error { color: v
 }
 @media (max-width: 1199px) {
   body[data-valo-typography="staff"] .staff-operations-dashboard { padding: 24px; gap: 28px; }
+  body[data-valo-typography="staff"] .staff-dash-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   body[data-valo-typography="staff"] .staff-dash-workspace { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 899px) {
@@ -218,13 +212,10 @@ body[data-valo-typography="staff"] .staff-dash-state.staff-dash-error { color: v
   body[data-valo-typography="staff"] .staff-dash-header-status { max-width: 100%; text-align: left; padding: 0; }
   body[data-valo-typography="staff"] .staff-dash-sync { justify-content: flex-start; }
   body[data-valo-typography="staff"] .staff-dash-bottom { grid-template-columns: minmax(0, 1fr); }
-  body[data-valo-typography="staff"] .staff-dash-instruments { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 639px) {
   body[data-valo-typography="staff"] .staff-operations-dashboard { padding: 16px; gap: 24px; }
-  body[data-valo-typography="staff"] .staff-dash-revenue-breakdown { grid-template-columns: minmax(0, 1fr); }
-  body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric { padding: 14px 0; }
-  body[data-valo-typography="staff"] .staff-dash-revenue-breakdown .staff-dash-metric + .staff-dash-metric { border-left: none; border-top: 1px solid var(--staff-border); }
+  body[data-valo-typography="staff"] .staff-dash-kpi-grid { grid-template-columns: minmax(0, 1fr); }
   body[data-valo-typography="staff"] .staff-dash-parking { padding: 16px; }
   body[data-valo-typography="staff"] .staff-dash-metric { padding: 16px; }
   body[data-valo-typography="staff"] .staff-dash-gates { padding: 16px; }

@@ -2,10 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { API_BASE, apiFetch } from '../../services/api';
 import { useSocket } from '../../hooks/useSocket';
-import { getAllFloors, getFloorSlots } from '../../services/parkingFloorService';
-import { getAllBookings } from '../../services/bookingService';
-import { getAllSessions } from '../../services/sessionService';
-import { getAdminPlatformRevenueStatistics } from '../../services/statisticsService';
+import { useStaffCamera, useStaffLotState } from '../../contexts/StaffCameraContext';
 import {
   buildStaffDashboardMetrics,
   buildStaffLotDiagnostics,
@@ -13,42 +10,9 @@ import {
   getStaffDashboardSyncStatus,
   getStaffDashboardViewAvailability,
 } from '../../utils/staffDashboardDiagnostics';
-import {
-  getOperationalViewState,
-} from '../../utils/staffOperationalAvailability';
 import toast, { Toaster } from 'react-hot-toast';
 import { useLanguage } from '../../i18n/hooks/useLanguage';
 import StaffDashboardView from './components/StaffDashboardView.jsx';
-
-const EMPTY_REVENUE_STATISTICS = Object.freeze({
-  vip: { revenue: 0, transactionCount: 0 },
-  booking: { revenue: 0, completedCount: 0 },
-  service: { revenue: 0, completedBookingCount: 0 },
-  parking: { revenue: 0, transactionCount: 0 },
-  totalRevenue: 0,
-});
-
-const normalizeRevenueStatistics = (statistics) => ({
-  vip: {
-    revenue: Number(statistics?.vip?.revenue || 0),
-    transactionCount: Number(statistics?.vip?.transactionCount || 0),
-  },
-  booking: {
-    revenue: Number(statistics?.booking?.revenue || 0),
-    completedCount: Number(statistics?.booking?.completedCount || 0),
-  },
-  service: {
-    revenue: Number(statistics?.service?.revenue || 0),
-    completedBookingCount: Number(
-      statistics?.service?.completedBookingCount || 0
-    ),
-  },
-  parking: {
-    revenue: Number(statistics?.parking?.revenue || 0),
-    transactionCount: Number(statistics?.parking?.transactionCount || 0),
-  },
-  totalRevenue: Number(statistics?.totalRevenue || 0),
-});
 
 const getSlotZoneKey = (slot) => {
   const slotLabel = String(slot?.name || slot?.id || '').trim();
@@ -71,26 +35,68 @@ export default function StaffDashboard() {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const socket = useSocket();
-  const [selectedGate, setSelectedGate] = useState('ENTRY_1'); // 'ENTRY_1' | 'EXIT_1'
+  const staffCamera = useStaffCamera();
+  const lotState = useStaffLotState();
+
+  const [selectedGate, setSelectedGate] = useState('ENTRY_1');
   const [isTriggeringGate, setIsTriggeringGate] = useState(false);
   const [gatesState, setGatesState] = useState({
     ENTRY_1: { open: false, holdOpen: false, gate: 'ENTRY_1', licensePlate: '' },
-    EXIT_1: { open: false, holdOpen: false, gate: 'EXIT_1', licensePlate: '' }
+    EXIT_1: { open: false, holdOpen: false, gate: 'EXIT_1', licensePlate: '' },
   });
   const [floors, setFloors] = useState([]);
-  const [bookings, setBookings] = useState([]);
+  const [recentBookings, setRecentBookings] = useState([]);
+  const [activeFloorBookings, setActiveFloorBookings] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [dbSlots, setDbSlots] = useState([]);
-  const [revenueStatistics, setRevenueStatistics] = useState(
-    EMPTY_REVENUE_STATISTICS
-  );
-  const [revenueError, setRevenueError] = useState('');
+  const [summaryCounts, setSummaryCounts] = useState(null);
   const [syncStatus, setSyncStatus] = useState(() =>
     getStaffDashboardSyncStatus()
   );
   const [loading, setLoading] = useState(true);
 
-  // Lắng nghe trạng thái độc lập của từng Barrier real-time từ Socket + Polling
+  const fetchData = useCallback(async () => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    try {
+      const token =
+        localStorage.getItem('accessToken') ||
+        sessionStorage.getItem('accessToken') ||
+        localStorage.getItem('token') ||
+        '';
+      const res = await apiFetch('/staff/overview-summary', {
+        method: 'GET',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: controller.signal,
+      });
+
+      if (res.ok && res.data?.success && res.data?.data) {
+        const payload = res.data.data;
+        setFloors(payload.floors || []);
+        setDbSlots(payload.dbSlots || []);
+        setSessions(payload.sessions || []);
+        setRecentBookings(payload.recentBookings || []);
+        setActiveFloorBookings(payload.activeFloorBookings || []);
+        setSummaryCounts(payload.summary || null);
+        setSyncStatus(getStaffDashboardSyncStatus({
+          floors: true,
+          bookings: true,
+          sessions: true,
+          slotsOk: true,
+        }));
+      } else {
+        setSyncStatus(getStaffDashboardSyncStatus());
+      }
+    } catch {
+      setSyncStatus(getStaffDashboardSyncStatus());
+      toast.error(t('staffDashboard.syncFailed'));
+    } finally {
+      clearTimeout(timeoutId);
+      setLoading(false);
+    }
+  }, [t]);
+
+  // Listen to independent barrier status via Socket.IO with light 8s fallback
   useEffect(() => {
     let barrierInFlight = false;
     const fetchBarrierStatus = async () => {
@@ -106,13 +112,10 @@ export default function StaffDashboard() {
         });
         const data = await res.json();
         if (data.success && data.gates) {
-          setGatesState(prev => ({
-            ...prev,
-            ...data.gates
-          }));
+          setGatesState((prev) => ({ ...prev, ...data.gates }));
         }
       } catch {
-        // bỏ qua lỗi mạng
+        // ignore transient network failures
       } finally {
         clearTimeout(timeoutId);
         barrierInFlight = false;
@@ -120,45 +123,50 @@ export default function StaffDashboard() {
     };
 
     fetchBarrierStatus();
-    const interval = setInterval(fetchBarrierStatus, 1000);
+    const interval = setInterval(fetchBarrierStatus, 8000);
 
     const handleBarrierControl = (data) => {
       if (data && data.gate) {
         const normGate = (data.gate || 'ENTRY_1').toUpperCase();
-        setGatesState(prev => ({
+        setGatesState((prev) => ({
           ...prev,
           [normGate]: {
             ...(prev[normGate] || {}),
             ...data,
             open: Boolean(data.open),
-            holdOpen: Boolean(data.holdOpen)
-          }
+            holdOpen: Boolean(data.holdOpen),
+          },
         }));
       }
     };
 
+    const handleSlotsUpdated = () => {
+      fetchData();
+    };
+
     if (socket) {
       socket.on('gate:barrier_control', handleBarrierControl);
+      socket.on('parking:slots_updated', handleSlotsUpdated);
     }
 
     return () => {
       clearInterval(interval);
       if (socket) {
         socket.off('gate:barrier_control', handleBarrierControl);
+        socket.off('parking:slots_updated', handleSlotsUpdated);
       }
     };
-  }, [socket]);
+  }, [socket, fetchData]);
 
   const activeGateState = gatesState[selectedGate] || {
     open: false,
     holdOpen: false,
     gate: selectedGate,
-    licensePlate: ''
+    licensePlate: '',
   };
   const gateOpen = Boolean(activeGateState.open);
   const gateHold = Boolean(activeGateState.holdOpen);
 
-  // Xử lý mở cổng Barrier độc lập theo cổng được chọn
   const handleOpenGate = async (gateType = selectedGate) => {
     setIsTriggeringGate(true);
     try {
@@ -170,19 +178,19 @@ export default function StaffDashboard() {
         body: JSON.stringify({
           gate: gateType,
           licensePlate: fallbackPlate,
-          slotCode: 'STAFF'
-        })
+          slotCode: 'STAFF',
+        }),
       });
       if (res.ok && res.data?.success) {
-        setGatesState(prev => ({
+        setGatesState((prev) => ({
           ...prev,
           [gateType]: {
             ...(prev[gateType] || {}),
             open: true,
             holdOpen: false,
             gate: gateType,
-            licensePlate: fallbackPlate
-          }
+            licensePlate: fallbackPlate,
+          },
         }));
         const label = gateType === 'ENTRY_1' ? t('staffDashboard.gate.entry') : t('staffDashboard.gate.exit');
         toast.success(t('staffDashboard.gateOpened', { gate: label }));
@@ -196,7 +204,6 @@ export default function StaffDashboard() {
     }
   };
 
-  // Xử lý đóng cổng Barrier độc lập theo cổng được chọn
   const handleCloseGate = async (gateType = selectedGate) => {
     setIsTriggeringGate(true);
     try {
@@ -204,16 +211,16 @@ export default function StaffDashboard() {
       const res = await apiFetch('/iot/close-barrier', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token || sessionStorage.getItem('accessToken') || ''}` },
-        body: JSON.stringify({ gate: gateType })
+        body: JSON.stringify({ gate: gateType }),
       });
       if (res.ok && res.data?.success) {
-        setGatesState(prev => ({
+        setGatesState((prev) => ({
           ...prev,
           [gateType]: {
             ...(prev[gateType] || {}),
             open: false,
-            holdOpen: false
-          }
+            holdOpen: false,
+          },
         }));
         const label = gateType === 'ENTRY_1' ? t('staffDashboard.gate.entry') : t('staffDashboard.gate.exit');
         toast.success(t('staffDashboard.gateClosed', { gate: label }));
@@ -227,7 +234,6 @@ export default function StaffDashboard() {
     }
   };
 
-  // Xử lý chế độ Tạm dừng Barrier độc lập theo cổng được chọn
   const handleToggleHoldGate = async (gateType = selectedGate) => {
     setIsTriggeringGate(true);
     const targetGate = gatesState[gateType] || {};
@@ -237,15 +243,15 @@ export default function StaffDashboard() {
       const res = await apiFetch('/iot/hold-barrier', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token || sessionStorage.getItem('accessToken') || ''}` },
-        body: JSON.stringify({ hold: newHold, gate: gateType })
+        body: JSON.stringify({ hold: newHold, gate: gateType }),
       });
       if (res.ok && res.data?.success) {
-        setGatesState(prev => ({
+        setGatesState((prev) => ({
           ...prev,
           [gateType]: {
             ...(prev[gateType] || {}),
-            holdOpen: newHold
-          }
+            holdOpen: newHold,
+          },
         }));
         const label = gateType === 'ENTRY_1' ? t('staffDashboard.gate.entry') : t('staffDashboard.gate.exit');
         if (newHold) {
@@ -263,85 +269,9 @@ export default function StaffDashboard() {
     }
   };
 
-  const fetchData = useCallback(async () => {
-    try {
-      // Fetch floors and bookings
-      const [floorsRes, bookingsRes, revenueRes] = await Promise.all([
-        getAllFloors(),
-        getAllBookings(), // Fetch all bookings to calculate today's cancelled/violations
-        getAdminPlatformRevenueStatistics('all'),
-      ]);
-      
-      const sessionsRes = await getAllSessions({ excludeImages: true });
-
-      const floorSourceSucceeded = Boolean(
-        floorsRes.ok && floorsRes.data?.success
-      );
-      const bookingSourceSucceeded = Boolean(
-        bookingsRes.ok && bookingsRes.data?.success
-      );
-      const sessionSourceSucceeded = Boolean(
-        sessionsRes.ok && sessionsRes.data?.success
-      );
-      const revenueSourceSucceeded = Boolean(
-        revenueRes.ok && revenueRes.data?.success
-      );
-      const fetchedFloors = floorSourceSucceeded
-        ? (floorsRes.data.data || floorsRes.data.floors || [])
-        : [];
-      setFloors(fetchedFloors);
-
-      let slotsOk = floorSourceSucceeded && fetchedFloors.length === 0;
-      
-      if (fetchedFloors.length > 0) {
-        const promises = fetchedFloors.map(f => getFloorSlots(f._id));
-        const results = await Promise.all(promises);
-        slotsOk = results.every((result) => result.ok && result.data?.success);
-        const allSlots = results.flatMap((result) =>
-          result.ok && result.data?.success ? result.data.data : []
-        );
-        setDbSlots(allSlots);
-      } else {
-        setDbSlots([]);
-      }
-
-      setSyncStatus(getStaffDashboardSyncStatus({
-        floors: floorSourceSucceeded,
-        bookings: bookingSourceSucceeded,
-        sessions: sessionSourceSucceeded,
-        slotsOk,
-        revenue: revenueSourceSucceeded,
-      }));
-
-      setBookings(bookingSourceSucceeded ? (bookingsRes.data.data || []) : []);
-      setSessions(sessionSourceSucceeded ? (sessionsRes.data.data || []) : []);
-      if (revenueSourceSucceeded) {
-        setRevenueStatistics(normalizeRevenueStatistics(revenueRes.data.data));
-        setRevenueError('');
-      } else {
-        setRevenueStatistics(EMPTY_REVENUE_STATISTICS);
-        setRevenueError(
-          revenueRes.data?.message || t('staffDashboard.revenueSyncError')
-        );
-      }
-
-    } catch {
-      setFloors([]);
-      setBookings([]);
-      setSessions([]);
-      setDbSlots([]);
-      setSyncStatus(getStaffDashboardSyncStatus());
-      setRevenueStatistics(EMPTY_REVENUE_STATISTICS);
-      setRevenueError(t('staffDashboard.revenueSyncError'));
-      toast.error(t('staffDashboard.syncFailed'));
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
-
   useEffect(() => {
     const initialFetch = setTimeout(fetchData, 0);
-    const interval = setInterval(fetchData, 30000); // refresh every 30s
+    const interval = setInterval(fetchData, 30000);
     return () => {
       clearTimeout(initialFetch);
       clearInterval(interval);
@@ -349,8 +279,14 @@ export default function StaffDashboard() {
   }, [fetchData]);
 
   const dashboardMetrics = useMemo(
-    () => buildStaffDashboardMetrics({ floors, dbSlots, sessions, bookings }),
-    [floors, dbSlots, sessions, bookings]
+    () => buildStaffDashboardMetrics({
+      floors,
+      dbSlots,
+      sessions,
+      bookings: recentBookings,
+      summary: summaryCounts,
+    }),
+    [floors, dbSlots, sessions, recentBookings, summaryCounts]
   );
   const {
     activeFloor,
@@ -366,12 +302,6 @@ export default function StaffDashboard() {
     metrics: dashboardMetrics,
     availability: operationalStatus,
     t,
-  });
-  const revenueState = getOperationalViewState({
-    loading,
-      error: revenueError || (!syncStatus.sources.revenue
-      ? t('staffDashboard.revenueSyncError')
-      : ''),
   });
 
   const activeFloorZones = useMemo(() => {
@@ -400,42 +330,43 @@ export default function StaffDashboard() {
   const getSlotData = (slotObj) => {
     const slotLabel = slotObj.name || slotObj.id;
     if (!activeFloor) return { status: 'EMPTY', isVip: false };
-    
-    // Check if slot is under maintenance
-    const dbSlotInfo = dbSlots.find(s => s.slotNumber === slotLabel && s.floorID === activeFloor._id);
-    
-    // Determine VIP status from DB (subscription) or layout type
+
+    const dbSlotInfo = dbSlots.find((s) => s.slotNumber === slotLabel && String(s.floorID) === String(activeFloor._id));
     const isLayoutVip = slotObj.type === 'slot_vip' || slotObj.type?.includes('vip');
-    const isDbVip = dbSlotInfo && ['monthly', 'yearly'].includes(dbSlotInfo.subscriptionType);
+    const isDbVip = dbSlotInfo && ['monthly', 'yearly', 'reserved'].includes(dbSlotInfo.subscriptionType);
     const isVip = isLayoutVip || isDbVip;
+    const hasAiAlert = Boolean(dbSlotInfo?.aiObservation?.isViolation);
 
     if (dbSlotInfo && dbSlotInfo.status === 'maintenance') {
-      return { status: 'MAINTENANCE', plate: null, isVip };
+      return { status: 'MAINTENANCE', plate: null, isVip, hasAiAlert: false };
     }
 
-    // Check sessions first (actual physical occupancy)
-    const activeSession = sessions.find(s => 
-      (s.status === 'active' || s.status === 'ACTIVE') && 
+    const activeSession = sessions.find((s) =>
+      (s.status === 'active' || s.status === 'ACTIVE') &&
       s.parkingSlot === slotLabel &&
-      (!s.floorId || s.floorId?._id === activeFloor._id || s.floorId === activeFloor._id)
+      (!s.floorId || String(s.floorId?._id || s.floorId) === String(activeFloor._id))
     );
 
     if (activeSession) {
-      return { status: 'OCCUPIED', plate: activeSession.licensePlate, isVip };
+      return { status: 'OCCUPIED', plate: activeSession.licensePlate, isVip, hasAiAlert };
     }
 
-    const booking = bookings.find(b => 
-      b.parkingSlot === slotLabel && 
-      (b.floorId?._id === activeFloor._id || b.floorId === activeFloor._id) &&
+    if (dbSlotInfo?.aiObservation?.occupied) {
+      return { status: 'OCCUPIED', plate: dbSlotInfo.aiObservation.detectedPlate || null, isVip, hasAiAlert };
+    }
+
+    const booking = activeFloorBookings.find((b) =>
+      b.parkingSlot === slotLabel &&
+      String(b.floorId?._id || b.floorId) === String(activeFloor._id) &&
       ['ACTIVE', 'PENDING'].includes(b.status)
     );
-    
+
     if (booking) {
-      if (booking.status === 'ACTIVE') return { status: 'OCCUPIED', plate: booking.licensePlate, isVip };
-      if (booking.status === 'PENDING') return { status: 'RESERVED', plate: booking.licensePlate, isVip };
+      if (booking.status === 'ACTIVE') return { status: 'OCCUPIED', plate: booking.licensePlate, isVip, hasAiAlert };
+      if (booking.status === 'PENDING') return { status: 'RESERVED', plate: booking.licensePlate, isVip, hasAiAlert };
     }
-    
-    return { status: 'EMPTY', isVip };
+
+    return { status: 'EMPTY', isVip, hasAiAlert };
   };
 
   return (
@@ -444,15 +375,27 @@ export default function StaffDashboard() {
         style: { background: '#171D25', color: '#F8FAFC', border: '1px solid #29313A' }
       }} />}
       <StaffDashboardView
-        loading={loading} floors={floors} metrics={dashboardMetrics}
-        syncStatus={syncStatus} viewAvailability={viewAvailability}
-        revenueState={revenueState} revenueStatistics={revenueStatistics}
-        activeFloorZones={activeFloorZones} getSlotData={getSlotData}
-        lotDiagnostics={lotDiagnostics} navigate={navigate}
-        selectedGate={selectedGate} setSelectedGate={setSelectedGate}
-        gateOpen={gateOpen} gateHold={gateHold} isTriggeringGate={isTriggeringGate}
-        handleOpenGate={handleOpenGate} handleCloseGate={handleCloseGate}
+        loading={loading}
+        floors={floors}
+        metrics={dashboardMetrics}
+        syncStatus={syncStatus}
+        viewAvailability={viewAvailability}
+        activeFloorZones={activeFloorZones}
+        getSlotData={getSlotData}
+        lotDiagnostics={lotDiagnostics}
+        navigate={navigate}
+        selectedGate={selectedGate}
+        setSelectedGate={setSelectedGate}
+        gateOpen={gateOpen}
+        gateHold={gateHold}
+        isTriggeringGate={isTriggeringGate}
+        handleOpenGate={handleOpenGate}
+        handleCloseGate={handleCloseGate}
         handleToggleHoldGate={handleToggleHoldGate}
+        gateCamLive={Boolean(staffCamera?.hasLiveCameras)}
+        lotCamLive={Boolean(lotState?.lotAutoScanEnabled)}
+        onToggleGateCam={() => staffCamera?.toggleGateCameras?.()}
+        onToggleLotCam={() => staffCamera?.toggleLotCamera?.()}
       />
     </>
   );

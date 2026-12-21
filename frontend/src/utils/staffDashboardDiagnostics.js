@@ -72,16 +72,14 @@ export const getStaffDashboardSyncStatus = ({
   bookings = false,
   sessions = false,
   slotsOk = false,
-  revenue = false,
 } = {}) => ({
   ...getSyncStatus([
     ['Floor', floors],
     ['booking', bookings],
     ['session', sessions],
     ['slots', slotsOk],
-    ['revenue', revenue],
   ]),
-  sources: { floors, bookings, sessions, slotsOk, revenue },
+  sources: { floors, bookings, sessions, slotsOk },
 });
 
 export const getStaffDashboardViewAvailability = ({
@@ -109,6 +107,7 @@ export const buildStaffDashboardMetrics = ({
   dbSlots = [],
   sessions = [],
   bookings = [],
+  summary = null,
   now = new Date(),
 }) => {
   const activeFloor = floors[0] || null;
@@ -132,6 +131,10 @@ export const buildStaffDashboardMetrics = ({
     objectId(slot?.floorID) === activeFloorId &&
     String(slot?.status || '').toLowerCase() === 'maintenance'
   );
+  const aiAlertSlots = dbSlots.filter((slot) =>
+    objectId(slot?.floorID) === activeFloorId &&
+    Boolean(slot?.aiObservation?.isViolation)
+  );
   const overdueSessions = activeSessions.filter((session) => {
     if (objectId(session?.floorId) !== activeFloorId) return false;
 
@@ -146,10 +149,22 @@ export const buildStaffDashboardMetrics = ({
     return hasCompleteTiming &&
       checkInTime.getTime() + (expectedDurationHours * 60 * 60 * 1000) < now.getTime();
   });
-  const cancellationsToday = bookings.filter((booking) =>
-    String(booking?.status || '').toUpperCase() === 'CANCELLED' &&
-    sameCalendarDay(booking?.updatedAt || booking?.createdAt, now)
-  ).length;
+  const cancellationsToday = summary && typeof summary.cancellationsToday === 'number'
+    ? summary.cancellationsToday
+    : bookings.filter((booking) =>
+        String(booking?.status || '').toUpperCase() === 'CANCELLED' &&
+        sameCalendarDay(booking?.updatedAt || booking?.createdAt, now)
+      ).length;
+  const todayBookingsCount = summary && typeof summary.todayBookingsCount === 'number'
+    ? summary.todayBookingsCount
+    : bookings.length;
+  const aiAlertsCount = summary && typeof summary.aiAlertsCount === 'number'
+    ? summary.aiAlertsCount
+    : aiAlertSlots.length;
+  const maintenanceCount = summary && typeof summary.maintenanceCount === 'number'
+    ? summary.maintenanceCount
+    : maintenanceSlots.length;
+  const activeAlertsTotal = aiAlertsCount + maintenanceCount;
   const recentBookings = [...bookings]
     .sort((firstBooking, secondBooking) =>
       bookingTimestamp(secondBooking) - bookingTimestamp(firstBooking)
@@ -164,10 +179,15 @@ export const buildStaffDashboardMetrics = ({
     activeFloor,
     activeFloorSlots,
     vehiclesInside: activeSessions.length,
+    todayBookingsCount,
     cancellationsToday,
+    aiAlertsCount,
+    maintenanceCount,
+    activeAlertsTotal,
     recentBookings,
     occupancyRate,
     maintenanceSlots,
+    aiAlertSlots,
     overdueSessions,
   };
 };

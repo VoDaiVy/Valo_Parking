@@ -38,6 +38,7 @@
 .booking-status > span { display: inline-block; text-align: center; }
 .booking-notes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .booking-notes:empty { display: none; }
+.booking-notes > .booking-services { flex-basis: 100%; }
 .booking-notes > div { margin-top: 0; }
 .booking-actions { grid-column: 1 / -1; }
 .booking-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
