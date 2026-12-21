@@ -59,6 +59,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
   const [inlineNotice, setInlineNotice] = useState(null);
   const [mismatchData, setMismatchData] = useState(null);
   const [earlyArrivalModal, setEarlyArrivalModal] = useState(null);
+  const [vipVehicleModal, setVipVehicleModal] = useState(null);
   const [isConfirmingEarly, setIsConfirmingEarly] = useState(false);
   const cancelledEarlyPlateRef = useRef({ plate: '', until: 0 });
   useEffect(() => {
@@ -450,6 +451,8 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
         remainingMinutes: verifyData.remainingMinutes,
         bookingEnd: verifyData.bookingEnd || null,
         isVipReallocation: Boolean(verifyData.vipSlotOccupiedByOther),
+        requiresVipSlotSelection: Boolean(verifyData.requiresVipSlotSelection),
+        vipAvailableSlots: verifyData.vipAvailableSlots || [],
         isBookingReallocation: Boolean(verifyData.isBookingReallocation),
         quotaExhausted: Boolean(verifyData.quotaExhausted),
         originalSlot: verifyData.originalSlot || null,
@@ -765,8 +768,8 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
   }, [socket, targetGate]);
 
   useEffect(() => {
-    modalOpenRef.current = Boolean(showFullModal || showAlreadyInsideModal || inlineNotice || mismatchData || earlyArrivalModal);
-  }, [showFullModal, showAlreadyInsideModal, inlineNotice, mismatchData, earlyArrivalModal]);
+    modalOpenRef.current = Boolean(showFullModal || showAlreadyInsideModal || inlineNotice || mismatchData || earlyArrivalModal || vipVehicleModal);
+  }, [showFullModal, showAlreadyInsideModal, inlineNotice, mismatchData, earlyArrivalModal, vipVehicleModal]);
 
   const motionSigRef = useRef(null);
   const lastAutoScanAtRef = useRef(0);
@@ -826,7 +829,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
   const qrProcessingRef = useRef(false);
 
   // Quét mã QR trực tiếp từ mắt đọc GM65 (USB / UART) ngay tại màn hình Welcome
-  const handleHardwareQrScan = async (qrPayload) => {
+  const handleHardwareQrScan = async (qrPayload, selectedPlateOverride = null) => {
     if (!qrPayload || qrProcessingRef.current) return;
     qrProcessingRef.current = true;
     isScanningRef.current = true;
@@ -859,7 +862,12 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
       const response = await fetch(`${API_BASE}/sessions/kiosk-verify-qr`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qrPayload, entryImageBase64: entryImage, gate: targetGate || 'ENTRY_1' }),
+        body: JSON.stringify({
+          qrPayload,
+          entryImageBase64: entryImage,
+          gate: targetGate || 'ENTRY_1',
+          ...(selectedPlateOverride ? { licensePlate: selectedPlateOverride } : {}),
+        }),
       });
       const qrData = await response.json();
 
@@ -869,6 +877,17 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
         setInlineNotice({
           title: 'QR Verification Failed',
           message: qrData.message || 'Invalid QR code!',
+        });
+        return;
+      }
+
+      if (qrData.requiresVehicleSelection && Array.isArray(qrData.availableVehicles) && qrData.availableVehicles.length > 0) {
+        setIsScanning(false);
+        setScanMessage('Scanning Plate...');
+        setVipVehicleModal({
+          qrPayload,
+          entryImage,
+          vehicles: qrData.availableVehicles,
         });
         return;
       }
@@ -1034,6 +1053,8 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
         remainingMinutes: verifyData?.remainingMinutes,
         bookingEnd: verifyData?.bookingEnd || null,
         isVipReallocation: Boolean(verifyData?.vipSlotOccupiedByOther),
+        requiresVipSlotSelection: Boolean(verifyData?.requiresVipSlotSelection),
+        vipAvailableSlots: verifyData?.vipAvailableSlots || [],
         isBookingReallocation: Boolean(verifyData?.isBookingReallocation),
         quotaExhausted: Boolean(verifyData?.quotaExhausted),
         originalSlot: verifyData?.originalSlot || null,
@@ -1065,7 +1086,7 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
     }
   };
 
-  useQrScannerListener(handleHardwareQrScan, !showFullModal && !showAlreadyInsideModal && !inlineNotice && !mismatchData && !earlyArrivalModal);
+  useQrScannerListener(handleHardwareQrScan, !showFullModal && !showAlreadyInsideModal && !inlineNotice && !mismatchData && !earlyArrivalModal && !vipVehicleModal);
 
   // Nhận lệnh điều phối từ Shared GM65 Smart Router (cắm ở máy Staff)
   const handleHardwareQrScanRef = useRef(handleHardwareQrScan);
@@ -1302,6 +1323,59 @@ export default function KioskWelcome({ syncedEarlyArrival = null, onSyncedEarlyA
           setMismatchData(null);
         }}
       />
+
+      {/* VIP Multi-Vehicle Selection Modal */}
+      {vipVehicleModal && (
+        <div className="fixed inset-0 z-[1065] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 select-none">
+          <div className="max-w-lg w-full bg-[#0f172a] border-2 border-purple-400 rounded-3xl p-7 shadow-2xl text-white">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-400/15 border border-purple-400/40 text-purple-300 text-xs font-extrabold uppercase tracking-wider mb-3">
+              VIP Membership • Select Vehicle
+            </div>
+            <h2 className="text-2xl font-black text-white mb-2">Which vehicle are you driving?</h2>
+            <p className="text-slate-300 text-sm mb-4">
+              Your VIP account has multiple registered vehicles. Tap your vehicle below to continue.
+            </p>
+            <div className="space-y-2.5 max-h-64 overflow-y-auto mb-5">
+              {vipVehicleModal.vehicles.map((veh) => (
+                <button
+                  key={veh._id || veh.licensePlate}
+                  type="button"
+                  disabled={veh.isActiveInside}
+                  onClick={() => {
+                    const { qrPayload: savedQr } = vipVehicleModal;
+                    setVipVehicleModal(null);
+                    handleHardwareQrScan(savedQr, veh.licensePlate);
+                  }}
+                  className="w-full flex items-center justify-between p-4 rounded-2xl border border-slate-700 bg-slate-800/80 hover:border-purple-400 hover:bg-purple-500/15 transition text-left cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <div>
+                    <div className="text-lg font-black text-white tracking-wide">{veh.licensePlate}</div>
+                    {(veh.brand || veh.model || veh.color) && (
+                      <div className="text-xs text-slate-400">
+                        {[veh.brand, veh.model, veh.color].filter(Boolean).join(' • ')}
+                      </div>
+                    )}
+                  </div>
+                  <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                    veh.isActiveInside
+                      ? 'bg-red-500/20 text-red-300'
+                      : 'bg-purple-500/20 text-purple-300'
+                  }`}>
+                    {veh.isActiveInside ? 'Inside Lot' : 'Select'}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setVipVehicleModal(null)}
+              className="w-full py-3.5 rounded-2xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-base cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Early Check-in Confirmation Modal */}
       {earlyArrivalModal && (() => {
