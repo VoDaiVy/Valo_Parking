@@ -1328,7 +1328,6 @@ export default function SlotCameraMonitorModal({
   const totalSlots = slotRois.length;
   const isTransitRes = (r) => {
     const vt = r?.violationType || r?.status;
-    return vt === 'CHECKED_IN_PENDING_PARK' || vt === 'EXITING_TO_GATE';
     return vt === 'CHECKED_IN_PENDING_PARK' || vt === 'EXITING_TO_GATE' || vt === 'MISPLACED_HELD';
   };
   const isOverdueRes = (r) => {
@@ -1336,9 +1335,8 @@ export default function SlotCameraMonitorModal({
     return vt === 'OVERDUE_TRANSIT' || vt === 'OVERDUE_EXIT';
   };
   const occupiedSlots = hasScanned
-    ? allResolvedSlots.filter((r) => r.occupied || r.status === 'OCCUPIED_VALID' || (r.isViolation && !isTransitRes(r))).length
-      ? allResolvedSlots.filter((r) => !isOverdueRes(r) && !isTransitRes(r) && (r.occupied || r.status === 'OCCUPIED_VALID' || r.isViolation)).length
-      : 0;
+    ? allResolvedSlots.filter((r) => !isOverdueRes(r) && !isTransitRes(r) && (r.occupied || r.status === 'OCCUPIED_VALID' || r.isViolation)).length
+    : 0;
 
   const violations = useMemo(() => {
     if (!hasScanned) return [];
@@ -1367,8 +1365,6 @@ export default function SlotCameraMonitorModal({
 
   const wrongSlotCount = useMemo(() => violations.filter((v) => v.status === 'WRONG_SLOT_VIOLATION' || v.violationType === 'WRONG_SLOT_VIOLATION').length, [violations]);
   const unauthCount = useMemo(() => violations.filter((v) => v.status === 'UNAUTHORIZED_PARKING' || v.violationType === 'UNAUTHORIZED_PARKING').length, [violations]);
-  const pendingCount = useMemo(() => hasScanned ? allResolvedSlots.filter((v) => v.status === 'CHECKED_IN_PENDING_PARK' || v.violationType === 'CHECKED_IN_PENDING_PARK').length : 0, [allResolvedSlots, hasScanned]);
-  const exitingCount = useMemo(() => hasScanned ? allResolvedSlots.filter((v) => v.status === 'EXITING_TO_GATE' || v.violationType === 'EXITING_TO_GATE').length : 0, [allResolvedSlots, hasScanned]);
   const pendingCount = useMemo(() => hasScanned ? allResolvedSlots.filter((v) => ['CHECKED_IN_PENDING_PARK', 'OVERDUE_TRANSIT', 'MISPLACED_HELD'].includes(v.status) || ['CHECKED_IN_PENDING_PARK', 'OVERDUE_TRANSIT', 'MISPLACED_HELD'].includes(v.violationType)).length : 0, [allResolvedSlots, hasScanned]);
   const exitingCount = useMemo(() => hasScanned ? allResolvedSlots.filter((v) => ['EXITING_TO_GATE', 'OVERDUE_EXIT'].includes(v.status) || ['EXITING_TO_GATE', 'OVERDUE_EXIT'].includes(v.violationType)).length : 0, [allResolvedSlots, hasScanned]);
   const validCount = useMemo(() => hasScanned ? allResolvedSlots.filter((s) => s.status === 'OCCUPIED_VALID' || (s.occupied && !s.isViolation)).length : 0, [allResolvedSlots, hasScanned]);
@@ -1384,15 +1380,6 @@ export default function SlotCameraMonitorModal({
         }
         // Status filter
         const res = resolveSlotStatus(s.slotCode);
-        const isWrong = res?.status === 'WRONG_SLOT_VIOLATION' || res?.violationType === 'WRONG_SLOT_VIOLATION';
-        const isDouble = res?.status === 'DOUBLE_PARKING_VIOLATION' || res?.violationType === 'DOUBLE_PARKING_VIOLATION' || Boolean(res?.occupiedByOverlap);
-        const isUnauth = res?.status === 'UNAUTHORIZED_PARKING' || res?.violationType === 'UNAUTHORIZED_PARKING';
-        const isPending = res?.status === 'CHECKED_IN_PENDING_PARK' || res?.violationType === 'CHECKED_IN_PENDING_PARK';
-        const isExiting = res?.status === 'EXITING_TO_GATE' || res?.violationType === 'EXITING_TO_GATE';
-        const isTransit = isPending || isExiting;
-        const isAlert = isWrong || isDouble || isUnauth || (Boolean(res?.isViolation) && !isTransit);
-        const isValid = res?.status === 'OCCUPIED_VALID' || (res?.occupied && !isWrong && !isDouble && !isUnauth);
-        const isEmpty = !res?.occupied && !isWrong && !isDouble && !isUnauth && !isTransit;
         const vt = res?.violationType || res?.status;
         const isWrong = vt === 'WRONG_SLOT_VIOLATION';
         const isDouble = vt === 'DOUBLE_PARKING_VIOLATION' || Boolean(res?.occupiedByOverlap);
@@ -1414,10 +1401,6 @@ export default function SlotCameraMonitorModal({
       .sort((a, b) => {
         const resA = resolveSlotStatus(a.slotCode);
         const resB = resolveSlotStatus(b.slotCode);
-        const isTransitA = resA?.status === 'CHECKED_IN_PENDING_PARK' || resA?.violationType === 'CHECKED_IN_PENDING_PARK' || resA?.status === 'EXITING_TO_GATE' || resA?.violationType === 'EXITING_TO_GATE';
-        const isTransitB = resB?.status === 'CHECKED_IN_PENDING_PARK' || resB?.violationType === 'CHECKED_IN_PENDING_PARK' || resB?.status === 'EXITING_TO_GATE' || resB?.violationType === 'EXITING_TO_GATE';
-        const isAlertA = resA?.status === 'WRONG_SLOT_VIOLATION' || resA?.violationType === 'WRONG_SLOT_VIOLATION' || resA?.status === 'UNAUTHORIZED_PARKING' || resA?.violationType === 'UNAUTHORIZED_PARKING' || (Boolean(resA?.isViolation) && !isTransitA);
-        const isAlertB = resB?.status === 'WRONG_SLOT_VIOLATION' || resB?.violationType === 'WRONG_SLOT_VIOLATION' || resB?.status === 'UNAUTHORIZED_PARKING' || resB?.violationType === 'UNAUTHORIZED_PARKING' || (Boolean(resB?.isViolation) && !isTransitB);
         const vtA = resA?.violationType || resA?.status;
         const vtB = resB?.violationType || resB?.status;
         const isTransitA = vtA === 'CHECKED_IN_PENDING_PARK' || vtA === 'EXITING_TO_GATE' || vtA === 'MISPLACED_HELD';
@@ -1584,14 +1567,6 @@ export default function SlotCameraMonitorModal({
       const pts = activePoly.map(([nx, ny]) => toScreenCoords(nx, ny));
       if (pts.length < 3) return;
 
-      const isDoubleParking = result?.status === 'DOUBLE_PARKING_VIOLATION' || result?.violationType === 'DOUBLE_PARKING_VIOLATION' || Boolean(result?.occupiedByOverlap);
-      const isWrongSlot = result?.status === 'WRONG_SLOT_VIOLATION' || result?.violationType === 'WRONG_SLOT_VIOLATION';
-      const isUnauthorized = result?.status === 'UNAUTHORIZED_PARKING' || result?.violationType === 'UNAUTHORIZED_PARKING';
-      const isPendingPark = result?.status === 'CHECKED_IN_PENDING_PARK' || result?.violationType === 'CHECKED_IN_PENDING_PARK';
-      const isExiting = result?.status === 'EXITING_TO_GATE' || result?.violationType === 'EXITING_TO_GATE';
-      const isTransit = isPendingPark || isExiting;
-      const isViolation = isDoubleParking || isWrongSlot || isUnauthorized || (Boolean(result?.isViolation) && !isTransit);
-      const isOccupied = result?.occupied || result?.status === 'OCCUPIED_VALID' || isViolation;
       const vtDraw = result?.violationType || result?.status;
       const isDoubleParking = vtDraw === 'DOUBLE_PARKING_VIOLATION' || Boolean(result?.occupiedByOverlap);
       const isWrongSlot = vtDraw === 'WRONG_SLOT_VIOLATION';
@@ -1759,24 +1734,17 @@ export default function SlotCameraMonitorModal({
           ? `🚨 ${slot.slotCode}${plateText ? ` • ${formatLicensePlateDisplay(plateText)}` : ''}`
           : isUnauthorized
             ? `⚠️ ${slot.slotCode}${plateText ? ` • ${formatLicensePlateDisplay(plateText)}` : ''}`
-            : isPendingPark
-              ? `⏳ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
-              : isExiting
-                ? `↗ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
-                : isOccupied
-                  ? `✅ ${slot.slotCode}${plateText ? ` • ${formatLicensePlateDisplay(plateText)}` : ''}`
-                  : slot.slotCode;
-          : (isOverdueTransit || isOverdueExit)
-    ? `⏰ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
-    : isMisplacedHeld
-      ? `📍 ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
-      : isPendingPark
-        ? `⏳ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
-        : isExiting
-          ? `↗ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
-          : isOccupied
-            ? `✅ ${slot.slotCode}${plateText ? ` • ${formatLicensePlateDisplay(plateText)}` : ''}`
-            : slot.slotCode;
+            : (isOverdueTransit || isOverdueExit)
+              ? `⏰ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
+              : isMisplacedHeld
+                ? `📍 ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
+                : isPendingPark
+                  ? `⏳ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
+                  : isExiting
+                    ? `↗ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
+                    : isOccupied
+                      ? `✅ ${slot.slotCode}${plateText ? ` • ${formatLicensePlateDisplay(plateText)}` : ''}`
+                      : slot.slotCode;
 
   const textMetrics = ctx.measureText(slotText);
   const pillW = textMetrics.width + 10;
@@ -1799,19 +1767,17 @@ export default function SlotCameraMonitorModal({
     ? 'rgba(234, 88, 12, 0.95)'
     : isWrongSlot
       ? 'rgba(225, 29, 72, 0.95)'
-      : isUnauthorized
-        : (isUnauthorized || isOverdueTransit || isOverdueExit)
-    ? 'rgba(217, 119, 6, 0.95)'
-    : isPendingPark
-          : isMisplacedHeld
-    ? 'rgba(71, 85, 105, 0.95)'
-    : isPendingPark
-      ? 'rgba(124, 58, 237, 0.95)'
-      : isExiting
-        ? 'rgba(8, 145, 178, 0.95)'
-        : isOccupied
-          ? 'rgba(5, 150, 105, 0.95)'
-          : 'rgba(15, 23, 42, 0.88)';
+      : (isUnauthorized || isOverdueTransit || isOverdueExit)
+        ? 'rgba(217, 119, 6, 0.95)'
+        : isMisplacedHeld
+          ? 'rgba(71, 85, 105, 0.95)'
+          : isPendingPark
+            ? 'rgba(124, 58, 237, 0.95)'
+            : isExiting
+              ? 'rgba(8, 145, 178, 0.95)'
+              : isOccupied
+                ? 'rgba(5, 150, 105, 0.95)'
+                : 'rgba(15, 23, 42, 0.88)';
   ctx.beginPath();
   ctx.roundRect(pillX, pillY, pillW, pillH, 4);
   ctx.fill();
@@ -2671,14 +2637,6 @@ return (
               sortedAndFilteredSlots.map((slot) => {
                 const originalIndex = slotRois.findIndex((s) => s.slotCode === slot.slotCode);
                 const result = resolveSlotStatus(slot.slotCode);
-                const isDoubleParking = result?.status === 'DOUBLE_PARKING_VIOLATION' || result?.violationType === 'DOUBLE_PARKING_VIOLATION' || Boolean(result?.occupiedByOverlap);
-                const isWrongSlot = result?.status === 'WRONG_SLOT_VIOLATION' || result?.violationType === 'WRONG_SLOT_VIOLATION';
-                const isUnauthorized = result?.status === 'UNAUTHORIZED_PARKING' || result?.violationType === 'UNAUTHORIZED_PARKING';
-                const isPendingPark = result?.status === 'CHECKED_IN_PENDING_PARK' || result?.violationType === 'CHECKED_IN_PENDING_PARK';
-                const isExiting = result?.status === 'EXITING_TO_GATE' || result?.violationType === 'EXITING_TO_GATE';
-                const isTransit = isPendingPark || isExiting;
-                const isViolation = isDoubleParking || isWrongSlot || isUnauthorized || (Boolean(result?.isViolation) && !isTransit);
-                const isOccupied = result?.occupied || result?.status === 'OCCUPIED_VALID' || isViolation;
                 const vtCard = result?.violationType || result?.status;
                 const isDoubleParking = vtCard === 'DOUBLE_PARKING_VIOLATION' || Boolean(result?.occupiedByOverlap);
                 const isWrongSlot = vtCard === 'WRONG_SLOT_VIOLATION';
@@ -2698,93 +2656,70 @@ return (
                   <div
                     key={slot.slotCode}
                     onClick={() => setSelectedSlotIndex(originalIndex !== -1 ? originalIndex : 0)}
-                    className={`p-3 rounded-xl border transition cursor-pointer flex flex-col gap-2 ${isDoubleParking
+                    className={`p-3 rounded-xl border transition cursor-pointer flex flex-col gap-2 ${
+                      isDoubleParking
                         ? 'bg-orange-950/35 border-orange-500/55 hover:bg-orange-950/50 shadow-[0_0_12px_rgba(249,115,22,0.14)]'
                         : isWrongSlot
                           ? 'bg-rose-950/30 border-rose-500/50 hover:bg-rose-950/45 shadow-[0_0_12px_rgba(244,63,94,0.12)]'
-                          : isUnauthorized
-                            : (isUnauthorized || isOverdueTransit || isOverdueExit)
-            ? 'bg-amber-950/30 border-amber-500/50 hover:bg-amber-950/45'
-            : isPendingPark
-            ? 'bg-purple-950/30 border-purple-500/50 hover:bg-purple-950/45'
-            : isExiting
-            ? 'bg-cyan-950/30 border-cyan-500/50 hover:bg-cyan-950/45'
-            : isOccupied
-            ? 'bg-emerald-950/20 border-emerald-500/35 hover:bg-emerald-950/35'
-            : isSelected
-            ? 'bg-amber-400/10 border-amber-400/50'
-            : 'bg-white/5 border-white/5 hover:bg-white/10'
-            : isMisplacedHeld
-            ? 'bg-slate-800/60 border-slate-500/40 hover:bg-slate-800/80'
-            : isPendingPark
-            ? 'bg-purple-950/30 border-purple-500/50 hover:bg-purple-950/45'
-            : isExiting
-            ? 'bg-cyan-950/30 border-cyan-500/50 hover:bg-cyan-950/45'
-            : isOccupied
-            ? 'bg-emerald-950/20 border-emerald-500/35 hover:bg-emerald-950/35'
-            : isSelected
-            ? 'bg-amber-400/10 border-amber-400/50'
-            : 'bg-white/5 border-white/5 hover:bg-white/10'
-                      }`}
-                    >
-            {/* Card Header */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-sm font-black text-white">{slot.slotCode}</span>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${isDoubleParking
-                      ? 'bg-orange-500 text-white shadow-sm'
-                      : isWrongSlot
-                        ? 'bg-rose-500 text-white shadow-sm'
-                        : isUnauthorized
-                                  : (isUnauthorized || isOverdueTransit || isOverdueExit)
-                ? 'bg-amber-500 text-black font-black'
-                : isPendingPark
-                ? 'bg-purple-500 text-white font-black animate-pulse'
-                : isExiting
-                ? 'bg-cyan-500 text-black font-black animate-pulse'
-                : isOccupied
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold'
-                : 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold'
-                : isMisplacedHeld
-                ? 'bg-slate-600 text-slate-100 font-bold'
-                : isPendingPark
-                ? 'bg-purple-500 text-white font-black animate-pulse'
-                : isExiting
-                ? 'bg-cyan-500 text-black font-black animate-pulse'
-                : isOccupied
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold'
-                : 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold'
-                            }`}
-                          >
-                {isDoubleParking
-                  ? 'Double Parked'
-                  : isWrongSlot
-                    ? 'Wrong Slot'
-                    : isUnauthorized
-                      ? 'Unregistered'
-                      : isPendingPark
-                        ? 'In Transit'
-                        : isExiting
-                          ? 'Exiting Gate'
-                          : isOccupied
-                            ? 'Parked'
-                            : 'Available'}
-                : isOverdueTransit
-                ? 'Overdue Transit'
-                : isOverdueExit
-                ? 'Overdue Exit'
-                : isMisplacedHeld
-                ? 'Held (Parked Elsewhere)'
-                : isPendingPark
-                ? 'In Transit'
-                : isExiting
-                ? 'Exiting Gate'
-                : isOccupied
-                ? 'Parked'
-                                              : 'Available'}
-              </span>
-            </div>
+                          : (isUnauthorized || isOverdueTransit || isOverdueExit)
+                            ? 'bg-amber-950/30 border-amber-500/50 hover:bg-amber-950/45'
+                            : isMisplacedHeld
+                              ? 'bg-slate-800/60 border-slate-500/40 hover:bg-slate-800/80'
+                              : isPendingPark
+                                ? 'bg-purple-950/30 border-purple-500/50 hover:bg-purple-950/45'
+                                : isExiting
+                                  ? 'bg-cyan-950/30 border-cyan-500/50 hover:bg-cyan-950/45'
+                                  : isOccupied
+                                    ? 'bg-emerald-950/20 border-emerald-500/35 hover:bg-emerald-950/35'
+                                    : isSelected
+                                      ? 'bg-amber-400/10 border-amber-400/50'
+                                      : 'bg-white/5 border-white/5 hover:bg-white/10'
+                    }`}
+                  >
+                    {/* Card Header */}
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-black text-white">{slot.slotCode}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                            isDoubleParking
+                              ? 'bg-orange-500 text-white shadow-sm'
+                              : isWrongSlot
+                                ? 'bg-rose-500 text-white shadow-sm'
+                                : (isUnauthorized || isOverdueTransit || isOverdueExit)
+                                  ? 'bg-amber-500 text-black font-black'
+                                  : isMisplacedHeld
+                                    ? 'bg-slate-600 text-slate-100 font-bold'
+                                    : isPendingPark
+                                      ? 'bg-purple-500 text-white font-black animate-pulse'
+                                      : isExiting
+                                        ? 'bg-cyan-500 text-black font-black animate-pulse'
+                                        : isOccupied
+                                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold'
+                                          : 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold'
+                          }`}
+                        >
+                          {isDoubleParking
+                            ? 'Double Parked'
+                            : isWrongSlot
+                              ? 'Wrong Slot'
+                              : isUnauthorized
+                                ? 'Unregistered'
+                                : isOverdueTransit
+                                  ? 'Overdue Transit'
+                                  : isOverdueExit
+                                    ? 'Overdue Exit'
+                                    : isMisplacedHeld
+                                      ? 'Held (Parked Elsewhere)'
+                                      : isPendingPark
+                                        ? 'In Transit'
+                                        : isExiting
+                                          ? 'Exiting Gate'
+                                          : isOccupied
+                                            ? 'Parked'
+                                            : 'Available'}
+                        </span>
+                      </div>
 
             {cardPlate && (
               <span
