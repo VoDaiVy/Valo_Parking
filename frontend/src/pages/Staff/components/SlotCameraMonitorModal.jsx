@@ -1,5 +1,6 @@
 import AnimatedNumber from '../../../components/AnimatedNumber';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Camera,
@@ -933,10 +934,13 @@ export default function SlotCameraMonitorModal({
 
   const occupancyMemoryRef = useRef(new Map());
 
+  const isScanningRef = useRef(false);
+
   // Capture and scan slots
   const captureAndScanSlots = useCallback(async (customSlots = null, forceDeep = false) => {
     const slotsToScan = Array.isArray(customSlots) && customSlots.length > 0 ? customSlots : slotRois;
-    if (!videoRef.current || !videoRef.current.videoWidth || isScanning || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
+    if (!videoRef.current || !videoRef.current.videoWidth || isScanningRef.current || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
+    isScanningRef.current = true;
     setIsScanning(true);
     const scanStartTime = Date.now();
     try {
@@ -1144,9 +1148,10 @@ export default function SlotCameraMonitorModal({
     } catch (err) {
       console.error('Scan error:', err);
     } finally {
+      isScanningRef.current = false;
       setIsScanning(false);
     }
-  }, [activeFloor, isScanning, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, playAlertSound, cameraRotation]);
+  }, [activeFloor, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, playAlertSound, cameraRotation, isOpen]);
 
   // Auto-switch floor when AI detects camera is pointing at another floor
   const handleAutoSwitchFloor = useCallback((targetFloorNumber, targetFloorName) => {
@@ -1307,19 +1312,39 @@ export default function SlotCameraMonitorModal({
     };
   }, [captureSnapshotRef, captureSingleSlotEvidence]);
 
-  // Auto scan interval: 8 seconds for lightweight background execution (continues when modal hidden if autoScanEnabled)
+  const captureAndScanSlotsRef = useRef(captureAndScanSlots);
+  captureAndScanSlotsRef.current = captureAndScanSlots;
+
+  // Auto scan loop: waits 8s AFTER each scan completes (never drops or resets when a scan takes >8s)
   useEffect(() => {
-    if ((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor') {
-      autoScanTimerRef.current = setInterval(() => {
-        captureAndScanSlots();
-      }, 8000);
-    } else if (autoScanTimerRef.current) {
-      clearInterval(autoScanTimerRef.current);
+    if (!((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor')) {
+      if (autoScanTimerRef.current) clearTimeout(autoScanTimerRef.current);
+      return undefined;
     }
-    return () => {
-      if (autoScanTimerRef.current) clearInterval(autoScanTimerRef.current);
+
+    let cancelled = false;
+    const scheduleNext = (delayMs) => {
+      if (cancelled) return;
+      if (autoScanTimerRef.current) clearTimeout(autoScanTimerRef.current);
+      autoScanTimerRef.current = setTimeout(async () => {
+        if (cancelled) return;
+        try {
+          await captureAndScanSlotsRef.current?.();
+        } finally {
+          if (!cancelled) {
+            scheduleNext(8000);
+          }
+        }
+      }, delayMs);
     };
-  }, [isOpen, keepAliveInBackground, autoScanEnabled, mode, captureAndScanSlots]);
+
+    scheduleNext(1500);
+
+    return () => {
+      cancelled = true;
+      if (autoScanTimerRef.current) clearTimeout(autoScanTimerRef.current);
+    };
+  }, [isOpen, keepAliveInBackground, autoScanEnabled, mode]);
 
   const hasScanned = Boolean(scanResults && scanResults.length > 0);
 
@@ -1917,11 +1942,12 @@ export default function SlotCameraMonitorModal({
 
   if (!isOpen && !(keepAliveInBackground && autoScanEnabled)) return null;
 
-  return (
+  return createPortal(
     <div
+      style={isOpen ? { zIndex: 9999 } : undefined}
       className={
         isOpen
-          ? 'fixed inset-0 z-[120] flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6 animate-in fade-in duration-200'
+          ? 'fixed inset-0 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6 animate-in fade-in duration-200'
           : 'fixed -left-[9999px] top-0 w-[640px] h-[360px] opacity-0 pointer-events-none overflow-hidden'
       }
       aria-hidden={!isOpen}
@@ -2880,6 +2906,7 @@ export default function SlotCameraMonitorModal({
           </div>
         </div>
       </div >
-    </div >
+    </div >,
+    document.body
   );
 }
