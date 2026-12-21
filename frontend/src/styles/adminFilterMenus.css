@@ -1,0 +1,39 @@
+/* Portalled Admin filters sit above page stacking contexts and stay viewport-bound. */
+body[data-valo-typography="admin"] .admin-filter-menu[role] {
+  z-index: 1000;
+  min-width: min(var(--button-width, 0px), calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: min(320px, var(--available-height, calc(100dvh - 16px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-family: var(--admin-font-family, Montserrat, sans-serif);
+  font-size: 14px;
+}
+
+body[data-valo-typography="admin"] .admin-filter-menu :is(button, [role="option"]) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 1023px) {
+  body[data-valo-typography="admin"] .admin-filter-menu :is(button, [role="option"]) {
+    height: auto;
+    min-height: 44px;
+    white-space: normal;
+  }
+
+  body[data-valo-typography="admin"] .admin-filter-menu .truncate {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Date/time filters already use a portal and collision-aware anchor. */
+body[data-valo-typography="admin"] .admin-datetime-panel { z-index: 1000; }
+
+/* Notification compose selectors already portal; share the Admin overlay layer. */
+body[data-valo-typography="admin"] .snm-composer-options[role="listbox"] {
+  z-index: 1000;
+  max-width: calc(100vw - 24px);
+}

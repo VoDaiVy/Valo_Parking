@@ -4,11 +4,10 @@
 .wallet-balance:before{content:"";pointer-events:none;position:absolute;z-index:-1;inset:0;background:repeating-radial-gradient(ellipse at 80% -100%,transparent 0 12px,#edb52312 13px 14px,transparent 15px 22px);mask-image:linear-gradient(90deg,transparent,#000);animation:wallet-light 12s ease-in-out infinite alternate}
 .wallet-balance:after{content:"";position:absolute;pointer-events:none;width:65%;height:150px;bottom:-145px;left:10%;border-radius:50%;box-shadow:0 -3px 16px #ffd85c99;transform:rotate(-9deg)}
 .wallet-balance-layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:32px;align-items:center}
-.wallet-balance-heading{min-width:0;position:relative;padding:4px 44px 4px 0}
+.wallet-balance-heading{min-width:0;padding:4px 0}
 .wallet-balance-heading>div:first-child{min-width:0}
-.wallet-balance-heading>div:last-child{position:absolute;right:0;top:-10px}
-.wallet-balance-heading>div:last-child>div{display:none}
-.wallet-balance-number{font-size:clamp(25px,3.4vw,56px);line-height:1.15;overflow-wrap:anywhere;color:#ffdb65;text-shadow:0 2px 14px #e5ac2440}
+.wallet-balance-refresh{position:absolute;z-index:2;right:20px;top:20px}
+.wallet-balance-number{font-size:clamp(25px,3.4vw,56px);line-height:1.15;white-space:nowrap;overflow-wrap:normal;word-break:normal;color:#ffdb65;text-shadow:0 2px 14px #e5ac2440}
 .wallet-balance-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);align-items:center;gap:12px;min-width:0}
 .wallet-balance-actions>button{grid-column:1/-1;grid-row:2}
 .wallet-refunds,.wallet-overdraft{min-width:0;border-left:1px solid #c49a323b;align-self:center}
@@ -77,20 +76,20 @@
 .wallet-activity-chart{margin-top:28px}
 .wallet-activity-state{min-height:192px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;color:#aaa;font-size:13px;padding:20px 8px}
 .wallet-activity .wallet-chart-tooltip{white-space:normal;width:max-content;max-width:220px;font-size:10px}
-.wallet-activity-chart>div:first-child .wallet-chart-tooltip{left:0;transform:translateY(4px)}
-.wallet-activity-chart>div:last-child .wallet-chart-tooltip{left:auto;right:0;transform:translateY(4px)}
-.wallet-activity-chart>div:first-child .wallet-chart-track:is(:hover,:focus-visible) .wallet-chart-tooltip,.wallet-activity-chart>div:last-child .wallet-chart-track:is(:hover,:focus-visible) .wallet-chart-tooltip{transform:translateY(-6px)}
+.wallet-activity-slot-start .wallet-chart-tooltip{left:0;transform:translateY(4px)}
+.wallet-activity-slot-end .wallet-chart-tooltip{left:auto;right:0;transform:translateY(4px)}
+.wallet-activity-slot-start .wallet-chart-track:is(:hover,:focus-visible) .wallet-chart-tooltip,.wallet-activity-slot-end .wallet-chart-track:is(:hover,:focus-visible) .wallet-chart-tooltip{transform:translateY(-6px)}
 @media(max-width:480px){.wallet-activity .wallet-chart-tooltip{max-width:160px}}
 .wallet-activity-empty{position:absolute;z-index:1;inset:0 12px 32px;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;font-size:12px;line-height:1.6;color:#999}
 .wallet-activity-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .wallet-activity-filter{min-height:40px;padding:7px 28px 7px 10px;border:1px solid #ffffff25;border-radius:8px;background:#141414;color:#ddd;font-size:12px;max-width:100%}
 .wallet-activity-filter:focus-visible{outline:2px solid #ffda55;outline-offset:3px}
-.wallet-activity-axes{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;margin-top:36px}
+.wallet-activity-axes{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;margin-top:72px}
 .wallet-activity-y{position:relative;height:160px;color:#999;font-size:10px}
 .wallet-activity-y>span:not(.wallet-activity-unit){position:absolute;right:0;transform:translateY(-50%)}
 .wallet-activity-unit{position:absolute;right:0;top:-26px;color:#bbb;font-size:9px}
-.wallet-activity-axes .wallet-activity-chart{margin-top:0;gap:3px;isolation:isolate}
-.wallet-activity-axes .wallet-activity-chart:before{content:"";position:absolute;pointer-events:none;z-index:-1;top:0;left:0;right:0;height:160px;background:repeating-linear-gradient(to top,#ffffff12 0 1px,transparent 1px 25%);border-bottom:1px solid #ffffff40}
+.wallet-activity-axes .wallet-activity-chart{margin-top:0;gap:3px;padding-inline:10px;isolation:isolate}
+.wallet-activity-axes .wallet-activity-chart:before{content:"";position:absolute;pointer-events:none;z-index:-1;top:0;left:10px;right:10px;height:160px;background:repeating-linear-gradient(to top,#ffffff12 0 1px,transparent 1px 25%);border-bottom:1px solid #ffffff40}
 .wallet-activity-axes .wallet-chart-track{background:none;border-bottom:0}
 .wallet-activity-axes .wallet-activity-chart>div{height:192px}
 .wallet-activity-date{height:32px;margin-top:0;padding-top:8px;white-space:nowrap;position:relative;left:50%;transform:translateX(-50%);width:max-content;font-size:9px}

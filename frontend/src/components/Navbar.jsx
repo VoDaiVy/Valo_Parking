@@ -1,7 +1,7 @@
 import NotificationDropdownItem from './notifications/NotificationDropdownItem';
 import NotificationDetailModal from './notifications/NotificationDetailModal';
 import { useNotificationDetails } from '../hooks/useNotificationDetails';
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { Link, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { apiFetch } from "../services/api";
 import { logoutUser, restoreAuthSession } from "../services/authService";
@@ -100,7 +100,25 @@ export default function Navbar({ inFlow = false }) {
   );
   const [scrollY, setScrollY] = useState(0);
   const profileRef = useRef(null);
+  const [profileDropdownRight, setProfileDropdownRight] = useState(0);
   const notifRef = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!profileOpen || user?.role !== "customer") return;
+
+    const alignProfileDropdown = () => {
+      if (!profileRef.current) return;
+      const viewportWidth = document.documentElement.clientWidth;
+      const menuWidth = Math.min(280, viewportWidth - 16);
+      const anchorRight = profileRef.current.getBoundingClientRect().right;
+      const menuRight = Math.max(menuWidth + 8, Math.min(anchorRight, viewportWidth - 8));
+      setProfileDropdownRight(anchorRight - menuRight);
+    };
+
+    alignProfileDropdown();
+    window.addEventListener("resize", alignProfileDropdown);
+    return () => window.removeEventListener("resize", alignProfileDropdown);
+  }, [profileOpen, user?.role]);
 
   // Hook for notifications
   const {
@@ -607,7 +625,13 @@ export default function Navbar({ inFlow = false }) {
                     </button>
 
                     {profileOpen && (
-                      <div className="absolute right-0 top-[calc(100%+8px)] w-[280px] bg-white rounded-2xl shadow-[0_16px_64px_rgba(0,0,0,0.12),0_2px_8px_rgba(0,0,0,0.06)] border border-gray-100 overflow-hidden nav-dropdown-enter">
+                      <div
+                        className="absolute right-0 top-[calc(100%+8px)] w-[280px] bg-white rounded-2xl shadow-[0_16px_64px_rgba(0,0,0,0.12),0_2px_8px_rgba(0,0,0,0.06)] border border-gray-100 overflow-hidden nav-dropdown-enter"
+                        style={user?.role === "customer" ? {
+                          maxWidth: "calc(100vw - 16px)",
+                          right: profileDropdownRight,
+                        } : undefined}
+                      >
                         {/* User card */}
                         <div className="p-4 border-b border-gray-100/80">
                           <div className="flex items-center gap-3">

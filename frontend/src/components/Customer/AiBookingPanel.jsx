@@ -954,9 +954,9 @@ export default function AiBookingPanel({
         : `Xe ${booking.licensePlate} đã có lượt đặt trong khung giờ đó ở ô ${booking.parkingSlot}.`);
       return;
     }
-    const { booking, previousEnd, end } = proposal;
-    const startTime = vnParts(previousEnd);
-    const endTime = vnParts(end);
+    const { booking, direction, previousStart, previousEnd, start, end } = proposal;
+    const startTime = vnParts(direction === 'PREPEND' ? previousStart : previousEnd);
+    const endTime = vnParts(direction === 'PREPEND' ? start : end);
     const bookingDescription = languageRef.current === 'en'
       ? (booking.isCurrentlyParked
         ? `${booking.licensePlate} is still in the parking lot and has a reservation for space ${booking.parkingSlot}.`
@@ -964,20 +964,36 @@ export default function AiBookingPanel({
       : (booking.isCurrentlyParked
         ? `Xe ${booking.licensePlate} vẫn đang trong bãi và có lượt đặt ở ô ${booking.parkingSlot}.`
         : `Xe ${booking.licensePlate} đã có lượt đặt được thanh toán ở ô ${booking.parkingSlot}.`);
+    if (direction === 'PREPEND') {
+      await say(languageRef.current === 'en'
+        ? `${bookingDescription} That booking starts at ${startTime.time} on ${startTime.date}. Would you like to join the earlier time to it, or make a new booking? Say "join times" or "new booking".`
+        : `${bookingDescription} Booking bắt đầu lúc ${startTime.time} ngày ${startTime.date}. Bạn muốn nối thêm thời gian phía trước từ ${endTime.time} ngày ${endTime.date}, hay tạo lượt đặt riêng? Hãy nói "nối giờ" hoặc "đặt mới".`);
+      return;
+    }
     await say(languageRef.current === 'en'
-      ? `${bookingDescription} That booking ends at ${startTime.time} on ${startTime.date}. Would you like to extend space ${booking.parkingSlot} until ${endTime.time} on ${endTime.date}, or make a new booking? Say “extend” or “new booking”.`
-      : `${bookingDescription} Lượt đó kết thúc lúc ${startTime.time} ngày ${startTime.date}. Bạn muốn gia hạn ô ${booking.parkingSlot} đến ${endTime.time} ngày ${endTime.date}, hay tạo lượt đặt riêng? Hãy nói “gia hạn” hoặc “đặt mới”.`);
+      ? `${bookingDescription} That booking ends at ${startTime.time} on ${startTime.date}. Would you like to join the following time until ${endTime.time}, or make a new booking? Say “join times” or “new booking”.`
+      : `${bookingDescription} Lượt đó kết thúc lúc ${startTime.time} ngày ${startTime.date}. Bạn muốn nối thêm thời gian đến ${endTime.time} ngày ${endTime.date}, hay tạo lượt đặt riêng? Hãy nói “nối giờ” hoặc “đặt mới”.`);
   };
 
   const selectParkingExtension = async (proposal) => {
     if (busyRef.current) return;
-    const { booking, previousEnd, end } = proposal;
+    const { booking, direction, previousStart, previousEnd, start, end } = proposal;
     const request = requestRef.current;
     const originalStart = vnParts(bookingStart(booking));
-    const newEnd = vnParts(end);
+    const originalEnd = vnParts(booking.scheduledEnd || booking.endTime);
+    const requestedStart = vnParts(start);
+    const requestedEnd = vnParts(end);
+    const prepend = direction === 'PREPEND';
     const extensionEdit = {
-      startDate: originalStart.date, startTime: originalStart.time,
-      endDate: newEnd.date, endTime: newEnd.time, expectedPreviousEnd: previousEnd,
+      startDate: prepend ? requestedStart.date : originalStart.date,
+      startTime: prepend ? requestedStart.time : originalStart.time,
+      endDate: prepend ? originalEnd.date : requestedEnd.date,
+      endTime: prepend ? originalEnd.time : requestedEnd.time,
+      expectedPreviousStart: previousStart,
+      expectedPreviousEnd: previousEnd,
+      operation: 'ADJACENT_MERGE',
+      adjacentStart: start,
+      adjacentEnd: end,
     };
     busyRef.current = true;
     setBusy(true);
@@ -995,14 +1011,18 @@ export default function AiBookingPanel({
       const adjustment = languageRef.current === 'en'
         ? (quote.extraAmount > 0 ? `Additional fee ${money(quote.extraAmount)}.` : quote.refundAmount > 0 ? `Estimated refund ${money(quote.refundAmount)}.` : 'No price difference.')
         : (quote.extraAmount > 0 ? `Phí thêm ${money(quote.extraAmount)}.` : quote.refundAmount > 0 ? `Dự kiến hoàn ${money(quote.refundAmount)}.` : 'Không phát sinh chênh lệch.');
-      await say(languageRef.current === 'en'
-        ? `Extend space ${booking.parkingSlot} until ${newEnd.time} on ${newEnd.date}. ${adjustment} Say “confirm” to extend or “new booking” to switch.`
-        : `Gia hạn ô ${booking.parkingSlot} đến ${newEnd.time} ngày ${newEnd.date}. ${adjustment} Hãy nói “đồng ý” để gia hạn hoặc “đặt mới” để chuyển lựa chọn.`);
+      if (prepend) {
+        await say(languageRef.current === 'en'
+          ? `Join the earlier time to booking ${booking.parkingSlot}, starting at ${requestedStart.time} on ${requestedStart.date}. ${adjustment} Say "confirm" to join or "new booking" to switch.`
+          : `Bắt đầu booking ô ${booking.parkingSlot} sớm hơn từ ${requestedStart.time} ngày ${requestedStart.date}. ${adjustment} Hãy nói "đồng ý" để nối giờ hoặc "đặt mới" để chuyển lựa chọn.`);
+      } else await say(languageRef.current === 'en'
+        ? `Join the following time to booking ${booking.parkingSlot} until ${requestedEnd.time} on ${requestedEnd.date}. ${adjustment} Say “confirm” to join or “new booking” to switch.`
+        : `Nối thêm thời gian cho booking ô ${booking.parkingSlot} đến ${requestedEnd.time} ngày ${requestedEnd.date}. ${adjustment} Hãy nói “đồng ý” để nối giờ hoặc “đặt mới” để chuyển lựa chọn.`);
     } catch (caught) {
       if (request !== requestRef.current) return;
       await say(languageRef.current === 'en'
-        ? `I could not prepare the extension. ${caught.message} Say “new booking” to check a separate booking.`
-        : `Chưa thể gia hạn. ${caught.message} Bạn có thể nói “đặt mới” để kiểm tra lượt đặt riêng.`);
+        ? `I could not prepare the booking-time join. ${caught.message} Say “new booking” to check a separate booking.`
+        : `Chưa thể nối giờ booking. ${caught.message} Bạn có thể nói “đặt mới” để kiểm tra lượt đặt riêng.`);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -1462,7 +1482,7 @@ export default function AiBookingPanel({
     if (continuation && (continuationReply === 'new' || (!hasExtensionQuote && continuationReply !== 'other'))) {
       handlingInputRef.current = false;
       if (continuationReply === 'clarify' || turn.continuationKey !== continuation.key) {
-        await say(languageRef.current === 'en' ? 'Please choose “extend” or “new booking”.' : 'Bạn muốn gia hạn hay đặt mới? Hãy nói “gia hạn” hoặc “đặt mới”.');
+        await say(languageRef.current === 'en' ? 'Please choose “join times” or “new booking”.' : 'Bạn muốn nối giờ hay đặt mới? Hãy nói “nối giờ” hoặc “đặt mới”.');
       } else if (continuationReply === 'extend') {
         await selectParkingExtension(continuation);
       } else {
@@ -2285,7 +2305,7 @@ export default function AiBookingPanel({
       confirmationPendingRef.current = false;
       setConversationPhase('SUCCESS');
       say(edit?.expectedPreviousEnd
-        ? (languageRef.current === 'en' ? 'Your parking booking has been extended.' : 'Đã gia hạn lượt đỗ hiện tại.')
+        ? (languageRef.current === 'en' ? 'Your adjacent booking times have been joined.' : 'Đã nối giờ cho booking hiện tại.')
         : intent === 'CANCEL_BOOKING' ? 'Booking đã được hủy.' : 'Booking đã được cập nhật.');
       await completeCurrentSession();
     } catch (caught) {
@@ -2297,16 +2317,16 @@ export default function AiBookingPanel({
         confirmationPendingRef.current = true;
         setConversationPhase('WAITING_CONFIRMATION');
         await say(languageRef.current === 'en'
-          ? `The extension price changed. The new total is ${money(updatedQuote.newPrice)}. Please confirm again.`
-          : `Giá gia hạn đã thay đổi. Tổng mới là ${money(updatedQuote.newPrice)}. Vui lòng xác nhận lại.`);
+          ? `The booking-time join price changed. The new total is ${money(updatedQuote.newPrice)}. Please confirm again.`
+          : `Phí nối giờ đã thay đổi. Tổng mới là ${money(updatedQuote.newPrice)}. Vui lòng xác nhận lại.`);
       } else {
         setTarget(null); setActionQuote(null); setEdit(null);
         confirmationPendingRef.current = false;
         confirmationKeyRef.current = null;
         setConversationPhase('IDLE');
         await say(languageRef.current === 'en'
-          ? `I could not extend the booking. ${caught.message} Say “new booking” to check a separate booking.`
-          : `Chưa thể gia hạn. ${caught.message} Bạn có thể nói “đặt mới” để kiểm tra lượt đặt riêng.`);
+          ? `I could not join the booking times. ${caught.message} Say “new booking” to check a separate booking.`
+          : `Chưa thể nối giờ booking. ${caught.message} Bạn có thể nói “đặt mới” để kiểm tra lượt đặt riêng.`);
       }
     }
     finally { busyRef.current = false; setBusy(false); resumeVoiceIfReady(); }

@@ -256,6 +256,12 @@ const NOTIFICATION_TEMPLATES = {
     type: 'BOOKING',
     priority: 'SUCCESS',
   },
+  BOOKING_EXTENDED: {
+    title: 'Booking times joined',
+    content: 'Your adjacent booking time at {slotInfo} was joined successfully. New time: {timeRange}.',
+    type: 'BOOKING',
+    priority: 'SUCCESS',
+  },
   BOOKING_CANCELLED: {
     title: 'Booking cancelled',
     content: 'Your booking at {slotInfo} has been cancelled. {reason}',
