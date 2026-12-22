@@ -54,21 +54,52 @@ async function expire() {
   );
 }
 async function heartbeat(
-  { floorId, sourceId, ownerId, cameraStatus, autoScan, mode, busy, forceClaim },
+  {
+    floorId,
+    sourceId,
+    ownerId,
+    ownerRole = "staff",
+    cameraStatus,
+    autoScan,
+    mode,
+    busy,
+    forceClaim,
+    previewImage,
+  },
   io,
 ) {
   if (!validKey(sourceId)) throw fail("Invalid camera source.", 400);
   await Promise.all([Source.init(), Request.init()]);
   const now = new Date();
-  const notActivelyScanning = { $or: [{ lockUntil: null }, { lockUntil: { $lte: now } }] };
+  const normalizedRole =
+    String(ownerRole || "").toLowerCase() === "admin" ? "admin" : "staff";
+  const notActivelyScanning = {
+    $or: [{ lockUntil: null }, { lockUntil: { $lte: now } }],
+  };
+  // Physical workstation role ("staff") takes automatic priority over any leftover "admin" publisher lease.
   const claimFilter =
     forceClaim === true
       ? [{ sourceId, ownerId }, notActivelyScanning]
-      : [
-          { sourceId, ownerId },
-          { ownerId, ...notActivelyScanning },
-          { leaseUntil: { $lte: now }, ...notActivelyScanning },
-        ];
+      : normalizedRole === "staff"
+        ? [
+            { sourceId, ownerId },
+            { ownerId, ...notActivelyScanning },
+            { ownerRole: "admin", ...notActivelyScanning },
+            { leaseUntil: { $lte: now }, ...notActivelyScanning },
+          ]
+        : [
+            { sourceId, ownerId },
+            { ownerId, ...notActivelyScanning },
+            { leaseUntil: { $lte: now }, ...notActivelyScanning },
+          ];
+  const validPreview =
+    cameraStatus === "running" &&
+    typeof previewImage === "string" &&
+    previewImage.length <= 350000 &&
+    /^data:image\/(jpeg|png);base64,/.test(previewImage)
+      ? previewImage
+      : null;
+
   let source;
   try {
     source = await Source.findOneAndUpdate(
@@ -80,12 +111,16 @@ async function heartbeat(
         $set: {
           sourceId,
           ownerId,
+          ownerRole: normalizedRole,
           leaseUntil: cameraStatus === "running" ? new Date(+now + 20000) : now,
           cameraStatus: ["running", "stopped", "error"].includes(cameraStatus)
             ? cameraStatus
             : "stopped",
           autoScan: autoScan === true,
           mode: mode === "calibrate" ? "calibrate" : "monitor",
+          ...(validPreview
+            ? { latestImage: validPreview, previewUpdatedAt: now }
+            : {}),
         },
       },
       { upsert: true, new: true, setDefaultsOnInsert: true },
