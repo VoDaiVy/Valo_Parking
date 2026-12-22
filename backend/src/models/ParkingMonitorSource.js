@@ -18,6 +18,8 @@ const schema = new mongoose.Schema(
       enum: ["staff", "admin"],
       default: "staff",
     },
+    ownerName: { type: String, default: "" },
+    cameraLabel: { type: String, default: "" },
     leaseUntil: { type: Date, required: true },
     cameraStatus: {
       type: String,

@@ -21,7 +21,11 @@ function health(source, now = new Date()) {
       status: "offline",
       cameraStatus: "stopped",
       lastScanAt: null,
+      lastPreviewAt: null,
       autoScan: false,
+      ownerRole: null,
+      ownerName: "",
+      cameraLabel: "",
     };
   const online =
     new Date(source.leaseUntil) > now && source.cameraStatus === "running";
@@ -36,7 +40,11 @@ function health(source, now = new Date()) {
     cameraStatus: source.cameraStatus,
     autoScan: source.autoScan,
     mode: source.mode,
+    ownerRole: source.ownerRole || null,
+    ownerName: source.ownerName || "",
+    cameraLabel: source.cameraLabel || "",
     lastScanAt: source.lastScanAt || null,
+    lastPreviewAt: source.previewUpdatedAt || source.lastScanAt || null,
     lastError: source.lastError || "",
     canRequestScan: online && source.mode === "monitor",
   };
@@ -59,6 +67,8 @@ async function heartbeat(
     sourceId,
     ownerId,
     ownerRole = "staff",
+    ownerName = "",
+    cameraLabel = "",
     cameraStatus,
     autoScan,
     mode,
@@ -73,25 +83,21 @@ async function heartbeat(
   const now = new Date();
   const normalizedRole =
     String(ownerRole || "").toLowerCase() === "admin" ? "admin" : "staff";
+  const normalizedOwnerName = String(ownerName || "").trim().slice(0, 80);
+  const normalizedCamLabel = String(cameraLabel || "").trim().slice(0, 140);
   const notActivelyScanning = {
     $or: [{ lockUntil: null }, { lockUntil: { $lte: now } }],
   };
-  // Physical workstation role ("staff") takes automatic priority over any leftover "admin" publisher lease.
+  // Symmetric lease: whichever operator (Staff or Admin) connects the camera first owns it
+  // until offline, released, or explicitly claimed via forceClaim ("Take Over Camera").
   const claimFilter =
     forceClaim === true
       ? [{ sourceId, ownerId }, notActivelyScanning]
-      : normalizedRole === "staff"
-        ? [
-            { sourceId, ownerId },
-            { ownerId, ...notActivelyScanning },
-            { ownerRole: "admin", ...notActivelyScanning },
-            { leaseUntil: { $lte: now }, ...notActivelyScanning },
-          ]
-        : [
-            { sourceId, ownerId },
-            { ownerId, ...notActivelyScanning },
-            { leaseUntil: { $lte: now }, ...notActivelyScanning },
-          ];
+      : [
+          { sourceId, ownerId },
+          { ownerId, ...notActivelyScanning },
+          { leaseUntil: { $lte: now }, ...notActivelyScanning },
+        ];
   const validPreview =
     cameraStatus === "running" &&
     typeof previewImage === "string" &&
@@ -112,6 +118,8 @@ async function heartbeat(
           sourceId,
           ownerId,
           ownerRole: normalizedRole,
+          ...(normalizedOwnerName ? { ownerName: normalizedOwnerName } : {}),
+          ...(normalizedCamLabel ? { cameraLabel: normalizedCamLabel } : {}),
           leaseUntil: cameraStatus === "running" ? new Date(+now + 20000) : now,
           cameraStatus: ["running", "stopped", "error"].includes(cameraStatus)
             ? cameraStatus
@@ -126,8 +134,15 @@ async function heartbeat(
       { upsert: true, new: true, setDefaultsOnInsert: true },
     );
   } catch (error) {
-    if (error.code === 11000)
-      throw fail("Another staff camera is monitoring this floor.");
+    if (error.code === 11000) {
+      const activeSource = await Source.findOne({ floorId })
+        .select("ownerRole ownerName cameraLabel")
+        .lean()
+        .catch(() => null);
+      const roleTitle = activeSource?.ownerRole === "admin" ? "Admin" : "Staff";
+      const who = activeSource?.ownerName ? ` (${activeSource.ownerName})` : "";
+      throw fail(`${roleTitle} camera${who} is currently monitoring this floor.`);
+    }
     throw error;
   }
   await expire();
@@ -189,6 +204,14 @@ async function requestScan(floorId, requestId, userId, io) {
       expiresAt: new Date(Date.now() + 30000),
     });
     emit(io, floorId);
+    io?.to("valo-ai-staffs")
+      .to("valo-ai-admins")
+      .emit("parking-monitor:scan_requested", {
+        floorId: String(floorId),
+        sourceId: source.sourceId,
+        requestId: command.requestId,
+        expiresAt: command.expiresAt,
+      });
     return command.toObject();
   } catch (error) {
     if (error.code !== 11000) throw error;

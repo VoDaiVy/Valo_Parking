@@ -37,6 +37,8 @@ export function useParkingMonitorSource({
   mode,
   autoScan,
   busyRef,
+  cameraLabel = "",
+  socket = null,
   capturePreview,
   onCommand,
 }) {
@@ -52,8 +54,8 @@ export function useParkingMonitorSource({
   const [command, setCommand] = useState(null);
   const latest = useRef(null);
   useEffect(() => {
-    latest.current = { mode, autoScan, capturePreview, onCommand };
-  }, [mode, autoScan, capturePreview, onCommand]);
+    latest.current = { mode, autoScan, cameraLabel, capturePreview, onCommand };
+  }, [mode, autoScan, cameraLabel, capturePreview, onCommand]);
   const lease = useRef(null);
   const delivered = useRef(null);
   const beatRef = useRef(null);
@@ -74,6 +76,9 @@ export function useParkingMonitorSource({
         const running = streamRef.current
           ?.getVideoTracks()
           .some((track) => track.readyState === "live");
+        const activeTrackLabel = running
+          ? (streamRef.current?.getVideoTracks()?.[0]?.label || latest.current?.cameraLabel || "")
+          : (latest.current?.cameraLabel || "");
         const previewImage =
           running && !busyRef.current && typeof latest.current?.capturePreview === "function"
             ? latest.current.capturePreview()
@@ -82,6 +87,7 @@ export function useParkingMonitorSource({
           floorId,
           sourceId: publisherId,
           cameraStatus: running ? "running" : "stopped",
+          cameraLabel: activeTrackLabel,
           mode: latest.current.mode,
           autoScan: latest.current.autoScan,
           busy: busyRef.current,
@@ -128,19 +134,26 @@ export function useParkingMonitorSource({
     const resume = () => {
       if (document.visibilityState === "visible") void beat(false);
     };
+    const onRemoteScanRequested = (evt) => {
+      if (!evt || String(evt.floorId) !== String(floorId)) return;
+      if (evt.sourceId && evt.sourceId !== publisherId) return;
+      void beat(false);
+    };
     document.addEventListener("visibilitychange", resume);
+    socket?.on("parking-monitor:scan_requested", onRemoteScanRequested);
     return () => {
       disposed = true;
       beatRef.current = null;
       lease.current = null;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", resume);
+      socket?.off("parking-monitor:scan_requested", onRemoteScanRequested);
       void parkingMonitorRequest("/sources/release", {
         floorId,
         sourceId: publisherId,
       }).catch(() => {});
     };
-  }, [floorId, active, streamRef, busyRef]);
+  }, [floorId, active, streamRef, busyRef, socket]);
   useEffect(() => {
     if (!command) return;
     const deliver = () => {
