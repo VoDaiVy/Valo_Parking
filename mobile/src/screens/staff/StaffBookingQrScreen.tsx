@@ -1,8 +1,8 @@
-import { PackageText as Text } from '@/components/profile/PackageText';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useIsFocused } from '@react-navigation/native';
 import type { BarcodeScanningResult } from 'expo-camera';
 import { CameraView, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
 import * as Crypto from 'expo-crypto';
@@ -13,10 +13,10 @@ import {
   Animated,
   Image,
   Linking,
-  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
+  Text,
   TextInput,
   TouchableOpacity,
   View,
@@ -33,20 +33,24 @@ import {
   type StaffMembershipQrResolution,
   type StaffParkingPassResolution,
   type ParkingCheckoutQuote,
+  type StaffSession,
 } from '@/services/api/staff';
 import { resolveStaffParkingQr } from '@/services/staffParkingQr';
+import { StaffQrCheckoutSummary } from '@/components/staff/StaffQrCheckoutSummary';
+import { useStaffAssistantLauncherHidden } from '@/contexts/StaffAssistantContext';
 
 type Props = NativeStackScreenProps<StaffManagementStackParamList, 'BookingScanner'>;
 type Phase = 'scan' | 'detail' | 'capture' | 'confirm' | 'success';
-type QrResolution = StaffBookingQrResolution | StaffMembershipQrResolution | StaffParkingPassResolution;
+type QrResolution =
+  StaffBookingQrResolution | StaffMembershipQrResolution | StaffParkingPassResolution;
 
 const actionLabel = (action: StaffBookingQrAction) =>
   action === 'CHECK_IN' ? 'Check in vehicle' : 'Check out vehicle';
-const isMembershipResolution = (
-  value: QrResolution | null,
-): value is StaffMembershipQrResolution => Boolean(value && 'membership' in value);
+const isMembershipResolution = (value: QrResolution | null): value is StaffMembershipQrResolution =>
+  Boolean(value && 'membership' in value);
 
 export function StaffBookingQrScreen({ navigation }: Props) {
+  useStaffAssistantLauncherHidden(useIsFocused());
   const { t: translateUi } = useLanguage();
   const cameraRef = useRef<CameraView | null>(null);
   const resolving = useRef(false);
@@ -68,6 +72,7 @@ export function StaffBookingQrScreen({ navigation }: Props) {
   const [evidenceBase64, setEvidenceBase64] = useState('');
   const [reason, setReason] = useState('Kiosk unavailable');
   const [idempotencyKey, setIdempotencyKey] = useState('');
+  const [cashConfirmed, setCashConfirmed] = useState(false);
   const [passQuote, setPassQuote] = useState<ParkingCheckoutQuote | null>(null);
 
   useEffect(() => {
@@ -93,6 +98,7 @@ export function StaffBookingQrScreen({ navigation }: Props) {
     setIdempotencyKey('');
     setPassQuote(null);
     setMembershipPayment('wallet');
+    setCashConfirmed(false);
   };
 
   const resolveQr = async (payload: string) => {
@@ -103,17 +109,32 @@ export function StaffBookingQrScreen({ navigation }: Props) {
     try {
       const { payload: normalizedPayload, response } = await resolveStaffParkingQr(payload);
       const result = response.data;
-      if (
-        !response.success || !result ||
-        !Array.isArray(result.allowedActions)
-      ) {
+      if (!response.success || !result || !Array.isArray(result.allowedActions)) {
         throw new Error('Parking credential information was not returned.');
       }
       setQrPayload(normalizedPayload);
       setResolution(result as QrResolution);
+      if (isMembershipResolution(result as QrResolution)) {
+        const member = result as StaffMembershipQrResolution;
+        setSelectedSessionId(
+          member.activeSessions.length === 1 ? member.activeSessions[0]._id : '',
+        );
+        setSelectedVehicleId(member.vehicles.length === 1 ? member.vehicles[0]._id : '');
+        const slot = member.membership.slots?.length === 1 ? member.membership.slots[0] : null;
+        if (slot) {
+          setSelectedSlotKey(
+            (typeof slot.floorId === 'object' ? slot.floorId?._id : slot.floorId) +
+              ':' +
+              slot.slotCode,
+          );
+          if (slot.vehicleId) setSelectedVehicleId(slot.vehicleId);
+        }
+      }
       setPhase('detail');
     } catch (resolveError) {
-      setError(resolveError instanceof Error ? resolveError.message : 'Unable to resolve this QR code.');
+      setError(
+        resolveError instanceof Error ? resolveError.message : 'Unable to resolve this QR code.',
+      );
     } finally {
       resolving.current = false;
       setBusy(false);
@@ -139,10 +160,15 @@ export function StaffBookingQrScreen({ navigation }: Props) {
       }
       const codes = await scanFromURLAsync(photo.uri, ['qr']);
       const code = codes.find((item) => item.data?.trim().startsWith('VALO_'));
-      if (!code) throw new Error('No VALO QR code found. Keep the entire QR code in the frame and try again.');
+      if (!code)
+        throw new Error(
+          'No VALO QR code found. Keep the entire QR code in the frame and try again.',
+        );
       await resolveQr(code.data);
     } catch (captureError) {
-      setError(captureError instanceof Error ? captureError.message : 'Unable to capture the QR frame.');
+      setError(
+        captureError instanceof Error ? captureError.message : 'Unable to capture the QR frame.',
+      );
     } finally {
       setQrCapturing(false);
     }
@@ -156,15 +182,28 @@ export function StaffBookingQrScreen({ navigation }: Props) {
         return;
       }
       if (action === 'CHECK_IN') {
-        const slot = resolution.membership.slots?.find((item) => `${typeof item.floorId === 'object' ? item.floorId?._id : item.floorId}:${item.slotCode}` === selectedSlotKey);
-        if (slot?.vehicleId && slot.vehicleId !== selectedVehicleId) { setError('Select the vehicle assigned to this parking space.'); return; }
+        const slot = resolution.membership.slots?.find(
+          (item) =>
+            `${typeof item.floorId === 'object' ? item.floorId?._id : item.floorId}:${item.slotCode}` ===
+            selectedSlotKey,
+        );
+        if (slot?.vehicleId && slot.vehicleId !== selectedVehicleId) {
+          setError('Select the vehicle assigned to this parking space.');
+          return;
+        }
       }
       if (action === 'CHECK_OUT' && !selectedSessionId) {
         setError('Select the active parking session to check out.');
         return;
       }
-      if (action === 'CHECK_OUT' && (!selectedSession?.checkoutQuote || selectedSession.checkoutError)) {
-        setError(selectedSession?.checkoutError || 'Unable to load the checkout price. Scan the membership QR again.');
+      if (
+        action === 'CHECK_OUT' &&
+        (!selectedSession?.checkoutQuote || selectedSession.checkoutError)
+      ) {
+        setError(
+          selectedSession?.checkoutError ||
+            'Unable to load the checkout price. Scan the membership QR again.',
+        );
         return;
       }
     }
@@ -173,10 +212,13 @@ export function StaffBookingQrScreen({ navigation }: Props) {
       setError('');
       try {
         const response = await staffService.quoteParkingPass(resolution.pass._id, qrPayload);
-        if (!response.success || !response.data) throw new Error('Unable to load the checkout price.');
+        if (!response.success || !response.data)
+          throw new Error('Unable to load the checkout price.');
         setPassQuote(response.data);
       } catch (quoteError) {
-        setError(quoteError instanceof Error ? quoteError.message : 'Unable to load the checkout price.');
+        setError(
+          quoteError instanceof Error ? quoteError.message : 'Unable to load the checkout price.',
+        );
         return;
       } finally {
         setBusy(false);
@@ -220,7 +262,35 @@ export function StaffBookingQrScreen({ navigation }: Props) {
       setEvidenceBase64(`data:image/jpeg;base64,${processed.base64}`);
       setPhase('confirm');
     } catch (captureError) {
-      setError(captureError instanceof Error ? captureError.message : 'Unable to capture evidence.');
+      setError(
+        captureError instanceof Error ? captureError.message : 'Unable to capture evidence.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshMembership = async () => {
+    if (busy || resolving.current) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { response } = await resolveStaffParkingQr(qrPayload);
+      if (!response.success || !response.data || !isMembershipResolution(response.data))
+        throw new Error('Unable to refresh checkout details.');
+      setResolution(response.data);
+      setCashConfirmed(false);
+      if (!response.data.activeSessions.some((item) => item._id === selectedSessionId)) {
+        setSelectedSessionId(
+          response.data.activeSessions.length === 1 ? response.data.activeSessions[0]._id : '',
+        );
+        if (phase === 'confirm') {
+          setPhase('detail');
+          setError('The parking session changed. Select the current session.');
+        }
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to refresh checkout details.');
     } finally {
       setBusy(false);
     }
@@ -235,8 +305,17 @@ export function StaffBookingQrScreen({ navigation }: Props) {
       !evidenceBase64 ||
       !reason.trim() ||
       !idempotencyKey ||
-      busy
-    ) return;
+      busy ||
+      (selectedAction === 'CHECK_OUT' &&
+        membershipResolution &&
+        (!selectedSession?.checkoutQuote ||
+          selectedSession.checkoutError ||
+          (selectedSession.checkoutQuote.amountToPay > 0 &&
+            ((membershipPayment === 'cash' && !cashConfirmed) ||
+              (membershipPayment === 'wallet' &&
+                selectedSession.checkoutQuote.canUseWallet === false)))))
+    )
+      return;
 
     setBusy(true);
     setError('');
@@ -254,7 +333,9 @@ export function StaffBookingQrScreen({ navigation }: Props) {
           paymentMethod: selectedAction === 'CHECK_OUT' ? membershipPayment : undefined,
         });
         if (!response.success || response.requiresPayment) {
-          throw new Error('Checkout payment is not complete. Verify payment before confirming parking access.');
+          throw new Error(
+            'Checkout payment is not complete. Verify payment before confirming parking access.',
+          );
         }
       } else if (booking) {
         const response = await staffService.transitionBookingByQr(booking._id, commonPayload);
@@ -264,26 +345,50 @@ export function StaffBookingQrScreen({ navigation }: Props) {
           const floorId = typeof slot.floorId === 'object' ? slot.floorId?._id : slot.floorId;
           return `${floorId}:${slot.slotCode}` === selectedSlotKey;
         });
-        const floorId = typeof selectedSlot?.floorId === 'object'
-          ? selectedSlot.floorId?._id
-          : selectedSlot?.floorId;
-        const response = await staffService.transitionMembershipByQr(membershipResolution.membership._id, {
-          ...commonPayload,
-          entitlementId:
-            selectedAction === 'CHECK_IN' ? selectedSlot?.entitlementId : undefined,
-          vehicleId: selectedAction === 'CHECK_IN' ? selectedVehicleId : undefined,
-          floorId: selectedAction === 'CHECK_IN' ? floorId : undefined,
-          parkingSlot: selectedAction === 'CHECK_IN' ? selectedSlot?.slotCode : undefined,
-          sessionId: selectedAction === 'CHECK_OUT' ? selectedSessionId : undefined,
-          paymentMethod: selectedAction === 'CHECK_OUT' ? membershipPayment : undefined,
-          expectedAmount: selectedAction === 'CHECK_OUT' ? selectedSession?.checkoutQuote?.amountToPay : undefined,
-        });
+        const floorId =
+          typeof selectedSlot?.floorId === 'object'
+            ? selectedSlot.floorId?._id
+            : selectedSlot?.floorId;
+        const response = await staffService.transitionMembershipByQr(
+          membershipResolution.membership._id,
+          {
+            ...commonPayload,
+            entitlementId: selectedAction === 'CHECK_IN' ? selectedSlot?.entitlementId : undefined,
+            vehicleId: selectedAction === 'CHECK_IN' ? selectedVehicleId : undefined,
+            floorId: selectedAction === 'CHECK_IN' ? floorId : undefined,
+            parkingSlot: selectedAction === 'CHECK_IN' ? selectedSlot?.slotCode : undefined,
+            sessionId: selectedAction === 'CHECK_OUT' ? selectedSessionId : undefined,
+            paymentMethod: selectedAction === 'CHECK_OUT' ? membershipPayment : undefined,
+            expectedAmount:
+              selectedAction === 'CHECK_OUT'
+                ? selectedSession?.checkoutQuote?.amountToPay
+                : undefined,
+          },
+        );
         if (!response.success) throw new Error('Unable to update parking access.');
       }
       setPhase('success');
     } catch (transitionError) {
-      const quote = (transitionError as { data?: { data?: { pricingBreakdown?: NonNullable<typeof selectedSession>['checkoutQuote'] } } }).data?.data?.pricingBreakdown;
-      if (quote && isMembershipResolution(resolution)) setResolution({ ...resolution, activeSessions: resolution.activeSessions.map((item) => item._id === selectedSessionId ? { ...item, checkoutQuote: quote } : item) });
+      const failure = transitionError as {
+        code?: string;
+        data?: {
+          data?: { pricingBreakdown?: NonNullable<typeof selectedSession>['checkoutQuote'] };
+        };
+      };
+      if (
+        failure.data?.data?.pricingBreakdown ||
+        failure.code === 'VIOLATION_VERIFICATION_REQUIRED'
+      ) {
+        setCashConfirmed(false);
+        if (isMembershipResolution(resolution)) {
+          const refreshed = await resolveStaffParkingQr(qrPayload).catch(() => null);
+          if (
+            refreshed?.response.success &&
+            isMembershipResolution(refreshed.response.data || null)
+          )
+            setResolution(refreshed.response.data as StaffMembershipQrResolution);
+        }
+      }
       setError(
         transitionError instanceof Error
           ? transitionError.message
@@ -304,10 +409,10 @@ export function StaffBookingQrScreen({ navigation }: Props) {
   const selectedSession = membershipResolution?.activeSessions.find(
     (session) => session._id === selectedSessionId,
   );
-  const stickyBottom = Math.max(tabBarHeight, 76);
+  const stickyBottom = 0;
   const stickyPaddingBottom = Math.max(insets.bottom, SPACING.sm);
   const shutterBottom = Math.max(insets.bottom + 18, 26);
-  const stickyContentPadding = stickyBottom + stickyPaddingBottom + 132;
+  const stickyContentPadding = stickyBottom + stickyPaddingBottom + 180;
   const shutterContentPadding = shutterBottom + 132;
 
   if (permission?.granted === false) {
@@ -315,15 +420,22 @@ export function StaffBookingQrScreen({ navigation }: Props) {
       <SafeAreaView style={styles.safe}>
         <StaffHeader
           eyebrow="Verification"
-          title={translateUi("Parking QR")}
-          onBack={() => navigation.goBack()}
-          right={<StatusBadge label={translateUi("Blocked")} tone="danger" />}
+          title={translateUi('Parking QR')}
+          onBack={() => {
+            if (!busy) navigation.goBack();
+          }}
+          right={<StatusBadge label={translateUi('Blocked')} tone="danger" />}
         />
         <View style={styles.center}>
           <Ionicons name="camera-outline" size={42} color={COLORS.error} />
-          <Text style={styles.title}>{translateUi("Camera permission required")}</Text>
-          <Text style={styles.helper}>{translateUi("Camera access is required for QR scanning and vehicle evidence.")}</Text>
-          <ActionButton label={translateUi("Open settings")} onPress={() => Linking.openSettings()} />
+          <Text style={styles.title}>{translateUi('Camera permission required')}</Text>
+          <Text style={styles.helper}>
+            {translateUi('Camera access is required for QR scanning and vehicle evidence.')}
+          </Text>
+          <ActionButton
+            label={translateUi('Open settings')}
+            onPress={() => Linking.openSettings()}
+          />
         </View>
       </SafeAreaView>
     );
@@ -334,11 +446,27 @@ export function StaffBookingQrScreen({ navigation }: Props) {
       <StatusBar barStyle="light-content" />
       <StaffHeader
         eyebrow="Verification"
-        title={translateUi("Parking QR")}
+        title={translateUi('Parking QR')}
         onBack={() => navigation.goBack()}
-        right={<StatusBadge label={phase === 'scan' ? 'Scan' : phase} tone={phase === 'success' ? 'success' : phase === 'confirm' ? 'warning' : 'info'} />}
+        right={
+          <StatusBadge
+            label={translateUi(
+              phase === 'scan'
+                ? 'Scan QR'
+                : phase === 'detail'
+                  ? 'Review'
+                  : phase === 'capture'
+                    ? 'Photo'
+                    : phase === 'success'
+                      ? 'Done'
+                      : 'Confirm',
+            )}
+            tone={phase === 'success' ? 'success' : phase === 'confirm' ? 'warning' : 'info'}
+          />
+        }
       />
 
+      {phase !== 'success' && <QrProgress phase={phase} />}
       {phase === 'scan' ? (
         <>
           <View style={[styles.scanContent, { paddingBottom: shutterContentPadding }]}>
@@ -356,7 +484,7 @@ export function StaffBookingQrScreen({ navigation }: Props) {
               )}
               <View pointerEvents="none" style={styles.viewfinder} />
             </View>
-            <Text style={styles.scanHint}>{translateUi("Align QR inside frame")}</Text>
+            <Text style={styles.scanHint}>{translateUi('Align QR inside frame')}</Text>
             {busy ? <ActivityIndicator color={COLORS.staffBlue} /> : null}
             {error ? <ErrorMessage message={translateUi(error)} /> : null}
           </View>
@@ -371,8 +499,19 @@ export function StaffBookingQrScreen({ navigation }: Props) {
       ) : null}
 
       {phase === 'detail' && booking ? (
-        <ScrollView contentContainerStyle={styles.content}>
-          <StatusStrip icon="shield-checkmark-outline" label={translateUi("Step 2")} value="Verify booking" tone="success" />
+        <ScrollView
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: Math.max(tabBarHeight, 76) + 110 },
+          ]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <StatusStrip
+            icon="shield-checkmark-outline"
+            label={translateUi('Step 2')}
+            value={translateUi('Verify booking')}
+            tone="success"
+          />
           <View style={styles.bookingCard}>
             <View style={styles.statusRow}>
               <Text style={styles.plate}>{booking.licensePlate}</Text>
@@ -380,17 +519,17 @@ export function StaffBookingQrScreen({ navigation }: Props) {
                 <Text style={styles.statusText}>{booking.status}</Text>
               </View>
             </View>
-            <DetailRow label={translateUi("Booking")} value={booking._id} />
+            <DetailRow label={translateUi('Booking')} value={booking._id} />
             <DetailRow
-              label={translateUi("Customer")}
+              label={translateUi('Customer')}
               value={booking.userId?.fullName || booking.userId?.email || 'Customer'}
             />
             <DetailRow
-              label={translateUi("Parking space")}
+              label={translateUi('Parking space')}
               value={`${typeof booking.floorId === 'object' ? booking.floorId.name || 'Floor' : 'Floor'} / ${booking.parkingSlot}`}
             />
             <DetailRow
-              label={translateUi("Schedule")}
+              label={translateUi('Schedule')}
               value={`${new Date(booking.scheduledStart).toLocaleString()} - ${new Date(booking.scheduledEnd).toLocaleString()}`}
             />
           </View>
@@ -403,27 +542,39 @@ export function StaffBookingQrScreen({ navigation }: Props) {
             />
           ))}
           {bookingResolution?.allowedActions.length === 0 ? (
-            <ErrorMessage message={translateUi("No manual action is allowed for this booking status.")} />
+            <ErrorMessage
+              message={translateUi('No manual action is allowed for this booking status.')}
+            />
           ) : null}
           {error ? <ErrorMessage message={translateUi(error)} /> : null}
-          <ActionButton label={translateUi("Scan another QR")} secondary onPress={reset} />
+          <ActionButton
+            label={translateUi('Scan another QR')}
+            secondary
+            disabled={busy}
+            onPress={reset}
+          />
         </ScrollView>
       ) : null}
 
       {phase === 'detail' && membershipResolution ? (
         <ScrollView contentContainerStyle={styles.content}>
-          <StatusStrip icon="diamond-outline" label={translateUi("Step 2")} value="Select vehicle or session" tone="success" />
+          <StatusStrip
+            icon="diamond-outline"
+            label={translateUi('Step 2')}
+            value={translateUi('Select vehicle or session')}
+            tone="success"
+          />
           <View style={styles.bookingCard}>
             <View style={styles.statusRow}>
               <Text style={styles.membershipTitle}>
-                {membershipResolution.membership.ticketPackage?.name || translateUi("Membership")}
+                {membershipResolution.membership.ticketPackage?.name || translateUi('Membership')}
               </Text>
               <View style={styles.statusPill}>
                 <Text style={styles.statusText}>{membershipResolution.membership.status}</Text>
               </View>
             </View>
             <DetailRow
-              label={translateUi("Customer")}
+              label={translateUi('Customer')}
               value={
                 membershipResolution.membership.user?.username ||
                 membershipResolution.membership.user?.email ||
@@ -431,27 +582,30 @@ export function StaffBookingQrScreen({ navigation }: Props) {
               }
             />
             <DetailRow
-              label={translateUi("Valid until")}
+              label={translateUi('Valid until')}
               value={new Date(membershipResolution.membership.expireAt).toLocaleString()}
             />
           </View>
 
           {membershipResolution.allowedActions.includes('CHECK_IN') ? (
             <>
-              <Text style={styles.sectionLabel}>{translateUi("Vehicle for check-in")}</Text>
+              <Text style={styles.sectionLabel}>{translateUi('Vehicle for check-in')}</Text>
               {membershipResolution.vehicles.map((vehicle) => (
                 <SelectionCard
                   key={vehicle._id}
                   selected={selectedVehicleId === vehicle._id}
                   title={vehicle.licensePlate}
-                  subtitle={[vehicle.brand, vehicle.model, vehicle.color].filter(Boolean).join(' / ')}
+                  subtitle={[vehicle.brand, vehicle.model, vehicle.color]
+                    .filter(Boolean)
+                    .join(' / ')}
                   onPress={() => setSelectedVehicleId(vehicle._id)}
                 />
               ))}
-              <Text style={styles.sectionLabel}>{translateUi("Reserved parking space")}</Text>
+              <Text style={styles.sectionLabel}>{translateUi('Reserved parking space')}</Text>
               {membershipResolution.membership.slots?.map((slot) => {
                 const floor = typeof slot.floorId === 'object' ? slot.floorId : null;
-                const floorId = floor?._id || (typeof slot.floorId === 'string' ? slot.floorId : '');
+                const floorId =
+                  floor?._id || (typeof slot.floorId === 'string' ? slot.floorId : '');
                 const key = `${floorId}:${slot.slotCode}`;
                 return (
                   <SelectionCard
@@ -459,21 +613,37 @@ export function StaffBookingQrScreen({ navigation }: Props) {
                     selected={selectedSlotKey === key}
                     title={slot.slotCode}
                     subtitle={floor?.name || `Floor ${floor?.floorNumber || ''}`.trim()}
-                    onPress={() => { setSelectedSlotKey(key); if (slot.vehicleId) setSelectedVehicleId(slot.vehicleId); }}
+                    onPress={() => {
+                      setSelectedSlotKey(key);
+                      if (slot.vehicleId) setSelectedVehicleId(slot.vehicleId);
+                    }}
                   />
                 );
               })}
               <ActionButton
-                disabled={busy}
+                disabled={busy || !selectedVehicleId || !selectedSlotKey}
                 label={actionLabel('CHECK_IN')}
                 onPress={() => void startEvidenceCapture('CHECK_IN')}
               />
             </>
           ) : null}
 
+          <MembershipCheckoutNotice
+            session={selectedSession}
+            busy={busy}
+            onRefresh={() => void refreshMembership()}
+            onReview={() =>
+              navigation.navigate(
+                'ParkingOperations',
+                selectedSession?.checkoutLogId
+                  ? { logId: selectedSession.checkoutLogId }
+                  : undefined,
+              )
+            }
+          />
           {membershipResolution.allowedActions.includes('CHECK_OUT') ? (
             <>
-              <Text style={styles.sectionLabel}>{translateUi("Active session for check-out")}</Text>
+              <Text style={styles.sectionLabel}>{translateUi('Active session for check-out')}</Text>
               {membershipResolution.activeSessions.map((session) => (
                 <SelectionCard
                   key={session._id}
@@ -484,7 +654,12 @@ export function StaffBookingQrScreen({ navigation }: Props) {
                 />
               ))}
               <ActionButton
-                disabled={busy}
+                disabled={
+                  busy ||
+                  !selectedSessionId ||
+                  !selectedSession?.checkoutQuote ||
+                  Boolean(selectedSession?.checkoutError)
+                }
                 label={actionLabel('CHECK_OUT')}
                 onPress={() => void startEvidenceCapture('CHECK_OUT')}
               />
@@ -492,10 +667,17 @@ export function StaffBookingQrScreen({ navigation }: Props) {
           ) : null}
 
           {membershipResolution.allowedActions.length === 0 ? (
-            <ErrorMessage message={translateUi("No manual action is available for this membership.")} />
+            <ErrorMessage
+              message={translateUi('No manual action is available for this membership.')}
+            />
           ) : null}
           {error ? <ErrorMessage message={translateUi(error)} /> : null}
-          <ActionButton label={translateUi("Scan another QR")} secondary onPress={reset} />
+          <ActionButton
+            label={translateUi('Scan another QR')}
+            secondary
+            disabled={busy}
+            onPress={reset}
+          />
         </ScrollView>
       ) : null}
 
@@ -504,19 +686,42 @@ export function StaffBookingQrScreen({ navigation }: Props) {
           <Text style={styles.plate}>{passResolution.licensePlate}</Text>
           <DetailRow label="Parking space" value={passResolution.session?.parkingSlot || '—'} />
           {passResolution.allowedActions.map((action) => (
-            <ActionButton key={action} disabled={busy} label={actionLabel(action)} onPress={() => void startEvidenceCapture(action)} />
+            <ActionButton
+              key={action}
+              disabled={busy}
+              label={actionLabel(action)}
+              onPress={() => void startEvidenceCapture(action)}
+            />
           ))}
-          {!passResolution.allowedActions.length ? <ErrorMessage message="No action is available for this parking pass." /> : null}
+          {!passResolution.allowedActions.length ? (
+            <ErrorMessage message="No action is available for this parking pass." />
+          ) : null}
           {error ? <ErrorMessage message={translateUi(error)} /> : null}
-          <ActionButton label={translateUi('Scan another QR')} secondary onPress={reset} />
+          <ActionButton
+            label={translateUi('Scan another QR')}
+            secondary
+            disabled={busy}
+            onPress={reset}
+          />
         </ScrollView>
       ) : null}
 
       {phase === 'capture' ? (
         <>
-          <ScrollView contentContainerStyle={[styles.content, { paddingBottom: shutterContentPadding }]}>
-            <StatusStrip icon="camera-outline" label={translateUi("Step 3")} value="Capture vehicle license plate" tone="warning" />
-            <Text style={styles.helper}>{translateUi('Chụp rõ biển số xe để đối chiếu trước khi xác nhận. Cổng chỉ mở sau khi check-in/check-out thành công.')}</Text>
+          <ScrollView
+            contentContainerStyle={[styles.content, { paddingBottom: shutterContentPadding }]}
+          >
+            <StatusStrip
+              icon="camera-outline"
+              label={translateUi('Step 3')}
+              value={translateUi('Capture vehicle license plate')}
+              tone="warning"
+            />
+            <Text style={styles.helper}>
+              {translateUi(
+                'Chụp rõ biển số xe để đối chiếu trước khi xác nhận. Cổng chỉ mở sau khi check-in/check-out thành công.',
+              )}
+            </Text>
             <View style={styles.evidenceCamera}>
               {permission?.granted ? (
                 <CameraView ref={cameraRef} facing="back" style={StyleSheet.absoluteFill} />
@@ -525,11 +730,12 @@ export function StaffBookingQrScreen({ navigation }: Props) {
               )}
               <View pointerEvents="none" style={styles.plateGuide} />
             </View>
-            <Text style={styles.scanHint}>{translateUi("Keep plate readable")}</Text>
+            <Text style={styles.scanHint}>{translateUi('Keep plate readable')}</Text>
             {error ? <ErrorMessage message={translateUi(error)} /> : null}
           </ScrollView>
           <ShutterActionBar bottom={shutterBottom}>
             <CameraShutterControl
+              accessibilityLabel="Capture vehicle photo"
               disabled={busy}
               label={busy ? 'Capturing' : 'Capture'}
               onPress={() => void captureEvidence()}
@@ -541,51 +747,105 @@ export function StaffBookingQrScreen({ navigation }: Props) {
             onPress={() => setPhase('detail')}
             style={[styles.floatingBackAction, { bottom: shutterBottom + 108 }]}
           >
-            <Text style={styles.shutterTextActionLabel}>{translateUi("Back to details")}</Text>
+            <Text style={styles.shutterTextActionLabel}>{translateUi('Back to details')}</Text>
           </TouchableOpacity>
         </>
       ) : null}
 
-      {phase === 'confirm' && (booking || membershipResolution || passResolution) && selectedAction ? (
+      {phase === 'confirm' &&
+      (booking || membershipResolution || passResolution) &&
+      selectedAction ? (
         <>
-          <ScrollView contentContainerStyle={[styles.content, { paddingBottom: stickyContentPadding }]}>
-            <StatusStrip icon="checkmark-done-outline" label={translateUi("Final step")} value="Confirm transition" tone="warning" />
-            <Image source={{ uri: evidenceUri }} style={styles.preview} />
-            <Text style={styles.title}>{translateUi("Confirm")}{" "}{actionLabel(selectedAction).toLowerCase()}</Text>
+          <ScrollView
+            automaticallyAdjustKeyboardInsets
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            contentContainerStyle={[styles.content, { paddingBottom: stickyContentPadding }]}
+          >
+            <StatusStrip
+              icon="checkmark-done-outline"
+              label={translateUi('Final step')}
+              value={translateUi('Confirm transition')}
+              tone="warning"
+            />
+            <Text style={styles.sectionLabel}>{translateUi('Vehicle evidence')}</Text>
+            <Image
+              source={{ uri: evidenceUri }}
+              style={styles.preview}
+              resizeMode="contain"
+              accessibilityLabel={translateUi('Vehicle evidence')}
+            />
+            <Text style={styles.title}>
+              {translateUi(
+                selectedAction === 'CHECK_IN'
+                  ? 'Confirm vehicle check-in'
+                  : 'Confirm vehicle check-out',
+              )}
+            </Text>
             <Text style={styles.helper}>
               {booking
                 ? `${booking.licensePlate} / ${booking.parkingSlot}`
                 : passResolution
                   ? `${passResolution.licensePlate} / ${passResolution.session?.parkingSlot || 'Parking space'}`
-                : selectedAction === 'CHECK_IN'
-                  ? `${selectedVehicle?.licensePlate || 'Vehicle'} / ${selectedSlotKey.split(':')[1] || 'Parking space'}`
-                  : `${selectedSession?.licensePlate || 'Vehicle'} / ${selectedSession?.parkingSlot || 'Parking space'}`}
+                  : selectedAction === 'CHECK_IN'
+                    ? `${selectedVehicle?.licensePlate || 'Vehicle'} / ${selectedSlotKey.split(':')[1] || 'Parking space'}`
+                    : `${selectedSession?.licensePlate || 'Vehicle'} / ${selectedSession?.parkingSlot || 'Parking space'}`}
             </Text>
-            <Text style={styles.inputLabel}>{translateUi("Override reason")}</Text>
             {selectedAction === 'CHECK_OUT' && passQuote ? (
               <View style={styles.bookingCard}>
-                <DetailRow label="Amount due" value={`${passQuote.amountToPay.toLocaleString()} VND`} />
-                <DetailRow label="Refund" value={`${passQuote.refundAmount?.toLocaleString() || 0} VND`} />
-                <SelectionCard title="Pay from customer wallet" selected={membershipPayment === 'wallet'} onPress={() => setMembershipPayment('wallet')} />
-                <SelectionCard title="Confirm cash received" selected={membershipPayment === 'cash'} onPress={() => setMembershipPayment('cash')} />
+                <DetailRow
+                  label="Amount due"
+                  value={`${passQuote.amountToPay.toLocaleString()} VND`}
+                />
+                <DetailRow
+                  label="Refund"
+                  value={`${passQuote.refundAmount?.toLocaleString() || 0} VND`}
+                />
+                <SelectionCard
+                  title="Pay from customer wallet"
+                  selected={membershipPayment === 'wallet'}
+                  onPress={() => setMembershipPayment('wallet')}
+                />
+                <SelectionCard
+                  title="Confirm cash received"
+                  selected={membershipPayment === 'cash'}
+                  onPress={() => setMembershipPayment('cash')}
+                />
               </View>
             ) : null}
-            {selectedAction === 'CHECK_OUT' && selectedSession?.checkoutQuote && <View style={{ gap: 8, padding: 12, backgroundColor: '#10233f', borderRadius: 10 }}>
-              <Text style={{ color: '#fff', fontWeight: '700' }}>Package parking coverage</Text>
-              <Text style={{ color: '#fff' }}>Package: {selectedSession.checkoutQuote.packageName || 'Legacy parking package'}</Text>
-              <Text style={{ color: '#bfdbfe' }}>Service: {selectedSession.checkoutQuote.packageService === 'RESERVED_PAID' ? 'Reserved space: standard parking fees' : 'Reserved space: parking included while effective'}</Text>
-              <Text style={{ color: '#bfdbfe' }}>Payment status: Awaiting checkout settlement</Text>
-              <Text style={{ color: '#bfdbfe' }}>Covered: {selectedSession.checkoutQuote.coveredInterval ? `${new Date(selectedSession.checkoutQuote.coveredInterval.start).toLocaleString()} - ${new Date(selectedSession.checkoutQuote.coveredInterval.end).toLocaleString()}` : 'None'}</Text>
-              <Text style={{ color: '#bfdbfe' }}>Chargeable: {selectedSession.checkoutQuote.uncoveredInterval ? `${new Date(selectedSession.checkoutQuote.uncoveredInterval.start).toLocaleString()} - ${new Date(selectedSession.checkoutQuote.uncoveredInterval.end).toLocaleString()}` : 'None'}</Text>
-              <Text style={{ color: '#fff' }}>{translateUi("Amount due:")}{" "}{selectedSession.checkoutQuote.amountToPay.toLocaleString()} VND</Text>
-              {selectedSession.checkoutQuote.packageExpired && <Text style={{ color: '#bfdbfe' }}>The package has expired. Only chargeable time uses standard pricing blocks and caps.</Text>}
-              <Pressable accessibilityRole="radio" accessibilityState={{ checked: membershipPayment === 'wallet' }} onPress={() => setMembershipPayment('wallet')}><Text style={{ color: '#fff' }}>{membershipPayment === 'wallet' ? 'Selected: ' : ''}Pay from customer wallet</Text></Pressable>
-              <Pressable accessibilityRole="radio" accessibilityState={{ checked: membershipPayment === 'cash' }} onPress={() => setMembershipPayment('cash')}><Text style={{ color: '#fff' }}>{membershipPayment === 'cash' ? 'Selected: ' : ''}Confirm cash received</Text></Pressable>
-            </View>}
+            {selectedAction === 'CHECK_OUT' && selectedSession?.checkoutQuote && (
+              <StaffQrCheckoutSummary
+                quote={selectedSession.checkoutQuote}
+                method={membershipPayment}
+                disabled={busy}
+                cashConfirmed={cashConfirmed}
+                onCashConfirmed={setCashConfirmed}
+                onMethod={(method) => {
+                  setMembershipPayment(method);
+                  setCashConfirmed(false);
+                }}
+              />
+            )}
+            {membershipResolution && selectedAction === 'CHECK_OUT' && (
+              <MembershipCheckoutNotice
+                session={selectedSession}
+                busy={busy}
+                onRefresh={() => void refreshMembership()}
+                onReview={() =>
+                  navigation.navigate(
+                    'ParkingOperations',
+                    selectedSession?.checkoutLogId
+                      ? { logId: selectedSession.checkoutLogId }
+                      : undefined,
+                  )
+                }
+              />
+            )}
+            <Text style={styles.inputLabel}>{translateUi('Reason for manual access')}</Text>
             <TextInput
               maxLength={500}
               multiline
-              placeholder={translateUi("Why is staff performing this action?")}
+              placeholder={translateUi('Why is staff performing this action?')}
               placeholderTextColor={COLORS.textMuted}
               style={styles.input}
               value={reason}
@@ -595,11 +855,33 @@ export function StaffBookingQrScreen({ navigation }: Props) {
           </ScrollView>
           <StickyActionBar bottom={stickyBottom} paddingBottom={stickyPaddingBottom}>
             <ActionButton
-              disabled={busy || !reason.trim()}
-              label={busy ? 'Submitting...' : `Confirm ${actionLabel(selectedAction)}`}
+              disabled={
+                busy ||
+                !reason.trim() ||
+                (Boolean(membershipResolution) &&
+                  selectedAction === 'CHECK_OUT' &&
+                  (!selectedSession?.checkoutQuote ||
+                    Boolean(selectedSession.checkoutError) ||
+                    (selectedSession.checkoutQuote.amountToPay > 0 &&
+                      ((membershipPayment === 'cash' && !cashConfirmed) ||
+                        (membershipPayment === 'wallet' &&
+                          selectedSession.checkoutQuote.canUseWallet === false)))))
+              }
+              label={
+                busy
+                  ? 'Submitting...'
+                  : selectedAction === 'CHECK_IN'
+                    ? 'Confirm vehicle check-in'
+                    : 'Confirm vehicle check-out'
+              }
               onPress={() => void submitTransition()}
             />
-            <ActionButton label={translateUi("Retake photo")} secondary onPress={() => setPhase('capture')} />
+            <ActionButton
+              label={translateUi('Retake photo')}
+              secondary
+              disabled={busy}
+              onPress={() => setPhase('capture')}
+            />
           </StickyActionBar>
         </>
       ) : null}
@@ -609,13 +891,81 @@ export function StaffBookingQrScreen({ navigation }: Props) {
           <View style={styles.successIcon}>
             <Ionicons name="checkmark" size={42} color={COLORS.textInverse} />
           </View>
-          <Text style={styles.title}>{translateUi("Parking access updated")}</Text>
-          <Text style={styles.helper}>{translateUi("Evidence saved to the parking session.")}</Text>
-          <ActionButton label={translateUi("Scan another QR")} onPress={reset} />
-          <ActionButton label={translateUi("Back to bookings")} secondary onPress={() => navigation.navigate('Bookings')} />
+          <Text style={styles.title}>{translateUi('Parking access updated')}</Text>
+          <Text style={styles.helper}>{translateUi('Evidence saved to the parking session.')}</Text>
+          <ActionButton label={translateUi('Scan another QR')} onPress={reset} />
+          <ActionButton
+            label={translateUi('Back to management')}
+            secondary
+            onPress={() => navigation.navigate('ManagementHome')}
+          />
         </View>
       ) : null}
     </SafeAreaView>
+  );
+}
+
+function MembershipCheckoutNotice({
+  session,
+  busy,
+  onRefresh,
+  onReview,
+}: {
+  session?: StaffSession;
+  busy: boolean;
+  onRefresh: () => void;
+  onReview: () => void;
+}) {
+  const { t } = useLanguage();
+  if (!session) return null;
+  return (
+    <View style={{ gap: 10 }}>
+      {!!session.checkoutError && (
+        <View style={styles.errorBox}>
+          <Ionicons name="alert-circle-outline" size={20} color={COLORS.error} />
+          <Text style={styles.errorText}>{t(session.checkoutError)}</Text>
+        </View>
+      )}
+      {session.checkoutErrorCode === 'VIOLATION_VERIFICATION_REQUIRED' && (
+        <ActionButton disabled={busy} label="Review parking violation" onPress={onReview} />
+      )}
+      <ActionButton
+        disabled={busy}
+        label="Refresh checkout details"
+        secondary
+        onPress={onRefresh}
+      />
+    </View>
+  );
+}
+
+function QrProgress({ phase }: { phase: Phase }) {
+  const { t } = useLanguage();
+  const current = phase === 'scan' ? 0 : phase === 'detail' ? 1 : phase === 'capture' ? 2 : 3;
+  return (
+    <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 12 }}>
+      {['Scan QR', 'Review', 'Photo', 'Confirm'].map((label, index) => (
+        <View key={label} style={{ flex: 1, gap: 6 }}>
+          <View
+            style={{
+              height: 3,
+              borderRadius: 3,
+              backgroundColor:
+                index < current ? COLORS.success : index === current ? COLORS.gold : COLORS.border,
+            }}
+          />
+          <Text
+            style={{
+              color: index === current ? COLORS.goldLight : COLORS.textSecondary,
+              fontSize: 12,
+              fontWeight: index === current ? '700' : '400',
+            }}
+          >
+            {t(label)}
+          </Text>
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -624,7 +974,9 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.detailRow}>
       <Text style={styles.detailLabel}>{translateUi(label)}</Text>
-      <Text selectable style={styles.detailValue}>{value}</Text>
+      <Text selectable style={styles.detailValue}>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -652,17 +1004,23 @@ function SelectionCard({
   return (
     <TouchableOpacity
       activeOpacity={0.84}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
       onPress={onPress}
       style={[styles.selectionCard, selected && styles.selectionCardSelected]}
     >
       <View style={styles.selectionText}>
         <Text style={styles.selectionTitle}>{title}</Text>
-        {subtitle ? <Text numberOfLines={1} style={styles.selectionSubtitle}>{subtitle}</Text> : null}
+        {subtitle ? (
+          <Text numberOfLines={1} style={styles.selectionSubtitle}>
+            {subtitle}
+          </Text>
+        ) : null}
       </View>
       <Ionicons
         name={selected ? 'checkmark-circle' : 'ellipse-outline'}
         size={23}
-        color={selected ? COLORS.staffBlue : COLORS.textMuted}
+        color={selected ? COLORS.gold : COLORS.textSecondary}
       />
     </TouchableOpacity>
   );
@@ -677,32 +1035,20 @@ function StickyActionBar({
   children: React.ReactNode;
   paddingBottom: number;
 }) {
-  return (
-    <View style={[styles.stickyActionBar, { bottom, paddingBottom }]}>
-      {children}
-    </View>
-  );
+  return <View style={[styles.stickyActionBar, { bottom, paddingBottom }]}>{children}</View>;
 }
 
-function ShutterActionBar({
-  bottom,
-  children,
-}: {
-  bottom: number;
-  children: React.ReactNode;
-}) {
-  return (
-    <View style={[styles.shutterActionBar, { bottom }]}>
-      {children}
-    </View>
-  );
+function ShutterActionBar({ bottom, children }: { bottom: number; children: React.ReactNode }) {
+  return <View style={[styles.shutterActionBar, { bottom }]}>{children}</View>;
 }
 
 function CameraShutterControl({
+  accessibilityLabel = 'Capture QR',
   disabled = false,
   label,
   onPress,
 }: {
+  accessibilityLabel?: string;
   disabled?: boolean;
   label: string;
   onPress: () => void;
@@ -742,9 +1088,11 @@ function CameraShutterControl({
 
   return (
     <View style={styles.shutterWrap}>
-      <Animated.View style={[styles.shutterAnimated, { opacity: disabled ? 0.5 : 1, transform: [{ scale }] }]}>
+      <Animated.View
+        style={[styles.shutterAnimated, { opacity: disabled ? 0.5 : 1, transform: [{ scale }] }]}
+      >
         <TouchableOpacity
-          accessibilityLabel={translateUi("Capture QR")}
+          accessibilityLabel={translateUi(accessibilityLabel)}
           accessibilityRole="button"
           activeOpacity={0.92}
           disabled={disabled}
@@ -755,7 +1103,10 @@ function CameraShutterControl({
         >
           <Animated.View
             pointerEvents="none"
-            style={[styles.shutterRipple, { opacity: rippleOpacity, transform: [{ scale: rippleScale }] }]}
+            style={[
+              styles.shutterRipple,
+              { opacity: rippleOpacity, transform: [{ scale: rippleScale }] },
+            ]}
           />
           <View style={styles.shutterInner}>
             <Ionicons name="camera-outline" size={26} color={COLORS.staffBlue} />
@@ -782,18 +1133,26 @@ function ActionButton({
   return (
     <TouchableOpacity
       activeOpacity={0.84}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.button, secondary && styles.buttonSecondary, disabled && styles.buttonDisabled]}
+      style={[
+        styles.button,
+        secondary && styles.buttonSecondary,
+        disabled && styles.buttonDisabled,
+      ]}
     >
-      <Text numberOfLines={1} style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>{translateUi(label)}</Text>
+      <Text numberOfLines={1} style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>
+        {translateUi(label)}
+      </Text>
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { backgroundColor: COLORS.background, flex: 1 },
-  content: { gap: SPACING.sm, padding: SPACING.md, paddingBottom: SPACING.xxl },
+  content: { gap: SPACING.md, padding: SPACING.md, paddingBottom: SPACING.xxl },
   scanContent: { gap: SPACING.sm, paddingHorizontal: SPACING.md, paddingTop: SPACING.sm },
   center: {
     alignItems: 'center',
@@ -894,8 +1253,8 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
   },
   selectionCardSelected: {
-    backgroundColor: 'rgba(96,180,255,0.1)',
-    borderColor: COLORS.staffBlue,
+    backgroundColor: COLORS.goldTint,
+    borderColor: COLORS.gold,
   },
   selectionText: { flex: 1, gap: SPACING.xs },
   selectionTitle: {
@@ -903,7 +1262,7 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.md,
     fontWeight: '800',
   },
-  selectionSubtitle: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs },
+  selectionSubtitle: { color: COLORS.textSecondary, fontSize: 14, lineHeight: 21 },
   statusPill: {
     backgroundColor: 'rgba(96,180,255,0.14)',
     borderColor: 'rgba(96,180,255,0.5)',
@@ -919,10 +1278,10 @@ const styles = StyleSheet.create({
     gap: SPACING.xs,
     paddingVertical: SPACING.sm,
   },
-  detailLabel: { color: COLORS.textMuted, fontSize: FONT_SIZES.xs },
+  detailLabel: { color: COLORS.textSecondary, fontSize: 13 },
   detailValue: { color: COLORS.textPrimary, fontSize: FONT_SIZES.sm, fontWeight: '600' },
   preview: {
-    aspectRatio: 4 / 3,
+    height: 170,
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
     width: '100%',
@@ -1046,7 +1405,7 @@ const styles = StyleSheet.create({
   },
   button: {
     alignItems: 'center',
-    backgroundColor: COLORS.staffBlue,
+    backgroundColor: COLORS.gold,
     borderRadius: RADIUS.md,
     justifyContent: 'center',
     minHeight: 50,

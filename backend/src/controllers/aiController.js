@@ -1243,6 +1243,7 @@ If isParkingLotScene is false:
       const transitTimeoutMs = Math.max(1, Number(process.env.TRANSIT_TIMEOUT_MINUTES) || 3) * 60 * 1000;
       const exitTimeoutMs = Math.max(1, Number(process.env.EXIT_TIMEOUT_MINUTES) || 3) * 60 * 1000;
 
+      await require('../services/parkingMonitorSourceService').assertScan(req.monitorScan);
       const pendingEarlyMoveWrites = [];
       const enrichedSlots = normalizedScannedSlots.map((slot) => {
         const slotCodeUpper = slot.slotCode?.toUpperCase();
@@ -1473,6 +1474,7 @@ If isParkingLotScene is false:
       // -------------------------------------------------------------
       try {
         if (targetFloorId) {
+          await require('../services/parkingMonitorSourceService').assertScan(req.monitorScan);
           const persistStartMs = Date.now();
           const slotMap = existingSlotMap;
 
@@ -1487,6 +1489,7 @@ If isParkingLotScene is false:
 
           const dbWritePromises = [];
           const violationSnapshotQueue = [];
+          const staffAlertLogIds = [];
 
           for (const scanned of enrichedSlots) {
             const codeUpper = scanned.slotCode?.toUpperCase();
@@ -1550,6 +1553,7 @@ If isParkingLotScene is false:
               // Match main's live alert without inventing a billable identity when OCR fails.
               if (newIsViolation && (newPlate || ['OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(newViolationType)) && (violChanged || violTypeChanged || plateChanged || occChanged)) {
                 const auditLogId = new mongoose.Types.ObjectId();
+                staffAlertLogIds.push(auditLogId);
                 dbWritePromises.push(SlotAuditLog.create({
                   _id: auditLogId,
                   slotId: slotDoc._id,
@@ -1645,6 +1649,8 @@ If isParkingLotScene is false:
 
           if (dbWritePromises.length > 0) {
             await Promise.all(dbWritePromises);
+            req.monitorPersisted = true;
+            await require('../services/staffParkingAlertService').notifyStaffParkingAlerts(req.app, staffAlertLogIds);
           }
           if (violationSnapshotQueue.length > 0) {
             scheduleViolationSnapshotUpload({
@@ -2336,6 +2342,24 @@ exports.getViolationLogs = async (req, res) => {
 // @route   GET /api/ai/violation-logs/:id/evidence
 // @desc    Lazy-load evidenceSnapshot & fullSnapshot for a single violation log
 // @access  Staff / Admin
+exports.getViolationLog = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id))
+      return res.status(400).json({ success: false, message: 'Invalid violation log ID' });
+    const log = await require('../models/SlotAuditLog').findOne({
+      ...violationLogFilter(), _id: req.params.id,
+    }).select('-fullSnapshot -evidenceSnapshot -evidencePublicId -fullSnapshotPublicId')
+      .populate('floorId', 'name floorNumber')
+      .populate('sessionId', 'status checkOutTime parkingSlot licensePlate').lean();
+    if (!log) return res.status(404).json({ success: false, message: 'Violation log not found' });
+    const lookup = await buildLiveParkingLookup({ logs: [log],
+      SlotModel: require('../models/Slot'), SessionModel: require('../models/Session') });
+    res.json({ success: true, data: enrichViolationLog(log, { ...lookup, plateViolationCounts: new Map() }) });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 exports.getViolationLogEvidence = async (req, res) => {
   try {
     const SlotAuditLog = require('../models/SlotAuditLog');

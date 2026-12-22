@@ -17,6 +17,8 @@ async function assertNoUnverifiedViolations(sessionId, session = null) {
     if (!charge || (q.tierMode === 'elapsed_time' && charge.status === 'PENDING' && !charge.checkoutReservation && q.tierIndex > (charge.tierIndex ?? -1))) {
       const error = fail('Parking violation awaiting staff verification. Confirm continued violation or record correction before checkout.');
       error.code = 'VIOLATION_VERIFICATION_REQUIRED';
+      error.logId = item.logId ? String(item.logId) : null;
+      error.incidentId = String(item._id);
       throw error;
     }
   }

@@ -3180,6 +3180,13 @@ exports.kioskCheckout = async (req, res, next) => {
     if (paymentMethod === 'wallet' && violationQuote.items.some(item => item.amount > 0 && item.amount < 1000)) {
       return res.status(400).json({ success: false, message: 'One percentage charge is below the wallet transaction minimum. Use bank payment or staff cash confirmation.' });
     }
+    if (req.membershipCheckoutAction && req.body.expectedAmount !== undefined
+      && Number(req.body.expectedAmount) !== Number(amountToPay)) {
+      return res.status(409).json({ success: false, code: 'MEMBERSHIP_CHECKOUT_REQUOTE_REQUIRED',
+        message: 'The checkout total changed. Review the refreshed parking and violation charges before confirming.',
+        data: { amountToPay, parkingAmountToPay, violationAmount: violationQuote.total, violationCharges: violationQuote.items, pricingBreakdown: pricing },
+      });
+    }
     if (!verifiedAttempt && !paidIntent && violationQuote.items.some(item => item.chargeType === 'percentage')
       && ((keepPaused === true || keepPaused === 'true') || req.body.expectedAmount !== undefined)
       && Number(req.body.expectedAmount) !== Number(amountToPay)) {
@@ -3998,6 +4005,10 @@ exports.kioskCheckout = async (req, res, next) => {
  */
 exports.getAllSessions = async (req, res, next) => {
   try {
+    if (['page', 'limit', 'range', 'date', 'status', 'search'].some(key => req.query[key] !== undefined)) {
+      res.set('Cache-Control', 'no-store');
+      return res.json(await require('../services/sessionListService').list(req.query));
+    }
     let query = Session.find().sort({ checkInTime: -1 });
     if (String(req.query.excludeImages || '').toLowerCase() === 'true') {
       query = query.select('-entryImage_url -exitImage_url');
@@ -4008,6 +4019,17 @@ exports.getAllSessions = async (req, res, next) => {
     console.error('Error getting sessions:', error);
     next(error);
   }
+};
+
+exports.getSessionById = async (req, res, next) => {
+  try {
+    if (!require('mongoose').isObjectIdOrHexString(req.params.id))
+      return res.status(400).json({ success: false, message: 'Invalid session ID.' });
+    const session = await Session.findById(req.params.id).populate('floorId', 'name floorNumber').lean();
+    if (!session) return res.status(404).json({ success: false, message: 'Parking session not found.' });
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, data: session });
+  } catch (error) { next(error); }
 };
 
 /**

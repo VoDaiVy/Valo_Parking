@@ -27,6 +27,7 @@ import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { formatCurrency } from '@/utils/formatters';
 import type { StaffSessionStackParamList } from './SessionListScreen';
 import { SessionActionsPanel } from '@/components/staff/SessionActionsPanel';
+import { staffService } from '@/services/api/staff';
 
 type Props = NativeStackScreenProps<StaffSessionStackParamList, 'SessionDetail'>;
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -165,6 +166,34 @@ function EvidenceRow({
 export const SessionDetailScreen = ({ navigation, route }: Props) => {
   const { t: translateUi } = useLanguage();
   const [session, setSession] = useState(route.params.session);
+  const [detailLoading, setDetailLoading] = useState(true);
+  const [detailError, setDetailError] = useState('');
+  const [detailRetry, setDetailRetry] = useState(0);
+  const sessionId = route.params.session._id;
+  useEffect(() => {
+    let active = true;
+    setDetailLoading(true);
+    setDetailError('');
+    void staffService
+      .getSession(sessionId)
+      .then((response) => {
+        if (!response.success || !response.data)
+          throw new Error(response.message || 'Unable to load parking session details.');
+        if (active) setSession(response.data);
+      })
+      .catch((cause) => {
+        if (active)
+          setDetailError(
+            cause instanceof Error ? cause.message : 'Unable to load parking session details.',
+          );
+      })
+      .finally(() => {
+        if (active) setDetailLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionId, detailRetry]);
   const tabBarHeight = useBottomTabBarHeight();
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
@@ -258,22 +287,29 @@ export const SessionDetailScreen = ({ navigation, route }: Props) => {
               </Text>
             </View>
           </View>
-          <View style={styles.evidenceColumns}>
-            <EvidenceRow
-              imageUrl={session.entryImage_url}
-              label={translateUi('Entry')}
-              meta={session.checkInTime ? format(checkIn, 'HH:mm:ss dd/MM/yyyy') : 'Not recorded'}
-              onPreview={setPreviewImage}
-              tone={COLORS.staffBlue}
+          {detailLoading ? (
+            <ActivityIndicator
+              accessibilityLabel={translateUi('Loading session details…')}
+              color={COLORS.gold}
             />
-            <EvidenceRow
-              imageUrl={session.exitImage_url}
-              label={translateUi('Exit')}
-              meta={checkOut ? format(checkOut, 'HH:mm:ss dd/MM/yyyy') : 'Not recorded'}
-              onPreview={setPreviewImage}
-              tone={COLORS.success}
-            />
-          </View>
+          ) : (
+            <View style={styles.evidenceColumns}>
+              <EvidenceRow
+                imageUrl={session.entryImage_url}
+                label={translateUi('Entry')}
+                meta={session.checkInTime ? format(checkIn, 'HH:mm:ss dd/MM/yyyy') : 'Not recorded'}
+                onPreview={setPreviewImage}
+                tone={COLORS.staffBlue}
+              />
+              <EvidenceRow
+                imageUrl={session.exitImage_url}
+                label={translateUi('Exit')}
+                meta={checkOut ? format(checkOut, 'HH:mm:ss dd/MM/yyyy') : 'Not recorded'}
+                onPreview={setPreviewImage}
+                tone={COLORS.success}
+              />
+            </View>
+          )}
         </FadeInView>
 
         <FadeInView delay={110} style={styles.section}>
@@ -333,7 +369,29 @@ export const SessionDetailScreen = ({ navigation, route }: Props) => {
           pricing={session.pricingBreakdown}
           paymentStatus={session.paymentStatus}
         />
-        <SessionActionsPanel session={session} onUpdated={setSession} />
+        {detailLoading && (
+          <ActivityIndicator
+            accessibilityLabel={translateUi('Loading session details…')}
+            color={COLORS.gold}
+          />
+        )}
+        {!!detailError && (
+          <View>
+            <Text accessibilityRole="alert" style={{ color: COLORS.warning }}>
+              {translateUi(detailError)}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setDetailRetry((value) => value + 1)}
+              style={{ paddingVertical: 14 }}
+            >
+              <Text>{translateUi('Retry')}</Text>
+            </Pressable>
+          </View>
+        )}
+        {!detailLoading && !detailError && (
+          <SessionActionsPanel session={session} onUpdated={setSession} />
+        )}
         <Text style={styles.idRef}>
           {translateUi('ID:')} {session._id}
         </Text>

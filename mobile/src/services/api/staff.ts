@@ -151,12 +151,22 @@ export interface TicketPackage {
 }
 
 export interface PackageParkingQuote {
-  packageName?: string; packageService?: string; amountToPay: number; packageExpired: boolean;
+  parkingAmountToPay?: number;
+  violationAmount?: number;
+  violationCharges?: { violationId: string; title: string; amount: number }[];
+  canUseWallet?: boolean;
+  packageName?: string;
+  packageService?: string;
+  amountToPay: number;
+  packageExpired: boolean;
   appliedEntitlement?: { expireAt: string };
-  coveredInterval: { start: string; end: string } | null; uncoveredInterval: { start: string; end: string } | null;
+  coveredInterval: { start: string; end: string } | null;
+  uncoveredInterval: { start: string; end: string } | null;
 }
 
 export interface StaffSession {
+  checkoutErrorCode?: string;
+  checkoutLogId?: string;
   checkoutError?: string;
   checkoutQuote?: PackageParkingQuote;
   pricingBreakdown?: PackageParkingQuote;
@@ -184,10 +194,24 @@ export interface StaffSession {
 }
 
 export const staffService = {
-  resolveParkingPass: (payload: string) => apiClient.post<APIResponse<StaffParkingPassResolution>>('/parking-passes/resolve', { payload }),
-  transitionParkingPass: (id: string, data: StaffBookingTransitionPayload & { paymentMethod?: string; checkoutAttemptId?: string; keepPaused?: boolean }) => apiClient.post<ParkingPassTransitionResult>(`/parking-passes/${id}/transition`, data),
-  quoteParkingPass: (id: string, payload: string) => apiClient.post<APIResponse<ParkingCheckoutQuote>>(`/parking-passes/${id}/checkout-quote`, { payload }),
-  checkParkingPayment: (orderCode: number, checkoutAttemptId: string) => apiClient.get<{ success: boolean; isPaid: boolean }>(`/sessions/check-payos/${orderCode}`, { params: { checkoutAttemptId } }),
+  resolveParkingPass: (payload: string) =>
+    apiClient.post<APIResponse<StaffParkingPassResolution>>('/parking-passes/resolve', { payload }),
+  transitionParkingPass: (
+    id: string,
+    data: StaffBookingTransitionPayload & {
+      paymentMethod?: string;
+      checkoutAttemptId?: string;
+      keepPaused?: boolean;
+    },
+  ) => apiClient.post<ParkingPassTransitionResult>(`/parking-passes/${id}/transition`, data),
+  quoteParkingPass: (id: string, payload: string) =>
+    apiClient.post<APIResponse<ParkingCheckoutQuote>>(`/parking-passes/${id}/checkout-quote`, {
+      payload,
+    }),
+  checkParkingPayment: (orderCode: number, checkoutAttemptId: string) =>
+    apiClient.get<{ success: boolean; isPaid: boolean }>(`/sessions/check-payos/${orderCode}`, {
+      params: { checkoutAttemptId },
+    }),
   getCustomers: () => apiClient.get<APIResponse<StaffCustomer[]>>('/staff/users'),
   updateCustomerStatus: (id: string, status: boolean) =>
     apiClient.put<APIResponse<StaffCustomer>>(`/staff/users/${id}/status`, { status }),
@@ -196,17 +220,18 @@ export const staffService = {
   getBookings: (params?: { date?: string; floorId?: string }) =>
     apiClient.get<APIResponse<StaffBooking[]>>('/bookings/all', { params }),
   resolveBookingQr: (payload: string) =>
-    apiClient.post<APIResponse<StaffBookingQrResolution>>('/staff/bookings/qr/resolve', { payload }),
+    apiClient.post<APIResponse<StaffBookingQrResolution>>('/staff/bookings/qr/resolve', {
+      payload,
+    }),
   transitionBookingByQr: (bookingId: string, data: StaffBookingTransitionPayload) =>
     apiClient.post<APIResponse<{ booking: StaffBooking }>>(
       `/staff/bookings/${bookingId}/transition`,
       data,
     ),
   resolveMembershipQr: (payload: string) =>
-    apiClient.post<APIResponse<StaffMembershipQrResolution>>(
-      '/staff/memberships/qr/resolve',
-      { payload },
-    ),
+    apiClient.post<APIResponse<StaffMembershipQrResolution>>('/staff/memberships/qr/resolve', {
+      payload,
+    }),
   transitionMembershipByQr: (credentialId: string, data: StaffMembershipTransitionPayload) =>
     apiClient.post<APIResponse<{ session: StaffSession }>>(
       `/staff/memberships/${credentialId}/transition`,
@@ -214,5 +239,20 @@ export const staffService = {
     ),
   getSubscriptions: () => apiClient.get<APIResponse<StaffSubscription[]>>('/subscriptions/all'),
   getTicketPackages: () => apiClient.get<APIResponse<TicketPackage[]>>('/ticket-packages'),
-  getSessions: () => apiClient.get<APIResponse<StaffSession[]>>('/sessions'),
+  getSessions: (params?: {
+    page: number;
+    limit: number;
+    range: 'today' | 'date' | 'all';
+    date?: string;
+    status?: string;
+    search?: string;
+  }) =>
+    apiClient.get<
+      APIResponse<StaffSession[]> & {
+        summary?: { active: number; completed: number; cancelled: number; total: number };
+        pagination?: { page: number; limit: number; total: number; pages: number };
+      }
+    >('/sessions', { params }),
+  getSession: (id: string) =>
+    apiClient.get<APIResponse<StaffSession>>(`/sessions/${encodeURIComponent(id)}`),
 };

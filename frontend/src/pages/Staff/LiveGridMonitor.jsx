@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { createMonitorRefreshQueue, parkingMonitorRequest } from '../../services/parkingMonitorService';
 import ParkingMapGrid from "../../components/ParkingMapGrid";
 import { getAllFloors, getFloorSlots } from "../../services/parkingFloorService";
 import { getActiveSessions } from "../../services/sessionService";
@@ -94,6 +95,8 @@ export default function LiveGridMonitor() {
   const currentUser = rawUser ? JSON.parse(rawUser) : null;
   const isAdmin = currentUser?.role === 'admin';
 
+  const [monitorSnapshot, setMonitorSnapshot] = useState(null);
+  const [runMonitorRefresh] = useState(createMonitorRefreshQueue);
   const [floors, setFloors] = useState([]);
   const [currentFloorId, setCurrentFloorId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -150,6 +153,14 @@ export default function LiveGridMonitor() {
 
   // Persistence: Merge DB-saved slot observations with fresh camera scans
   const aiSlotStatuses = useMemo(() => {
+    if (monitorSnapshot) return monitorSnapshot.slots.map(slot => ({
+      slotCode: slot.slotCode, floorId: slot.floorId, occupied: slot.physicallyOccupied,
+      plate: slot.observation.detectedPlate, detectedPlate: slot.observation.detectedPlate,
+      expectedSlot: slot.observation.expectedSlot || slot.assignment?.expectedSlot,
+      expectedPlate: slot.assignment?.licensePlate, isViolation: slot.observation.isViolation,
+      violationType: slot.observation.violationType, status: slot.observation.violationType || (slot.physicallyOccupied ? 'OCCUPIED_VALID' : 'EMPTY'),
+      sessionId: slot.session?._id, lastScannedAt: slot.observation.observedAt,
+    }));
     const dbStatuses = (dbSlots || [])
       .filter((s) => (
         s.aiObservation && (
@@ -207,7 +218,7 @@ export default function LiveGridMonitor() {
     });
 
     return Array.from(map.values());
-  }, [dbSlots, floorAiStatusesMap]);
+  }, [dbSlots, floorAiStatusesMap, monitorSnapshot]);
 
   useEffect(() => {
     document.body.classList.add("bg-[#080808]");
@@ -228,8 +239,19 @@ export default function LiveGridMonitor() {
   }, []);
 
   const fetchLiveStatus = useCallback(async (isInitial = false) => {
+    return runMonitorRefresh(async () => {
     if (isInitial) setLoading(true);
     try {
+      let shared = null;
+      try { shared = await parkingMonitorRequest(); } catch (error) { if (error.status !== 503) throw error; }
+      if (shared) {
+        setMonitorSnapshot(shared); setFloors(shared.floors); setDbSlots(shared.dbSlots); setActiveSessions(shared.sessions);
+        setAvailableSlots(shared.slots.filter(s => s.operationalStatus === "available").map(s => ({ floorId: s.floorId, slotCode: s.slotCode })));
+        setActiveHolds(shared.slots.filter(s => s.hold).map(s => ({ ...s.hold, floorId: s.floorId, slotCode: s.slotCode })));
+        setActiveBookings(shared.slots.filter(s => s.booking).map(s => ({ ...s.booking, floorId: s.floorId, parkingSlot: s.slotCode })));
+        setLiveDataAvailable(true); setLiveDataError(''); return;
+      }
+      setMonitorSnapshot(null);
       const floorsRes = await getAllFloors();
       const floorsState = getRequiredSourcesAvailability([{ name: 'Floors', response: floorsRes }]);
       if (!floorsState.isAvailable) {
@@ -279,7 +301,8 @@ export default function LiveGridMonitor() {
     } finally {
       if (isInitial) setLoading(false);
     }
-  }, [invalidateLiveData]);
+    });
+  }, [invalidateLiveData, runMonitorRefresh]);
 
   useEffect(() => {
     const timerId = window.setTimeout(() => {
@@ -331,10 +354,14 @@ export default function LiveGridMonitor() {
     socket.on('booking:hold_created', handleHoldCreated);
     socket.on('booking:hold_released', handleHoldReleased);
     socket.on('parking:slots_updated', handleSlotsUpdated);
+    socket.on('parking-monitor:updated', handleSlotsUpdated);
+    socket.on('connect', handleSlotsUpdated);
     return () => {
       socket.off('booking:hold_created', handleHoldCreated);
       socket.off('booking:hold_released', handleHoldReleased);
       socket.off('parking:slots_updated', handleSlotsUpdated);
+      socket.off('parking-monitor:updated', handleSlotsUpdated);
+      socket.off('connect', handleSlotsUpdated);
     };
   }, [socket, fetchLiveStatus]);
 
@@ -549,6 +576,54 @@ export default function LiveGridMonitor() {
     }
   }, [selectedSlot?.id, selectedSlot?.floorId]);
 
+  // Contact and reservation details stay lazy; the shared snapshot contains no contact PII.
+  const usingSharedMonitor = Boolean(monitorSnapshot);
+  const evidenceFloorId = selectedViolation?.floorId;
+  const evidenceSlotCode = selectedViolation?.slotCode;
+  const evidencePlate = selectedViolation?.detectedPlate;
+  useEffect(() => {
+    if (!usingSharedMonitor || !evidenceFloorId || !evidenceSlotCode) return;
+    let active = true;
+    const floorId = evidenceFloorId, slotCode = evidenceSlotCode, detectedPlate = evidencePlate;
+    const normalize = value => String(value || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    getFloorSlots(floorId).then(response => {
+      if (!active || !response.ok || !response.data?.success) return;
+      const row = response.data.data.find(slot => normalize(slot.slotNumber) === normalize(slotCode));
+      const observation = row?.aiObservation;
+      if (!observation || normalize(observation.detectedPlate) !== normalize(detectedPlate)) return;
+      setSelectedViolation(previous => previous?.floorId === floorId && previous?.slotCode === slotCode
+        ? { ...previous, evidenceSnapshot: observation.evidenceSnapshot,
+            fullSnapshot: observation.fullSnapshot, violationMessage: observation.violationMessage }
+        : previous);
+    }).catch(error => { if (active) toast.error(error.message || 'Unable to load camera evidence.'); });
+    return () => { active = false; };
+  }, [usingSharedMonitor, evidenceFloorId, evidenceSlotCode, evidencePlate]);
+  useEffect(() => {
+    if (!usingSharedMonitor || !selectedSlot?.id || !selectedSlot?.floorId) return;
+    let active = true;
+    const slotCode = selectedSlot.id, floorId = selectedSlot.floorId, sessionId = selectedSlot.session?._id;
+    Promise.allSettled([
+      getFloorSlots(floorId), getActiveHolds(), getActiveMapBookings(),
+      sessionId ? parkingMonitorRequest('/sessions/' + encodeURIComponent(sessionId)) : Promise.resolve(null),
+    ]).then(results => {
+      if (!active) return;
+      const unwrap = result => result.status === 'fulfilled' && result.value?.ok && result.value.data?.success ? result.value.data.data : null;
+      const floorRows = unwrap(results[0]), holds = unwrap(results[1]), bookings = unwrap(results[2]);
+      const ownerDetails = results[3].status === 'fulfilled' ? results[3].value : null;
+      setSelectedSlot(previous => {
+        if (!previous || previous.id !== slotCode || previous.floorId !== floorId) return previous;
+        return { ...previous,
+          ...(ownerDetails ? { session: { ...ownerDetails.session, account: { fullName: ownerDetails.owner.name, email: ownerDetails.owner.email } } } : {}),
+          contextDbSlot: floorRows?.find(slot => String(slot.slotNumber).toUpperCase() === String(slotCode).toUpperCase()),
+          holdInfo: holds?.find(hold => String(hold.floorId) === String(floorId) && String(hold.slotCode).toUpperCase() === String(slotCode).toUpperCase()) || previous.holdInfo,
+          booking: bookings?.find(booking => String(booking.floorId) === String(floorId) && String(booking.parkingSlot).toUpperCase() === String(slotCode).toUpperCase()) || previous.booking,
+          detailError: results.some(result => result.status === 'rejected') || !floorRows || !holds || !bookings,
+        };
+      });
+    });
+    return () => { active = false; };
+  }, [usingSharedMonitor, selectedSlot?.id, selectedSlot?.floorId, selectedSlot?.session?._id]);
+
   // Handle slot click from 3D map
   const handleSlotClick = (clickedItem) => {
     if (clickedItem?.isWrongSlot) {
@@ -744,6 +819,7 @@ export default function LiveGridMonitor() {
       <div className="flex-1 overflow-hidden relative">
         {liveDataAvailable ? (
           <ParkingMapGrid
+            monitorSlots={monitorSnapshot?.slots}
             floors={floors}
             currentFloorId={currentFloorId}
             onFloorSelect={setCurrentFloorId}
@@ -812,8 +888,9 @@ export default function LiveGridMonitor() {
             {/* Tab 1: Current Slot Details */}
             {slotTab === 'details' && (
               <div className="mb-4 flex-1 overflow-y-auto pr-2 space-y-4">
+                {selectedSlot.detailError && <p role="alert" className="text-sm text-amber-300">Some contact or reservation details could not load. Reopen this space to retry.</p>}
                 {(() => {
-                  const dbSlotInfo = dbSlots.find(s => s.slotNumber === selectedSlot.id && (s.floorID === selectedSlot.floorId || s.floorID?._id === selectedSlot.floorId));
+                  const dbSlotInfo = selectedSlot.contextDbSlot || dbSlots.find(s => s.slotNumber === selectedSlot.id && (s.floorID === selectedSlot.floorId || s.floorID?._id === selectedSlot.floorId));
                   const isMaintenance = dbSlotInfo?.status === 'maintenance';
                   const aiObs = dbSlotInfo?.aiObservation;
                   const obsVType = aiObs?.violationType || selectedSlot.aiStatus?.violationType || null;

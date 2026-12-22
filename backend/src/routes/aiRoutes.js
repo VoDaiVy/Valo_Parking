@@ -9,6 +9,7 @@ const {
   autoDetectSlotGrid,
   downloadArucoMarkersSheet,
   getViolationLogs,
+  getViolationLog,
   getViolationLogEvidence,
   getSlotLogs,
   resolveViolation,
@@ -60,7 +61,7 @@ router.post('/resolve-unclear-plate', resolveUnclearPlate);
 // @route   POST /api/ai/scan-slots
 // @desc    Scan parking slots status & plates from live camera ROI
 // @access  Public / Staff
-router.post('/scan-slots', protect, authorize('staff', 'admin'), scanParkingSlots);
+router.post('/scan-slots', protect, authorize('staff', 'admin'), require('../middlewares/parkingMonitorScanMiddleware'), scanParkingSlots);
 
 // @route   POST /api/ai/auto-detect-grid
 // @desc    Auto-detect diorama grid ROI coordinates for parking slots
@@ -76,6 +77,7 @@ router.get('/aruco-markers-sheet', protect, authorize('staff', 'admin'), downloa
 // @desc    Get global parking lot violation logs
 // @access  Public / Staff
 router.get('/violation-logs', protect, authorize('staff', 'admin'), getViolationLogs);
+router.get('/violation-logs/:id', protect, authorize('staff', 'admin'), getViolationLog);
 router.get('/violation-logs/:id/recipient', protect, authorize('staff', 'admin'), violationNotificationController.getRecipient);
 router.post('/violation-logs/:id/notify', protect, authorize('staff', 'admin'), violationNotificationController.notify);
 

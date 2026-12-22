@@ -186,14 +186,21 @@ exports.resolveMembershipQr = async (req, res, next) => {
         type: 'SUBSCRIPTION',
         status: 'active',
       })
+        .select('-entryImage_url -exitImage_url -aiRecognitionResult')
         .populate('floorId', 'name floorNumber')
         .sort({ checkInTime: -1 })
         .lean(),
     ]);
 
     for (const parkingSession of activeSessions) {
-      try { parkingSession.checkoutQuote = await packageParking.quoteParking(parkingSession, new Date()); }
-      catch (error) { parkingSession.checkoutError = error.message; }
+      try { parkingSession.checkoutQuote = await require('../services/membershipCheckoutQuoteService').quoteMembershipCheckout(parkingSession); }
+      catch (error) {
+        parkingSession.checkoutError = error.message;
+        parkingSession.checkoutErrorCode = error.code || null;
+        if (error.code === 'VIOLATION_VERIFICATION_REQUIRED') {
+          parkingSession.checkoutLogId = error.logId || null;
+        }
+      }
     }
     const allowedActions = [];
     if (

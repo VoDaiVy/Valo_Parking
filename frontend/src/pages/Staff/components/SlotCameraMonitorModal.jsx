@@ -1,3 +1,4 @@
+import { useParkingMonitorSource, useParkingMonitorAutoScan } from '../../../hooks/useParkingMonitorSource';
 import AnimatedNumber from '../../../components/AnimatedNumber';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import {
@@ -498,7 +499,6 @@ export default function SlotCameraMonitorModal({
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const streamRef = useRef(null);
-  const autoScanTimerRef = useRef(null);
 
   const wasOpenRef = useRef(false);
   useEffect(() => {
@@ -590,7 +590,7 @@ export default function SlotCameraMonitorModal({
             loaded = true;
           } else if (isInverted) {
             // Clean up inverted cache so layout automatically recovers
-            localStorage.removeItem(sStorageKey);
+            localStorage.removeItem(storageKey);
             localStorage.removeItem(`valo_board_corners_v7_${floorId}`);
           }
         }
@@ -742,16 +742,10 @@ export default function SlotCameraMonitorModal({
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
-      if (autoScanTimerRef.current) {
-        clearInterval(autoScanTimerRef.current);
-      }
     }
     return () => {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
-      }
-      if (autoScanTimerRef.current) {
-        clearInterval(autoScanTimerRef.current);
       }
     };
   }, [cameraActive, startCamera]);
@@ -930,10 +924,17 @@ export default function SlotCameraMonitorModal({
 
   const occupancyMemoryRef = useRef(new Map());
 
+  const scanBusyRef = useRef(false);
+  const remoteScanRef = useRef(null);
+  const monitorSource = useParkingMonitorSource({ floorId: activeFloor?._id, active: cameraActive,
+    streamRef, mode, autoScan: autoScanEnabled, busyRef: scanBusyRef,
+    onCommand: command => remoteScanRef.current?.(command) });
+
   // Capture and scan slots
-  const captureAndScanSlots = useCallback(async (customSlots = null, forceDeep = false) => {
+  const captureAndScanSlots = useCallback(async (customSlots = null, forceDeep = false, monitorRequest = null) => {
     const slotsToScan = Array.isArray(customSlots) && customSlots.length > 0 ? customSlots : slotRois;
-    if (!videoRef.current || !videoRef.current.videoWidth || isScanning || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
+    if (!videoRef.current || !videoRef.current.videoWidth || scanBusyRef.current || !monitorSource.ready || (!monitorSource.disabled && !monitorSource.owns()) || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
+    scanBusyRef.current = true;
     setIsScanning(true);
     const scanStartTime = Date.now();
     try {
@@ -1008,6 +1009,9 @@ export default function SlotCameraMonitorModal({
         headers,
         body: JSON.stringify({
           image: base64Image,
+          ...(!monitorSource.disabled ? { monitorSourceId: monitorSource.sourceId, monitorScanId: crypto.randomUUID(),
+            monitorRequestId: monitorRequest?.requestId,
+            monitorFrame: (() => { const thumbnail = document.createElement('canvas'); thumbnail.width = Math.min(offscreen.width, 800); thumbnail.height = Math.round(offscreen.height * thumbnail.width / offscreen.width); thumbnail.getContext('2d').drawImage(offscreen, 0, 0, thumbnail.width, thumbnail.height); return thumbnail.toDataURL('image/jpeg', 0.6); })() } : {}),
           slots: slotsToScan,
           crops: cropsMap,
           aiMode: forceDeep ? 'gemini' : aiMode,
@@ -1022,6 +1026,8 @@ export default function SlotCameraMonitorModal({
       });
 
       const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.message || 'Camera scan failed.');
+      if (data.persisted === false && !data.isFloorMismatch && data.slots?.length) toast.error(data.message || 'Recognition completed, but results were not saved.');
       setLastScanDuration(((Date.now() - scanStartTime) / 1000).toFixed(1));
       if (data.model) {
         setActiveAiEngine(data.model);
@@ -1089,6 +1095,9 @@ export default function SlotCameraMonitorModal({
 
         // Live Ground Truth: Always use fresh scan results directly (no ghost car memory lag)
         const smoothedSlots = freshSlots;
+        const currentPlates = new Set(freshSlots.filter(s => s.occupied)
+          .map(s => (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase())
+          .filter(Boolean));
         occupancyMemoryRef.current.clear();
         freshSlots.forEach((s) => {
           if (s.occupied && s.plate) {
@@ -1130,9 +1139,20 @@ export default function SlotCameraMonitorModal({
     } catch (err) {
       console.error('Scan error:', err);
     } finally {
+      scanBusyRef.current = false;
       setIsScanning(false);
     }
-  }, [activeFloor, isScanning, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, playAlertSound, cameraRotation]);
+  }, [monitorSource, activeFloor, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, playAlertSound, cameraRotation]);
+
+  useEffect(() => {
+    remoteScanRef.current = command => {
+      if (String(command.floorId) !== String(activeFloor?._id) || new Date(command.expiresAt) <= new Date()
+        || scanBusyRef.current || !videoRef.current?.videoWidth || !slotRois.length || !monitorSource.ready) return false;
+      void captureAndScanSlots(null, false, command);
+      return true;
+    };
+    return () => { remoteScanRef.current = null; };
+  }, [activeFloor, slotRois, monitorSource.ready, captureAndScanSlots]);
 
   // Auto-switch floor when AI detects camera is pointing at another floor
   const handleAutoSwitchFloor = useCallback((targetFloorNumber, targetFloorName) => {
@@ -1293,19 +1313,7 @@ export default function SlotCameraMonitorModal({
     };
   }, [captureSnapshotRef, captureSingleSlotEvidence]);
 
-  // Auto scan interval: 8 seconds for lightweight background execution (continues when modal hidden if autoScanEnabled)
-  useEffect(() => {
-    if ((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor') {
-      autoScanTimerRef.current = setInterval(() => {
-        captureAndScanSlots();
-      }, 8000);
-    } else if (autoScanTimerRef.current) {
-      clearInterval(autoScanTimerRef.current);
-    }
-    return () => {
-      if (autoScanTimerRef.current) clearInterval(autoScanTimerRef.current);
-    };
-  }, [isOpen, keepAliveInBackground, autoScanEnabled, mode, captureAndScanSlots]);
+  useParkingMonitorAutoScan((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor', captureAndScanSlots);
 
   const hasScanned = Boolean(scanResults && scanResults.length > 0);
 
@@ -2290,7 +2298,7 @@ return (
               <button
                 type="button"
                 onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                disabled={isScanning}
+                disabled={isScanning || !monitorSource.ready}
                 className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
                 title="Scan parking floor and verify vehicle states"
               >
@@ -2370,6 +2378,8 @@ return (
           </div>
 
           {/* Camera Misalignment Warning HUD Banner */}
+          {cameraActive && !monitorSource.ready && !monitorSource.error && <p role="status" className="p-3 text-sm text-amber-300">Connecting parking camera to the shared monitor...</p>}
+          {monitorSource.error && <p role="alert" className="p-3 text-sm text-red-300">{monitorSource.error}</p>}
           {cameraMisalignedWarning && (
             <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-rose-950/95 backdrop-blur-xl px-4 py-3 rounded-xl border border-rose-500/60 text-xs shadow-2xl animate-in fade-in slide-in-from-top-2">
               <div className="flex items-center gap-2.5 text-rose-200">
@@ -2580,7 +2590,7 @@ return (
                       setFloorMismatch(null);
                       captureAndScanSlots(null, aiMode === 'gemini');
                     }}
-                    disabled={isScanning}
+                    disabled={isScanning || !monitorSource.ready}
                     className="w-full px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 font-bold text-xs transition flex items-center justify-center gap-1.5 border border-white/10 cursor-pointer"
                   >
                     <RefreshCw size={12} className={isScanning ? 'animate-spin' : ''} />
@@ -2603,7 +2613,7 @@ return (
                 <button
                   type="button"
                   onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                  disabled={isScanning}
+                  disabled={isScanning || !monitorSource.ready}
                   className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw size={14} className={isScanning ? 'animate-spin' : ''} />
@@ -2622,7 +2632,7 @@ return (
                 <button
                   type="button"
                   onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                  disabled={isScanning}
+                  disabled={isScanning || !monitorSource.ready}
                   className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
                 >
                   <Zap size={14} className={isScanning ? 'animate-spin' : ''} />

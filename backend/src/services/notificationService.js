@@ -113,6 +113,11 @@ async function createWithRecipients(notificationData, userIds, session) {
 
 // ─── Notification Templates ────────────────────────────────────────────────────
 const NOTIFICATION_TEMPLATES = {
+  STAFF_PARKING_VIOLATION: {
+    title: 'Parking violation detected',
+    content: 'Vehicle {plate} at space {slotCode}, {floorName} needs review. Tap to inspect the evidence and handle this alert.',
+    type: 'VIOLATION', priority: 'WARNING',
+  },
   MEMBERSHIP_ENTITLEMENT_EXPIRING_SOON: {
     title: 'Membership space expiring soon', content: '{packageName} - space {slotCode}, {floorName} expires on {expireDate} (Vietnam time). The renewal window is open. View your membership to review renewal eligibility.', type: 'SYSTEM', priority: 'WARNING',
   },

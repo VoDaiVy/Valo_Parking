@@ -43,4 +43,6 @@ router.post('/kiosk-payment-webhook', sessionController.handleKioskPaymentWebhoo
 // POST /api/sessions/:id/reassign-slot
 router.post('/:id/reassign-slot', protect, authorize('staff', 'admin'), sessionController.reassignSlot);
 
+router.get('/:id', protect, authorize('staff', 'admin'), sessionController.getSessionById);
+
 module.exports = router;

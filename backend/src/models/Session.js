@@ -174,6 +174,7 @@ sessionSchema.index({ licensePlate: 1, status: 1, checkInTime: 1 });
 sessionSchema.index({ licensePlate: 1 }, { name: 'one_active_session_per_vehicle', unique: true, partialFilterExpression: { status: 'active' } });
 sessionSchema.index({ floorId: 1, parkingSlot: 1 }, { name: 'one_active_session_per_slot', unique: true, partialFilterExpression: { status: 'active', floorId: { $type: 'objectId' }, parkingSlot: { $type: 'string' } } });
 sessionSchema.index({ checkOutTime: 1, bookingId: 1, userId: 1 });
+sessionSchema.index({ checkInTime: -1 });
 sessionSchema.index(
   { licensePlate: 1, status: 1 },
   { unique: true, partialFilterExpression: { status: 'active' } }

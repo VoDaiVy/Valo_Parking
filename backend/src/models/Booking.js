@@ -210,6 +210,8 @@ const bookingSchema = new mongoose.Schema(
 
 // Indexes
 bookingSchema.index({ vehicleId: 1, scheduledStart: 1, scheduledEnd: 1 });
+bookingSchema.index({ scheduledStart: 1, scheduledEnd: 1 });
+bookingSchema.index({ scheduledEnd: 1 });
 bookingSchema.index({ status: 1 });
 bookingSchema.index({ status: 1, paymentMethod: 1, vietqrExpiresAt: 1 });
 bookingSchema.index({ userId: 1, cancelledAt: -1 });
