@@ -3,7 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { format } from 'date-fns';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   FlatList,
@@ -21,13 +21,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { EmptyState, ErrorState } from '@/components/common';
 import {
   AnimatedPressable,
-  FadeInView,
   MetricStrip,
   OperationalMetric,
   SkeletonBlock,
 } from '@/components/staff';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { staffService, type StaffSession } from '@/services/api/staff';
+import {
+  StaffSessionDateFilter,
+  vietnamDateKey,
+  type SessionDateRange,
+} from '@/components/staff/StaffSessionDateFilter';
 
 export type StaffSessionStackParamList = {
   SessionList: undefined;
@@ -39,13 +43,12 @@ export type ActiveSession = StaffSession;
 type Props = NativeStackScreenProps<StaffSessionStackParamList, 'SessionList'>;
 type FilterType = 'active' | 'completed' | 'all';
 const FILTERS: FilterType[] = ['active', 'completed', 'all'];
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 20;
 const FILTER_COLORS = {
   active: COLORS.staffBlue,
   completed: COLORS.success,
   all: COLORS.goldLight,
 };
-const normalizePlate = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 const SOURCE_LABELS: Record<string, string> = {
   kiosk: 'Kiosk',
@@ -65,11 +68,9 @@ function elapsedLabel(session: ActiveSession) {
 
 function SessionOperationalRow({
   session,
-  index,
   onPress,
 }: {
   session: ActiveSession;
-  index: number;
   onPress: () => void;
 }) {
   const { t: translateUi } = useLanguage();
@@ -83,7 +84,7 @@ function SessionOperationalRow({
   const floor = typeof session.floorId === 'object' ? session.floorId?.name : undefined;
 
   return (
-    <FadeInView delay={Math.min(index * 28, 180)}>
+    <View>
       <AnimatedPressable row onPress={onPress}>
         <View style={styles.sessionRow}>
           <Ionicons name="car-sport-outline" size={23} color={accent} />
@@ -127,7 +128,7 @@ function SessionOperationalRow({
           <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
         </View>
       </AnimatedPressable>
-    </FadeInView>
+    </View>
   );
 }
 
@@ -142,27 +143,62 @@ export const SessionListScreen = ({ navigation }: Props) => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
+  const [range, setRange] = useState<SessionDateRange>('today');
+  const [date, setDate] = useState(vietnamDateKey);
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const [summary, setSummary] = useState({ active: 0, completed: 0, total: 0 });
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalResults, setTotalResults] = useState(0);
+  const generation = useRef(0);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPage(1);
+      setAppliedQuery(query.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [query]);
   const [tabsWidth, setTabsWidth] = useState(0);
   const listRef = useRef<FlatList<ActiveSession>>(null);
   const tabPosition = useRef(new Animated.Value(FILTERS.indexOf(filter))).current;
   const tabColor = useRef(new Animated.Color(FILTER_COLORS[filter])).current;
-  const listEntrance = useRef(new Animated.Value(1)).current;
 
   const load = useCallback(async () => {
+    const current = ++generation.current;
+    setLoading(true);
     setError('');
     try {
-      const res = await staffService.getSessions();
+      const res = await staffService.getSessions({
+        page,
+        limit: PAGE_SIZE,
+        range,
+        date: range === 'date' ? date : undefined,
+        status: filter,
+        search: appliedQuery || undefined,
+      });
+      if (current !== generation.current) return;
+      if (!res.success || !res.pagination || !res.summary)
+        throw new Error(res.message || 'Unable to load parking sessions.');
       setSessions(res.data ?? []);
+      setSummary(res.summary);
+      setTotalPages(res.pagination.pages);
+      setTotalResults(res.pagination.total);
+      if (page > res.pagination.pages) setPage(res.pagination.pages);
     } catch (loadError: unknown) {
-      setError(loadError instanceof Error ? loadError.message : 'Unable to load parking sessions.');
+      if (current === generation.current)
+        setError(
+          loadError instanceof Error ? loadError.message : 'Unable to load parking sessions.',
+        );
     } finally {
-      setLoading(false);
+      if (current === generation.current) setLoading(false);
     }
-  }, []);
+  }, [page, range, date, filter, appliedQuery]);
 
   useFocusEffect(
     useCallback(() => {
       void load();
+      return () => {
+        generation.current++;
+      };
     }, [load]),
   );
 
@@ -172,18 +208,8 @@ export const SessionListScreen = ({ navigation }: Props) => {
     setRefreshing(false);
   };
 
-  // The current endpoint returns all sessions; search before slicing a page.
-  const filtered = useMemo(() => {
-    const plate = normalizePlate(query);
-    return sessions.filter(
-      (session) =>
-        (filter === 'all' || session.status === filter) &&
-        (!plate || normalizePlate(session.licensePlate).includes(plate)),
-    );
-  }, [sessions, filter, query]);
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
-  const pageSessions = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const pageSessions = sessions;
   const firstPage = Math.max(1, Math.min(currentPage - 2, totalPages - 4));
   const pageNumbers = Array.from(
     { length: Math.min(5, totalPages) },
@@ -211,17 +237,9 @@ export const SessionListScreen = ({ navigation }: Props) => {
 
   useEffect(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
-    listEntrance.setValue(0);
-    const animation = Animated.timing(listEntrance, {
-      toValue: 1,
-      duration: 220,
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [filter, query, currentPage, listEntrance]);
-  const activeCount = sessions.filter((session) => session.status === 'active').length;
-  const completedCount = sessions.filter((session) => session.status === 'completed').length;
+  }, [filter, appliedQuery, currentPage, range, date]);
+  const activeCount = summary.active;
+  const completedCount = summary.completed;
 
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
@@ -294,24 +312,33 @@ export const SessionListScreen = ({ navigation }: Props) => {
         ) : null}
       </View>
 
+      <StaffSessionDateFilter
+        range={range}
+        date={date}
+        onChange={(next, chosen) => {
+          setRange(next);
+          if (chosen) setDate(chosen);
+          setPage(1);
+        }}
+      />
       <View style={styles.summaryWrap}>
         <MetricStrip>
           <OperationalMetric
             icon="pulse-outline"
             label={translateUi('Active')}
             tone="info"
-            value={activeCount}
+            value={loading ? '—' : activeCount}
           />
           <OperationalMetric
             icon="checkmark-circle-outline"
             label={translateUi('Completed')}
             tone="success"
-            value={completedCount}
+            value={loading ? '—' : completedCount}
           />
           <OperationalMetric
             icon="albums-outline"
             label={translateUi('Total')}
-            value={sessions.length}
+            value={loading ? '—' : summary.total}
           />
         </MetricStrip>
       </View>
@@ -369,19 +396,7 @@ export const SessionListScreen = ({ navigation }: Props) => {
       ) : error ? (
         <ErrorState message={translateUi(error)} onRetry={load} />
       ) : (
-        <Animated.View
-          style={[
-            styles.listViewport,
-            {
-              opacity: listEntrance,
-              transform: [
-                {
-                  translateY: listEntrance.interpolate({ inputRange: [0, 1], outputRange: [5, 0] }),
-                },
-              ],
-            },
-          ]}
-        >
+        <View style={styles.listViewport}>
           <FlatList
             ref={listRef}
             data={pageSessions}
@@ -398,9 +413,8 @@ export const SessionListScreen = ({ navigation }: Props) => {
                 onRefresh={onRefresh}
               />
             }
-            renderItem={({ item, index }) => (
+            renderItem={({ item }) => (
               <SessionOperationalRow
-                index={index}
                 session={item}
                 onPress={() => navigation.navigate('SessionDetail', { session: item })}
               />
@@ -417,7 +431,7 @@ export const SessionListScreen = ({ navigation }: Props) => {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             ListFooterComponent={
-              filtered.length > 0 ? (
+              totalResults > 0 ? (
                 <View style={styles.pagination}>
                   <View style={styles.pageNavigation}>
                     <AnimatedPressable
@@ -472,7 +486,7 @@ export const SessionListScreen = ({ navigation }: Props) => {
               ) : undefined
             }
           />
-        </Animated.View>
+        </View>
       )}
     </SafeAreaView>
   );

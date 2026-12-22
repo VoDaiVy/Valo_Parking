@@ -7,11 +7,12 @@ import { violationLabel } from "../../utils/violationPresentation";
 import ViolationNotifyModal from "./components/ViolationNotifyModal";
 import StaffViolationWorkflow from "./components/StaffViolationWorkflow";
 import ViolationRecordsPage from "../Violations/ViolationRecordsPage";
+import { staffViolationTiming } from '../../utils/staffViolationTiming';
 export default function ViolationIncidents(props) {
   if (!props.embedded && ['admin', 'customer'].includes(props.role)) return <ViolationRecordsPage role={props.role} />;
   return <StaffViolationIncidents {...props} />;
 }
-function StaffViolationIncidents({ role = "staff", embedded = false, incidentId, sourceLogId, onUpdated, onAllowSlot }) {
+function StaffViolationIncidents({ role = "staff", embedded = false, incidentId, sourceLogId, sourceResolved = false, onUpdated, onAllowSlot }) {
   const { language } = useLanguage();
   const vi = language === "vi";
   const [params, setParams] = useSearchParams();
@@ -72,11 +73,28 @@ function StaffViolationIncidents({ role = "staff", embedded = false, incidentId,
   }, [params, open, invalidateDetail, embedded, incidentId]);
   useEffect(() => {
     if (!embedded || !selected?._id || selected.active === false || !selected.correctionDeadline || (selected.violationId && !selected.escalation?.nextTierAt)) return;
-    const remaining = new Date(selected.escalation?.nextTierAt || selected.correctionDeadline).getTime() - Date.now();
+    const timing = staffViolationTiming(selected);
+    const remaining = timing.deadline ? new Date(timing.deadline).getTime() - timing.now : 0;
     if (remaining <= 0) return;
     const timer = setTimeout(() => { void open(selected._id); }, remaining + 250);
     return () => clearTimeout(timer);
-  }, [embedded, selected?._id, selected?.active, selected?.correctionDeadline, selected?.violationId, selected?.escalation?.nextTierAt, open]);
+  }, [embedded, selected, open]);
+  useEffect(() => {
+    if (!embedded || !selected?._id || sourceResolved) return;
+    let disposed = false;
+    const id = selected._id;
+    const refresh = async () => {
+      if (mutation.current || document.visibilityState === 'hidden') return;
+      const sequence = detailRequest.current;
+      try {
+        const data = await violationRequest('/' + encodeURIComponent(id));
+        if (!disposed && !mutation.current && sequence === detailRequest.current) setSelected(data);
+      } catch (error) { if (!disposed) setError(error.message); }
+    };
+    const timer = setInterval(() => void refresh(), 5000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { disposed = true; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [embedded, selected?._id, sourceResolved]);
   useEffect(() => {
     if (error || success) feedbackRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [error, success]);
@@ -196,7 +214,7 @@ function StaffViolationIncidents({ role = "staff", embedded = false, incidentId,
         }}
       /></>);
   if (embedded) return <>
-    <StaffViolationWorkflow key={selected?._id || incidentId} incident={selected} quote={quote}
+    <StaffViolationWorkflow key={selected?._id || incidentId} incident={selected && sourceResolved ? { ...selected, active: false, status: 'corrected', allowedActions: [] } : selected} quote={quote}
       busy={busy} pendingAction={pendingAction} note={note} onNoteChange={setNote}
       error={error} success={success} feedbackRef={feedbackRef} language={language}
       onAction={action} onRefresh={() => open(incidentId)} onNotify={() => setNotifyOpen(true)}

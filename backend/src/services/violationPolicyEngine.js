@@ -1,5 +1,5 @@
 const { normalizeViolationRule } = require("../utils/parkingViolationPolicy");
-function quoteViolation(ruleInput, code, priorOccurrences = 0, elapsedMinutes = 0) {
+function quoteViolation(ruleInput, code, priorOccurrences = 0, elapsedMinutes = 0, context = null) {
   const rule = normalizeViolationRule(ruleInput);
   if (!Number.isInteger(priorOccurrences) || priorOccurrences < 0)
     throw Object.assign(new Error("Invalid recurrence count"), {
@@ -17,13 +17,15 @@ function quoteViolation(ruleInput, code, priorOccurrences = 0, elapsedMinutes = 
     .reverse()
     .find((item) => timed ? item.afterMinutes <= elapsedMinutes : item.fromOccurrence <= occurrence);
   const tierIndex = type.tiers.indexOf(tier);
+  const charge = require('./violationChargeContextService').effectiveCharge(rule, type, tier, context);
   return {
     code,
     ...(timed ? { tierMode: type.tierMode, tierIndex, afterMinutes: tier.afterMinutes, nextAfterMinutes: type.tiers[tierIndex + 1]?.afterMinutes ?? null } : {}),
     occurrence,
-    amount: tier.chargeType === "percentage" ? null : tier.amount,
-    ...(tier.chargeType === "percentage" ? { chargeType: "percentage", rateBasisPoints: tier.rateBasisPoints, deferred: true } : {}),
-    warningOnly: tier.amount === 0,
+    amount: charge.chargeType === "percentage" ? null : charge.amount,
+    ...(charge.chargeType === "percentage" ? { chargeType: "percentage", rateBasisPoints: charge.rateBasisPoints, deferred: true,
+      percentageBase: charge.percentageBase || 'NET_PARKING_FEE' } : {}),
+    warningOnly: charge.amount === 0,
     paymentWindowHours: rule.paymentWindowHours,
     correctionWindowMinutes: type.correctionWindowMinutes,
     gracePeriodMinutes: type.gracePeriodMinutes,

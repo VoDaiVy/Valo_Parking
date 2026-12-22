@@ -1,5 +1,6 @@
 import { apiClient } from './client';
 import type { APIResponse } from '@/types/api';
+import type { ViolationDelivery } from './operations';
 
 export type IncidentAction =
   | 'verify'
@@ -12,12 +13,30 @@ export type IncidentAction =
   | 'escalate'
   | 'correct'
   | 'dismiss'
+  | 'reconcile-checkout'
   | 'disputes';
 export interface ParkingIncident {
+  serverNow?: string;
+  receivedAt?: number;
   _id: string;
   normalizedPlate: string;
   type?: string;
   status: string;
+  active?: boolean;
+  userId?: string | null;
+  warnedAt?: string | null;
+  recheckedAt?: string | null;
+  stillViolating?: boolean;
+  tierIndex?: number;
+  paymentInProgress?: boolean;
+  checkoutPayment?: { sessionId: string; canCloseUnpaidQr: boolean; receipts: {
+    id: string; method: 'CASH' | 'BANK_QR'; amount: number; status: string; createdAt?: string;
+    canCloseUnpaid?: boolean; canCancelCash?: boolean;
+  }[] } | null;
+  audit?: { action: string; note?: string; at: string }[];
+  warningOnly?: boolean;
+  applicableCharge?: { warningOnly: boolean; amount?: number | null; rateBasisPoints?: number; percentageBase?: string; tierIndex?: number; previewOnly: true };
+  delivery?: ViolationDelivery;
   logIds?: string[];
   sourceLogId?: string;
   actualSlot?: string;
@@ -38,7 +57,9 @@ export interface ParkingIncident {
         status?: string;
         calculationSnapshot?: { rateBasisPoints?: number; amount: number; parkingFeeBase: { amount: number } };
     assessmentStatus?: string;
+    chargeType?: 'fixed' | 'percentage';
         rateBasisPoints?: number;
+        percentageBase?: string;
         fineAmount?: number | null;
         paymentDueAt?: string;
         evidenceImages?: string[];
@@ -50,6 +71,7 @@ export interface ParkingIncident {
     calculationSnapshot?: { rateBasisPoints?: number; amount: number; parkingFeeBase: { amount: number } };
     assessmentStatus?: string;
     rateBasisPoints?: number;
+    percentageBase?: string;
     fineAmount: number | null;
     paymentDueAt?: string;
     evidenceImages?: string[];
@@ -57,6 +79,7 @@ export interface ParkingIncident {
   assessmentStatus?: string;
   rateBasisPoints?: number;
   escalation?: { tierIndex: number; nextAfterMinutes?: number; nextTierAt?: string; canEscalate?: boolean };
+  escalationHistory?: { at: string; previousAmount?: number; amount?: number; previousRateBasisPoints?: number; rateBasisPoints?: number }[];
   financialStatus?: string;
   paymentDueAt?: string;
   allowedActions?: string[];

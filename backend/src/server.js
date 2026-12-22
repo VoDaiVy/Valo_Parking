@@ -72,6 +72,7 @@ app.post('/api/payments/payos/webhook', require('./controllers/subscriptionContr
 app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/membership-services', require('./routes/membershipServiceRoutes'));
 app.use('/api/loyalty', require('./routes/loyaltyRoutes'));
+app.use('/api/staff/parking-monitor', require('./routes/staffParkingMonitorRoutes'));
 app.use("/api/staff", require("./routes/staffRoutes"));
 app.use("/api/sessions", require("./routes/sessionRoutes"));
 app.use("/api/parking-floors", require("./routes/parkingFloorRoutes"));

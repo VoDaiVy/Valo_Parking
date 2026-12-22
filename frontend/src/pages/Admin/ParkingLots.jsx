@@ -28,14 +28,21 @@ import AdminSelect from "../../components/Admin/AdminSelect";
 import { getAllFloors, createFloor, updateFloorLayout, deleteFloor, getFloorSlots } from "../../services/parkingFloorService";
 import { startMaintenance, endMaintenance } from "../../services/maintenanceService";
 import { API_BASE } from "../../services/api";
-import { getAvailableBookingSlots, getActiveHolds, getActiveMapBookings, getAllBookings } from "../../services/bookingService";
+import { getAvailableBookingSlots, getActiveHolds, getActiveMapBookings, getAllBookings, releaseBookingHold } from "../../services/bookingService";
+import { useSocket } from "../../hooks/useSocket";
 import StaffCheckoutModal from "../Staff/StaffCheckoutModal";
 import ConfirmModal from "../../components/Admin/ConfirmModal";
 import SlotCameraMonitorModal from "../Staff/components/SlotCameraMonitorModal.jsx";
 import ViolationResolutionModal from "../Staff/components/ViolationResolutionModal.jsx";
 import GlobalViolationHistoryModal from "../Staff/components/GlobalViolationHistoryModal.jsx";
 import { formatLicensePlateDisplay } from "../../utils/licensePlate";
-import { getSlotLogs, clearAllViolationsApi } from "../../services/aiSurveillanceService";
+import {
+  getSlotLogs,
+  clearAllViolationsApi,
+  confirmSlotParkedApi,
+  cancelHangingSessionApi,
+  resolveOverdueExitApi,
+} from "../../services/aiSurveillanceService";
 import toast from "react-hot-toast";
 import { useLanguage } from "../../i18n/hooks/useLanguage";
 
@@ -102,10 +109,15 @@ export default function ParkingLots() {
   const [floorAiStatusesMap, setFloorAiStatusesMap] = useState({});
   const [selectedViolation, setSelectedViolation] = useState(null);
 
-  // Slot Slideover Tabs & History
+  // Slot Slideover Tabs & History & Overdue Resolution State
   const [slotTab, setSlotTab] = useState('details'); // 'details' | 'history'
   const [slotLogs, setSlotLogs] = useState([]);
   const [loadingSlotLogs, setLoadingSlotLogs] = useState(false);
+  const [drawerActionMode, setDrawerActionMode] = useState(null); // null | 'CONFIRM_PARKED' | 'CANCEL_HANGING' | 'FORCE_CHECKOUT'
+  const [confirmActualSlot, setConfirmActualSlot] = useState('');
+  const [actionReason, setActionReason] = useState('');
+  const [actionSubmitting, setActionSubmitting] = useState(false);
+  const captureSlotSnapshotRef = useRef(null);
 
   const [searchParams] = useSearchParams();
   const bookingIdParam = searchParams.get("bookingId");
@@ -352,63 +364,301 @@ export default function ParkingLots() {
     return () => clearInterval(interval);
   }, [fetchLiveData]);
 
-  // Persistence: Merge DB-saved slot observations with fresh camera scans
+  // Real-time Socket.IO sync matching Staff LiveGridMonitor
+  const socket = useSocket();
+  useEffect(() => {
+    if (!socket) return undefined;
+    const handleHoldCreated = (payload) => {
+      if (payload?.holdId && payload?.slotCode) {
+        setActiveHolds((prev) => {
+          const filtered = prev.filter(
+            (h) => !(String(h.floorId) === String(payload.floorId) && String(h.slotCode).toUpperCase() === String(payload.slotCode).toUpperCase())
+          );
+          return [...filtered, payload];
+        });
+      }
+      fetchLiveData();
+    };
+    const handleHoldReleased = (payload) => {
+      if (payload?.holdId || payload?.slotCode) {
+        setActiveHolds((prev) =>
+          prev.filter((h) => {
+            if (payload.holdId && String(h.holdId) === String(payload.holdId)) return false;
+            if (payload.slotCode && String(h.floorId) === String(payload.floorId) && String(h.slotCode).toUpperCase() === String(payload.slotCode).toUpperCase()) return false;
+            return true;
+          })
+        );
+      }
+      fetchLiveData();
+    };
+    const handleSlotsUpdated = () => {
+      if (!showSurveillanceModal && !isEditMode) {
+        fetchLiveData();
+        fetchDbSlots(currentFloorId || null);
+      }
+    };
+
+    socket.on('booking:hold_created', handleHoldCreated);
+    socket.on('booking:hold_released', handleHoldReleased);
+    socket.on('parking:slots_updated', handleSlotsUpdated);
+    socket.on('parking-monitor:updated', handleSlotsUpdated);
+    socket.on('connect', handleSlotsUpdated);
+    return () => {
+      socket.off('booking:hold_created', handleHoldCreated);
+      socket.off('booking:hold_released', handleHoldReleased);
+      socket.off('parking:slots_updated', handleSlotsUpdated);
+      socket.off('parking-monitor:updated', handleSlotsUpdated);
+      socket.off('connect', handleSlotsUpdated);
+    };
+  }, [socket, fetchLiveData, fetchDbSlots, currentFloorId, showSurveillanceModal, isEditMode]);
+
+  // Refresh Admin view once Camera AI modal closes
+  const wasSurveillanceOpenRef = useRef(false);
+  useEffect(() => {
+    if (wasSurveillanceOpenRef.current && !showSurveillanceModal) {
+      fetchLiveData();
+      fetchDbSlots(currentFloorId || null);
+    }
+    wasSurveillanceOpenRef.current = showSurveillanceModal;
+  }, [showSurveillanceModal, fetchLiveData, fetchDbSlots, currentFloorId]);
+
+  // 1-second ticker for live hold countdown timers
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (showSurveillanceModal || isEditMode) return undefined;
+    if (activeHolds.length === 0 && !selectedItem) return undefined;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [activeHolds.length, selectedItem, showSurveillanceModal, isEditMode]);
+
+  const liveActiveHolds = useMemo(() => {
+    const windowEndMs = nowMs + 60 * 1000;
+    return activeHolds.filter((h) => {
+      if (h?.expiresAt && new Date(h.expiresAt).getTime() <= nowMs) return false;
+      if (h?.startTime && h?.endTime) {
+        const startMs = new Date(h.startTime).getTime();
+        const endMs = new Date(h.endTime).getTime();
+        if (Number.isFinite(startMs) && startMs > windowEndMs) return false;
+        if (Number.isFinite(endMs) && endMs <= nowMs) return false;
+      }
+      return true;
+    });
+  }, [activeHolds, nowMs]);
+
+  const formatCountdown = (expiresAt) => {
+    if (!expiresAt) return '00:00';
+    const diffSec = Math.max(0, Math.floor((new Date(expiresAt).getTime() - nowMs) / 1000));
+    const mins = Math.floor(diffSec / 60);
+    const secs = diffSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  // Persistence: Merge DB-saved slot observations with fresh camera scans (synced with Staff LiveGridMonitor)
   const aiSlotStatuses = useMemo(() => {
     const dbStatuses = (dbSlots || [])
-      .filter((s) => s.aiObservation && (s.aiObservation.occupied || s.aiObservation.isViolation))
-      .map((s) => ({
-        slotCode: s.slotNumber,
-        floorId: s.floorID?._id || s.floorID,
-        occupied: s.aiObservation.occupied,
-        plate: s.aiObservation.detectedPlate,
-        detectedPlate: s.aiObservation.detectedPlate,
-        isViolation: s.aiObservation.isViolation,
-        violationType: s.aiObservation.violationType,
-        status: s.aiObservation.isViolation
-          ? (s.aiObservation.violationType || 'WRONG_SLOT_VIOLATION')
-          : 'OCCUPIED_VALID',
-        expectedSlot: s.aiObservation.expectedSlot,
-        expectedPlate: s.aiObservation.expectedPlate,
-        evidenceSnapshot: s.aiObservation.evidenceSnapshot,
-        fullSnapshot: s.aiObservation.fullSnapshot,
-        violationMessage: s.aiObservation.violationMessage,
-        sessionId: s.aiObservation.sessionId,
-      }));
+      .filter((s) => (
+        s.aiObservation && (
+          s.aiObservation.occupied ||
+          s.aiObservation.isViolation ||
+          ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT', 'MISPLACED_HELD'].includes(s.aiObservation.violationType)
+        )
+      ))
+      .map((s) => {
+        const vType = s.aiObservation.violationType || null;
+        const isPending = vType === 'CHECKED_IN_PENDING_PARK';
+        const isExiting = vType === 'EXITING_TO_GATE';
+        const isMisplacedHeld = vType === 'MISPLACED_HELD';
+        const isOverdue = vType === 'OVERDUE_TRANSIT' || vType === 'OVERDUE_EXIT';
+        const isCalmTransit = isPending || isExiting || isMisplacedHeld;
+        const spottedMatch = isMisplacedHeld && s.aiObservation.violationMessage
+          ? s.aiObservation.violationMessage.match(/slot\s+([A-Z0-9-]+)/i)
+          : null;
+        return {
+          slotCode: s.slotNumber,
+          floorId: String(s.floorID?._id || s.floorID || ''),
+          occupied: Boolean(s.aiObservation.occupied),
+          plate: s.aiObservation.detectedPlate,
+          detectedPlate: s.aiObservation.detectedPlate,
+          isViolation: Boolean((s.aiObservation.isViolation || isOverdue) && !isCalmTransit),
+          violationType: vType,
+          spottedSlot: spottedMatch ? spottedMatch[1].toUpperCase() : null,
+          status: isCalmTransit
+            ? vType
+            : (s.aiObservation.isViolation || isOverdue ? (vType || 'WRONG_SLOT_VIOLATION') : 'OCCUPIED_VALID'),
+          expectedSlot: s.aiObservation.expectedSlot,
+          expectedPlate: s.aiObservation.expectedPlate,
+          evidenceSnapshot: s.aiObservation.evidenceSnapshot,
+          fullSnapshot: s.aiObservation.fullSnapshot,
+          violationMessage: s.aiObservation.violationMessage,
+          sessionId: s.aiObservation.sessionId,
+          exitingSince: s.aiObservation.exitingSince,
+          overdueSince: s.aiObservation.overdueSince,
+          lastScannedAt: s.aiObservation.lastScannedAt,
+        };
+      });
 
     return mergeFloorObservations(dbStatuses, floorAiStatusesMap);
   }, [dbSlots, floorAiStatusesMap]);
 
-  // Violations list computed from AI surveillance
+  // Violations list computed from AI surveillance (synced with Staff LiveGridMonitor)
   const violations = useMemo(() => {
     if (!Array.isArray(aiSlotStatuses)) return [];
     return aiSlotStatuses.filter((s) => {
-      const isWrongSlot = s.status === 'WRONG_SLOT_VIOLATION' || s.violationType === 'WRONG_SLOT_VIOLATION';
-      const isUnauth = s.status === 'UNAUTHORIZED_PARKING' || s.violationType === 'UNAUTHORIZED_PARKING' || s.status === 'UNAUTHORIZED_OCCUPANCY';
-      return (isWrongSlot || isUnauth) && s.isViolation;
+      const vType = s.violationType || s.status;
+      if (['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE', 'MISPLACED_HELD'].includes(vType)) return false;
+      const isWrongSlot = vType === 'WRONG_SLOT_VIOLATION' || vType === 'BOOKING_SLOT_CONFLICT';
+      const isUnauth = vType === 'UNAUTHORIZED_PARKING' || vType === 'UNAUTHORIZED_OCCUPANCY';
+      const isDoubleParking = vType === 'DOUBLE_PARKING_VIOLATION' || Boolean(s.occupiedByOverlap);
+      const isOverdue = vType === 'OVERDUE_TRANSIT' || vType === 'OVERDUE_EXIT';
+      if (vType === 'WRONG_SLOT_VIOLATION' && !isDoubleParking && s.expectedSlot && s.slotCode && s.expectedSlot.toUpperCase() === s.slotCode.toUpperCase()) {
+        return false;
+      }
+      return (isWrongSlot || isUnauth || isDoubleParking || isOverdue) && Boolean(s.isViolation);
     });
   }, [aiSlotStatuses]);
 
   const handleResetAlerts = async () => {
+    const floorId = currentFloorId;
     try {
-      const res = await clearAllViolationsApi(currentFloorId || null);
+      const res = await clearAllViolationsApi(floorId || null);
       if (res.success || res.ok) {
         toast.success(res.message || res.data?.message || 'Violations reset and cleared successfully!');
-        setFloorAiStatusesMap(prev => currentFloorId ? removeFloorObservation(prev, currentFloorId) : {});
-        fetchDbSlots(currentFloorId);
+        setFloorAiStatusesMap(prev => floorId ? removeFloorObservation(prev, floorId) : {});
+        fetchDbSlots(floorId);
         fetchLiveData();
       } else {
         toast.error(res.message || res.data?.message || 'Failed to reset violations');
       }
-    } catch (err) {
+    } catch {
       toast.error('Error connecting to reset violations');
     }
   };
 
-  // When selectedItem changes, load its individual history logs
+  const handleConfirmParkedSubmit = async (targetSession) => {
+    const actualCode = String(confirmActualSlot || selectedItem?.id || '').trim().toUpperCase();
+    if (!actualCode) {
+      toast.error('Please enter the actual parking slot code.');
+      return;
+    }
+    setActionSubmitting(true);
+    try {
+      const snapshot = captureSlotSnapshotRef.current ? captureSlotSnapshotRef.current(actualCode) : null;
+      const res = await confirmSlotParkedApi({
+        sessionId: targetSession?._id || null,
+        assignedSlotCode: selectedItem?.id,
+        actualSlotCode: actualCode,
+        floorId: selectedItem?.floorId || currentFloorId,
+        evidenceImage: snapshot || undefined,
+      });
+      if (res.success) {
+        toast.success(res.message || `Confirmed vehicle parked at slot ${actualCode}.`);
+        setDrawerActionMode(null);
+        setFloorAiStatusesMap(prev => removeFloorObservation(prev, selectedItem?.floorId || currentFloorId));
+        fetchDbSlots(selectedItem?.floorId || currentFloorId);
+        fetchLiveData();
+      } else {
+        toast.error(res.message || 'Failed to confirm parked vehicle.');
+      }
+    } catch {
+      toast.error('Connection error while confirming parked vehicle.');
+    } finally {
+      setActionSubmitting(false);
+    }
+  };
+
+  const handleCancelHangingSubmit = async (targetSession) => {
+    const reasonTrimmed = String(actionReason || '').trim();
+    if (!reasonTrimmed) {
+      toast.error('Please enter a cancellation reason.');
+      return;
+    }
+    setActionSubmitting(true);
+    try {
+      const res = await cancelHangingSessionApi({
+        sessionId: targetSession?._id || null,
+        slotCode: selectedItem?.id,
+        floorId: selectedItem?.floorId || currentFloorId,
+        reason: reasonTrimmed,
+      });
+      if (res.success) {
+        toast.success(res.message || 'Session cancelled and logged to Gate History.');
+        setDrawerActionMode(null);
+        setActionReason('');
+        setFloorAiStatusesMap(prev => removeFloorObservation(prev, selectedItem?.floorId || currentFloorId));
+        setSelectedItem(null);
+        fetchDbSlots(selectedItem?.floorId || currentFloorId);
+        fetchLiveData();
+      } else {
+        toast.error(res.message || 'Failed to cancel hanging session.');
+      }
+    } catch {
+      toast.error('Connection error while cancelling session.');
+    } finally {
+      setActionSubmitting(false);
+    }
+  };
+
+  const handleResolveOverdueExitSubmit = async (targetSession, resolutionType) => {
+    if (resolutionType === 'FORCE_CHECKOUT' && !String(actionReason || '').trim()) {
+      toast.error('Please enter a reason for force checkout.');
+      return;
+    }
+    setActionSubmitting(true);
+    try {
+      const snapshot = resolutionType === 'STILL_PARKED' && captureSlotSnapshotRef.current
+        ? captureSlotSnapshotRef.current(selectedItem?.id)
+        : null;
+      const res = await resolveOverdueExitApi({
+        sessionId: targetSession?._id || null,
+        slotCode: selectedItem?.id,
+        floorId: selectedItem?.floorId || currentFloorId,
+        resolutionType,
+        reason: String(actionReason || '').trim() || undefined,
+        evidenceImage: snapshot || undefined,
+      });
+      if (res.success) {
+        toast.success(res.message || 'Overdue exit status resolved.');
+        setDrawerActionMode(null);
+        setActionReason('');
+        setFloorAiStatusesMap(prev => removeFloorObservation(prev, selectedItem?.floorId || currentFloorId));
+        if (resolutionType === 'FORCE_CHECKOUT') setSelectedItem(null);
+        fetchDbSlots(selectedItem?.floorId || currentFloorId);
+        fetchLiveData();
+      } else {
+        toast.error(res.message || 'Failed to resolve overdue exit.');
+      }
+    } catch {
+      toast.error('Connection error while resolving overdue exit.');
+    } finally {
+      setActionSubmitting(false);
+    }
+  };
+
+  const handleReleaseHoldByAdmin = async (holdId) => {
+    if (!holdId) return;
+    try {
+      const res = await releaseBookingHold(holdId);
+      if (res.ok && res.data?.success) {
+        toast.success('Temporary slot hold released!');
+        setActiveHolds((prev) => prev.filter((h) => String(h.holdId) !== String(holdId)));
+        setSelectedItem(null);
+        fetchLiveData();
+      } else {
+        toast.error(res.data?.message || 'Unable to release hold');
+      }
+    } catch {
+      toast.error('Error releasing hold');
+    }
+  };
+
+  // When selectedItem changes, load its individual history logs and reset drawer action state
   useEffect(() => {
     let cancelled = false;
+    setDrawerActionMode(null);
+    setActionReason('');
     if (selectedItem?.id && selectedItem.type !== 'zone') {
       setSlotLogs([]);
+      setConfirmActualSlot(String(selectedItem.id).trim().toUpperCase());
       setSlotTab('details');
       setLoadingSlotLogs(true);
       getSlotLogs(selectedItem.id, selectedItem.floorId)
@@ -422,9 +672,36 @@ export default function ParkingLots() {
         .finally(() => { if (!cancelled) setLoadingSlotLogs(false); });
     } else {
       setSlotLogs([]);
+      setLoadingSlotLogs(false);
     }
     return () => { cancelled = true; };
   }, [selectedItem?.id, selectedItem?.floorId, selectedItem?.type]);
+
+  // Handle slot click from 3D map (open ViolationResolutionModal directly when slot has active violation)
+  const handleMapSlotClick = (clickedItem) => {
+    if (!isEditMode && clickedItem?.isWrongSlot) {
+      const obsFallback = dbSlots.find(
+        (s) => sameSlotCode(s.slotNumber, clickedItem.id) && sameId(getSlotFloorId(s), clickedItem.floorId)
+      )?.aiObservation;
+      const violationSource = clickedItem?.aiStatus || (obsFallback?.isViolation ? {
+        ...obsFallback,
+        plate: obsFallback.detectedPlate,
+        slotCode: clickedItem.id,
+        floorId: clickedItem.floorId,
+      } : null);
+      if (violationSource) {
+        setSelectedViolation({
+          ...violationSource,
+          floorId: clickedItem.floorId || violationSource.floorId,
+          slotCode: clickedItem.id,
+          actualSlot: clickedItem.id,
+          session: clickedItem.session || violationSource.session || null,
+        });
+        return;
+      }
+    }
+    setSelectedItem(clickedItem);
+  };
 
   const handleTriggerCheckout = (sessionOrSlot) => {
     const session = sessionOrSlot.session || sessionOrSlot;
@@ -707,34 +984,72 @@ export default function ParkingLots() {
         </div>
       </div>
 
-      {/* Real-Time Violation Alert Banner */}
+      {/* Real-Time Violation Alert Banner with per-vehicle resolution and scoped reset */}
       {violations.length > 0 && (
-        <div className="absolute top-20 left-8 right-8 z-40 bg-gradient-to-r from-red-950/95 via-red-900/90 to-red-950/95 border border-red-500/60 backdrop-blur-md px-5 py-3 rounded-2xl shadow-[0_10px_35px_rgba(239,68,68,0.3)] flex items-center justify-between text-white animate-in slide-in-from-top-4 duration-300 flex-wrap gap-3">
-          <div className="flex items-center gap-3.5 flex-1 min-w-0">
-            <div className="p-2.5 rounded-xl bg-red-500/30 text-red-400 border border-red-500/50 shadow-inner shrink-0">
-              <ShieldAlert size={22} className="animate-pulse" />
+        <div className="absolute top-20 left-6 right-6 z-40 rounded-xl border border-red-500/40 bg-[#1a0c0e]/95 px-4 py-3 text-white shadow-[0_12px_36px_rgba(239,68,68,0.28)] backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in slide-in-from-top-4 duration-300">
+          <div className="flex items-start sm:items-center gap-3 flex-1 min-w-0">
+            <div className="p-2 rounded-xl bg-red-500/20 text-red-400 border border-red-500/40 shrink-0">
+              <ShieldAlert size={18} className="animate-pulse" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="space-y-1.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-black text-xs text-red-300 uppercase tracking-wider">
-                  {t('parkingLotsUi.realtimeViolationAlert', { defaultValue: 'Real-Time Violation Alert' })}
+                  Alert: {violations.length} parking {violations.length === 1 ? 'violation' : 'violations'} detected!
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-red-500 text-white">
-                  {violations.length} wrongly parked {violations.length === 1 ? 'car' : 'cars'}
+                <span className="px-2 py-0.5 rounded bg-red-500/25 border border-red-500/40 text-[10px] font-black uppercase tracking-wider text-red-200">
+                  AI Surveillance
                 </span>
               </div>
-              <p className="text-xs text-red-100/90 mt-0.5">
-                  {t('parkingLotsUi.violationDetected', { defaultValue: 'Camera AI detected violation: {{details}}', details: violations.map((v) => `${v.detectedPlate || v.plate || t('parkingLotsUi.vehicle', { defaultValue: 'Vehicle' })} at slot ${v.slotCode || v.actualSlot}`).join(', ') })}
-              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {violations.map((v) => {
+                  const plateText = v.plate || v.detectedPlate || v.session?.licensePlate;
+                  const isDouble = (v.violationType || v.status) === 'DOUBLE_PARKING_VIOLATION' || Boolean(v.occupiedByOverlap);
+                  return (
+                    <button
+                      key={`${v.floorId || ''}-${v.slotCode}`}
+                      type="button"
+                      onClick={() => setSelectedViolation({
+                        ...v,
+                        actualSlot: v.slotCode,
+                        detectedPlate: plateText,
+                      })}
+                      className={`px-2.5 py-1 rounded-lg bg-black/50 hover:bg-black/80 border ${isDouble ? 'border-orange-500/50' : 'border-red-500/40'} text-xs text-left transition hover:scale-105 active:scale-95 flex items-center gap-1.5 cursor-pointer shadow-sm`}
+                      title="Click to view evidence & resolve this slot violation"
+                    >
+                      <span className="font-mono font-black text-amber-300">
+                        {plateText ? formatLicensePlateDisplay(plateText) : 'Vehicle'}
+                      </span>
+                      <span className="text-gray-300 text-[11px]">
+                        {isDouble ? (
+                          <>
+                            (<strong className="text-orange-400 font-bold">Encroaching slot {v.slotCode}</strong>
+                            {v.expectedSlot ? ` · Assigned: ${v.expectedSlot}` : ''})
+                          </>
+                        ) : v.expectedSlot ? (
+                          <>
+                            (Assigned: <strong className="text-emerald-300">{v.expectedSlot}</strong> → Parked: <strong className="text-red-400 underline">{v.slotCode}</strong>)
+                          </>
+                        ) : (
+                          <>
+                            (<strong className="text-amber-400 font-bold">Unauthorized slot {v.slotCode}</strong>)
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setSelectedViolation(violations[0])}
-              className="px-3.5 py-1.5 rounded-lg bg-red-500 hover:bg-red-400 text-white text-xs font-black uppercase tracking-wider transition shadow"
+              onClick={() => setShowHistoryModal(true)}
+              className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-extrabold text-xs uppercase tracking-wider transition border border-white/10 flex items-center gap-1.5 shadow-sm active:scale-95"
             >
-              {t('parkingLotsUi.resolveViolation', { defaultValue: 'Resolve Violation' })}
+              <History size={14} className="text-amber-400" />
+              <span>View History &amp; Resolve</span>
             </button>
             <button
               type="button"
@@ -753,12 +1068,12 @@ export default function ParkingLots() {
           floors={floors}
           currentFloorId={currentFloorId}
           onFloorSelect={setCurrentFloorId}
-          onSlotClick={setSelectedItem}
+          onSlotClick={handleMapSlotClick}
           onZoneClick={setSelectedItem}
           activeSessions={activeSessions}
           dbSlots={dbSlots}
           availableSlots={availableSlots}
-          activeHolds={activeHolds}
+          activeHolds={liveActiveHolds}
           activeBookings={activeBookings}
           aiSlotStatuses={aiSlotStatuses}
           loading={loading}
@@ -779,9 +1094,9 @@ export default function ParkingLots() {
            const slotLoadStatus = slotLoad?.status || 'loading';
            const selectedBooking = activeBookings.find(booking => sameId(booking.floorId, selectedItem.floorId)
              && sameSlotCode(booking.parkingSlot, selectedItem.id)) || selectedItem.booking;
-           const isHeld = activeHolds.some(hold => sameId(hold.floorId, selectedItem.floorId)
-             && sameSlotCode(hold.slotCode, selectedItem.id) && new Date(hold.expiresAt) > new Date())
-             || Boolean(selectedBooking);
+           const selectedHold = !isZone ? liveActiveHolds.find(hold => sameId(hold.floorId, selectedItem.floorId)
+             && sameSlotCode(hold.slotCode, selectedItem.id)) : null;
+           const isHeld = Boolean(selectedHold) || Boolean(selectedBooking);
 
            const dbSlotInfo = !isZone
              ? dbSlots.find(s => sameSlotCode(s.slotNumber, selectedItem.id) && sameId(getSlotFloorId(s), selectedItem.floorId))
@@ -796,7 +1111,31 @@ export default function ParkingLots() {
            const currentSession = selectedSession;
 
           const aiObs = dbSlotInfo?.aiObservation;
-          const isViolation = aiObs?.isViolation || selectedItem.isWrongSlot;
+          const obsVType = aiObs?.violationType || selectedItem.aiStatus?.violationType || null;
+          const isOverdueTransit = obsVType === 'OVERDUE_TRANSIT';
+          const isOverdueExit = obsVType === 'OVERDUE_EXIT';
+          const isMisplacedHeld = obsVType === 'MISPLACED_HELD';
+          const isExitingSlot = Boolean(
+            !isZone && (
+              selectedItem.isExiting ||
+              obsVType === 'EXITING_TO_GATE' ||
+              isOverdueExit
+            )
+          );
+          const isPendingSlot = Boolean(
+            !isZone && !isExitingSlot && !isMisplacedHeld && (
+              selectedItem.isPendingPark ||
+              obsVType === 'CHECKED_IN_PENDING_PARK' ||
+              isOverdueTransit ||
+              (!aiObs?.occupied && !selectedItem.aiStatus?.occupied && currentSession)
+            )
+          );
+          const isViolation = Boolean(
+            !isZone && (
+              (aiObs?.isViolation && !['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT', 'MISPLACED_HELD'].includes(obsVType)) ||
+              selectedItem.isWrongSlot
+            )
+          );
 
           const handleToggleMaintenance = async () => {
             try {
@@ -865,6 +1204,177 @@ export default function ParkingLots() {
               {/* Tab 1: Current Slot / Zone Details */}
               {(isZone || slotTab === 'details') && (
                 <div className="mb-4 flex-1 overflow-y-auto pr-2 space-y-4">
+                  {/* Misplaced Held Info Box */}
+                  {!isZone && isMisplacedHeld && (
+                    <div className="p-3.5 rounded-xl bg-slate-800/80 border border-slate-500/40 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-200">
+                        <span>📍 RESERVED SLOT HELD (PARKED ELSEWHERE)</span>
+                      </div>
+                      <div className="text-xs text-slate-300">
+                        {aiObs?.violationMessage || selectedItem.aiStatus?.violationMessage || 'Vehicle is currently parked at another slot. Primary alert is shown at the actual parked slot.'}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* In-Transit / Overdue Transit Info Box + Admin Resolution */}
+                  {!isZone && isPendingSlot && !isViolation && !aiObs?.occupied && (
+                    <div className={`p-3.5 rounded-xl border space-y-3 ${isOverdueTransit ? 'bg-amber-950/60 border-amber-500/60' : 'bg-purple-950/60 border-purple-500/50'}`}>
+                      <div className={`flex items-center justify-between text-xs font-bold ${isOverdueTransit ? 'text-amber-300' : 'text-purple-300'}`}>
+                        <span>
+                          {isOverdueTransit
+                            ? '⏰ OVERDUE IN TRANSIT (CHECK-IN TIMEOUT)'
+                            : '⏳ VEHICLE EN ROUTE TO SLOT (IN TRANSIT)'}
+                        </span>
+                      </div>
+                      <div className={`text-xs ${isOverdueTransit ? 'text-amber-200' : 'text-purple-200'}`}>
+                        {aiObs?.violationMessage || selectedItem.aiStatus?.violationMessage || 'Vehicle has checked in at the gate and is moving toward its assigned slot.'}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setShowSurveillanceModal(true)}
+                          className="px-2 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-bold text-[11px] transition"
+                        >
+                          Scan Camera Now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrawerActionMode(drawerActionMode === 'CONFIRM_PARKED' ? null : 'CONFIRM_PARKED');
+                            setConfirmActualSlot(selectedItem.id);
+                          }}
+                          className="px-2 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 font-bold text-[11px] transition"
+                        >
+                          Confirm Parked
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrawerActionMode(drawerActionMode === 'CANCEL_HANGING' ? null : 'CANCEL_HANGING');
+                            setActionReason('');
+                          }}
+                          className="px-2 py-2 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-200 font-bold text-[11px] transition"
+                        >
+                          Cancel Session
+                        </button>
+                      </div>
+
+                      {drawerActionMode === 'CONFIRM_PARKED' && (
+                        <div className="p-2.5 rounded-lg bg-black/40 border border-emerald-500/30 space-y-2">
+                          <label className="block text-[11px] font-bold text-emerald-300">
+                            Actual Slot Code Where Vehicle Parked
+                          </label>
+                          <input
+                            type="text"
+                            value={confirmActualSlot}
+                            onChange={(e) => setConfirmActualSlot(e.target.value.toUpperCase())}
+                            placeholder="e.g. A1, B2..."
+                            className="w-full rounded-lg bg-black/60 border border-white/15 px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                          />
+                          <button
+                            type="button"
+                            disabled={actionSubmitting}
+                            onClick={() => handleConfirmParkedSubmit(currentSession)}
+                            className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black font-extrabold text-xs uppercase tracking-wider transition"
+                          >
+                            {actionSubmitting ? 'Confirming...' : `Confirm Parked at ${confirmActualSlot || selectedItem.id}`}
+                          </button>
+                        </div>
+                      )}
+
+                      {drawerActionMode === 'CANCEL_HANGING' && (
+                        <div className="p-2.5 rounded-lg bg-black/40 border border-red-500/30 space-y-2">
+                          <label className="block text-[11px] font-bold text-red-300">
+                            Cancellation Reason (Logged to Gate History, No Photo)
+                          </label>
+                          <input
+                            type="text"
+                            value={actionReason}
+                            onChange={(e) => setActionReason(e.target.value)}
+                            placeholder="e.g. Driver turned around at gate / ghost check-in"
+                            className="w-full rounded-lg bg-black/60 border border-white/15 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-red-400"
+                          />
+                          <button
+                            type="button"
+                            disabled={actionSubmitting}
+                            onClick={() => handleCancelHangingSubmit(currentSession)}
+                            className="w-full py-2 rounded-lg bg-red-500 hover:bg-red-400 disabled:opacity-50 text-white font-extrabold text-xs uppercase tracking-wider transition"
+                          >
+                            {actionSubmitting ? 'Cancelling...' : 'Confirm Cancel Hanging Session'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Exiting / Overdue Exit Info Box + Admin Resolution */}
+                  {!isZone && isExitingSlot && !isViolation && !aiObs?.occupied && (
+                    <div className={`p-3.5 rounded-xl border space-y-3 ${isOverdueExit ? 'bg-amber-950/60 border-amber-500/60' : 'bg-cyan-950/60 border-cyan-500/50'}`}>
+                      <div className={`flex items-center justify-between text-xs font-bold ${isOverdueExit ? 'text-amber-300' : 'text-cyan-300'}`}>
+                        <span>
+                          {isOverdueExit
+                            ? '⏰ OVERDUE EXIT (LEFT SLOT, NOT CHECKED OUT)'
+                            : '↗ VEHICLE EXITING TO GATE (PENDING CHECKOUT)'}
+                        </span>
+                      </div>
+                      <div className={`text-xs ${isOverdueExit ? 'text-amber-200' : 'text-cyan-200'}`}>
+                        {aiObs?.violationMessage || selectedItem.aiStatus?.violationMessage || 'Vehicle left this parking slot and is moving toward the exit gate for checkout.'}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setShowSurveillanceModal(true)}
+                          className="px-2 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-bold text-[11px] transition"
+                        >
+                          Scan Camera Now
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionSubmitting}
+                          onClick={() => handleResolveOverdueExitSubmit(currentSession, 'STILL_PARKED')}
+                          className="px-2 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 font-bold text-[11px] transition"
+                        >
+                          Still Parked
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrawerActionMode(drawerActionMode === 'FORCE_CHECKOUT' ? null : 'FORCE_CHECKOUT');
+                            setActionReason('');
+                          }}
+                          className="px-2 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-bold text-[11px] transition"
+                        >
+                          Force Checkout
+                        </button>
+                      </div>
+
+                      {drawerActionMode === 'FORCE_CHECKOUT' && (
+                        <div className="p-2.5 rounded-lg bg-black/40 border border-amber-500/30 space-y-2">
+                          <label className="block text-[11px] font-bold text-amber-300">
+                            Force Checkout Reason (Logged to Gate History)
+                          </label>
+                          <input
+                            type="text"
+                            value={actionReason}
+                            onChange={(e) => setActionReason(e.target.value)}
+                            placeholder="e.g. Vehicle exited without kiosk scan"
+                            className="w-full rounded-lg bg-black/60 border border-white/15 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                          />
+                          <button
+                            type="button"
+                            disabled={actionSubmitting}
+                            onClick={() => handleResolveOverdueExitSubmit(currentSession, 'FORCE_CHECKOUT')}
+                            className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black font-extrabold text-xs uppercase tracking-wider transition"
+                          >
+                            {actionSubmitting ? 'Processing...' : 'Confirm Force Checkout'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Violation Alert Box inside Slot Drawer */}
                   {!isZone && isViolation && (
                     <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/50 space-y-2">
@@ -1131,6 +1641,27 @@ export default function ParkingLots() {
                         <span className={`text-[10px] uppercase tracking-widest font-bold mb-0.5 ${selectedBooking?.status === 'CANCELLED' ? 'text-red-400' : 'text-orange-400'}`}>Status</span>
                         <span className="text-base text-white font-black uppercase">{selectedBooking?.status === 'CANCELLED' ? 'Cancelled / Historical' : 'Holding / Booked'}</span>
                       </div>
+                      {selectedHold && (
+                        <>
+                          <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                            <span className="text-slate-400 text-xs">Hold Remaining</span>
+                            <span className="font-mono text-sm font-black text-orange-300">{formatCountdown(selectedHold.expiresAt)}</span>
+                          </div>
+                          {selectedHold.licensePlate && (
+                            <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                              <span className="text-slate-400 text-xs">License Plate</span>
+                              <span className="font-mono text-sm font-semibold text-white">{selectedHold.licensePlate}</span>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleReleaseHoldByAdmin(selectedHold.holdId)}
+                            className="w-full py-2 rounded-lg bg-orange-500/20 hover:bg-orange-500/30 border border-orange-500/40 text-orange-200 font-bold text-xs uppercase tracking-wider transition"
+                          >
+                            Release Temporary Hold
+                          </button>
+                        </>
+                      )}
                       {selectedBooking && (
                         <>
                           <div className="flex justify-between items-center pb-2 border-b border-white/5"><span className="text-slate-400 text-xs">Customer</span><span className="font-medium text-white">{selectedBooking.userId?.username || 'N/A'}</span></div>
@@ -1381,7 +1912,9 @@ export default function ParkingLots() {
           activeSessions={activeSessions}
           dbSlots={dbSlots}
           activeBookings={activeBookings}
-          activeHolds={activeHolds}
+          activeHolds={liveActiveHolds}
+          preferRemoteCamera={true}
+          captureSnapshotRef={captureSlotSnapshotRef}
           onFloorCalibrationSaved={(updatedFloor) => {
             if (!updatedFloor?._id) return;
             setFloors((prev) =>
@@ -1391,6 +1924,7 @@ export default function ParkingLots() {
           onSlotStatusUpdate={(results, floorId) => {
             if (!floorId) return;
             setFloorAiStatusesMap(prev => ({ ...prev, [floorId]: results.map(row => ({ ...row, floorId })) }));
+            fetchDbSlots(floorId);
           }}
           onCheckoutSlot={(sessionOrSlot) => {
             handleTriggerCheckout(sessionOrSlot);

@@ -659,6 +659,8 @@ const publishVersion = async (policyId, versionId, userId) => {
       const other = await Policy.exists({ _id: { $ne: policy._id }, category: PARKING_VIOLATION_CATEGORY, status: 'published', deletedAt: null }).session(session);
       if(other) throw Object.assign(new Error('Only one parking violation policy can be published'), {statusCode:409});
       version.violationRule = normalizeViolationRule(version.violationRule ?? undefined);
+      if (version.violationRule.schemaVersion === 2 && process.env.PACKAGE_VIOLATION_POLICY_V2_ENABLED !== 'true')
+        throw Object.assign(new Error('Package violation policy v2 is not enabled for publication yet.'), { statusCode: 409, code: 'PACKAGE_VIOLATION_POLICY_DISABLED' });
     }
     if (policy.category === EARLY_ARRIVAL_CATEGORY) {
       const otherPolicy = await Policy.exists({ _id: { $ne: policy._id }, category: EARLY_ARRIVAL_CATEGORY, status: 'published', deletedAt: null }).session(session);

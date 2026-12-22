@@ -46,7 +46,7 @@ export type StaffManagementStackParamList = {
   Inbox: undefined;
   Communication: undefined;
   StaffAssistant: undefined;
-  ParkingOperations: undefined;
+  ParkingOperations: { logId?: string } | undefined;
 };
 
 export type StaffProfileStackParamList = {
@@ -99,7 +99,7 @@ function ProfileStackNavigator() {
 export type StaffTabParamList = {
   Dashboard: undefined;
   LiveGrid: undefined;
-  Sessions: undefined;
+  Sessions: NavigatorScreenParams<StaffSessionStackParamList> | undefined;
   Manage: NavigatorScreenParams<StaffManagementStackParamList>;
   StaffProfile: NavigatorScreenParams<StaffProfileStackParamList>;
 };

@@ -28,5 +28,5 @@ export default function StaffViolationPolicyPanel({ logId, incidentId, pending =
     <button type="button" className="mt-2 min-h-10 underline" onClick={() => { setState({ id: null, error: '' }); setRetry(value => value + 1); }}>{vi ? 'Thử lại' : 'Retry policy actions'}</button>
   </div>;
   if (!activeId) return <p role="status" className="p-4 text-sm text-slate-400">{vi ? 'Đang tải xử lý vi phạm…' : 'Loading policy actions…'}</p>;
-  return <ViolationIncidents key={activeId} role="staff" embedded incidentId={activeId} sourceLogId={logId} onUpdated={onUpdated} onAllowSlot={onAllowSlot} />;
+  return <ViolationIncidents key={activeId} role="staff" embedded incidentId={activeId} sourceLogId={logId} sourceResolved={!pending} onUpdated={onUpdated} onAllowSlot={onAllowSlot} />;
 }

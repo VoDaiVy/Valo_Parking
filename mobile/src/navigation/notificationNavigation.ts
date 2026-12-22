@@ -17,6 +17,10 @@ export function flushPendingNotification() {
 export function openNotification(item: UserNotification, role?: string) {
   if (!navigationRef.isReady()) { pending = { item, role }; return; }
   if (role === 'staff') {
+    if (item.type === 'VIOLATION' && typeof item.metadata?.logId === 'string') {
+      navigationRef.navigate('Manage', { screen: 'ParkingOperations', params: { logId: item.metadata.logId } });
+      return;
+    }
     if (isMembershipServiceNotification(item)) {
       navigationRef.navigate('Manage', MEMBERSHIP_SERVICES_ENABLED
         ? { screen: 'MembershipServices', params: getMembershipServiceNotificationParams(item) }

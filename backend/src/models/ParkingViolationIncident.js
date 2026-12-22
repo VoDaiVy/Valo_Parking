@@ -48,6 +48,7 @@ const schema = new mongoose.Schema(
     verifiedAt: Date,
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     policySnapshot: mongoose.Schema.Types.Mixed,
+    chargeContext: mongoose.Schema.Types.Mixed,
     warnedAt: Date,
     policyEvaluatedAt: Date,
     correctionDeadline: Date,

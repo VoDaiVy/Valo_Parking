@@ -9,6 +9,7 @@ export interface SlotAuditLog {
   expectedSlot?: string;
   status: string;
   changeType: string;
+  incidentId?: string | { _id: string } | null;
   violationMessage?: string;
   resolutionNote?: string;
   createdAt: string;
@@ -59,6 +60,7 @@ export interface NotificationRule {
 }
 
 export const operationsService = {
+  getViolation: (id: string) => apiClient.get<APIResponse<SlotAuditLog>>(`/ai/violation-logs/${encodeURIComponent(id)}`),
   getViolations: (params: { page: number; status?: string; search?: string; floorId?: string; quickRange?: string; startDate?: string; endDate?: string }) =>
     apiClient.get<APIResponse<SlotAuditLog[]> & { total?: number; totalPages?: number; hasMore?: boolean; page?: number; limit?: number }>('/ai/violation-logs', {
       params: { ...params, limit: 20 },

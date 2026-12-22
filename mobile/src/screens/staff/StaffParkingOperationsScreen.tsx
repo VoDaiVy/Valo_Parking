@@ -18,6 +18,7 @@ import { StaffViolationDetailModal } from '@/components/staff/StaffViolationDeta
 
 export function StaffParkingOperationsScreen({
   navigation,
+  route,
 }: NativeStackScreenProps<StaffManagementStackParamList, 'ParkingOperations'>) {
   const { t: translateUi } = useLanguage();
   const [tab, setTab] = useState<'violations' | 'maintenance'>('violations');
@@ -34,6 +35,29 @@ export function StaffParkingOperationsScreen({
   const [filterError, setFilterError] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedViolation, setSelectedViolation] = useState<SlotAuditLog | null>(null);
+  const [targetError, setTargetError] = useState('');
+  const [targetLoading, setTargetLoading] = useState(false);
+  const [targetRetry, setTargetRetry] = useState(0);
+  const targetLogId = route?.params?.logId;
+  useEffect(() => {
+    if (!targetLogId) return;
+    let active = true;
+    setTab('violations');
+    setSelectedViolation(null);
+    setTargetError('');
+    setTargetLoading(true);
+    void operationsService.getViolation(targetLogId).then(response => {
+      if (!response.success || !response.data) throw new Error(response.message || 'Unable to open this violation.');
+      if (active) {
+        setSelectedViolation(response.data);
+        setTargetLoading(false);
+        navigation.setParams({ logId: undefined });
+      }
+    }).catch(cause => {
+      if (active) setTargetError(cause instanceof Error ? cause.message : 'Unable to open this violation.');
+    }).finally(() => { if (active) setTargetLoading(false); });
+    return () => { active = false; };
+  }, [targetLogId, targetRetry, navigation]);
   const closeViolation = useCallback(() => setSelectedViolation(null), []);
   const loadGeneration = useRef(0);
   const [floors, setFloors] = useState<ParkingFloor[]>([]);
@@ -64,6 +88,9 @@ export function StaffParkingOperationsScreen({
         if (generation !== loadGeneration.current) return;
         if (!response.success) throw new Error(response.message || 'Unable to load violations.');
         setLogs(response.data || []);
+        setSelectedViolation(current => current
+          ? response.data?.find(item => item._id === current._id) || current
+          : null);
         setFloors(floorData);
         setPages(Math.max(1, response.totalPages ?? Math.ceil((response.total || 0) / (response.limit || 20))));
       } else {
@@ -180,6 +207,8 @@ export function StaffParkingOperationsScreen({
           </Pressable>
         </View>
         {error ? <ErrorState message={translateUi(error)} onRetry={load} /> : null}
+        {targetLoading && targetLogId && <ActivityIndicator accessibilityLabel={translateUi('Opening violation…')} color={COLORS.gold} />}
+        {!!targetError && <ErrorState message={translateUi(targetError)} onRetry={() => setTargetRetry(value => value + 1)} />}
         {tab === 'violations' ? (
           <>
             <View style={ui.toolbar}>

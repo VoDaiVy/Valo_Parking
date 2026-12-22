@@ -175,7 +175,7 @@ async function resolveContext(logId) {
       matchedBy: matchedSessionPhone ? 'SESSION_PHONE' : 'ACCOUNT',
       name: [detail?.firstName, detail?.lastName].filter(Boolean).join(' ') || user.username,
       email: user.email || '',
-      phone: detail?.phone || '',
+      phone: detail?.phone || actualSession?.phone || '',
     },
     content: buildContent(vehicle),
     channels: {

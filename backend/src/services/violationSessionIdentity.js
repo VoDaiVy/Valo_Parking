@@ -56,6 +56,7 @@ async function resolveIncidentSession(item, transaction = null) {
   item.sessionId = parkingSession._id;
   item.userId = userId || undefined;
   item.vehicleId = vehicle?._id;
+  require('./violationChargeContextService').bindChargeContext(item, parkingSession);
   return { parkingSession, userId, vehicleId: vehicle?._id, bookingId: parkingSession.bookingId || null,
     snapshot: { sessionId: parkingSession._id, licensePlate: plate, type: parkingSession.type,
       checkInTime: parkingSession.checkInTime, bookingId: parkingSession.bookingId || null,

@@ -1,4 +1,5 @@
 import { useId } from "react";
+import PackageViolationCharges from './PackageViolationCharges';
 import { Plus, Trash2 } from "lucide-react";
 import AdminSelect from "../Admin/AdminSelect";
 import { useLanguage } from "../../i18n/hooks/useLanguage";
@@ -40,7 +41,7 @@ export default function ViolationRuleEditor({ value, onChange }) {
                 <div className="early-rule-actions">
                   <button type="button" disabled={type.tiers.length >= 20}
                     aria-label={`${vi ? "Thêm bậc" : "Add tier"}: ${violationLabel(type.code, language)}`}
-                    onClick={() => updateType(index, { tiers: [...type.tiers, { ...(type.tierMode === "elapsed_time" ? { afterMinutes: Number(type.tiers.at(-1)?.afterMinutes || 0) + 10 } : { fromOccurrence: Number(type.tiers.at(-1)?.fromOccurrence || 1) + 1 }), ...(type.tiers.at(-1)?.chargeType === "percentage" ? { chargeType: "percentage", rateBasisPoints: type.tiers.at(-1).rateBasisPoints } : { amount: type.tiers.at(-1)?.amount || 0 }) }] })}>
+                    onClick={() => updateType(index, { tiers: [...type.tiers, { ...(type.tierMode === "elapsed_time" ? { afterMinutes: Number(type.tiers.at(-1)?.afterMinutes || 0) + 10 } : { fromOccurrence: Number(type.tiers.at(-1)?.fromOccurrence || 1) + 1 }), ...(type.packageVehicleMode === 'custom' ? { packageCharge: { ...type.tiers.at(-1)?.packageCharge } } : {}), ...(type.tiers.at(-1)?.chargeType === "percentage" ? { chargeType: "percentage", rateBasisPoints: type.tiers.at(-1).rateBasisPoints } : { amount: type.tiers.at(-1)?.amount || 0 }) }] })}>
                     <Plus size={14} aria-hidden="true" />{vi ? "Thêm bậc" : "Add tier"}
                   </button>
                 </div>
@@ -59,7 +60,7 @@ export default function ViolationRuleEditor({ value, onChange }) {
                         <AdminSelect ariaLabel={vi ? "Hình thức áp dụng" : "Charge type"} icon={null}
                           value={tier.chargeType === "percentage" ? "percentage" : tier.amount === 0 ? "warning" : "fixed"}
                           onChange={chargeType => updateType(index, { tiers: type.tiers.map((entry, i) => i === tierIndex
-                            ? chargeType === "percentage" ? { ...(type.tierMode === "elapsed_time" ? { afterMinutes: entry.afterMinutes } : { fromOccurrence: entry.fromOccurrence }), chargeType, rateBasisPoints: entry.rateBasisPoints || 1000 } : { ...(type.tierMode === "elapsed_time" ? { afterMinutes: entry.afterMinutes } : { fromOccurrence: entry.fromOccurrence }), amount: chargeType === "warning" ? 0 : Math.max(10000, Number(entry.amount) || 0) }
+                            ? chargeType === "percentage" ? { ...(type.tierMode === "elapsed_time" ? { afterMinutes: entry.afterMinutes } : { fromOccurrence: entry.fromOccurrence }), ...(entry.packageCharge ? { packageCharge: entry.packageCharge } : {}), chargeType, rateBasisPoints: entry.rateBasisPoints || 1000 } : { ...(type.tierMode === "elapsed_time" ? { afterMinutes: entry.afterMinutes } : { fromOccurrence: entry.fromOccurrence }), ...(entry.packageCharge ? { packageCharge: entry.packageCharge } : {}), amount: chargeType === "warning" ? 0 : Math.max(10000, Number(entry.amount) || 0) }
                             : entry) })}
                           options={[
                             { value: "percentage", label: vi ? "Phần trăm phí gửi xe" : "Percentage of parking fee" },
@@ -83,6 +84,8 @@ export default function ViolationRuleEditor({ value, onChange }) {
                   </div>
                 ))}
               </div>
+              <PackageViolationCharges type={type} vi={vi} onChange={nextType => onChange({ ...rule, schemaVersion: 2,
+                types: rule.types.map((entry, i) => i === index ? nextType : entry) })} />
               <div className="early-rule-settings violation-rule-timing">
                 {field(vi ? "Khoảng đệm trước xác minh" : "Grace before verification", type.gracePeriodMinutes,
                   gracePeriodMinutes => updateType(index, { gracePeriodMinutes }), vi ? "phút" : "min", 0, 1440)}

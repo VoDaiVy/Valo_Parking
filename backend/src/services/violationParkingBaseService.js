@@ -7,7 +7,15 @@ async function buildParkingFeeBase({ parkingSession, booking, pricing, settlemen
     if (parkingSession.type !== 'BOOKING') {
       const amount = parkingSession.type === 'SUBSCRIPTION' ? (pricing?.amountToPay ?? pricing?.finalTotal) : pricing?.finalTotal;
       if (!money(amount)) throw fail();
-      return { ...base, amount };
+      const result = { ...base, amount };
+      if (parkingSession.type === 'SUBSCRIPTION' && pricing?.pricingConfigSnapshot) {
+        const normal = await require('./pricingEngine').calculatePrice(parkingSession.checkInTime, asOf, true, pricing.pricingConfigSnapshot);
+        if (!money(normal.finalTotal)) throw fail();
+        result.normalTariffBeforePackage = { ...base, amount: normal.finalTotal,
+          baseType: 'NORMAL_TARIFF_PRE_PACKAGE', pricingVersion: pricing.pricingVersion,
+          pricingConfigSnapshot: pricing.pricingConfigSnapshot };
+      }
+      return result;
     }
     if (!booking || !money(booking.prepaidAmount) || !money(settlement?.actualParkingCharge)) throw fail();
     const breakdown = require('./bookingRefundService').getPaymentBreakdown(booking);

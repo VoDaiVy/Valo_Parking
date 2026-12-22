@@ -294,6 +294,7 @@ export default function ParkingMapGrid({
   activeHolds = [],
   activeBookings = [],
   aiSlotStatuses = [],
+  monitorSlots = null,
   loading = false,
   is2DMode = false,
 }) {
@@ -311,6 +312,7 @@ export default function ParkingMapGrid({
   const sessionMap = useMemo(() => indexParkingSlots(activeSessions, 'parkingSlot'), [activeSessions]);
   const dbSlotMap = useMemo(() => indexParkingSlots(dbSlots, 'slotNumber', 'floorID'), [dbSlots]);
   const aiSlotMap = useMemo(() => indexParkingSlots(aiSlotStatuses, 'slotCode'), [aiSlotStatuses]);
+  const monitorSlotMap = useMemo(() => indexParkingSlots(monitorSlots || [], 'slotCode'), [monitorSlots]);
 
   const canViewLicensePlate = useMemo(() => {
     try {
@@ -434,9 +436,10 @@ export default function ParkingMapGrid({
       if (el.type.startsWith('slot')) {
         const isHovered = hoveredSlotId === el.id;
         const normalizedSlotName = String(el.name || el.id || '').trim().toUpperCase();
-        const session = sessionMap[parkingSlotKey(floorId, normalizedSlotName)];
+        const monitorSlot = monitorSlotMap[parkingSlotKey(floorId, normalizedSlotName)];
+        const session = monitorSlot ? monitorSlot.session : sessionMap[parkingSlotKey(floorId, normalizedSlotName)];
         const dbSlot = dbSlotMap[parkingSlotKey(floorId, normalizedSlotName)];
-        const isMaintenance = dbSlot?.status === 'maintenance';
+        const isMaintenance = monitorSlot ? monitorSlot.operationalStatus === 'maintenance' : dbSlot?.status === 'maintenance';
 
         const hasName = !!el.name && el.name.trim() !== '';
         // Only evaluate if it has a valid name (real slot). Phantom unnamed slots are not reserved.
@@ -448,7 +451,7 @@ export default function ParkingMapGrid({
           isHeld = isHeld || Boolean(holdInfo);
         }
 
-        const isReserved = !!dbSlot?.subscriptionType;
+        const isReserved = monitorSlot ? monitorSlot.operationalStatus === 'reserved' : !!dbSlot?.subscriptionType;
         const aiStatus = aiSlotMap[parkingSlotKey(floorId, normalizedSlotName)];
         const aiResolved = aiStatus ? surveillanceSlotState(aiStatus) : null;
 
@@ -480,7 +483,7 @@ export default function ParkingMapGrid({
             session={session}
             isMaintenance={isMaintenance}
             isReserved={isReserved}
-            isHeld={isHeld}
+            isHeld={monitorSlot ? monitorSlot.operationalStatus === 'held' : isHeld}
             aiStatus={aiStatus}
             dbSlot={dbSlot}
             canViewLicensePlate={canViewLicensePlate}
