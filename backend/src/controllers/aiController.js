@@ -57,7 +57,7 @@ exports.scanPlate = async (req, res, next) => {
         headers: {
           'ngrok-skip-browser-warning': 'true',
         },
-        timeout: 10000 // Allow enough time when multiple lanes scan concurrently
+        timeout: req.body?.autoScan ? 7000 : 10000 // Rút timeout cho autoScan để kịp fallback Gemini trong ngưỡng 20s của frontend
       });
 
       localAiResponded = true;
