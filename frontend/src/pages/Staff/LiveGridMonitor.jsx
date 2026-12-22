@@ -15,7 +15,6 @@ import {
   CheckCircle2,
   Phone,
   RotateCw,
-  RotateCcw,
   Maximize2,
   Layers
 } from "lucide-react";
@@ -31,7 +30,6 @@ import GlobalViolationHistoryModal from "./components/GlobalViolationHistoryModa
 import { formatLicensePlateDisplay } from "../../utils/licensePlate";
 import {
   getSlotLogs,
-  clearAllViolationsApi,
   confirmSlotParkedApi,
   cancelHangingSessionApi,
   resolveOverdueExitApi,
@@ -567,21 +565,6 @@ export default function LiveGridMonitor() {
     });
   }, [aiSlotStatuses]);
 
-  const handleResetAlerts = async () => {
-    try {
-      const res = await clearAllViolationsApi(currentFloorId || null);
-      if (res.success) {
-        toast.success(res.message || 'Alerts cleared and safely locked!');
-        setFloorAiStatusesMap({});
-        fetchLiveStatus();
-      } else {
-        toast.error(res.message || 'Unable to reset alerts');
-      }
-    } catch (err) {
-      toast.error('Error resetting alerts');
-    }
-  };
-
   // When selectedSlot changes, fetch its individual logs and reset drawer action state
   useEffect(() => {
     setDrawerActionMode(null);
@@ -774,15 +757,6 @@ export default function LiveGridMonitor() {
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
-            <button
-              type="button"
-              onClick={handleResetAlerts}
-              className="px-3.5 py-2 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 font-extrabold text-xs uppercase tracking-wider transition border border-red-500/30 flex items-center gap-1.5 shadow-sm active:scale-95"
-              title="Reset / clear active violation alerts"
-            >
-              <RotateCcw size={14} />
-              <span>Reset Alerts</span>
-            </button>
             <button
               type="button"
               onClick={() => setShowHistoryModal(true)}

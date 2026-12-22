@@ -5,6 +5,7 @@ const {
   createFloor,
   updateFloorInfo,
   updateFloorLayout,
+  updateFloorCameraCalibration,
   deleteFloor,
   getFloorSlots,
   getLiveMapData,
@@ -18,6 +19,9 @@ router.get("/", getAllFloors);
 router.get("/live-map", getLiveMapData);
 router.get("/:id/vip-availability", getVipFloorAvailability);
 router.get("/:id/slots", getFloorSlots);
+
+// Staff & Admin can save/lock physical camera calibration per floor
+router.put("/:id/camera-calibration", protect, authorize("staff", "admin"), updateFloorCameraCalibration);
 
 // Admin-protected routes
 router.use(protect);

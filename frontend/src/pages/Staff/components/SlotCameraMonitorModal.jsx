@@ -9,14 +9,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Sliders,
-  Maximize2,
-  ChevronRight,
   Sparkles,
   Layers,
   ArrowRight,
   ShieldAlert,
-  ShieldCheck,
-  Car,
   Phone,
   Clock,
   LogOut,
@@ -27,7 +23,6 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowDown,
-  LayoutGrid,
   RotateCcw,
   RotateCw,
   Eye,
@@ -35,8 +30,6 @@ import {
   Volume2,
   VolumeX,
   Zap,
-  Check,
-  Focus,
   ChevronDown,
   Lock,
   Unlock
@@ -160,6 +153,7 @@ export default function SlotCameraMonitorModal({
   keepAliveInBackground = false,
   externalAutoScan,
   onAutoScanChange = null,
+  onFloorCalibrationSaved = null,
   captureSnapshotRef = null,
   onBackgroundViolation = null,
 }) {
@@ -576,95 +570,137 @@ export default function SlotCameraMonitorModal({
     setScanResults(floorScanResultsMapRef.current[floorId] || []);
   }, [activeFloor]);
 
-  const lastLoadedFloorIdRef = useRef(null);
+  const lastLoadedFloorSignatureRef = useRef(null);
+  const [isSavingCalibration, setIsSavingCalibration] = useState(false);
+
+  const normalizeLoadedSlots = useCallback((rawSlots) => {
+    const expectedSlotNames = new Set(floorData.allSlots.map((s) => s.toUpperCase()));
+    if (!Array.isArray(rawSlots) || rawSlots.length === 0) return null;
+    const valid = rawSlots.every((s) => {
+      if (!s?.slotCode || !expectedSlotNames.has(String(s.slotCode).trim().toUpperCase())) return false;
+      if (!Array.isArray(s.polygon) || s.polygon.length < 3) return false;
+      return s.polygon.every((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])));
+    });
+    if (!valid || rawSlots.length !== floorData.allSlots.length) return null;
+    return rawSlots.map((s) => ({
+      slotCode: String(s.slotCode).trim().toUpperCase(),
+      polygon: s.polygon.map((p) => [Number(p[0]), Number(p[1])]),
+    }));
+  }, [floorData.allSlots]);
 
   useEffect(() => {
     if (!activeFloor) return;
     const floorId = activeFloor._id || activeFloor.name || 'default';
+    const dbCal = activeFloor.cameraCalibration;
+    const sig = `${floorId}:${dbCal?.updatedAt || ''}:${dbCal?.locked ? 1 : 0}`;
 
-    // Chỉ tải lại layout khi người dùng thực sự đổi sang tầng khác
-    if (lastLoadedFloorIdRef.current === floorId) {
+    if (lastLoadedFloorSignatureRef.current === sig) {
       return;
     }
-    lastLoadedFloorIdRef.current = floorId;
+    lastLoadedFloorSignatureRef.current = sig;
 
     const storageKey = `valo_slot_roi_floor_v7_${floorId}`;
+    const cStorageKey = `valo_board_corners_v7_${floorId}`;
+    const lockKey = `valo_layout_locked_v8_${floorId}`;
+    const rotKey = `valo_slot_camera_rotation_${floorId}`;
     let loaded = false;
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        const expectedSlotNames = new Set(floorData.allSlots.map((s) => s.toUpperCase()));
-        const isValidForThisFloor =
-          Array.isArray(parsed) &&
-          parsed.length === floorData.allSlots.length &&
-          parsed.length > 0 &&
-          parsed.every((s) => {
-            if (!s.slotCode || !expectedSlotNames.has(s.slotCode.toUpperCase())) return false;
-            if (!Array.isArray(s.polygon) || s.polygon.length < 4) return false;
-            const xs = s.polygon.map((p) => p[0]);
-            const w = Math.max(...xs) - Math.min(...xs);
-            return w >= 0.04;
-          });
 
-        if (isValidForThisFloor) {
-          // Check if parsed coordinates are from old camera position (pre-UGREEN 4K)
-          // With UGREEN 4K: A1 top-y should be >= 0.18, D1 left-x should be >= 0.40
-          const a1 = parsed.find((s) => s.slotCode === 'A1');
-          const d1 = parsed.find((s) => s.slotCode === 'D1');
-          const c1 = parsed.find((s) => s.slotCode === 'C1');
-          // Stale if A1 is at y<0.15 (too high - old close-up camera)
-          const isStaleWallCoords = a1 && a1.polygon && Math.min(...a1.polygon.map((p) => p[1])) < 0.15;
-          // Stale if D1 x < 0.35 (too far left - old coordinate system)
-          const isStaleShiftedCoords = d1 && d1.polygon && Math.min(...d1.polygon.map((p) => p[0])) < 0.35;
-          // Stale if C1 and D1 overlap vertically with A1 (all in same row - bad calibration)
-          const a1MinY = a1 && a1.polygon ? Math.min(...a1.polygon.map((p) => p[1])) : 0;
-          const c1MinY = c1 && c1.polygon ? Math.min(...c1.polygon.map((p) => p[1])) : 0;
-          const isRowsMerged = c1 && a1 && Math.abs(c1MinY - a1MinY) < 0.08; // C/D row too close to A/B row
-          // Inverted if A1 is in the bottom half of the screen (y > 0.5) from prior rotation bug
-          const isInverted = a1 && a1.polygon && Math.min(...a1.polygon.map((p) => p[1])) > 0.5;
-
-          if (!isStaleWallCoords && !isStaleShiftedCoords && !isRowsMerged && !isInverted) {
-            setSlotRois(parsed);
-            setSelectedSlotIndex(-1);
-            loaded = true;
-          } else if (isInverted) {
-            // Clean up inverted cache so layout automatically recovers
-            localStorage.removeItem(`valo_slot_roi_floor_v7_${floorId}`);
-            localStorage.removeItem(`valo_board_corners_v7_${floorId}`);
-          }
-        }
-      }
-    } catch (e) { }
-
-    if (!loaded) {
-      const layoutGrid = generateFloorLayoutGrid(activeFloor);
-      setSlotRois(layoutGrid);
+    // 1. Authoritative shared DB calibration (persists across browsers/devices/restarts)
+    const dbSlotsNormalized = normalizeLoadedSlots(dbCal?.slots);
+    if (dbSlotsNormalized) {
+      setSlotRois(dbSlotsNormalized);
       setSelectedSlotIndex(-1);
+      if (Array.isArray(dbCal.corners) && dbCal.corners.length === 4) {
+        setBoardCorners(dbCal.corners);
+        localStorage.setItem(cStorageKey, JSON.stringify(dbCal.corners));
+      }
+      if ([0, 90, 180, 270].includes(Number(dbCal.rotation))) {
+        setCameraRotation(Number(dbCal.rotation));
+        localStorage.setItem(rotKey, String(dbCal.rotation));
+      }
+      const lockedFlag = Boolean(dbCal.locked);
+      setIsLayoutLocked(lockedFlag);
+      localStorage.setItem(storageKey, JSON.stringify(dbSlotsNormalized));
+      localStorage.setItem(lockKey, String(lockedFlag));
+      loaded = true;
     }
 
-    // Also restore saved board corners & manual lock state for this floor
+    // 2. LocalStorage fallback when floor has no DB calibration yet
+    if (!loaded) {
+      try {
+        const saved = localStorage.getItem(storageKey);
+        if (saved) {
+          const parsed = normalizeLoadedSlots(JSON.parse(saved));
+          if (parsed) {
+            const a1 = parsed.find((s) => s.slotCode === 'A1');
+            const isInverted = a1 && a1.polygon && Math.min(...a1.polygon.map((p) => p[1])) > 0.5;
+            if (!isInverted) {
+              setSlotRois(parsed);
+              setSelectedSlotIndex(-1);
+              loaded = true;
+            } else {
+              localStorage.removeItem(storageKey);
+              localStorage.removeItem(cStorageKey);
+            }
+          }
+        }
+      } catch {
+        // ignore storage parse error
+      }
+
+      if (!loaded) {
+        const layoutGrid = generateFloorLayoutGrid(activeFloor);
+        setSlotRois(layoutGrid);
+        setSelectedSlotIndex(-1);
+      }
+
+      try {
+        const savedCorners = localStorage.getItem(cStorageKey);
+        if (savedCorners) {
+          const parsedCorners = JSON.parse(savedCorners);
+          if (Array.isArray(parsedCorners) && parsedCorners.length === 4) {
+            setBoardCorners(parsedCorners);
+          }
+        }
+        setIsLayoutLocked(localStorage.getItem(lockKey) === 'true');
+        const savedRot = localStorage.getItem(rotKey) ?? localStorage.getItem('valo_slot_camera_rotation');
+        if (savedRot != null) {
+          const num = Number(savedRot);
+          if ([0, 90, 180, 270].includes(num)) {
+            setCameraRotation(num);
+          }
+        }
+      } catch {
+        // ignore storage parse error
+      }
+    }
+  }, [activeFloor, normalizeLoadedSlots, generateFloorLayoutGrid]);
+
+  const persistCalibrationToServer = useCallback(async (floorId, payload) => {
+    if (!floorId) return null;
     try {
-      const cStorageKey = `valo_board_corners_v7_${floorId}`;
-      const savedCorners = localStorage.getItem(cStorageKey);
-      if (savedCorners) {
-        const parsedCorners = JSON.parse(savedCorners);
-        if (Array.isArray(parsedCorners) && parsedCorners.length === 4) {
-          setBoardCorners(parsedCorners);
+      const token = localStorage.getItem('token') || localStorage.getItem('accessToken') || '';
+      const res = await fetch(`${API_BASE}/parking-floors/${floorId}/camera-calibration`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && data?.data) {
+        lastLoadedFloorSignatureRef.current = `${floorId}:${data.data.cameraCalibration?.updatedAt || ''}:${data.data.cameraCalibration?.locked ? 1 : 0}`;
+        if (onFloorCalibrationSaved) {
+          onFloorCalibrationSaved(data.data);
         }
+        return data.data;
       }
-      const lockKey = `valo_layout_locked_v8_${floorId}`;
-      setIsLayoutLocked(localStorage.getItem(lockKey) === 'true');
-      const rKey = `valo_slot_camera_rotation_${floorId}`;
-      const savedRot = localStorage.getItem(rKey) ?? localStorage.getItem('valo_slot_camera_rotation');
-      if (savedRot != null) {
-        const num = Number(savedRot);
-        if ([0, 90, 180, 270].includes(num)) {
-          setCameraRotation(num);
-        }
-      }
-    } catch (e) { }
-  }, [activeFloor, floorData.allSlots, generateFloorLayoutGrid]);
+    } catch (err) {
+      console.warn('Persist camera calibration warning:', err?.message);
+    }
+    return null;
+  }, [onFloorCalibrationSaved]);
 
   const handleRotateCamera = useCallback((delta = 90) => {
     const nextRotation = (cameraRotation + delta) % 360;
@@ -673,7 +709,6 @@ export default function SlotCameraMonitorModal({
     localStorage.setItem(`valo_slot_camera_rotation_${fKey}`, String(nextRotation));
     localStorage.setItem('valo_slot_camera_rotation', String(nextRotation));
 
-    // If slotRois is currently inverted (A1 at bottom half y > 0.5), auto restore canonical layout
     setSlotRois((currentSlots) => {
       const a1 = Array.isArray(currentSlots) ? currentSlots.find((s) => s.slotCode === 'A1') : null;
       const isInverted = a1 && a1.polygon && Math.min(...a1.polygon.map((p) => p[1])) > 0.5;
@@ -686,8 +721,11 @@ export default function SlotCameraMonitorModal({
       return currentSlots;
     });
 
-    toast.success(`Camera angle set to ${nextRotation}°. Canonical slot order preserved.`);
-  }, [cameraRotation, activeFloor, generateFloorLayoutGrid]);
+    if (activeFloor?._id && isLayoutLocked) {
+      persistCalibrationToServer(activeFloor._id, { rotation: nextRotation });
+    }
+    toast.success(`Camera rotated to ${nextRotation}°`, { id: 'cam-rotate-toast', duration: 1500 });
+  }, [cameraRotation, activeFloor, generateFloorLayoutGrid, isLayoutLocked, persistCalibrationToServer, DEFAULT_BOARD_CORNERS]);
 
   // Load cameras with persistent dedicated Parking Lot memory (separated from Gate Control cameras)
   useEffect(() => {
@@ -698,10 +736,16 @@ export default function SlotCameraMonitorModal({
         const videoDevices = devices.filter((d) => d.kind === 'videoinput');
         setAvailableCameras(videoDevices);
         if (videoDevices.length > 0) {
+          const dbCalId = activeFloor?.cameraCalibration?.cameraDeviceId || '';
+          const dbCalLabel = (activeFloor?.cameraCalibration?.cameraLabel || '').trim().toLowerCase();
           const savedLotCamId =
             localStorage.getItem('valo_parking_lot_camera_id') ||
             localStorage.getItem('valo_selected_camera_id');
-          const matchedSaved = videoDevices.find((d) => d.deviceId === savedLotCamId);
+          const matchedDbCam =
+            (dbCalId && videoDevices.find((d) => d.deviceId === dbCalId)) ||
+            (dbCalLabel && videoDevices.find((d) => (d.label || '').trim().toLowerCase() === dbCalLabel)) ||
+            null;
+          const matchedSaved = matchedDbCam || videoDevices.find((d) => d.deviceId === savedLotCamId);
           if (matchedSaved) {
             setSelectedCameraId(matchedSaved.deviceId);
           } else if (!selectedCameraId) {
@@ -712,7 +756,9 @@ export default function SlotCameraMonitorModal({
               const exitCamId = localStorage.getItem('valo_exit_cam');
               if (entryCamId) gateCamIds.add(entryCamId);
               if (exitCamId) gateCamIds.add(exitCamId);
-            } catch { }
+            } catch {
+              /* ignore localStorage read errors */
+            }
             const externalCam =
               videoDevices.find(
                 (d) =>
@@ -732,7 +778,7 @@ export default function SlotCameraMonitorModal({
     if ((isOpen || (keepAliveInBackground && autoScanEnabled)) && availableCameras.length === 0) {
       loadCameras();
     }
-  }, [isOpen, keepAliveInBackground, autoScanEnabled, selectedCameraId, availableCameras.length]);
+  }, [isOpen, keepAliveInBackground, autoScanEnabled, selectedCameraId, availableCameras.length, activeFloor?.cameraCalibration?.cameraDeviceId, activeFloor?.cameraCalibration?.cameraLabel]);
 
   // Start Camera Stream
   const startCamera = useCallback(async () => {
@@ -843,30 +889,73 @@ export default function SlotCameraMonitorModal({
     }
   };
 
-  // Save Calibration to LocalStorage & lock so Scan Parking Lot won't overwrite manual layout
-  const handleSaveCalibration = () => {
-    if (!activeFloor) return;
+  // Save Calibration to Database (ParkingFloor.cameraCalibration) & LocalStorage and lock layout
+  const handleSaveCalibration = async () => {
+    if (!activeFloor || isSavingCalibration) return;
+    setIsSavingCalibration(true);
     const fKey = activeFloor._id || activeFloor.name || 'default';
+    const currentCamObj = availableCameras.find((c) => c.deviceId === selectedCameraId) || null;
+    const camLabel = currentCamObj?.label || '';
+
     localStorage.setItem(`valo_slot_roi_floor_v7_${fKey}`, JSON.stringify(slotRois));
     localStorage.setItem(`valo_board_corners_v7_${fKey}`, JSON.stringify(boardCorners));
     localStorage.setItem(`valo_layout_locked_v8_${fKey}`, 'true');
     localStorage.setItem(`valo_slot_camera_rotation_${fKey}`, String(cameraRotation));
     localStorage.setItem('valo_slot_camera_rotation', String(cameraRotation));
     setIsLayoutLocked(true);
+
+    const saved = activeFloor._id
+      ? await persistCalibrationToServer(activeFloor._id, {
+          slots: slotRois,
+          corners: boardCorners,
+          rotation: cameraRotation,
+          cameraDeviceId: selectedCameraId || '',
+          cameraLabel: camLabel,
+          locked: true,
+        })
+      : null;
+
+    setIsSavingCalibration(false);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2000);
+    toast.success(
+      saved
+        ? `Saved & locked ${activeFloor.name} layout to database.`
+        : `Saved & locked ${activeFloor.name} layout locally.`
+    );
   };
 
-  const handleToggleLayoutLock = () => {
+  const handleToggleLayoutLock = async () => {
     if (!activeFloor) return;
     const fKey = activeFloor._id || activeFloor.name || 'default';
     const nextLocked = !isLayoutLocked;
     setIsLayoutLocked(nextLocked);
     localStorage.setItem(`valo_layout_locked_v8_${fKey}`, String(nextLocked));
-    toast.success(nextLocked ? 'Layout locked: scans will preserve your calibrated grid.' : 'Auto-align unlocked: next scan will automatically detect perspective & slot grid.');
+    if (nextLocked) {
+      localStorage.setItem(`valo_slot_roi_floor_v7_${fKey}`, JSON.stringify(slotRois));
+      localStorage.setItem(`valo_board_corners_v7_${fKey}`, JSON.stringify(boardCorners));
+    }
+    if (activeFloor._id) {
+      const currentCamObj = availableCameras.find((c) => c.deviceId === selectedCameraId) || null;
+      await persistCalibrationToServer(activeFloor._id, {
+        ...(nextLocked ? {
+          slots: slotRois,
+          corners: boardCorners,
+          rotation: cameraRotation,
+          cameraDeviceId: selectedCameraId || '',
+          cameraLabel: currentCamObj?.label || '',
+        } : {}),
+        locked: nextLocked,
+      });
+    }
+    toast.success(
+      nextLocked
+        ? 'Layout locked: scans will preserve your calibrated grid.'
+        : 'Unlocked (Auto-Align): scans or Calibrate Floor can update grid.'
+    );
   };
 
-  const handleResetToDiorama = () => {
+  const handleResetToDiorama = async () => {
     if (!activeFloor) return;
     const fKey = activeFloor._id || activeFloor.name || 'default';
     const storageKey = `valo_slot_roi_floor_v7_${fKey}`;
@@ -880,6 +969,14 @@ export default function SlotCameraMonitorModal({
     setSlotRois(layout);
     localStorage.setItem(storageKey, JSON.stringify(layout));
     setSelectedSlotIndex(-1);
+    if (activeFloor._id) {
+      await persistCalibrationToServer(activeFloor._id, {
+        slots: layout,
+        corners: DEFAULT_BOARD_CORNERS,
+        rotation: cameraRotation,
+        locked: false,
+      });
+    }
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2000);
   };
@@ -2046,7 +2143,7 @@ export default function SlotCameraMonitorModal({
       ctx.fillText(slotText, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
       ctx.restore();
     });
-  }, [mode, boardCorners, toScreenCoords, slotRois, resolveSlotStatus, selectedSlotIndex, activeCornerIndex, activeHandleIndex, showGridOverlay]);
+  }, [mode, boardCorners, toScreenCoords, slotRois, resolveSlotStatus, selectedSlotIndex, activeCornerIndex, activeHandleIndex, showGridOverlay, cameraMisalignedWarning]);
 
   // Event-driven canvas overlay draw + ResizeObserver (replaces heavy 60fps continuous loop)
   useEffect(() => {
@@ -2199,18 +2296,18 @@ export default function SlotCameraMonitorModal({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Audio Toggle */}
+            {/* Compact Audio Toggle */}
             <button
               type="button"
               onClick={toggleSound}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 shadow-sm ${isSoundEnabled
+              className={`p-2 rounded-xl border transition flex items-center justify-center shadow-sm ${isSoundEnabled
                 ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
                 : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
                 }`}
-              title={isSoundEnabled ? 'Mute AI Audio Alerts' : 'Enable AI Audio Alerts'}
+              title={isSoundEnabled ? 'Audio Alerts ON (Click to mute)' : 'Audio Alerts OFF (Click to enable)'}
+              aria-label="Toggle audio alerts"
             >
-              {isSoundEnabled ? <Volume2 size={14} className="text-amber-400" /> : <VolumeX size={14} />}
-              <span>Audio: {isSoundEnabled ? 'ON' : 'OFF'}</span>
+              {isSoundEnabled ? <Volume2 size={16} className="text-amber-400" /> : <VolumeX size={16} />}
             </button>
 
             {/* Mode Switcher */}
@@ -2276,7 +2373,9 @@ export default function SlotCameraMonitorModal({
                   try {
                     localStorage.setItem('valo_parking_lot_camera_id', e.target.value);
                     localStorage.setItem('valo_selected_camera_id', e.target.value);
-                  } catch (err) { }
+                  } catch {
+                    /* ignore localStorage write errors */
+                  }
                 }}
                 className="w-[190px] truncate bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
               >
@@ -2288,83 +2387,62 @@ export default function SlotCameraMonitorModal({
               </select>
             </div>
 
-            {/* Camera Setup Rotation / Flip Controls */}
-            <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10" title="Rotate camera setup angle (0° → 90° → 180° → 270°)">
-              <button
-                type="button"
-                onClick={() => handleRotateCamera(90)}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold transition cursor-pointer ${cameraRotation !== 0
-                  ? 'bg-amber-400 text-black shadow'
-                  : 'text-gray-300 hover:text-white hover:bg-white/5'
-                  }`}
-                title="Rotate Camera 90° clockwise (0° → 90° → 180° → 270°)"
-              >
-                <RotateCw size={12} className={cameraRotation !== 0 ? 'text-black' : 'text-amber-400'} />
-                <span>{cameraRotation}°</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRotateCamera(180)}
-                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${cameraRotation === 180
-                  ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40'
-                  : 'text-gray-400 hover:text-white hover:bg-white/5'
-                  }`}
-                title="Quick Flip 180° (Invert upside-down mounted camera)"
-              >
-                <RefreshCw size={11} />
-                <span>Flip 180°</span>
-              </button>
-            </div>
+            {/* Single Rotate Button (0° → 90° → 180° → 270°) */}
+            <button
+              type="button"
+              onClick={() => handleRotateCamera(90)}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer shrink-0 ${cameraRotation !== 0
+                ? 'bg-amber-400/20 border-amber-400/50 text-amber-300'
+                : 'bg-black/40 border-white/10 text-gray-300 hover:text-white hover:border-white/20'
+                }`}
+              title="Rotate Camera 90° clockwise (0° → 90° → 180° → 270°)"
+            >
+              <RotateCw size={13} className="text-amber-400" />
+              <span>{cameraRotation}°</span>
+            </button>
 
-            {/* Auto Scan Toggle */}
-            <label className="flex items-center gap-2 cursor-pointer select-none bg-black/40 px-3 py-1.5 rounded-xl border border-white/10 hover:border-white/20 shrink-0">
-              <input
-                type="checkbox"
-                checked={autoScanEnabled}
-                onChange={(e) => setAutoScanEnabled(e.target.checked)}
-                className="rounded accent-amber-400 cursor-pointer"
-              />
-              <span className="text-gray-300 font-semibold text-xs">Auto Scan (8s)</span>
-            </label>
-
-            {/* Fixed-width live scan status pill (zero layout shift, zero spin animation) */}
-            <div
-              className={`w-[152px] shrink-0 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 ${isScanning
+            {/* Unified Auto-Scan (8s) Toggle & Live Status Pill */}
+            <button
+              type="button"
+              onClick={() => setAutoScanEnabled(!autoScanEnabled)}
+              role="switch"
+              aria-checked={autoScanEnabled}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${isScanning
                 ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
                 : autoScanEnabled
-                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
-                  : 'bg-black/40 border-white/10 text-gray-400'
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'bg-black/40 border-white/10 text-gray-400 hover:text-white hover:border-white/20'
                 }`}
+              title={autoScanEnabled ? 'Auto-Scan (8s) is ON — click to pause' : 'Auto-Scan (8s) is OFF — click to enable'}
             >
               <span
-                className={`w-2 h-2 rounded-full shrink-0 ${isScanning ? 'bg-amber-400' : autoScanEnabled ? 'bg-emerald-400' : 'bg-gray-500'
-                  }`}
+                className={`w-2 h-2 rounded-full shrink-0 ${isScanning ? 'bg-amber-400 animate-ping' : autoScanEnabled ? 'bg-emerald-400' : 'bg-gray-500'}`}
               />
-              <span className="truncate">
+              <span>
                 {isScanning
-                  ? 'Scanning now...'
+                  ? 'Scanning...'
                   : autoScanEnabled
-                    ? 'Auto-Scan ON (8s)'
-                    : 'Manual Mode'}
+                    ? 'Auto-Scan (8s): ON'
+                    : 'Auto-Scan: OFF'}
               </span>
-            </div>
+            </button>
 
             {/* Clean View / Grid Toggle */}
             <button
               type="button"
               onClick={() => setShowGridOverlay(!showGridOverlay)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 ${showGridOverlay
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${showGridOverlay
                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
                 : 'bg-black/40 border-white/10 text-gray-400 hover:text-white'
                 }`}
               title="Toggle slot grid boundary overlay"
             >
               {showGridOverlay ? <Eye size={13} className="text-emerald-400" /> : <EyeOff size={13} />}
-              <span>{showGridOverlay ? 'Slot Grid: ON' : 'Slot Grid: AUTO'}</span>
+              <span>{showGridOverlay ? 'Grid: ON' : 'Grid: AUTO'}</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap justify-start">
+          <div className="flex items-center gap-2 flex-wrap justify-between">
             {mode === 'calibrate' ? (
               <>
                 <button
@@ -2375,20 +2453,7 @@ export default function SlotCameraMonitorModal({
                   title="Auto-align slots using YOLOv8-Seg & Homography perspective"
                 >
                   <Wand2 size={13} className={isAutoDetecting ? 'animate-spin' : 'text-purple-400'} />
-                  <span>{isAutoDetecting ? 'Calibrating...' : 'AI Auto Calibration'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleLayoutLock}
-                  className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition border flex items-center gap-1 ${isLayoutLocked
-                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/30'
-                    : 'bg-white/5 border-white/15 text-gray-300 hover:bg-white/10'
-                    }`}
-                  title={isLayoutLocked ? 'Locked: Scan preserves manual layout' : 'Unlocked: Scan auto-aligns perspective & slot grid via AI'}
-                >
-                  {isLayoutLocked ? <Lock size={12} /> : <Unlock size={12} />}
-                  <span>{isLayoutLocked ? 'Locked' : 'Auto-Align'}</span>
+                  <span>{isAutoDetecting ? 'Calibrating...' : 'AI Auto-Align'}</span>
                 </button>
 
                 {/* Global Scale & Shift Controls */}
@@ -2416,7 +2481,7 @@ export default function SlotCameraMonitorModal({
                     className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
                     title="Expand Width (+8%)"
                   >
-                    ↔ Width+
+                    ↔ W+
                   </button>
                   <button
                     type="button"
@@ -2424,7 +2489,7 @@ export default function SlotCameraMonitorModal({
                     className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
                     title="Narrow Width (-8%)"
                   >
-                    ↔ Width-
+                    ↔ W-
                   </button>
                   <button
                     type="button"
@@ -2432,7 +2497,7 @@ export default function SlotCameraMonitorModal({
                     className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
                     title="Extend Length (+8%)"
                   >
-                    ↕ Length+
+                    ↕ L+
                   </button>
                   <button
                     type="button"
@@ -2440,7 +2505,7 @@ export default function SlotCameraMonitorModal({
                     className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
                     title="Shorten Length (-8%)"
                   >
-                    ↕ Length-
+                    ↕ L-
                   </button>
                   <div className="w-px h-3 bg-white/15 mx-0.5" />
                   <button
@@ -2477,27 +2542,63 @@ export default function SlotCameraMonitorModal({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleResetToDiorama}
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs transition border border-amber-500/30 flex items-center gap-1"
-                  title="Restore default 27 slots layout"
-                >
-                  <RotateCcw size={13} />
-                  <span>Reset (27 Slots)</span>
-                </button>
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={handleResetToDiorama}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs transition border border-amber-500/30 flex items-center gap-1"
+                    title="Restore default grid layout"
+                  >
+                    <RotateCcw size={13} />
+                    <span>Reset</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={handleSaveCalibration}
-                  className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs transition flex items-center gap-1.5 shadow-md active:scale-95"
-                >
-                  <Save size={14} />
-                  <span>{saveSuccess ? 'Saved!' : 'Save Layout'}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveCalibration}
+                    disabled={isSavingCalibration}
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-black font-extrabold text-xs transition flex items-center gap-1.5 shadow-md active:scale-95"
+                    title="Save calibration to database and lock layout"
+                  >
+                    <Save size={14} />
+                    <span>{isSavingCalibration ? 'Saving...' : saveSuccess ? 'Saved & Locked!' : 'Save & Lock Layout'}</span>
+                  </button>
+                </div>
               </>
             ) : (
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center justify-between w-full gap-2.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleToggleLayoutLock}
+                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition border flex items-center gap-1.5 cursor-pointer ${isLayoutLocked
+                      ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'bg-amber-500/15 border-amber-400/40 text-amber-300 hover:bg-amber-500/25'
+                      }`}
+                    title={isLayoutLocked ? 'Layout Locked in DB — click to unlock for auto-align' : 'Auto-Align active — click to lock current grid'}
+                  >
+                    {isLayoutLocked ? <Lock size={13} /> : <Unlock size={13} />}
+                    <span>{isLayoutLocked ? 'Layout Locked' : 'Auto-Align Active'}</span>
+                  </button>
+                  {(() => {
+                    const savedLabel = activeFloor?.cameraCalibration?.cameraLabel || '';
+                    const activeCamObj = availableCameras.find((c) => c.deviceId === selectedCameraId);
+                    const isCamMismatch = Boolean(
+                      isLayoutLocked &&
+                      savedLabel &&
+                      activeCamObj?.label &&
+                      activeCamObj.label.trim().toLowerCase() !== savedLabel.trim().toLowerCase()
+                    );
+                    if (!isCamMismatch) return null;
+                    return (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-semibold">
+                        ⚠️ Saved cam: {savedLabel}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                <div className="flex items-center gap-2.5 ml-auto">
                 {/* Custom Cyber Glassmorphism AI Engine Selector */}
                 <div className="relative">
                   <button
@@ -2586,6 +2687,7 @@ export default function SlotCameraMonitorModal({
                   <RefreshCw size={14} />
                   <span>{isManualScanning ? 'Analyzing...' : '⚡ Scan Parking Lot'}</span>
                 </button>
+                </div>
               </div>
             )}
           </div>
