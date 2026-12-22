@@ -498,6 +498,34 @@ async function notifyBookingSuccess(app, userId, bookingDetails = {}) {
   }
 }
 
+async function notifyBookingExtended(app, userId, bookingDetails = {}) {
+  try {
+    if (!(await shouldTriggerRule('booking.extended', userId, 'BOOKING_EXTENDED'))) return;
+
+    const revision = Number(bookingDetails.extensionRevision || 0);
+    const notification = await notificationService.createAutoNotification(
+      'BOOKING_EXTENDED',
+      `booking_${bookingDetails.bookingId || Date.now()}_extended_${revision}`,
+      userId,
+      'BOOKING_EXTENDED',
+      {
+        bookingId: bookingDetails.bookingId,
+        slotInfo: bookingDetails.slotInfo || 'N/A',
+        timeRange: bookingDetails.timeRange || 'N/A',
+        direction: bookingDetails.direction || 'APPEND',
+        extensionRevision: revision,
+      }
+    );
+    if (notification) {
+      const io = getIO(app);
+      if (io) await emitNotification(io, userId, notification);
+      await updateRuleLastTriggered('booking.extended');
+    }
+  } catch (err) {
+    console.error('[NotifTrigger] notifyBookingExtended error:', err.message);
+  }
+}
+
 async function notifyBookingCancelled(app, userId, bookingDetails = {}) {
   try {
     if (!(await shouldTriggerRule('booking.cancelled', userId, 'BOOKING_CANCELLED'))) return;
@@ -1257,6 +1285,7 @@ module.exports = {
   notifyViolationCancelled,
   // Booking
   notifyBookingSuccess,
+  notifyBookingExtended,
   notifyBookingCancelled,
   notifyServiceStarted,
   notifyServiceCompleted,

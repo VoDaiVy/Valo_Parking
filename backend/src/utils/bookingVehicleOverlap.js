@@ -22,7 +22,6 @@ const assertVehicleNotInLot = async ({
   licensePlate,
   start,
   session = null,
-  isAiQuickRequest = false,
 }) => {
   if (!licensePlate) return;
   const normalizedPlate = normalizeLicensePlate(licensePlate);
@@ -36,33 +35,26 @@ const assertVehicleNotInLot = async ({
   const activeSession = session ? await query.session(session) : await query;
   if (!activeSession) return;
 
-  let effectiveCheckoutTime;
-  if (isAiQuickRequest) {
-    const checkIn = new Date(activeSession.checkInTime);
-    const hours = Math.max(Number(activeSession.expectedDurationHours) || 1, 0);
-    const expected = new Date(checkIn.getTime() + (hours * 60 * 60 * 1000));
-    effectiveCheckoutTime = (Number.isNaN(expected.getTime()) || expected <= new Date()) ? null : expected;
-  } else {
-    const expectedCheckoutTime = new Date(activeSession.checkInTime);
-    expectedCheckoutTime.setHours(
-      expectedCheckoutTime.getHours() + (Number(activeSession.expectedDurationHours) || 1)
-    );
-    effectiveCheckoutTime = new Date(Math.max(expectedCheckoutTime.getTime(), Date.now()));
-  }
+  const checkIn = new Date(activeSession.checkInTime);
+  const hours = Math.max(Number(activeSession.expectedDurationHours) || 1, 0);
+  const expectedCheckoutTime = new Date(checkIn.getTime() + (hours * 60 * 60 * 1000));
+  const safeExpectedCheckoutTime = Number.isNaN(expectedCheckoutTime.getTime())
+    ? null
+    : expectedCheckoutTime;
 
-  if (!effectiveCheckoutTime || start < effectiveCheckoutTime) {
-    const err = new Error(
-      `Xe ${normalizedPlate} đang đỗ trong bãi và chưa ra. Chưa thể tạo lượt đặt chỗ mới trong khung giờ này.`
-    );
-    err.code = 'VEHICLE_CURRENTLY_PARKED';
-    err.statusCode = 400;
-    err.data = {
-      licensePlate: normalizedPlate,
-      checkInTime: activeSession.checkInTime,
-      expectedCheckoutTime: effectiveCheckoutTime,
-    };
-    throw err;
-  }
+  // An expected checkout is only an estimate. While the session remains
+  // active, every booking channel must treat the vehicle as still in the lot.
+  const err = new Error(
+    `Xe ${normalizedPlate} đang đỗ trong bãi và chưa ra. Chưa thể tạo lượt đặt chỗ mới.`
+  );
+  err.code = 'VEHICLE_CURRENTLY_PARKED';
+  err.statusCode = 400;
+  err.data = {
+    licensePlate: normalizedPlate,
+    checkInTime: activeSession.checkInTime,
+    expectedCheckoutTime: safeExpectedCheckoutTime,
+  };
+  throw err;
 };
 
 module.exports = {

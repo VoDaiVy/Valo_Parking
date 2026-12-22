@@ -1,6 +1,7 @@
-import { useParkingMonitorSource, useParkingMonitorAutoScan } from '../../../hooks/useParkingMonitorSource';
+import { useParkingMonitorSource } from '../../../hooks/useParkingMonitorSource';
 import AnimatedNumber from '../../../components/AnimatedNumber';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Camera,
@@ -140,6 +141,7 @@ export default function SlotCameraMonitorModal({
   keepAliveInBackground = false,
   onAutoScanChange = null,
   captureSnapshotRef = null,
+  onBackgroundViolation = null,
 }) {
   const [selectedFloorId, setSelectedFloorId] = useState(currentFloorId || (floors[0]?._id ?? null));
   const [mode, setMode] = useState('monitor'); // 'monitor' | 'calibrate'
@@ -513,8 +515,11 @@ export default function SlotCameraMonitorModal({
       }
     } else {
       wasOpenRef.current = false;
+      if (!selectedFloorId && (currentFloorId || floors.length > 0)) {
+        setSelectedFloorId(currentFloorId || floors[0]._id);
+      }
     }
-  }, [isOpen, currentFloorId, floors]);
+  }, [isOpen, currentFloorId, floors, selectedFloorId]);
 
   // Reset floor mismatch warning whenever user changes floor manually
   useEffect(() => {
@@ -1026,12 +1031,20 @@ export default function SlotCameraMonitorModal({
       });
 
       const data = await response.json();
-      if (!response.ok || !data.success) throw new Error(data.message || 'Camera scan failed.');
-      if (data.persisted === false && !data.isFloorMismatch && data.slots?.length) toast.error(data.message || 'Recognition completed, but results were not saved.');
       setLastScanDuration(((Date.now() - scanStartTime) / 1000).toFixed(1));
       if (data.model) {
         setActiveAiEngine(data.model);
       }
+
+      if (data.aiServiceOffline || (!response.ok && data.message)) {
+        if (isOpen) {
+          toast.error(data.message || 'AI Vision Service (port 8000) is offline or unreachable.', { id: 'ai-service-offline' });
+        }
+        return;
+      }
+
+      if (!response.ok || !data.success) throw new Error(data.message || 'Camera scan failed.');
+      if (data.persisted === false && !data.isFloorMismatch && data.slots?.length) toast.error(data.message || 'Recognition completed, but results were not saved.');
 
       // Check 1: Camera Misalignment (looking at user face or wall)
       if (data.isCameraMisaligned) {
@@ -1126,12 +1139,31 @@ export default function SlotCameraMonitorModal({
           onSlotStatusUpdate(smoothedSlots, currentFloorKey);
         }
 
-        // Smart Audio Alert: trigger distinct cyber alert if violations are detected
-        const activeViolations = smoothedSlots.filter((s) => s.status === 'WRONG_SLOT_VIOLATION' || s.status === 'UNAUTHORIZED_PARKING');
-        const vKey = activeViolations.map((v) => `${v.slotCode}:${v.plate || v.detectedPlate || ''}:${v.status}`).sort().join('|');
+        // Smart Audio & Background Toast Alert: notify Staff even when working on other tabs
+        const activeViolations = smoothedSlots.filter((s) =>
+          ['WRONG_SLOT_VIOLATION', 'UNAUTHORIZED_PARKING', 'DOUBLE_PARKING_VIOLATION', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(s.status) ||
+          ['WRONG_SLOT_VIOLATION', 'UNAUTHORIZED_PARKING', 'DOUBLE_PARKING_VIOLATION', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(s.violationType)
+        );
+        const vKey = activeViolations.map((v) => `${v.slotCode}:${v.plate || v.detectedPlate || v.expectedPlate || ''}:${v.violationType || v.status}`).sort().join('|');
         if (activeViolations.length > 0 && vKey !== lastAlertedViolationsRef.current) {
           lastAlertedViolationsRef.current = vKey;
           playAlertSound('violation');
+          if (!isOpen) {
+            if (onBackgroundViolation) {
+              onBackgroundViolation({
+                violations: activeViolations,
+                floorId: activeFloor?._id || null,
+                floorName: activeFloor?.name || 'Parking Floor',
+                detectedAt: new Date().toISOString(),
+              });
+            }
+            const first = activeViolations[0];
+            const plateInfo = first.plate || first.detectedPlate || first.expectedPlate || '';
+            toast.error(
+              `Parking Alert (${activeViolations.length}): Slot ${first.slotCode}${plateInfo ? ` • ${formatLicensePlateDisplay(plateInfo)}` : ''}`,
+              { id: 'bg-lot-alert', duration: 5000 }
+            );
+          }
         } else if (activeViolations.length === 0) {
           lastAlertedViolationsRef.current = '';
         }
@@ -1142,7 +1174,7 @@ export default function SlotCameraMonitorModal({
       scanBusyRef.current = false;
       setIsScanning(false);
     }
-  }, [monitorSource, activeFloor, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, playAlertSound, cameraRotation]);
+  }, [monitorSource, activeFloor, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, onBackgroundViolation, playAlertSound, cameraRotation, isOpen]);
 
   useEffect(() => {
     remoteScanRef.current = command => {
@@ -1313,7 +1345,32 @@ export default function SlotCameraMonitorModal({
     };
   }, [captureSnapshotRef, captureSingleSlotEvidence]);
 
-  useParkingMonitorAutoScan((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor', captureAndScanSlots);
+  const captureAndScanSlotsRef = useRef(captureAndScanSlots);
+  useEffect(() => {
+    captureAndScanSlotsRef.current = captureAndScanSlots;
+  }, [captureAndScanSlots]);
+
+  // Wait after each completed scan without restarting when parent polling renders.
+  useEffect(() => {
+    if (!((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor')) return;
+    let cancelled = false;
+    let timer;
+    const scheduleNext = (delayMs) => {
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        try {
+          await captureAndScanSlotsRef.current?.();
+        } finally {
+          if (!cancelled) scheduleNext(8000);
+        }
+      }, delayMs);
+    };
+    scheduleNext(1500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, keepAliveInBackground, autoScanEnabled, mode]);
 
   const hasScanned = Boolean(scanResults && scanResults.length > 0);
 
@@ -1754,1123 +1811,1130 @@ export default function SlotCameraMonitorModal({
                       ? `✅ ${slot.slotCode}${plateText ? ` • ${formatLicensePlateDisplay(plateText)}` : ''}`
                       : slot.slotCode;
 
-  const textMetrics = ctx.measureText(slotText);
-  const pillW = textMetrics.width + 10;
-  const pillH = 16;
-  const topCenterX = (pts[0][0] + pts[1][0]) / 2;
-  const topCenterY = (pts[0][1] + pts[1][1]) / 2;
+      const textMetrics = ctx.measureText(slotText);
+      const pillW = textMetrics.width + 10;
+      const pillH = 16;
+      const topCenterX = (pts[0][0] + pts[1][0]) / 2;
+      const topCenterY = (pts[0][1] + pts[1][1]) / 2;
 
-  // Center horizontally on top edge of slot polygon and clamp within canvas bounds
-  let pillX = topCenterX - pillW / 2;
-  const canvasW = canvasRef.current?.width || 800;
-  pillX = Math.max(4, Math.min(canvasW - pillW - 4, pillX));
-  const pillY = Math.max(4, topCenterY - pillH - 3);
+      // Center horizontally on top edge of slot polygon and clamp within canvas bounds
+      let pillX = topCenterX - pillW / 2;
+      const canvasW = canvasRef.current?.width || 800;
+      pillX = Math.max(4, Math.min(canvasW - pillW - 4, pillX));
+      const pillY = Math.max(4, topCenterY - pillH - 3);
 
-  // Pill backdrop with high-tech glow & shadow
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
-  ctx.shadowBlur = 5;
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 2;
-  ctx.fillStyle = isDoubleParking
-    ? 'rgba(234, 88, 12, 0.95)'
-    : isWrongSlot
-      ? 'rgba(225, 29, 72, 0.95)'
-      : (isUnauthorized || isOverdueTransit || isOverdueExit)
-        ? 'rgba(217, 119, 6, 0.95)'
-        : isMisplacedHeld
-          ? 'rgba(71, 85, 105, 0.95)'
-          : isPendingPark
-            ? 'rgba(124, 58, 237, 0.95)'
-            : isExiting
-              ? 'rgba(8, 145, 178, 0.95)'
-              : isOccupied
-                ? 'rgba(5, 150, 105, 0.95)'
-                : 'rgba(15, 23, 42, 0.88)';
-  ctx.beginPath();
-  ctx.roundRect(pillX, pillY, pillW, pillH, 4);
-  ctx.fill();
+      // Pill backdrop with high-tech glow & shadow
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = isDoubleParking
+        ? 'rgba(234, 88, 12, 0.95)'
+        : isWrongSlot
+          ? 'rgba(225, 29, 72, 0.95)'
+          : (isUnauthorized || isOverdueTransit || isOverdueExit)
+            ? 'rgba(217, 119, 6, 0.95)'
+            : isMisplacedHeld
+              ? 'rgba(71, 85, 105, 0.95)'
+              : isPendingPark
+                ? 'rgba(124, 58, 237, 0.95)'
+                : isExiting
+                  ? 'rgba(8, 145, 178, 0.95)'
+                  : isOccupied
+                    ? 'rgba(5, 150, 105, 0.95)'
+                    : 'rgba(15, 23, 42, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+      ctx.fill();
 
-  // Pill border
-  ctx.shadowColor = 'transparent';
-  ctx.strokeStyle = isDoubleParking
-    ? 'rgba(255, 255, 255, 0.5)'
-    : isWrongSlot
-      ? 'rgba(255, 255, 255, 0.45)'
-      : isUnauthorized
-        ? 'rgba(255, 255, 255, 0.4)'
-        : isTransit
+      // Pill border
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = isDoubleParking
+        ? 'rgba(255, 255, 255, 0.5)'
+        : isWrongSlot
           ? 'rgba(255, 255, 255, 0.45)'
-          : isOccupied
-            ? 'rgba(255, 255, 255, 0.35)'
-            : 'rgba(255, 255, 255, 0.2)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
+          : isUnauthorized
+            ? 'rgba(255, 255, 255, 0.4)'
+            : isTransit
+              ? 'rgba(255, 255, 255, 0.45)'
+              : isOccupied
+                ? 'rgba(255, 255, 255, 0.35)'
+                : 'rgba(255, 255, 255, 0.2)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
 
-  // White centered crisp text
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(slotText, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
-  ctx.restore();
-});
+      // White centered crisp text
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(slotText, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
+      ctx.restore();
+    });
   }, [mode, boardCorners, toScreenCoords, slotRois, resolveSlotStatus, selectedSlotIndex, activeCornerIndex, activeHandleIndex, showGridOverlay]);
 
-useEffect(() => {
-  if (!isOpen) return;
-  let animId;
-  const render = () => {
-    drawOverlay();
-    animId = requestAnimationFrame(render);
-  };
-  render();
-  return () => cancelAnimationFrame(animId);
-}, [isOpen, drawOverlay]);
+  useEffect(() => {
+    if (!isOpen) return;
+    let animId;
+    const render = () => {
+      drawOverlay();
+      animId = requestAnimationFrame(render);
+    };
+    render();
+    return () => cancelAnimationFrame(animId);
+  }, [isOpen, drawOverlay]);
 
-// Interactive Dragging on Calibrate & Selecting Slots
-const handleMouseDown = (e) => {
-  const [mx, my] = toNormCoords(e.clientX, e.clientY);
+  // Interactive Dragging on Calibrate & Selecting Slots
+  const handleMouseDown = (e) => {
+    const [mx, my] = toNormCoords(e.clientX, e.clientY);
 
-  if (mode === 'calibrate') {
-    // 1. Check if clicking on one of the 4 outer corner pins
-    for (let cIdx = 0; cIdx < boardCorners.length; cIdx++) {
-      const [cx, cy] = boardCorners[cIdx];
-      const dist = Math.hypot(cx - mx, cy - my);
-      if (dist < 0.055) {
-        setActiveCornerIndex(cIdx);
-        return;
-      }
-    }
-
-    // 2. Check if clicking on individual slot handles
-    const currentSlot = slotRois[selectedSlotIndex];
-    if (currentSlot) {
-      for (let i = 0; i < currentSlot.polygon.length; i++) {
-        const [px, py] = currentSlot.polygon[i];
-        const dist = Math.hypot(px - mx, py - my);
-        if (dist < 0.04) {
-          setActiveHandleIndex(i);
+    if (mode === 'calibrate') {
+      // 1. Check if clicking on one of the 4 outer corner pins
+      for (let cIdx = 0; cIdx < boardCorners.length; cIdx++) {
+        const [cx, cy] = boardCorners[cIdx];
+        const dist = Math.hypot(cx - mx, cy - my);
+        if (dist < 0.055) {
+          setActiveCornerIndex(cIdx);
           return;
         }
       }
-    }
-  }
 
-  // 3. Check if clicking inside a slot to select it (works in both monitor & calibrate modes)
-  for (let sIdx = 0; sIdx < slotRois.length; sIdx++) {
-    const slot = slotRois[sIdx];
-    let inside = false;
-    const poly = slot.polygon;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const [xi, yi] = poly[i];
-      const [xj, yj] = poly[j];
-      const intersect = yi > my !== yj > my && mx < ((xj - xi) * (my - yi)) / (yj - yi) + xi;
-      if (intersect) inside = !inside;
+      // 2. Check if clicking on individual slot handles
+      const currentSlot = slotRois[selectedSlotIndex];
+      if (currentSlot) {
+        for (let i = 0; i < currentSlot.polygon.length; i++) {
+          const [px, py] = currentSlot.polygon[i];
+          const dist = Math.hypot(px - mx, py - my);
+          if (dist < 0.04) {
+            setActiveHandleIndex(i);
+            return;
+          }
+        }
+      }
     }
-    if (inside) {
-      setSelectedSlotIndex((prev) => (mode === 'monitor' && prev === sIdx ? -1 : sIdx));
+
+    // 3. Check if clicking inside a slot to select it (works in both monitor & calibrate modes)
+    for (let sIdx = 0; sIdx < slotRois.length; sIdx++) {
+      const slot = slotRois[sIdx];
+      let inside = false;
+      const poly = slot.polygon;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const [xi, yi] = poly[i];
+        const [xj, yj] = poly[j];
+        const intersect = yi > my !== yj > my && mx < ((xj - xi) * (my - yi)) / (yj - yi) + xi;
+        if (intersect) inside = !inside;
+      }
+      if (inside) {
+        setSelectedSlotIndex((prev) => (mode === 'monitor' && prev === sIdx ? -1 : sIdx));
+        return;
+      }
+    }
+    setSelectedSlotIndex(-1);
+  };
+
+  const handleMouseMove = (e) => {
+    if (mode !== 'calibrate') return;
+    const [mx, my] = toNormCoords(e.clientX, e.clientY);
+
+    // 1. Dragging outer corner pin
+    if (activeCornerIndex !== null) {
+      const newCorners = [...boardCorners];
+      newCorners[activeCornerIndex] = [mx, my];
+      setBoardCorners(newCorners);
+      const updatedSlots = generateSlotsFromCorners(newCorners, activeFloor, slotScale);
+      if (updatedSlots.length > 0) {
+        setSlotRois(updatedSlots);
+      }
       return;
     }
-  }
-  setSelectedSlotIndex(-1);
-};
 
-const handleMouseMove = (e) => {
-  if (mode !== 'calibrate') return;
-  const [mx, my] = toNormCoords(e.clientX, e.clientY);
-
-  // 1. Dragging outer corner pin
-  if (activeCornerIndex !== null) {
-    const newCorners = [...boardCorners];
-    newCorners[activeCornerIndex] = [mx, my];
-    setBoardCorners(newCorners);
-    const updatedSlots = generateSlotsFromCorners(newCorners, activeFloor, slotScale);
-    if (updatedSlots.length > 0) {
-      setSlotRois(updatedSlots);
+    // 2. Dragging individual slot vertex handle
+    if (activeHandleIndex !== null && selectedSlotIndex !== null) {
+      setSlotRois((prev) => {
+        const next = [...prev];
+        const slot = { ...next[selectedSlotIndex] };
+        const poly = slot.polygon.map((pt) => [...pt]);
+        poly[activeHandleIndex] = [mx, my];
+        slot.polygon = poly;
+        next[selectedSlotIndex] = slot;
+        return next;
+      });
     }
-    return;
-  }
+  };
 
-  // 2. Dragging individual slot vertex handle
-  if (activeHandleIndex !== null && selectedSlotIndex !== null) {
-    setSlotRois((prev) => {
-      const next = [...prev];
-      const slot = { ...next[selectedSlotIndex] };
-      const poly = slot.polygon.map((pt) => [...pt]);
-      poly[activeHandleIndex] = [mx, my];
-      slot.polygon = poly;
-      next[selectedSlotIndex] = slot;
-      return next;
-    });
-  }
-};
+  const handleMouseUp = () => {
+    setActiveCornerIndex(null);
+    setActiveHandleIndex(null);
+  };
 
-const handleMouseUp = () => {
-  setActiveCornerIndex(null);
-  setActiveHandleIndex(null);
-};
+  if (!isOpen && !(keepAliveInBackground && autoScanEnabled)) return null;
 
-if (!isOpen && !(keepAliveInBackground && autoScanEnabled)) return null;
+  return createPortal(
+    <div
+      style={isOpen ? { zIndex: 9999 } : undefined}
+      className={
+        isOpen
+          ? 'fixed inset-0 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6 animate-in fade-in duration-200'
+          : 'fixed -left-[9999px] top-0 w-[640px] h-[360px] opacity-0 pointer-events-none overflow-hidden'
+      }
+      aria-hidden={!isOpen}
+    >
+      <div className="w-full max-w-7xl h-[92vh] bg-[#0c0f14] border border-white/10 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-gray-100 font-sans">
 
-return (
-  <div className={isOpen ? 'fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6 animate-in fade-in duration-200' : 'hidden'}>
-    <div className="w-full max-w-7xl h-[92vh] bg-[#0c0f14] border border-white/10 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-gray-100 font-sans">
-
-      {/* Top Navigation Bar */}
-      <div className="flex items-center justify-between px-6 py-3.5 bg-[#12161f] border-b border-white/10 select-none">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-xl bg-amber-400/10 text-amber-400 border border-amber-400/20 shadow-sm">
-            <Camera size={20} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-black tracking-wide text-white uppercase font-mono">Floor-Level AI Surveillance</h2>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400/15 text-amber-300 border border-amber-400/30 font-mono">
-                {activeFloor?.name || 'Floor'} • {totalSlots} SLOTS
-              </span>
-              {violations.length > 0 && hasScanned && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/20 text-rose-300 border border-rose-500/40 animate-pulse flex items-center gap-1 font-mono">
-                  <ShieldAlert size={11} />
-                  <span>{violations.length} ALERTS</span>
-                </span>
-              )}
+        {/* Top Navigation Bar */}
+        <div className="flex items-center justify-between px-6 py-3.5 bg-[#12161f] border-b border-white/10 select-none">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-amber-400/10 text-amber-400 border border-amber-400/20 shadow-sm">
+              <Camera size={20} />
             </div>
-            <p className="text-xs text-gray-400 mt-0.5">Autonomous Computer Vision • Automatic License Plate Recognition & Real-Time Slot Telemetry</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {/* Audio Toggle */}
-          <button
-            type="button"
-            onClick={toggleSound}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 shadow-sm ${isSoundEnabled
-                ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
-                : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
-              }`}
-            title={isSoundEnabled ? 'Mute AI Audio Alerts' : 'Enable AI Audio Alerts'}
-          >
-            {isSoundEnabled ? <Volume2 size={14} className="text-amber-400 animate-pulse" /> : <VolumeX size={14} />}
-            <span>Audio: {isSoundEnabled ? 'ON' : 'OFF'}</span>
-          </button>
-
-          {/* Mode Switcher */}
-          <div className="flex items-center bg-black/40 p-1 rounded-xl border border-white/10">
-            <button
-              type="button"
-              onClick={() => setMode('monitor')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition flex items-center gap-1.5 ${mode === 'monitor' ? 'bg-amber-400 text-black shadow-md' : 'text-gray-400 hover:text-white'
-                }`}
-            >
-              <Sparkles size={13} />
-              <span>Live Monitor</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('calibrate')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition flex items-center gap-1.5 ${mode === 'calibrate' ? 'bg-amber-400 text-black shadow-md' : 'text-gray-400 hover:text-white'
-                }`}
-            >
-              <Sliders size={13} />
-              <span>Calibrate Floor</span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white transition border border-white/10"
-          >
-            <X size={18} />
-          </button>
-        </div>
-      </div>
-
-      {/* Floor & Camera Selector Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-2.5 bg-[#151922] border-b border-white/10 text-xs">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className="text-gray-400 font-bold uppercase tracking-wider text-[11px]">Floor:</span>
-          <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10">
-            {floors.map((f) => (
-              <button
-                key={f._id}
-                type="button"
-                onClick={() => {
-                  setSelectedFloorId(f._id);
-                  setActiveZoneFilter('ALL');
-                  setActiveStatusFilter('ALL');
-                }}
-                className={`px-2.5 py-1 rounded text-xs font-bold transition ${selectedFloorId === f._id ? 'bg-amber-400 text-black shadow' : 'text-gray-400 hover:text-white'
-                  }`}
-              >
-                {f.name}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-1.5 bg-black/40 px-2.5 py-1.5 rounded-lg border border-white/10">
-            <span className="text-gray-400 text-[11px]">Cam:</span>
-            <select
-              value={selectedCameraId}
-              onChange={(e) => {
-                setSelectedCameraId(e.target.value);
-                try {
-                  localStorage.setItem('valo_parking_lot_camera_id', e.target.value);
-                  localStorage.setItem('valo_selected_camera_id', e.target.value);
-                } catch (err) { }
-              }}
-              className="bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
-            >
-              {availableCameras.map((cam, i) => (
-                <option key={cam.deviceId || i} value={cam.deviceId} className="bg-[#151922] text-white">
-                  {cam.label || `Camera ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Camera Setup Rotation / Flip Controls */}
-          <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10" title="Rotate camera setup angle (0° → 90° → 180° → 270°)">
-            <button
-              type="button"
-              onClick={() => handleRotateCamera(90)}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold transition cursor-pointer ${cameraRotation !== 0
-                  ? 'bg-amber-400 text-black shadow'
-                  : 'text-gray-300 hover:text-white hover:bg-white/5'
-                }`}
-              title="Rotate Camera 90° clockwise (0° → 90° → 180° → 270°)"
-            >
-              <RotateCw size={12} className={cameraRotation !== 0 ? 'text-black' : 'text-amber-400'} />
-              <span>{cameraRotation}°</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleRotateCamera(180)}
-              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${cameraRotation === 180
-                  ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40'
-                  : 'text-gray-400 hover:text-white hover:bg-white/5'
-                }`}
-              title="Quick Flip 180° (Invert upside-down mounted camera)"
-            >
-              <RefreshCw size={11} />
-              <span>Flip 180°</span>
-            </button>
-          </div>
-
-          {/* Auto Scan Toggle */}
-          <label className="flex items-center gap-2 cursor-pointer select-none bg-black/40 px-3 py-1.5 rounded-xl border border-white/10 hover:border-white/20 transition">
-            <input
-              type="checkbox"
-              checked={autoScanEnabled}
-              onChange={(e) => setAutoScanEnabled(e.target.checked)}
-              className="rounded accent-amber-400 cursor-pointer"
-            />
-            <span className="text-gray-300 font-semibold text-xs">Auto Scan (8s)</span>
-            {isScanning && <RefreshCw size={12} className="animate-spin text-amber-400" />}
-          </label>
-
-          {/* Clean View / Grid Toggle */}
-          <button
-            type="button"
-            onClick={() => setShowGridOverlay(!showGridOverlay)}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 ${showGridOverlay
-                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
-                : 'bg-black/40 border-white/10 text-gray-400 hover:text-white'
-              }`}
-            title="Toggle slot grid boundary overlay"
-          >
-            {showGridOverlay ? <Eye size={13} className="text-emerald-400" /> : <EyeOff size={13} />}
-            <span>{showGridOverlay ? 'Slot Grid: ON' : 'Slot Grid: AUTO'}</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap justify-end">
-          {mode === 'calibrate' ? (
-            <>
-              <button
-                type="button"
-                onClick={handleAutoDetectFloor}
-                disabled={isAutoDetecting}
-                className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-purple-500/20 to-indigo-500/20 border border-purple-400/50 text-purple-300 hover:bg-purple-500 hover:text-white font-extrabold text-xs transition flex items-center gap-1.5 shadow-sm active:scale-95 disabled:opacity-50"
-                title="Auto-align slots using YOLOv8-Seg & Homography perspective"
-              >
-                <Wand2 size={13} className={isAutoDetecting ? 'animate-spin' : 'text-purple-400'} />
-                <span>{isAutoDetecting ? 'Calibrating...' : 'AI Auto Calibration'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleToggleLayoutLock}
-                className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition border flex items-center gap-1 ${isLayoutLocked
-                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/30'
-                    : 'bg-white/5 border-white/15 text-gray-300 hover:bg-white/10'
-                  }`}
-                title={isLayoutLocked ? 'Locked: Scan preserves manual layout' : 'Unlocked: Scan auto-aligns perspective & slot grid via AI'}
-              >
-                {isLayoutLocked ? <Lock size={12} /> : <Unlock size={12} />}
-                <span>{isLayoutLocked ? 'Locked' : 'Auto-Align'}</span>
-              </button>
-
-              {/* Global Scale & Shift Controls */}
-              <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10" title="Scale and nudge entire layout">
-                <button
-                  type="button"
-                  onClick={() => handleGlobalScale(1.05)}
-                  className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
-                  title="Scale Up (+5%)"
-                >
-                  <ZoomIn size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGlobalScale(0.95)}
-                  className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
-                  title="Scale Down (-5%)"
-                >
-                  <ZoomOut size={13} />
-                </button>
-                <div className="w-px h-3 bg-white/15 mx-0.5" />
-                <button
-                  type="button"
-                  onClick={() => handleSlotDimensionScale(1.08, 1.0)}
-                  className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
-                  title="Expand Width (+8%)"
-                >
-                  ↔ Width+
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSlotDimensionScale(0.92, 1.0)}
-                  className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
-                  title="Narrow Width (-8%)"
-                >
-                  ↔ Width-
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSlotDimensionScale(1.0, 1.08)}
-                  className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
-                  title="Extend Length (+8%)"
-                >
-                  ↕ Length+
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSlotDimensionScale(1.0, 0.92)}
-                  className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
-                  title="Shorten Length (-8%)"
-                >
-                  ↕ Length-
-                </button>
-                <div className="w-px h-3 bg-white/15 mx-0.5" />
-                <button
-                  type="button"
-                  onClick={() => handleGlobalMove(-0.02, 0)}
-                  className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
-                  title="Nudge Left"
-                >
-                  <ArrowLeft size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGlobalMove(0.02, 0)}
-                  className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
-                  title="Nudge Right"
-                >
-                  <ArrowRight size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGlobalMove(0, -0.02)}
-                  className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
-                  title="Nudge Up"
-                >
-                  <ArrowUp size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGlobalMove(0, 0.02)}
-                  className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
-                  title="Nudge Down"
-                >
-                  <ArrowDown size={13} />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleResetToDiorama}
-                className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs transition border border-amber-500/30 flex items-center gap-1"
-                title="Restore default 27 slots layout"
-              >
-                <RotateCcw size={13} />
-                <span>Reset (27 Slots)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSaveCalibration}
-                className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs transition flex items-center gap-1.5 shadow-md active:scale-95"
-              >
-                <Save size={14} />
-                <span>{saveSuccess ? 'Saved!' : 'Save Layout'}</span>
-              </button>
-            </>
-          ) : (
-            <div className="flex items-center gap-2.5">
-              {/* Custom Cyber Glassmorphism AI Engine Selector */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setIsAiDropdownOpen(!isAiDropdownOpen)}
-                  className="flex items-center gap-2 bg-[#121622]/90 hover:bg-[#181d2a] border border-white/10 hover:border-amber-400/40 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm select-none"
-                  title="Select AI Vision Engine"
-                >
-                  <Sparkles size={13} className="text-amber-400" />
-                  <span className="text-gray-200">
-                    {aiMode === 'hybrid' ? '🚀 Smart Auto (Hybrid)' : aiMode === 'gemini' ? '✨ Gemini Vision (Cloud)' : '⚡ Edge ALPR (Offline)'}
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-black tracking-wide text-white uppercase font-mono">Floor-Level AI Surveillance</h2>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400/15 text-amber-300 border border-amber-400/30 font-mono">
+                  {activeFloor?.name || 'Floor'} • {totalSlots} SLOTS
+                </span>
+                {violations.length > 0 && hasScanned && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/20 text-rose-300 border border-rose-500/40 animate-pulse flex items-center gap-1 font-mono">
+                    <ShieldAlert size={11} />
+                    <span>{violations.length} ALERTS</span>
                   </span>
-                  <ChevronDown size={13} className={`text-gray-400 transition-transform duration-200 ${isAiDropdownOpen ? 'rotate-180 text-amber-400' : ''}`} />
-                </button>
-
-                {isAiDropdownOpen && (
-                  <>
-                    <div className="fixed inset-0 z-[55]" onClick={() => setIsAiDropdownOpen(false)} />
-                    <div className="absolute right-0 top-full mt-1.5 z-[60] w-64 bg-[#0e121b]/95 backdrop-blur-xl border border-white/15 rounded-xl p-1.5 shadow-2xl space-y-1 animate-in fade-in zoom-in-95 duration-150">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAiMode('hybrid');
-                          setActiveAiEngine('hybrid_edge_gemini');
-                          setIsAiDropdownOpen(false);
-                          toast.success('Switched to 🚀 Smart Auto (Hybrid)', { id: 'ai-mode-toast', duration: 1500 });
-                        }}
-                        className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'hybrid' ? 'bg-amber-400/15 border border-amber-400/40 text-amber-200' : 'hover:bg-white/5 text-gray-300'}`}
-                      >
-                        <span className="text-base leading-none">🚀</span>
-                        <div>
-                          <div className="font-bold flex items-center gap-1.5">
-                            <span>Smart Auto</span>
-                            <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[9px] font-black uppercase">Recommended</span>
-                          </div>
-                          <div className="text-[10px] text-gray-400 mt-0.5">Edge ALPR + Cloud Gemini Verification</div>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAiMode('local');
-                          setActiveAiEngine('local_edge_alpr');
-                          setIsAiDropdownOpen(false);
-                          toast.success('Switched to ⚡ Edge ALPR Engine', { id: 'ai-mode-toast', duration: 1500 });
-                        }}
-                        className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'local' ? 'bg-emerald-500/15 border border-emerald-400/40 text-emerald-200' : 'hover:bg-white/5 text-gray-300'}`}
-                      >
-                        <span className="text-base leading-none">⚡</span>
-                        <div>
-                          <div className="font-bold">Edge ALPR Engine</div>
-                          <div className="text-[10px] text-gray-400 mt-0.5">100% on-device YOLOv8, zero token cost</div>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAiMode('gemini');
-                          setActiveAiEngine('gemini_2.5_flash_vision');
-                          setIsAiDropdownOpen(false);
-                          toast.success('Switched to ✨ Gemini 2.5 Flash Vision', { id: 'ai-mode-toast', duration: 1500 });
-                        }}
-                        className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'gemini' ? 'bg-purple-500/15 border border-purple-400/40 text-purple-200' : 'hover:bg-white/5 text-gray-300'}`}
-                      >
-                        <span className="text-base leading-none">✨</span>
-                        <div>
-                          <div className="font-bold">Gemini 2.5 Flash Vision</div>
-                          <div className="text-[10px] text-gray-400 mt-0.5">Cloud multimodal AI for complex perspective</div>
-                        </div>
-                      </button>
-                    </div>
-                  </>
                 )}
               </div>
-
-              {/* Main Action Button */}
-              <button
-                type="button"
-                onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                disabled={isScanning || !monitorSource.ready}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
-                title="Scan parking floor and verify vehicle states"
-              >
-                <RefreshCw size={14} className={isScanning ? 'animate-spin' : ''} />
-                <span>{isScanning ? 'Analyzing...' : '⚡ Scan Parking Lot'}</span>
-              </button>
+              <p className="text-xs text-gray-400 mt-0.5">Autonomous Computer Vision • Automatic License Plate Recognition & Real-Time Slot Telemetry</p>
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* Main Content Area: Video Canvas + Side Status Panel */}
-      <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-3 gap-0 min-h-[420px]">
-
-        {/* Video & Interactive Canvas */}
-        <div
-          ref={containerRef}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          className="lg:col-span-2 relative bg-black flex items-center justify-center overflow-hidden border-r border-white/10 select-none cursor-crosshair"
-        >
-          <video
-            ref={videoRef}
-            playsInline
-            muted
-            style={videoStyle}
-          />
-          <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-10" />
-
-          {/* Futuristic Viewfinder Target Brackets */}
-          <div className="absolute top-3 right-3 w-4 h-4 border-t-2 border-r-2 border-cyan-400/40 pointer-events-none z-10 rounded-tr-sm" />
-          <div className="absolute bottom-3 left-3 w-4 h-4 border-b-2 border-l-2 border-cyan-400/40 pointer-events-none z-10 rounded-bl-sm" />
-          <div className="absolute bottom-3 right-3 w-4 h-4 border-b-2 border-r-2 border-cyan-400/40 pointer-events-none z-10 rounded-br-sm" />
-
-          {/* Live Telemetry HUD Bar on Camera Feed */}
-          <div className="absolute top-3 left-3 z-20 flex items-center gap-2 bg-black/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/15 text-xs shadow-lg">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-            </span>
-            <span className="font-mono font-black text-emerald-400 uppercase tracking-wider text-[11px]">AI Computer Vision</span>
-            <span className="text-gray-600">•</span>
-            <span className="font-mono text-gray-300 text-[11px] flex items-center gap-1">
-              {activeAiEngine.includes('gemini') ? (
-                <span className="text-purple-300 font-bold flex items-center gap-1">
-                  <Sparkles size={11} className="text-purple-400" />
-                  Gemini 2.5 Flash Active
-                </span>
-              ) : activeAiEngine.includes('hybrid') ? (
-                <span className="text-cyan-300 font-bold flex items-center gap-1">
-                  <Sparkles size={11} className="text-cyan-400" />
-                  Hybrid Edge + Cloud Fusion
-                </span>
-              ) : (
-                <span className="text-amber-300 font-bold flex items-center gap-1">
-                  <Sparkles size={11} className="text-amber-400" />
-                  Edge ALPR Engine
-                </span>
-              )}
-            </span>
-            {lastScanDuration && (
-              <>
-                <span className="text-gray-600">•</span>
-                <span className="text-gray-400 font-mono text-[10px]">{lastScanDuration}s</span>
-              </>
-            )}
-            {cameraRotation !== 0 && (
-              <>
-                <span className="text-gray-600">•</span>
-                <span className="font-mono text-amber-300 text-[10px] bg-amber-500/20 px-1.5 py-0.5 rounded border border-amber-400/30 flex items-center gap-1 font-bold">
-                  <RotateCw size={9} />
-                  {cameraRotation}°
-                </span>
-              </>
-            )}
           </div>
 
-          {/* Camera Misalignment Warning HUD Banner */}
-          {cameraActive && !monitorSource.ready && !monitorSource.error && <p role="status" className="p-3 text-sm text-amber-300">Connecting parking camera to the shared monitor...</p>}
-          {monitorSource.error && <p role="alert" className="p-3 text-sm text-red-300">{monitorSource.error}</p>}
-          {cameraMisalignedWarning && (
-            <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-rose-950/95 backdrop-blur-xl px-4 py-3 rounded-xl border border-rose-500/60 text-xs shadow-2xl animate-in fade-in slide-in-from-top-2">
-              <div className="flex items-center gap-2.5 text-rose-200">
-                <ShieldAlert size={18} className="text-rose-400 shrink-0 animate-bounce" />
-                <div>
-                  <strong className="text-white block font-black uppercase tracking-wide text-[11px]">
-                    CAMERA ANGLE MISALIGNED:
-                  </strong>
-                  <span>{cameraMisalignedWarning}</span>
-                </div>
-              </div>
-              <span className="font-mono text-[10px] bg-rose-500/30 text-rose-200 px-2.5 py-1 rounded-lg border border-rose-400/50 uppercase font-black tracking-wider shrink-0">
-                ALIGNMENT REQUIRED
-              </span>
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            {/* Audio Toggle */}
+            <button
+              type="button"
+              onClick={toggleSound}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 shadow-sm ${isSoundEnabled
+                ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
+                : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
+                }`}
+              title={isSoundEnabled ? 'Mute AI Audio Alerts' : 'Enable AI Audio Alerts'}
+            >
+              {isSoundEnabled ? <Volume2 size={14} className="text-amber-400 animate-pulse" /> : <VolumeX size={14} />}
+              <span>Audio: {isSoundEnabled ? 'ON' : 'OFF'}</span>
+            </button>
 
-          {/* Floor Mismatch HUD Warning Banner */}
-          {floorMismatch && (
-            <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-amber-950/95 backdrop-blur-xl px-4 py-3 rounded-xl border border-amber-500/60 text-xs shadow-2xl animate-in fade-in slide-in-from-top-2">
-              <div className="flex items-center gap-3 text-amber-200">
-                <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0">
-                  <Layers size={18} className="text-amber-400 animate-pulse" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <strong className="text-amber-300 font-black uppercase tracking-wide text-[11px]">
-                      FLOOR MISMATCH DETECTED:
-                    </strong>
-                    <span className="text-[10px] bg-amber-500/30 text-amber-200 px-2 py-0.5 rounded font-mono font-bold">
-                      Viewing: {floorMismatch.detectedFloorName}
-                    </span>
-                    <span className="text-[10px] text-gray-400 font-mono">
-                      (Selected: {floorMismatch.selectedFloorName})
-                    </span>
-                  </div>
-                  <span className="text-gray-300 text-[11.5px] mt-0.5 block">{floorMismatch.warningMessage}</span>
-                </div>
-              </div>
+            {/* Mode Switcher */}
+            <div className="flex items-center bg-black/40 p-1 rounded-xl border border-white/10">
               <button
                 type="button"
-                onClick={() => handleAutoSwitchFloor(floorMismatch.detectedFloorNumber, floorMismatch.detectedFloorName)}
-                className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-1.5 shadow-lg shadow-amber-500/20 active:scale-95 shrink-0 cursor-pointer"
+                onClick={() => setMode('monitor')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition flex items-center gap-1.5 ${mode === 'monitor' ? 'bg-amber-400 text-black shadow-md' : 'text-gray-400 hover:text-white'
+                  }`}
               >
-                <ArrowRight size={14} className="stroke-[3]" />
-                <span>Switch to {floorMismatch.detectedFloorName}</span>
+                <Sparkles size={13} />
+                <span>Live Monitor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('calibrate')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition flex items-center gap-1.5 ${mode === 'calibrate' ? 'bg-amber-400 text-black shadow-md' : 'text-gray-400 hover:text-white'
+                  }`}
+              >
+                <Sliders size={13} />
+                <span>Calibrate Floor</span>
               </button>
             </div>
-          )}
 
-          {/* Bottom Status Telemetry */}
-          <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-black/80 backdrop-blur-md px-3.5 py-2 rounded-xl border border-white/15 text-xs shadow-md">
-            <span className="font-extrabold text-amber-400 font-mono">{activeFloor?.name || 'Floor'}</span>
-            <span className="text-gray-600">•</span>
-            {hasScanned ? (
-              <span className="text-gray-300 flex items-center gap-2 font-medium">
-                <Layers size={13} className="text-cyan-400" />
-                <span>Parked: <strong className="text-emerald-400 font-black">{validCount}</strong></span>
-                <span className="text-gray-600">|</span>
-                <span>Alerts: <strong className={violations.length > 0 ? "text-rose-400 font-black animate-pulse" : "text-gray-400 font-black"}>{violations.length}</strong></span>
-                <span className="text-gray-600">|</span>
-                <span>Available: <strong className="text-sky-400 font-black">{availableCount}</strong></span>
-              </span>
-            ) : cameraMisalignedWarning ? (
-              <span className="text-rose-300 flex items-center gap-1.5 font-bold">
-                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                <span>⚠️ Camera Misaligned • No physical parking layout detected</span>
-              </span>
-            ) : (
-              <span className="text-gray-300 flex items-center gap-1.5 font-medium">
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                <span>Ready • Click "⚡ Scan Parking Lot" to begin</span>
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white transition border border-white/10"
+            >
+              <X size={18} />
+            </button>
           </div>
         </div>
 
-        {/* Right Panel: Stats, Violations, Fast Reassign & Slot List */}
-        <div className="flex flex-col bg-[#0f1219] overflow-hidden">
-          {/* Summary KPI Cards */}
-          <div className="grid grid-cols-4 gap-1.5 p-3 border-b border-white/10 bg-[#121622]">
-            <div className="bg-white/5 p-2 rounded-xl border border-white/10 text-center">
-              <span className="text-[9px] text-gray-400 uppercase font-bold tracking-wider block">Total Slots</span>
-              <span className="text-base font-black text-white"><AnimatedNumber value={totalSlots} /></span>
-            </div>
-            <div className="bg-emerald-500/10 p-2 rounded-xl border border-emerald-500/20 text-center">
-              <span className="text-[9px] text-emerald-300 uppercase font-bold tracking-wider block">Parked</span>
-              <span className="text-base font-black text-emerald-400"><AnimatedNumber value={hasScanned ? validCount : '--'} /></span>
-            </div>
-            <div className={`p-2 rounded-xl border text-center transition ${hasScanned && violations.length > 0 ? 'bg-rose-500/15 border-rose-500/30' : 'bg-white/5 border-white/10'
-              }`}>
-              <span className={`text-[9px] uppercase font-bold tracking-wider block ${hasScanned && violations.length > 0 ? 'text-rose-300' : 'text-gray-400'
-                }`}>Alerts</span>
-              <span className={`text-base font-black ${hasScanned && violations.length > 0 ? 'text-rose-400 animate-pulse' : 'text-gray-400'
-                }`}><AnimatedNumber value={hasScanned ? violations.length : '--'} /></span>
-            </div>
-            <div className="bg-sky-500/10 p-2 rounded-xl border border-sky-500/20 text-center">
-              <span className="text-[9px] text-sky-300 uppercase font-bold tracking-wider block">Available</span>
-              <span className="text-base font-black text-sky-400"><AnimatedNumber value={hasScanned ? availableCount : '--'} /></span>
-            </div>
-          </div>
-
-          {/* Reassign Success Toast Notification */}
-          {reassignSuccessMsg && (
-            <div className="mx-3 mt-2.5 p-2 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-xs font-bold flex items-center gap-2 animate-in fade-in slide-in-from-top-2">
-              <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
-              <span>{reassignSuccessMsg}</span>
-            </div>
-          )}
-
-          {/* Unified Cyber Surveillance Toolbar */}
-          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#121622] border-b border-white/10 select-none">
-            {/* Status Segmented Control */}
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-              <button
-                type="button"
-                onClick={() => setActiveStatusFilter('ALL')}
-                className={`px-2.5 py-1 rounded-lg font-bold uppercase transition whitespace-nowrap text-[10px] sm:text-[11px] ${activeStatusFilter === 'ALL'
-                    ? 'bg-amber-400 text-black shadow font-black'
-                    : 'text-gray-400 hover:text-white bg-white/5'
-                  }`}
-              >
-                All ({totalSlots})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveStatusFilter('ALERTS')}
-                className={`px-2.5 py-1 rounded-lg font-bold uppercase transition whitespace-nowrap text-[10px] sm:text-[11px] flex items-center gap-1.5 ${activeStatusFilter === 'ALERTS'
-                    ? 'bg-rose-500 text-white shadow font-black'
-                    : violations.length > 0
-                      ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25'
-                      : 'text-gray-400 hover:text-white bg-white/5'
-                  }`}
-              >
-                <span>🚨 Alerts</span>
-                <span className={`font-mono font-black ${violations.length > 0 ? 'text-rose-200' : ''}`}>
-                  ({hasScanned ? violations.length : 0})
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveStatusFilter('VALID')}
-                className={`px-2.5 py-1 rounded-lg font-bold uppercase transition whitespace-nowrap text-[10px] sm:text-[11px] flex items-center gap-1.5 ${activeStatusFilter === 'VALID'
-                    ? 'bg-emerald-500 text-black shadow font-black'
-                    : 'text-emerald-400 hover:text-white bg-emerald-500/10 border border-emerald-500/20'
-                  }`}
-              >
-                <span>✅ Parked</span>
-                <span className="font-mono font-black">({hasScanned ? validCount : 0})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveStatusFilter('EMPTY')}
-                className={`px-2.5 py-1 rounded-lg font-bold uppercase transition whitespace-nowrap text-[10px] sm:text-[11px] flex items-center gap-1.5 ${activeStatusFilter === 'EMPTY'
-                    ? 'bg-sky-500 text-black shadow font-black'
-                    : 'text-sky-300 hover:text-white bg-sky-500/10 border border-sky-500/20'
-                  }`}
-              >
-                <span>🟢 Available</span>
-                <span className="font-mono font-black">({hasScanned ? availableCount : 0})</span>
-              </button>
+        {/* Floor & Camera Selector Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-2.5 bg-[#151922] border-b border-white/10 text-xs">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="text-gray-400 font-bold uppercase tracking-wider text-[11px]">Floor:</span>
+            <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10">
+              {floors.map((f) => (
+                <button
+                  key={f._id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedFloorId(f._id);
+                    setActiveZoneFilter('ALL');
+                    setActiveStatusFilter('ALL');
+                  }}
+                  className={`px-2.5 py-1 rounded text-xs font-bold transition ${selectedFloorId === f._id ? 'bg-amber-400 text-black shadow' : 'text-gray-400 hover:text-white'
+                    }`}
+                >
+                  {f.name}
+                </button>
+              ))}
             </div>
 
-            {/* Compact Zone Dropdown */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider hidden sm:inline">Zone:</span>
+            <div className="flex items-center gap-1.5 bg-black/40 px-2.5 py-1.5 rounded-lg border border-white/10">
+              <span className="text-gray-400 text-[11px]">Cam:</span>
               <select
-                value={activeZoneFilter}
-                onChange={(e) => setActiveZoneFilter(e.target.value)}
-                className="bg-[#181d2a] hover:bg-[#1f2637] text-gray-200 text-xs font-bold px-2 py-1 rounded-lg border border-white/10 focus:outline-none focus:border-amber-400 transition cursor-pointer"
+                value={selectedCameraId}
+                onChange={(e) => {
+                  setSelectedCameraId(e.target.value);
+                  try {
+                    localStorage.setItem('valo_parking_lot_camera_id', e.target.value);
+                    localStorage.setItem('valo_selected_camera_id', e.target.value);
+                  } catch (err) { }
+                }}
+                className="bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
               >
-                <option value="ALL">All Zones</option>
-                {Object.keys(floorData.zones).map((zKey) => (
-                  <option key={zKey} value={zKey}>
-                    Zone {zKey} ({floorData.zones[zKey]?.length || 0})
+                {availableCameras.map((cam, i) => (
+                  <option key={cam.deviceId || i} value={cam.deviceId} className="bg-[#151922] text-white">
+                    {cam.label || `Camera ${i + 1}`}
                   </option>
                 ))}
               </select>
             </div>
-          </div>
 
-          {/* Streamlined Slot List */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-            {floorMismatch ? (
-              <div className="h-full flex flex-col items-center justify-center p-6 text-center text-gray-400 my-auto min-h-[300px]">
-                <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 mb-3 shadow-inner">
-                  <Layers size={28} className="animate-pulse" />
-                </div>
-                <h4 className="font-bold text-white text-sm mb-1.5 text-amber-300">Floor Mismatch Detected</h4>
-                <p className="text-xs text-amber-200/90 max-w-[260px] leading-relaxed mb-1">
-                  Camera is currently viewing <strong className="text-white">{floorMismatch.detectedFloorName}</strong>, but <strong className="text-white">{floorMismatch.selectedFloorName}</strong> is selected.
-                </p>
-                <p className="text-[11px] text-gray-400 max-w-[260px] leading-relaxed mb-4">
-                  Auto-switch to {floorMismatch.detectedFloorName} to correctly project slot boundaries and license telemetry.
-                </p>
-                <div className="flex flex-col gap-2 w-full max-w-[240px]">
-                  <button
-                    type="button"
-                    onClick={() => handleAutoSwitchFloor(floorMismatch.detectedFloorNumber, floorMismatch.detectedFloorName)}
-                    className="w-full px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-black text-xs transition flex items-center justify-center gap-2 shadow-lg shadow-amber-400/25 active:scale-95 cursor-pointer"
-                  >
-                    <ArrowRight size={15} className="stroke-[2.5]" />
-                    <span>Switch to {floorMismatch.detectedFloorName} (Auto-Adjust)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFloorMismatch(null);
-                      captureAndScanSlots(null, aiMode === 'gemini');
-                    }}
-                    disabled={isScanning || !monitorSource.ready}
-                    className="w-full px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 font-bold text-xs transition flex items-center justify-center gap-1.5 border border-white/10 cursor-pointer"
-                  >
-                    <RefreshCw size={12} className={isScanning ? 'animate-spin' : ''} />
-                    <span>Re-scan Current Selection</span>
-                  </button>
-                </div>
-              </div>
-            ) : cameraMisalignedWarning ? (
-              <div className="h-full flex flex-col items-center justify-center p-6 text-center text-gray-400 my-auto min-h-[300px]">
-                <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-3 shadow-inner">
-                  <ShieldAlert size={28} className="animate-pulse" />
-                </div>
-                <h4 className="font-bold text-white text-sm mb-1.5 text-rose-300">Camera Angle Misaligned</h4>
-                <p className="text-xs text-rose-200/90 max-w-[240px] leading-relaxed mb-3">
-                  {cameraMisalignedWarning}
-                </p>
-                <p className="text-[11px] text-gray-400 max-w-[240px] leading-relaxed mb-4">
-                  Please point camera directly at the parking floor or select another video device.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                  disabled={isScanning || !monitorSource.ready}
-                  className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
-                >
-                  <RefreshCw size={14} className={isScanning ? 'animate-spin' : ''} />
-                  <span>{isScanning ? 'Analyzing...' : '⚡ Retry Scan'}</span>
-                </button>
-              </div>
-            ) : !hasScanned ? (
-              <div className="h-full flex flex-col items-center justify-center p-6 text-center text-gray-400 my-auto min-h-[300px]">
-                <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-3 shadow-inner">
-                  <Camera size={26} />
-                </div>
-                <h4 className="font-bold text-white text-sm mb-1.5">Surveillance Ready</h4>
-                <p className="text-xs text-gray-400 max-w-[240px] leading-relaxed mb-4">
-                  Select floor and camera, then click <span className="text-amber-400 font-bold">"⚡ Scan Parking Lot"</span> to analyze vehicle occupancy and license plates.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                  disabled={isScanning || !monitorSource.ready}
-                  className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
-                >
-                  <Zap size={14} className={isScanning ? 'animate-spin' : ''} />
-                  <span>{isScanning ? 'Analyzing...' : '⚡ Scan Parking Lot Now'}</span>
-                </button>
-              </div>
-            ) : sortedAndFilteredSlots.length === 0 ? (
-              <div className="py-12 text-center text-gray-400">
-                <p className="text-xs">No parking slots found matching the selected filter.</p>
-              </div>
-            ) : (
-              sortedAndFilteredSlots.map((slot) => {
-                const originalIndex = slotRois.findIndex((s) => s.slotCode === slot.slotCode);
-                const result = resolveSlotStatus(slot.slotCode);
-                const vtCard = result?.violationType || result?.status;
-                const isDoubleParking = vtCard === 'DOUBLE_PARKING_VIOLATION' || Boolean(result?.occupiedByOverlap);
-                const isWrongSlot = vtCard === 'WRONG_SLOT_VIOLATION';
-                const isUnauthorized = vtCard === 'UNAUTHORIZED_PARKING';
-                const isOverdueTransit = vtCard === 'OVERDUE_TRANSIT';
-                const isOverdueExit = vtCard === 'OVERDUE_EXIT';
-                const isMisplacedHeld = vtCard === 'MISPLACED_HELD';
-                const isPendingPark = vtCard === 'CHECKED_IN_PENDING_PARK';
-                const isExiting = vtCard === 'EXITING_TO_GATE';
-                const isTransit = isPendingPark || isExiting || isMisplacedHeld;
-                const isViolation = isDoubleParking || isWrongSlot || isUnauthorized || isOverdueTransit || isOverdueExit || (Boolean(result?.isViolation) && !isTransit);
-                const isOccupied = !isOverdueTransit && !isOverdueExit && !isMisplacedHeld && (result?.occupied || result?.status === 'OCCUPIED_VALID' || isViolation);
-                const isSelected = originalIndex === selectedSlotIndex;
-                const cardPlate = result?.plate || result?.detectedPlate || result?.expectedPlate || result?.session?.licensePlate;
-
-                return (
-                  <div
-                    key={slot.slotCode}
-                    onClick={() => setSelectedSlotIndex(originalIndex !== -1 ? originalIndex : 0)}
-                    className={`p-3 rounded-xl border transition cursor-pointer flex flex-col gap-2 ${
-                      isDoubleParking
-                        ? 'bg-orange-950/35 border-orange-500/55 hover:bg-orange-950/50 shadow-[0_0_12px_rgba(249,115,22,0.14)]'
-                        : isWrongSlot
-                          ? 'bg-rose-950/30 border-rose-500/50 hover:bg-rose-950/45 shadow-[0_0_12px_rgba(244,63,94,0.12)]'
-                          : (isUnauthorized || isOverdueTransit || isOverdueExit)
-                            ? 'bg-amber-950/30 border-amber-500/50 hover:bg-amber-950/45'
-                            : isMisplacedHeld
-                              ? 'bg-slate-800/60 border-slate-500/40 hover:bg-slate-800/80'
-                              : isPendingPark
-                                ? 'bg-purple-950/30 border-purple-500/50 hover:bg-purple-950/45'
-                                : isExiting
-                                  ? 'bg-cyan-950/30 border-cyan-500/50 hover:bg-cyan-950/45'
-                                  : isOccupied
-                                    ? 'bg-emerald-950/20 border-emerald-500/35 hover:bg-emerald-950/35'
-                                    : isSelected
-                                      ? 'bg-amber-400/10 border-amber-400/50'
-                                      : 'bg-white/5 border-white/5 hover:bg-white/10'
-                    }`}
-                  >
-                    {/* Card Header */}
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm font-black text-white">{slot.slotCode}</span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                            isDoubleParking
-                              ? 'bg-orange-500 text-white shadow-sm'
-                              : isWrongSlot
-                                ? 'bg-rose-500 text-white shadow-sm'
-                                : (isUnauthorized || isOverdueTransit || isOverdueExit)
-                                  ? 'bg-amber-500 text-black font-black'
-                                  : isMisplacedHeld
-                                    ? 'bg-slate-600 text-slate-100 font-bold'
-                                    : isPendingPark
-                                      ? 'bg-purple-500 text-white font-black animate-pulse'
-                                      : isExiting
-                                        ? 'bg-cyan-500 text-black font-black animate-pulse'
-                                        : isOccupied
-                                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold'
-                                          : 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold'
-                          }`}
-                        >
-                          {isDoubleParking
-                            ? 'Double Parked'
-                            : isWrongSlot
-                              ? 'Wrong Slot'
-                              : isUnauthorized
-                                ? 'Unregistered'
-                                : isOverdueTransit
-                                  ? 'Overdue Transit'
-                                  : isOverdueExit
-                                    ? 'Overdue Exit'
-                                    : isMisplacedHeld
-                                      ? 'Held (Parked Elsewhere)'
-                                      : isPendingPark
-                                        ? 'In Transit'
-                                        : isExiting
-                                          ? 'Exiting Gate'
-                                          : isOccupied
-                                            ? 'Parked'
-                                            : 'Available'}
-                        </span>
-                      </div>
-
-            {cardPlate && (
-              <span
-                className={`font-mono font-black text-xs px-2 py-0.5 rounded border ${isPendingPark
-                    ? 'bg-purple-950/60 border-purple-400/40 text-purple-200'
-                    : isExiting
-                      ? 'bg-cyan-950/60 border-cyan-400/40 text-cyan-200'
-                      : isDoubleParking
-                        ? 'bg-orange-950/60 border-orange-400/40 text-orange-200'
-                        : isWrongSlot
-                          ? 'bg-rose-950/60 border-rose-400/40 text-rose-200'
-                          : isUnauthorized
-                            ? 'bg-amber-950/60 border-amber-400/40 text-amber-200'
-                            : 'bg-black/60 border-white/20 text-white'
+            {/* Camera Setup Rotation / Flip Controls */}
+            <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10" title="Rotate camera setup angle (0° → 90° → 180° → 270°)">
+              <button
+                type="button"
+                onClick={() => handleRotateCamera(90)}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold transition cursor-pointer ${cameraRotation !== 0
+                  ? 'bg-amber-400 text-black shadow'
+                  : 'text-gray-300 hover:text-white hover:bg-white/5'
                   }`}
+                title="Rotate Camera 90° clockwise (0° → 90° → 180° → 270°)"
               >
-                {formatLicensePlateDisplay(cardPlate)}
-              </span>
-            )}
-          </div>
+                <RotateCw size={12} className={cameraRotation !== 0 ? 'text-black' : 'text-amber-400'} />
+                <span>{cameraRotation}°</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRotateCamera(180)}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${cameraRotation === 180
+                  ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40'
+                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+                  }`}
+                title="Quick Flip 180° (Invert upside-down mounted camera)"
+              >
+                <RefreshCw size={11} />
+                <span>Flip 180°</span>
+              </button>
+            </div>
 
-          {/* Card Session Info */}
-          {result?.session && (
-            <div className="text-[11px] text-gray-300 space-y-1 bg-black/30 p-2 rounded-lg border border-white/5">
-              {result.session.userId?.phone && (
-                <div className="flex items-center gap-1.5 text-gray-400">
-                  <Phone size={11} />
-                  <span>{result.session.userId.phone}</span>
-                </div>
-              )}
-              {result.session.checkInTime && (
-                <div className="flex items-center gap-1.5 text-gray-400">
-                  <Clock size={11} />
-                  <span>Check-in: {new Date(result.session.checkInTime).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}</span>
-                </div>
-              )}
-            </div>
-          )}
+            {/* Auto Scan Toggle */}
+            <label className="flex items-center gap-2 cursor-pointer select-none bg-black/40 px-3 py-1.5 rounded-xl border border-white/10 hover:border-white/20 transition">
+              <input
+                type="checkbox"
+                checked={autoScanEnabled}
+                onChange={(e) => setAutoScanEnabled(e.target.checked)}
+                className="rounded accent-amber-400 cursor-pointer"
+              />
+              <span className="text-gray-300 font-semibold text-xs">Auto Scan (8s)</span>
+              {isScanning && <RefreshCw size={12} className="animate-spin text-amber-400" />}
+            </label>
 
-          {/* Card Alerts & Action Buttons */}
-          {isDoubleParking ? (
-            <div className="mt-1 pt-1.5 border-t border-orange-500/25">
-              <div className="text-[11px] font-bold text-orange-300 flex items-start gap-1.5 leading-snug">
-                <AlertTriangle size={13} className="text-orange-400 shrink-0 mt-0.5 animate-pulse" />
-                <span>{formatViolationEnglish(result, slot.slotCode)}</span>
-              </div>
-            </div>
-          ) : isWrongSlot ? (
-            <div className="mt-1 pt-1.5 border-t border-rose-500/20 space-y-2">
-              <div className="text-[11px] font-bold text-rose-300 flex items-start gap-1.5 leading-snug">
-                <ShieldAlert size={13} className="text-rose-400 shrink-0 mt-0.5 animate-pulse" />
-                <span>{formatViolationEnglish(result, slot.slotCode)}</span>
-              </div>
-              {(result?.session || result?.expectedSession) && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleQuickReassignSlot(result.session || result.expectedSession, slot.slotCode);
-                  }}
-                  disabled={reassigningSlot === slot.slotCode}
-                  className="w-full py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5 shadow-md active:scale-95 disabled:opacity-50 cursor-pointer"
-                >
-                  {reassigningSlot === slot.slotCode ? (
-                    <RefreshCw size={12} className="animate-spin text-emerald-200" />
-                  ) : (
-                    <Zap size={12} className="text-amber-300" />
-                  )}
-                  <span>Accept vehicle at {slot.slotCode} (Reassign Slot)</span>
-                </button>
-              )}
-            </div>
-          ) : isUnauthorized ? (
-            <div className="mt-1 pt-1.5 border-t border-amber-500/20">
-              <div className="text-[11px] font-bold text-amber-300 flex items-start gap-1.5 leading-snug">
-                <AlertTriangle size={13} className="text-amber-400 shrink-0 mt-0.5 animate-pulse" />
-                <span>{formatViolationEnglish(result, slot.slotCode)}</span>
-              </div>
-            </div>
-          ) : (isOverdueTransit || isOverdueExit) ? (
-            <div className="mt-1 pt-1.5 border-t border-amber-500/25">
-              <div className="text-[11px] font-bold text-amber-300 flex items-start gap-1.5 leading-snug">
-                <Clock size={13} className="text-amber-400 shrink-0 mt-0.5 animate-pulse" />
-                <span>{formatViolationEnglish(result, slot.slotCode)}</span>
-              </div>
-            </div>
-          ) : isMisplacedHeld ? (
-            <div className="mt-1 pt-1.5 border-t border-slate-500/25">
-              <div className="text-[11px] font-bold text-slate-300 flex items-start gap-1.5 leading-snug">
-                <Clock size={13} className="text-slate-400 shrink-0 mt-0.5" />
-                <span>{formatViolationEnglish(result, slot.slotCode)}</span>
-              </div>
-            </div>
-          ) : isPendingPark ? (
-            <div className="mt-1 pt-1.5 border-t border-purple-500/30">
-              <div className="text-[11px] font-bold text-purple-300 flex items-start gap-1.5 leading-snug">
-                <Clock size={13} className="text-purple-400 shrink-0 mt-0.5 animate-pulse" />
-                <span>{formatViolationEnglish(result, slot.slotCode)}</span>
-              </div>
-            </div>
-          ) : isExiting ? (
-            <div className="mt-1 pt-1.5 border-t border-cyan-500/30 space-y-2">
-              <div className="text-[11px] font-bold text-cyan-300 flex items-start gap-1.5 leading-snug">
-                <ArrowRight size={13} className="text-cyan-400 shrink-0 mt-0.5 animate-pulse" />
-                <span>{formatViolationEnglish(result, slot.slotCode)}</span>
-              </div>
-              {result?.session && onCheckoutSlot && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCheckoutSlot(result.session);
-                  }}
-                  className="w-full py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-extrabold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <LogOut size={13} className="text-cyan-300" />
-                  <span>Complete Gate Checkout</span>
-                </button>
-              )}
-            </div>
-          ) : isOccupied && result?.session && onCheckoutSlot ? (
+            {/* Clean View / Grid Toggle */}
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onCheckoutSlot(result.session);
-              }}
-              className="w-full mt-1 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+              onClick={() => setShowGridOverlay(!showGridOverlay)}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 ${showGridOverlay
+                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                : 'bg-black/40 border-white/10 text-gray-400 hover:text-white'
+                }`}
+              title="Toggle slot grid boundary overlay"
             >
-              <LogOut size={13} className="text-amber-400" />
-              <span>Process Check-out</span>
+              {showGridOverlay ? <Eye size={13} className="text-emerald-400" /> : <EyeOff size={13} />}
+              <span>{showGridOverlay ? 'Slot Grid: ON' : 'Slot Grid: AUTO'}</span>
             </button>
-          ) : null}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            {mode === 'calibrate' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleAutoDetectFloor}
+                  disabled={isAutoDetecting}
+                  className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-purple-500/20 to-indigo-500/20 border border-purple-400/50 text-purple-300 hover:bg-purple-500 hover:text-white font-extrabold text-xs transition flex items-center gap-1.5 shadow-sm active:scale-95 disabled:opacity-50"
+                  title="Auto-align slots using YOLOv8-Seg & Homography perspective"
+                >
+                  <Wand2 size={13} className={isAutoDetecting ? 'animate-spin' : 'text-purple-400'} />
+                  <span>{isAutoDetecting ? 'Calibrating...' : 'AI Auto Calibration'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleLayoutLock}
+                  className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition border flex items-center gap-1 ${isLayoutLocked
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/30'
+                    : 'bg-white/5 border-white/15 text-gray-300 hover:bg-white/10'
+                    }`}
+                  title={isLayoutLocked ? 'Locked: Scan preserves manual layout' : 'Unlocked: Scan auto-aligns perspective & slot grid via AI'}
+                >
+                  {isLayoutLocked ? <Lock size={12} /> : <Unlock size={12} />}
+                  <span>{isLayoutLocked ? 'Locked' : 'Auto-Align'}</span>
+                </button>
+
+                {/* Global Scale & Shift Controls */}
+                <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10" title="Scale and nudge entire layout">
+                  <button
+                    type="button"
+                    onClick={() => handleGlobalScale(1.05)}
+                    className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
+                    title="Scale Up (+5%)"
+                  >
+                    <ZoomIn size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleGlobalScale(0.95)}
+                    className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
+                    title="Scale Down (-5%)"
+                  >
+                    <ZoomOut size={13} />
+                  </button>
+                  <div className="w-px h-3 bg-white/15 mx-0.5" />
+                  <button
+                    type="button"
+                    onClick={() => handleSlotDimensionScale(1.08, 1.0)}
+                    className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
+                    title="Expand Width (+8%)"
+                  >
+                    ↔ Width+
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSlotDimensionScale(0.92, 1.0)}
+                    className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
+                    title="Narrow Width (-8%)"
+                  >
+                    ↔ Width-
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSlotDimensionScale(1.0, 1.08)}
+                    className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
+                    title="Extend Length (+8%)"
+                  >
+                    ↕ Length+
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSlotDimensionScale(1.0, 0.92)}
+                    className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
+                    title="Shorten Length (-8%)"
+                  >
+                    ↕ Length-
+                  </button>
+                  <div className="w-px h-3 bg-white/15 mx-0.5" />
+                  <button
+                    type="button"
+                    onClick={() => handleGlobalMove(-0.02, 0)}
+                    className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
+                    title="Nudge Left"
+                  >
+                    <ArrowLeft size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleGlobalMove(0.02, 0)}
+                    className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
+                    title="Nudge Right"
+                  >
+                    <ArrowRight size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleGlobalMove(0, -0.02)}
+                    className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
+                    title="Nudge Up"
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleGlobalMove(0, 0.02)}
+                    className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition"
+                    title="Nudge Down"
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleResetToDiorama}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs transition border border-amber-500/30 flex items-center gap-1"
+                  title="Restore default 27 slots layout"
+                >
+                  <RotateCcw size={13} />
+                  <span>Reset (27 Slots)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveCalibration}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs transition flex items-center gap-1.5 shadow-md active:scale-95"
+                >
+                  <Save size={14} />
+                  <span>{saveSuccess ? 'Saved!' : 'Save Layout'}</span>
+                </button>
+              </>
+            ) : (
+              <div className="flex items-center gap-2.5">
+                {/* Custom Cyber Glassmorphism AI Engine Selector */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setIsAiDropdownOpen(!isAiDropdownOpen)}
+                    className="flex items-center gap-2 bg-[#121622]/90 hover:bg-[#181d2a] border border-white/10 hover:border-amber-400/40 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm select-none"
+                    title="Select AI Vision Engine"
+                  >
+                    <Sparkles size={13} className="text-amber-400" />
+                    <span className="text-gray-200">
+                      {aiMode === 'hybrid' ? '🚀 Smart Auto (Hybrid)' : aiMode === 'gemini' ? '✨ Gemini Vision (Cloud)' : '⚡ Edge ALPR (Offline)'}
+                    </span>
+                    <ChevronDown size={13} className={`text-gray-400 transition-transform duration-200 ${isAiDropdownOpen ? 'rotate-180 text-amber-400' : ''}`} />
+                  </button>
+
+                  {isAiDropdownOpen && (
+                    <>
+                      <div className="fixed inset-0 z-[55]" onClick={() => setIsAiDropdownOpen(false)} />
+                      <div className="absolute right-0 top-full mt-1.5 z-[60] w-64 bg-[#0e121b]/95 backdrop-blur-xl border border-white/15 rounded-xl p-1.5 shadow-2xl space-y-1 animate-in fade-in zoom-in-95 duration-150">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAiMode('hybrid');
+                            setActiveAiEngine('hybrid_edge_gemini');
+                            setIsAiDropdownOpen(false);
+                            toast.success('Switched to 🚀 Smart Auto (Hybrid)', { id: 'ai-mode-toast', duration: 1500 });
+                          }}
+                          className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'hybrid' ? 'bg-amber-400/15 border border-amber-400/40 text-amber-200' : 'hover:bg-white/5 text-gray-300'}`}
+                        >
+                          <span className="text-base leading-none">🚀</span>
+                          <div>
+                            <div className="font-bold flex items-center gap-1.5">
+                              <span>Smart Auto</span>
+                              <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[9px] font-black uppercase">Recommended</span>
+                            </div>
+                            <div className="text-[10px] text-gray-400 mt-0.5">Edge ALPR + Cloud Gemini Verification</div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAiMode('local');
+                            setActiveAiEngine('local_edge_alpr');
+                            setIsAiDropdownOpen(false);
+                            toast.success('Switched to ⚡ Edge ALPR Engine', { id: 'ai-mode-toast', duration: 1500 });
+                          }}
+                          className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'local' ? 'bg-emerald-500/15 border border-emerald-400/40 text-emerald-200' : 'hover:bg-white/5 text-gray-300'}`}
+                        >
+                          <span className="text-base leading-none">⚡</span>
+                          <div>
+                            <div className="font-bold">Edge ALPR Engine</div>
+                            <div className="text-[10px] text-gray-400 mt-0.5">100% on-device YOLOv8, zero token cost</div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAiMode('gemini');
+                            setActiveAiEngine('gemini_2.5_flash_vision');
+                            setIsAiDropdownOpen(false);
+                            toast.success('Switched to ✨ Gemini 2.5 Flash Vision', { id: 'ai-mode-toast', duration: 1500 });
+                          }}
+                          className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'gemini' ? 'bg-purple-500/15 border border-purple-400/40 text-purple-200' : 'hover:bg-white/5 text-gray-300'}`}
+                        >
+                          <span className="text-base leading-none">✨</span>
+                          <div>
+                            <div className="font-bold">Gemini 2.5 Flash Vision</div>
+                            <div className="text-[10px] text-gray-400 mt-0.5">Cloud multimodal AI for complex perspective</div>
+                          </div>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Main Action Button */}
+                <button
+                  type="button"
+                  onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
+                  disabled={isScanning || !monitorSource.ready}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  title="Scan parking floor and verify vehicle states"
+                >
+                  <RefreshCw size={14} className={isScanning ? 'animate-spin' : ''} />
+                  <span>{isScanning ? 'Analyzing...' : '⚡ Scan Parking Lot'}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-        );
+
+        {/* Main Content Area: Video Canvas + Side Status Panel */}
+        <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-3 gap-0 min-h-[420px]">
+
+          {/* Video & Interactive Canvas */}
+          <div
+            ref={containerRef}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            className="lg:col-span-2 relative bg-black flex items-center justify-center overflow-hidden border-r border-white/10 select-none cursor-crosshair"
+          >
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              style={videoStyle}
+            />
+            <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-10" />
+
+            {/* Futuristic Viewfinder Target Brackets */}
+            <div className="absolute top-3 right-3 w-4 h-4 border-t-2 border-r-2 border-cyan-400/40 pointer-events-none z-10 rounded-tr-sm" />
+            <div className="absolute bottom-3 left-3 w-4 h-4 border-b-2 border-l-2 border-cyan-400/40 pointer-events-none z-10 rounded-bl-sm" />
+            <div className="absolute bottom-3 right-3 w-4 h-4 border-b-2 border-r-2 border-cyan-400/40 pointer-events-none z-10 rounded-br-sm" />
+
+            {/* Live Telemetry HUD Bar on Camera Feed */}
+            <div className="absolute top-3 left-3 z-20 flex items-center gap-2 bg-black/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/15 text-xs shadow-lg">
+              <span className="relative flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+              </span>
+              <span className="font-mono font-black text-emerald-400 uppercase tracking-wider text-[11px]">AI Computer Vision</span>
+              <span className="text-gray-600">•</span>
+              <span className="font-mono text-gray-300 text-[11px] flex items-center gap-1">
+                {activeAiEngine.includes('gemini') ? (
+                  <span className="text-purple-300 font-bold flex items-center gap-1">
+                    <Sparkles size={11} className="text-purple-400" />
+                    Gemini 2.5 Flash Active
+                  </span>
+                ) : activeAiEngine.includes('hybrid') ? (
+                  <span className="text-cyan-300 font-bold flex items-center gap-1">
+                    <Sparkles size={11} className="text-cyan-400" />
+                    Hybrid Edge + Cloud Fusion
+                  </span>
+                ) : (
+                  <span className="text-amber-300 font-bold flex items-center gap-1">
+                    <Sparkles size={11} className="text-amber-400" />
+                    Edge ALPR Engine
+                  </span>
+                )}
+              </span>
+              {lastScanDuration && (
+                <>
+                  <span className="text-gray-600">•</span>
+                  <span className="text-gray-400 font-mono text-[10px]">{lastScanDuration}s</span>
+                </>
+              )}
+              {cameraRotation !== 0 && (
+                <>
+                  <span className="text-gray-600">•</span>
+                  <span className="font-mono text-amber-300 text-[10px] bg-amber-500/20 px-1.5 py-0.5 rounded border border-amber-400/30 flex items-center gap-1 font-bold">
+                    <RotateCw size={9} />
+                    {cameraRotation}°
+                  </span>
+                </>
+              )}
+            </div>
+
+            {/* Camera Misalignment Warning HUD Banner */}
+          {cameraActive && !monitorSource.ready && !monitorSource.error && <p role="status" className="p-3 text-sm text-amber-300">Connecting parking camera to the shared monitor...</p>}
+          {monitorSource.error && <p role="alert" className="p-3 text-sm text-red-300">{monitorSource.error}</p>}
+            {cameraMisalignedWarning && (
+              <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-rose-950/95 backdrop-blur-xl px-4 py-3 rounded-xl border border-rose-500/60 text-xs shadow-2xl animate-in fade-in slide-in-from-top-2">
+                <div className="flex items-center gap-2.5 text-rose-200">
+                  <ShieldAlert size={18} className="text-rose-400 shrink-0 animate-bounce" />
+                  <div>
+                    <strong className="text-white block font-black uppercase tracking-wide text-[11px]">
+                      CAMERA ANGLE MISALIGNED:
+                    </strong>
+                    <span>{cameraMisalignedWarning}</span>
+                  </div>
+                </div>
+                <span className="font-mono text-[10px] bg-rose-500/30 text-rose-200 px-2.5 py-1 rounded-lg border border-rose-400/50 uppercase font-black tracking-wider shrink-0">
+                  ALIGNMENT REQUIRED
+                </span>
+              </div>
+            )}
+
+            {/* Floor Mismatch HUD Warning Banner */}
+            {floorMismatch && (
+              <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-amber-950/95 backdrop-blur-xl px-4 py-3 rounded-xl border border-amber-500/60 text-xs shadow-2xl animate-in fade-in slide-in-from-top-2">
+                <div className="flex items-center gap-3 text-amber-200">
+                  <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0">
+                    <Layers size={18} className="text-amber-400 animate-pulse" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <strong className="text-amber-300 font-black uppercase tracking-wide text-[11px]">
+                        FLOOR MISMATCH DETECTED:
+                      </strong>
+                      <span className="text-[10px] bg-amber-500/30 text-amber-200 px-2 py-0.5 rounded font-mono font-bold">
+                        Viewing: {floorMismatch.detectedFloorName}
+                      </span>
+                      <span className="text-[10px] text-gray-400 font-mono">
+                        (Selected: {floorMismatch.selectedFloorName})
+                      </span>
+                    </div>
+                    <span className="text-gray-300 text-[11.5px] mt-0.5 block">{floorMismatch.warningMessage}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleAutoSwitchFloor(floorMismatch.detectedFloorNumber, floorMismatch.detectedFloorName)}
+                  className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-1.5 shadow-lg shadow-amber-500/20 active:scale-95 shrink-0 cursor-pointer"
+                >
+                  <ArrowRight size={14} className="stroke-[3]" />
+                  <span>Switch to {floorMismatch.detectedFloorName}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Bottom Status Telemetry */}
+            <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-black/80 backdrop-blur-md px-3.5 py-2 rounded-xl border border-white/15 text-xs shadow-md">
+              <span className="font-extrabold text-amber-400 font-mono">{activeFloor?.name || 'Floor'}</span>
+              <span className="text-gray-600">•</span>
+              {hasScanned ? (
+                <span className="text-gray-300 flex items-center gap-2 font-medium">
+                  <Layers size={13} className="text-cyan-400" />
+                  <span>Parked: <strong className="text-emerald-400 font-black">{validCount}</strong></span>
+                  <span className="text-gray-600">|</span>
+                  <span>Alerts: <strong className={violations.length > 0 ? "text-rose-400 font-black animate-pulse" : "text-gray-400 font-black"}>{violations.length}</strong></span>
+                  <span className="text-gray-600">|</span>
+                  <span>Available: <strong className="text-sky-400 font-black">{availableCount}</strong></span>
+                </span>
+              ) : cameraMisalignedWarning ? (
+                <span className="text-rose-300 flex items-center gap-1.5 font-bold">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+                  <span>⚠️ Camera Misaligned • No physical parking layout detected</span>
+                </span>
+              ) : (
+                <span className="text-gray-300 flex items-center gap-1.5 font-medium">
+                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                  <span>Ready • Click "⚡ Scan Parking Lot" to begin</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Right Panel: Stats, Violations, Fast Reassign & Slot List */}
+          <div className="flex flex-col bg-[#0f1219] overflow-hidden">
+            {/* Summary KPI Cards */}
+            <div className="grid grid-cols-4 gap-1.5 p-3 border-b border-white/10 bg-[#121622]">
+              <div className="bg-white/5 p-2 rounded-xl border border-white/10 text-center">
+                <span className="text-[9px] text-gray-400 uppercase font-bold tracking-wider block">Total Slots</span>
+                <span className="text-base font-black text-white"><AnimatedNumber value={totalSlots} /></span>
+              </div>
+              <div className="bg-emerald-500/10 p-2 rounded-xl border border-emerald-500/20 text-center">
+                <span className="text-[9px] text-emerald-300 uppercase font-bold tracking-wider block">Parked</span>
+                <span className="text-base font-black text-emerald-400"><AnimatedNumber value={hasScanned ? validCount : '--'} /></span>
+              </div>
+              <div className={`p-2 rounded-xl border text-center transition ${hasScanned && violations.length > 0 ? 'bg-rose-500/15 border-rose-500/30' : 'bg-white/5 border-white/10'
+                }`}>
+                <span className={`text-[9px] uppercase font-bold tracking-wider block ${hasScanned && violations.length > 0 ? 'text-rose-300' : 'text-gray-400'
+                  }`}>Alerts</span>
+                <span className={`text-base font-black ${hasScanned && violations.length > 0 ? 'text-rose-400 animate-pulse' : 'text-gray-400'
+                  }`}><AnimatedNumber value={hasScanned ? violations.length : '--'} /></span>
+              </div>
+              <div className="bg-sky-500/10 p-2 rounded-xl border border-sky-500/20 text-center">
+                <span className="text-[9px] text-sky-300 uppercase font-bold tracking-wider block">Available</span>
+                <span className="text-base font-black text-sky-400"><AnimatedNumber value={hasScanned ? availableCount : '--'} /></span>
+              </div>
+            </div>
+
+            {/* Reassign Success Toast Notification */}
+            {reassignSuccessMsg && (
+              <div className="mx-3 mt-2.5 p-2 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-xs font-bold flex items-center gap-2 animate-in fade-in slide-in-from-top-2">
+                <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+                <span>{reassignSuccessMsg}</span>
+              </div>
+            )}
+
+            {/* Unified Cyber Surveillance Toolbar */}
+            <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#121622] border-b border-white/10 select-none">
+              {/* Status Segmented Control */}
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setActiveStatusFilter('ALL')}
+                  className={`px-2.5 py-1 rounded-lg font-bold uppercase transition whitespace-nowrap text-[10px] sm:text-[11px] ${activeStatusFilter === 'ALL'
+                    ? 'bg-amber-400 text-black shadow font-black'
+                    : 'text-gray-400 hover:text-white bg-white/5'
+                    }`}
+                >
+                  All ({totalSlots})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveStatusFilter('ALERTS')}
+                  className={`px-2.5 py-1 rounded-lg font-bold uppercase transition whitespace-nowrap text-[10px] sm:text-[11px] flex items-center gap-1.5 ${activeStatusFilter === 'ALERTS'
+                    ? 'bg-rose-500 text-white shadow font-black'
+                    : violations.length > 0
+                      ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25'
+                      : 'text-gray-400 hover:text-white bg-white/5'
+                    }`}
+                >
+                  <span>🚨 Alerts</span>
+                  <span className={`font-mono font-black ${violations.length > 0 ? 'text-rose-200' : ''}`}>
+                    ({hasScanned ? violations.length : 0})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveStatusFilter('VALID')}
+                  className={`px-2.5 py-1 rounded-lg font-bold uppercase transition whitespace-nowrap text-[10px] sm:text-[11px] flex items-center gap-1.5 ${activeStatusFilter === 'VALID'
+                    ? 'bg-emerald-500 text-black shadow font-black'
+                    : 'text-emerald-400 hover:text-white bg-emerald-500/10 border border-emerald-500/20'
+                    }`}
+                >
+                  <span>✅ Parked</span>
+                  <span className="font-mono font-black">({hasScanned ? validCount : 0})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveStatusFilter('EMPTY')}
+                  className={`px-2.5 py-1 rounded-lg font-bold uppercase transition whitespace-nowrap text-[10px] sm:text-[11px] flex items-center gap-1.5 ${activeStatusFilter === 'EMPTY'
+                    ? 'bg-sky-500 text-black shadow font-black'
+                    : 'text-sky-300 hover:text-white bg-sky-500/10 border border-sky-500/20'
+                    }`}
+                >
+                  <span>🟢 Available</span>
+                  <span className="font-mono font-black">({hasScanned ? availableCount : 0})</span>
+                </button>
+              </div>
+
+              {/* Compact Zone Dropdown */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider hidden sm:inline">Zone:</span>
+                <select
+                  value={activeZoneFilter}
+                  onChange={(e) => setActiveZoneFilter(e.target.value)}
+                  className="bg-[#181d2a] hover:bg-[#1f2637] text-gray-200 text-xs font-bold px-2 py-1 rounded-lg border border-white/10 focus:outline-none focus:border-amber-400 transition cursor-pointer"
+                >
+                  <option value="ALL">All Zones</option>
+                  {Object.keys(floorData.zones).map((zKey) => (
+                    <option key={zKey} value={zKey}>
+                      Zone {zKey} ({floorData.zones[zKey]?.length || 0})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Streamlined Slot List */}
+            <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+              {floorMismatch ? (
+                <div className="h-full flex flex-col items-center justify-center p-6 text-center text-gray-400 my-auto min-h-[300px]">
+                  <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 mb-3 shadow-inner">
+                    <Layers size={28} className="animate-pulse" />
+                  </div>
+                  <h4 className="font-bold text-white text-sm mb-1.5 text-amber-300">Floor Mismatch Detected</h4>
+                  <p className="text-xs text-amber-200/90 max-w-[260px] leading-relaxed mb-1">
+                    Camera is currently viewing <strong className="text-white">{floorMismatch.detectedFloorName}</strong>, but <strong className="text-white">{floorMismatch.selectedFloorName}</strong> is selected.
+                  </p>
+                  <p className="text-[11px] text-gray-400 max-w-[260px] leading-relaxed mb-4">
+                    Auto-switch to {floorMismatch.detectedFloorName} to correctly project slot boundaries and license telemetry.
+                  </p>
+                  <div className="flex flex-col gap-2 w-full max-w-[240px]">
+                    <button
+                      type="button"
+                      onClick={() => handleAutoSwitchFloor(floorMismatch.detectedFloorNumber, floorMismatch.detectedFloorName)}
+                      className="w-full px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-black text-xs transition flex items-center justify-center gap-2 shadow-lg shadow-amber-400/25 active:scale-95 cursor-pointer"
+                    >
+                      <ArrowRight size={15} className="stroke-[2.5]" />
+                      <span>Switch to {floorMismatch.detectedFloorName} (Auto-Adjust)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFloorMismatch(null);
+                        captureAndScanSlots(null, aiMode === 'gemini');
+                      }}
+                      disabled={isScanning || !monitorSource.ready}
+                      className="w-full px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 font-bold text-xs transition flex items-center justify-center gap-1.5 border border-white/10 cursor-pointer"
+                    >
+                      <RefreshCw size={12} className={isScanning ? 'animate-spin' : ''} />
+                      <span>Re-scan Current Selection</span>
+                    </button>
+                  </div>
+                </div>
+              ) : cameraMisalignedWarning ? (
+                <div className="h-full flex flex-col items-center justify-center p-6 text-center text-gray-400 my-auto min-h-[300px]">
+                  <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-3 shadow-inner">
+                    <ShieldAlert size={28} className="animate-pulse" />
+                  </div>
+                  <h4 className="font-bold text-white text-sm mb-1.5 text-rose-300">Camera Angle Misaligned</h4>
+                  <p className="text-xs text-rose-200/90 max-w-[240px] leading-relaxed mb-3">
+                    {cameraMisalignedWarning}
+                  </p>
+                  <p className="text-[11px] text-gray-400 max-w-[240px] leading-relaxed mb-4">
+                    Please point camera directly at the parking floor or select another video device.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
+                    disabled={isScanning || !monitorSource.ready}
+                    className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw size={14} className={isScanning ? 'animate-spin' : ''} />
+                    <span>{isScanning ? 'Analyzing...' : '⚡ Retry Scan'}</span>
+                  </button>
+                </div>
+              ) : !hasScanned ? (
+                <div className="h-full flex flex-col items-center justify-center p-6 text-center text-gray-400 my-auto min-h-[300px]">
+                  <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-3 shadow-inner">
+                    <Camera size={26} />
+                  </div>
+                  <h4 className="font-bold text-white text-sm mb-1.5">Surveillance Ready</h4>
+                  <p className="text-xs text-gray-400 max-w-[240px] leading-relaxed mb-4">
+                    Select floor and camera, then click <span className="text-amber-400 font-bold">"⚡ Scan Parking Lot"</span> to analyze vehicle occupancy and license plates.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
+                    disabled={isScanning || !monitorSource.ready}
+                    className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Zap size={14} className={isScanning ? 'animate-spin' : ''} />
+                    <span>{isScanning ? 'Analyzing...' : '⚡ Scan Parking Lot Now'}</span>
+                  </button>
+                </div>
+              ) : sortedAndFilteredSlots.length === 0 ? (
+                <div className="py-12 text-center text-gray-400">
+                  <p className="text-xs">No parking slots found matching the selected filter.</p>
+                </div>
+              ) : (
+                sortedAndFilteredSlots.map((slot) => {
+                  const originalIndex = slotRois.findIndex((s) => s.slotCode === slot.slotCode);
+                  const result = resolveSlotStatus(slot.slotCode);
+                  const vtCard = result?.violationType || result?.status;
+                  const isDoubleParking = vtCard === 'DOUBLE_PARKING_VIOLATION' || Boolean(result?.occupiedByOverlap);
+                  const isWrongSlot = vtCard === 'WRONG_SLOT_VIOLATION';
+                  const isUnauthorized = vtCard === 'UNAUTHORIZED_PARKING';
+                  const isOverdueTransit = vtCard === 'OVERDUE_TRANSIT';
+                  const isOverdueExit = vtCard === 'OVERDUE_EXIT';
+                  const isMisplacedHeld = vtCard === 'MISPLACED_HELD';
+                  const isPendingPark = vtCard === 'CHECKED_IN_PENDING_PARK';
+                  const isExiting = vtCard === 'EXITING_TO_GATE';
+                  const isTransit = isPendingPark || isExiting || isMisplacedHeld;
+                  const isViolation = isDoubleParking || isWrongSlot || isUnauthorized || isOverdueTransit || isOverdueExit || (Boolean(result?.isViolation) && !isTransit);
+                  const isOccupied = !isOverdueTransit && !isOverdueExit && !isMisplacedHeld && (result?.occupied || result?.status === 'OCCUPIED_VALID' || isViolation);
+                  const isSelected = originalIndex === selectedSlotIndex;
+                  const cardPlate = result?.plate || result?.detectedPlate || result?.expectedPlate || result?.session?.licensePlate;
+
+                  return (
+                    <div
+                      key={slot.slotCode}
+                      onClick={() => setSelectedSlotIndex(originalIndex !== -1 ? originalIndex : 0)}
+                      className={`p-3 rounded-xl border transition cursor-pointer flex flex-col gap-2 ${isDoubleParking
+                          ? 'bg-orange-950/35 border-orange-500/55 hover:bg-orange-950/50 shadow-[0_0_12px_rgba(249,115,22,0.14)]'
+                          : isWrongSlot
+                            ? 'bg-rose-950/30 border-rose-500/50 hover:bg-rose-950/45 shadow-[0_0_12px_rgba(244,63,94,0.12)]'
+                            : (isUnauthorized || isOverdueTransit || isOverdueExit)
+                              ? 'bg-amber-950/30 border-amber-500/50 hover:bg-amber-950/45'
+                              : isMisplacedHeld
+                                ? 'bg-slate-800/60 border-slate-500/40 hover:bg-slate-800/80'
+                                : isPendingPark
+                                  ? 'bg-purple-950/30 border-purple-500/50 hover:bg-purple-950/45'
+                                  : isExiting
+                                    ? 'bg-cyan-950/30 border-cyan-500/50 hover:bg-cyan-950/45'
+                                    : isOccupied
+                                      ? 'bg-emerald-950/20 border-emerald-500/35 hover:bg-emerald-950/35'
+                                      : isSelected
+                                        ? 'bg-amber-400/10 border-amber-400/50'
+                                        : 'bg-white/5 border-white/5 hover:bg-white/10'
+                        }`}
+                    >
+                      {/* Card Header */}
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-sm font-black text-white">{slot.slotCode}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${isDoubleParking
+                                ? 'bg-orange-500 text-white shadow-sm'
+                                : isWrongSlot
+                                  ? 'bg-rose-500 text-white shadow-sm'
+                                  : (isUnauthorized || isOverdueTransit || isOverdueExit)
+                                    ? 'bg-amber-500 text-black font-black'
+                                    : isMisplacedHeld
+                                      ? 'bg-slate-600 text-slate-100 font-bold'
+                                      : isPendingPark
+                                        ? 'bg-purple-500 text-white font-black animate-pulse'
+                                        : isExiting
+                                          ? 'bg-cyan-500 text-black font-black animate-pulse'
+                                          : isOccupied
+                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold'
+                                            : 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold'
+                              }`}
+                          >
+                            {isDoubleParking
+                              ? 'Double Parked'
+                              : isWrongSlot
+                                ? 'Wrong Slot'
+                                : isUnauthorized
+                                  ? 'Unregistered'
+                                  : isOverdueTransit
+                                    ? 'Overdue Transit'
+                                    : isOverdueExit
+                                      ? 'Overdue Exit'
+                                      : isMisplacedHeld
+                                        ? 'Held (Parked Elsewhere)'
+                                        : isPendingPark
+                                          ? 'In Transit'
+                                          : isExiting
+                                            ? 'Exiting Gate'
+                                            : isOccupied
+                                              ? 'Parked'
+                                              : 'Available'}
+                          </span>
+                        </div>
+
+                        {cardPlate && (
+                          <span
+                            className={`font-mono font-black text-xs px-2 py-0.5 rounded border ${isPendingPark
+                              ? 'bg-purple-950/60 border-purple-400/40 text-purple-200'
+                              : isExiting
+                                ? 'bg-cyan-950/60 border-cyan-400/40 text-cyan-200'
+                                : isDoubleParking
+                                  ? 'bg-orange-950/60 border-orange-400/40 text-orange-200'
+                                  : isWrongSlot
+                                    ? 'bg-rose-950/60 border-rose-400/40 text-rose-200'
+                                    : isUnauthorized
+                                      ? 'bg-amber-950/60 border-amber-400/40 text-amber-200'
+                                      : 'bg-black/60 border-white/20 text-white'
+                              }`}
+                          >
+                            {formatLicensePlateDisplay(cardPlate)}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Card Session Info */}
+                      {result?.session && (
+                        <div className="text-[11px] text-gray-300 space-y-1 bg-black/30 p-2 rounded-lg border border-white/5">
+                          {result.session.userId?.phone && (
+                            <div className="flex items-center gap-1.5 text-gray-400">
+                              <Phone size={11} />
+                              <span>{result.session.userId.phone}</span>
+                            </div>
+                          )}
+                          {result.session.checkInTime && (
+                            <div className="flex items-center gap-1.5 text-gray-400">
+                              <Clock size={11} />
+                              <span>Check-in: {new Date(result.session.checkInTime).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Card Alerts & Action Buttons */}
+                      {isDoubleParking ? (
+                        <div className="mt-1 pt-1.5 border-t border-orange-500/25">
+                          <div className="text-[11px] font-bold text-orange-300 flex items-start gap-1.5 leading-snug">
+                            <AlertTriangle size={13} className="text-orange-400 shrink-0 mt-0.5 animate-pulse" />
+                            <span>{formatViolationEnglish(result, slot.slotCode)}</span>
+                          </div>
+                        </div>
+                      ) : isWrongSlot ? (
+                        <div className="mt-1 pt-1.5 border-t border-rose-500/20 space-y-2">
+                          <div className="text-[11px] font-bold text-rose-300 flex items-start gap-1.5 leading-snug">
+                            <ShieldAlert size={13} className="text-rose-400 shrink-0 mt-0.5 animate-pulse" />
+                            <span>{formatViolationEnglish(result, slot.slotCode)}</span>
+                          </div>
+                          {(result?.session || result?.expectedSession) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleQuickReassignSlot(result.session || result.expectedSession, slot.slotCode);
+                              }}
+                              disabled={reassigningSlot === slot.slotCode}
+                              className="w-full py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5 shadow-md active:scale-95 disabled:opacity-50 cursor-pointer"
+                            >
+                              {reassigningSlot === slot.slotCode ? (
+                                <RefreshCw size={12} className="animate-spin text-emerald-200" />
+                              ) : (
+                                <Zap size={12} className="text-amber-300" />
+                              )}
+                              <span>Accept vehicle at {slot.slotCode} (Reassign Slot)</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : isUnauthorized ? (
+                        <div className="mt-1 pt-1.5 border-t border-amber-500/20">
+                          <div className="text-[11px] font-bold text-amber-300 flex items-start gap-1.5 leading-snug">
+                            <AlertTriangle size={13} className="text-amber-400 shrink-0 mt-0.5 animate-pulse" />
+                            <span>{formatViolationEnglish(result, slot.slotCode)}</span>
+                          </div>
+                        </div>
+                      ) : (isOverdueTransit || isOverdueExit) ? (
+                        <div className="mt-1 pt-1.5 border-t border-amber-500/25">
+                          <div className="text-[11px] font-bold text-amber-300 flex items-start gap-1.5 leading-snug">
+                            <Clock size={13} className="text-amber-400 shrink-0 mt-0.5 animate-pulse" />
+                            <span>{formatViolationEnglish(result, slot.slotCode)}</span>
+                          </div>
+                        </div>
+                      ) : isMisplacedHeld ? (
+                        <div className="mt-1 pt-1.5 border-t border-slate-500/25">
+                          <div className="text-[11px] font-bold text-slate-300 flex items-start gap-1.5 leading-snug">
+                            <Clock size={13} className="text-slate-400 shrink-0 mt-0.5" />
+                            <span>{formatViolationEnglish(result, slot.slotCode)}</span>
+                          </div>
+                        </div>
+                      ) : isPendingPark ? (
+                        <div className="mt-1 pt-1.5 border-t border-purple-500/30">
+                          <div className="text-[11px] font-bold text-purple-300 flex items-start gap-1.5 leading-snug">
+                            <Clock size={13} className="text-purple-400 shrink-0 mt-0.5 animate-pulse" />
+                            <span>{formatViolationEnglish(result, slot.slotCode)}</span>
+                          </div>
+                        </div>
+                      ) : isExiting ? (
+                        <div className="mt-1 pt-1.5 border-t border-cyan-500/30 space-y-2">
+                          <div className="text-[11px] font-bold text-cyan-300 flex items-start gap-1.5 leading-snug">
+                            <ArrowRight size={13} className="text-cyan-400 shrink-0 mt-0.5 animate-pulse" />
+                            <span>{formatViolationEnglish(result, slot.slotCode)}</span>
+                          </div>
+                          {result?.session && onCheckoutSlot && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onCheckoutSlot(result.session);
+                              }}
+                              className="w-full py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-extrabold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <LogOut size={13} className="text-cyan-300" />
+                              <span>Complete Gate Checkout</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : isOccupied && result?.session && onCheckoutSlot ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCheckoutSlot(result.session);
+                          }}
+                          className="w-full mt-1 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <LogOut size={13} className="text-amber-400" />
+                          <span>Process Check-out</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  );
                 })
               )}
-      </div>
-    </div>
-  </div>
+            </div>
+          </div>
+        </div>
       </div >
-    </div >
+    </div >,
+    document.body
   );
 }

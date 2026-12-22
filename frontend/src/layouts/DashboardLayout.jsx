@@ -18,11 +18,14 @@ import { getIssueReportLink, getSafeStaffDeepLink } from "../utils/staffDeepLink
 import ValoAICopilot from "../features/valo-ai/components/ValoAICopilot";
 import { getSafeCustomerNotificationLink } from "../utils/notificationLinks";
 import RealtimeGateSpotlightModal from '../components/staff/RealtimeGateSpotlightModal';
+import RealtimeLotAlertModal from '../components/staff/RealtimeLotAlertModal';
+import SlotCameraMonitorModal from '../pages/Staff/components/SlotCameraMonitorModal';
 import { StaffCameraProvider, useStaffCamera } from '../contexts/StaffCameraContext';
 import { scopeAdminTypography } from './adminTypography';
 import '../styles/adminTypography.css';
 import '../styles/adminScrolling.css';
 import '../styles/adminResponsive.css';
+import '../styles/adminFilterMenus.css';
 import { scopeStaffTypography } from './staffTypography';
 import '../styles/staffTypography.css';
 import '../styles/staffPanel.css';
@@ -259,6 +262,26 @@ function DashboardLayoutInner() {
   const copilotContentRef = useRef(null);
   const navigate = useNavigate();
   const [user, setUser] = useState(() => getStoredUser() || {});
+
+  // Ensure Parking Lot Surveillance has floor list available even before visiting LiveGridMonitor
+  useEffect(() => {
+    const userRole = String(user?.role || '').toLowerCase();
+    if (userRole !== 'staff' && userRole !== 'admin') return;
+    if ((staffCamera?.lotFloors?.length || 0) > 0) return;
+    let cancelled = false;
+    apiFetch('/parking-floors')
+      .then((res) => {
+        if (cancelled) return;
+        const list = res?.data?.data || res?.data || [];
+        if (Array.isArray(list) && list.length > 0) {
+          staffCamera?.setLotContextData?.({ floors: list });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.role, staffCamera]);
   const [collapsed, setCollapsed] = useState(() => window.innerWidth < 768);
   const [staffDrawerOpen, setStaffDrawerOpen] = useState(false);
   const staffDrawerRef = useRef(null);
@@ -859,6 +882,34 @@ function DashboardLayoutInner() {
 
       {/* Realtime Gate Spotlight Live Modal (Staff only) */}
       {role === 'staff' && <RealtimeGateSpotlightModal />}
+
+      {/* Realtime Parking Lot Background Alert Popup (Staff/Admin when Auto-Scan 8s finds violations on another tab) */}
+      {(role === 'staff' || role === 'admin') && <RealtimeLotAlertModal />}
+
+      {/* Global Parking Lot AI Surveillance Camera (persists 8s Auto-Scan across all Staff/Admin tabs) */}
+      {(role === 'staff' || role === 'admin') && (staffCamera?.lotModalOpen || staffCamera?.lotAutoScanEnabled) && (
+        <SlotCameraMonitorModal
+          isOpen={Boolean(staffCamera?.lotModalOpen)}
+          onClose={() => staffCamera?.closeLotCameraModal?.()}
+          floors={staffCamera?.lotFloors || []}
+          currentFloorId={staffCamera?.lotFloorId || staffCamera?.lotFloors?.[0]?._id || null}
+          activeSessions={staffCamera?.lotActiveSessions || []}
+          keepAliveInBackground={true}
+          onAutoScanChange={(enabled) => staffCamera?.setLotAutoScanEnabled?.(enabled)}
+          captureSnapshotRef={staffCamera?.lotCaptureSnapshotRef}
+          onSlotStatusUpdate={(results, floorId) => {
+            staffCamera?.updateLotScanResults?.(results, floorId);
+          }}
+          onBackgroundViolation={(alertPayload) => {
+            staffCamera?.setLotBackgroundAlert?.(alertPayload);
+          }}
+          onCheckoutSlot={(sessionOrSlot) => {
+            staffCamera?.setLotCheckoutRequest?.(sessionOrSlot);
+            staffCamera?.closeLotCameraModal?.();
+            navigate('/staff/live-grid');
+          }}
+        />
+      )}
     </div>
   );
 }

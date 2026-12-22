@@ -140,7 +140,7 @@ function CustomSelect({ value, options, onChange }) {
           leaveFrom="opacity-100"
           leaveTo="opacity-0"
         >
-          <Listbox.Options className="ra-select-options absolute right-0 mt-1 max-h-60 w-auto min-w-full overflow-auto rounded-lg border border-white/10 bg-[#121212] py-1 text-sm shadow-xl shadow-black/80 ring-1 ring-black ring-opacity-5 focus:outline-none">
+          <Listbox.Options portal modal={false} anchor={{ to: 'bottom end', gap: 8, padding: 8 }} className="admin-filter-menu ra-select-options max-h-60 w-auto min-w-full overflow-auto rounded-lg border border-white/10 bg-[#121212] py-1 text-sm shadow-xl shadow-black/80 ring-1 ring-black ring-opacity-5 focus:outline-none">
             {options.map((option, idx) => (
               <Listbox.Option
                 key={idx}
@@ -366,7 +366,7 @@ function ModeMenu({ mode, onChange }) {
         leaveFrom="opacity-100 translate-y-0"
         leaveTo="opacity-0 translate-y-1"
       >
-        <Menu.Items className="absolute right-0 mt-1 w-40 origin-top-right overflow-hidden rounded-lg border border-white/10 bg-[#121212] py-1 shadow-xl shadow-black/80 ring-1 ring-black ring-opacity-5 focus:outline-none">
+        <Menu.Items portal modal={false} anchor={{ to: 'bottom end', gap: 8, padding: 8 }} className="admin-filter-menu w-40 origin-top-right overflow-hidden rounded-lg border border-white/10 bg-[#121212] py-1 shadow-xl shadow-black/80 ring-1 ring-black ring-opacity-5 focus:outline-none">
           {MODE_OPTIONS.map((option) => (
             <Menu.Item key={option.value}>
               {({ active }) => (
@@ -648,7 +648,7 @@ function PackageValueSection({ packageBreakdown }) {
   const total = rows?.reduce((sum,row)=>sum+Number(row.totalAmount),0) || 0;
   const labels = ['#', t('adminPages.revenueUi.package.name', { defaultValue: 'Package Name' }), t('adminPages.revenueUi.package.type', { defaultValue: 'Type' }), t('adminPages.revenueUi.package.purchases'), t('adminPages.revenueUi.package.renewals'), t('adminPages.revenueUi.package.revenue', { defaultValue: 'Revenue' }), t('adminPages.revenueUi.package.share', { defaultValue: 'Share' })];
   return <section className="ra-packages"><div className="ra-section-heading"><div><h2><Crown size={20} />{t('adminPages.revenueUi.package.title')}</h2><p>{t('adminPages.revenueUi.package.subtitle')}</p></div></div>
-    {rows?.length ? <div className="ra-table-scroll"><table><thead><tr>{labels.map((label)=><th key={label}>{label}</th>)}</tr></thead><tbody>{rows.map((row,index)=>{const share=total>0?Number(row.totalAmount)/total*100:0; return <tr key={row.packageId || `${row.packageName}-${index}`}><td>{index+1}</td><td><strong>{row.packageName || t('adminPages.revenueUi.package.archived')}</strong>{!row.isActive && <small>{t('adminPages.revenueUi.package.archivedSuffix')}</small>}</td><td>{row.packageType || unavailable}</td><td>{formatNumber(row.purchaseCount, unavailable)}</td><td>{formatNumber(row.renewalCount, unavailable)}</td><td>{formatCurrency(row.totalAmount, unavailable)}</td><td><span>{share.toFixed(1)}%</span><div className="ra-share-track"><i style={{width:`${share}%`}} /></div></td></tr>;})}</tbody></table></div> : <EmptyState text={rows ? t('adminPages.revenueUi.package.empty') : t('adminPages.revenueUi.package.unavailableBreakdown', { defaultValue: 'Package breakdown unavailable: reporting attribution is missing or does not reconcile.' })} />}
+    {rows?.length ? <div className="ra-table-scroll"><table className="admin-responsive-table"><thead><tr>{labels.map((label)=><th key={label}>{label}</th>)}</tr></thead><tbody>{rows.map((row,index)=>{const share=total>0?Number(row.totalAmount)/total*100:0; return <tr key={row.packageId || `${row.packageName}-${index}`}><td data-label={labels[0]}>{index+1}</td><td data-label={labels[1]}><strong>{row.packageName || t('adminPages.revenueUi.package.archived')}</strong>{!row.isActive && <small>{t('adminPages.revenueUi.package.archivedSuffix')}</small>}</td><td data-label={labels[2]}>{row.packageType || unavailable}</td><td data-label={labels[3]}>{formatNumber(row.purchaseCount, unavailable)}</td><td data-label={labels[4]}>{formatNumber(row.renewalCount, unavailable)}</td><td data-label={labels[5]}>{formatCurrency(row.totalAmount, unavailable)}</td><td data-label={labels[6]}><span>{share.toFixed(1)}%</span><div className="ra-share-track"><i style={{width:`${share}%`}} /></div></td></tr>;})}</tbody></table></div> : <EmptyState text={rows ? t('adminPages.revenueUi.package.empty') : t('adminPages.revenueUi.package.unavailableBreakdown', { defaultValue: 'Package breakdown unavailable: reporting attribution is missing or does not reconcile.' })} />}
   </section>;
 }
 
@@ -662,7 +662,7 @@ function RecentRevenueTransactions({ transactions, pagination, onPageChange, loa
   const labels = [t('adminPages.revenueAnalyticsExtra.transactions.dateTime'), t('adminPages.revenueAnalyticsExtra.transactions.description'), t('adminPages.revenueAnalyticsExtra.transactions.amount'), t('adminPages.revenueAnalyticsExtra.transactions.status'), t('adminPages.revenueAnalyticsExtra.transactions.method')];
   return <section className="ra-transactions" aria-busy={loading}>
     <div className="ra-section-heading"><div><h2><WalletCards size={20} />{t('adminPages.revenueAnalyticsExtra.transactions.title')}</h2><p>{t('adminPages.revenueAnalyticsExtra.transactions.subtitle')}</p></div></div>
-    <div className="ra-transaction-table"><table><colgroup>{['date', 'description', 'amount', 'status', 'method'].map(key => <col key={key} className={`ra-col-${key}`} />)}</colgroup><thead><tr>{labels.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>
+    <div className="ra-transaction-table"><table className="admin-responsive-table"><colgroup>{['date', 'description', 'amount', 'status', 'method'].map(key => <col key={key} className={`ra-col-${key}`} />)}</colgroup><thead><tr>{labels.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>
       {rows.length ? rows.map(row => {
         const dateLocale = language === 'vi' ? 'vi-VN' : 'en-GB';
         const fullDate = new Date(row.paidAt).toLocaleString(dateLocale, { timeZone: 'Asia/Ho_Chi_Minh' });

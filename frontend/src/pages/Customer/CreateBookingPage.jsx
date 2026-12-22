@@ -69,7 +69,10 @@ import {
   writeBookingCart,
 } from '../../utils/bookingCartStorage';
 import { findRequestedService } from '../../utils/bookingNavigation';
-import { findPreviousBookingForExtension } from '../../utils/bookingContinuation';
+import {
+  findNextBookingForPrepend,
+  findPreviousBookingForExtension,
+} from '../../utils/bookingContinuation';
 import { parkingSlotKey, projectScheduledParkingMap } from '../../utils/scheduledParkingMap';
 import { getVipBookingSelection } from '../../utils/vipBookingPolicy';
 import { getMyVouchers } from '../../services/loyaltyService';
@@ -84,6 +87,7 @@ const formatMoneyWithLocale = (value = 0, locale) => `${Number(value || 0).toLoc
 const continuationErrorKeys = {
   BOOKING_CONTINUATION_ENDED: 'ended',
   BOOKING_CONTINUATION_CHECK_IN_EXPIRED: 'checkInExpired',
+  BOOKING_EXTENSION_TOO_SHORT: 'tooShort',
 };
 const continuationErrorMessage = (response, t) => {
   const key = continuationErrorKeys[response?.data?.code];
@@ -287,7 +291,7 @@ const CustomDatePicker = ({ value, minDate, onChange }) => {
   };
 
   return (
-    <div className="relative h-full flex-1" ref={dropdownRef}>
+    <div className="booking-date-picker relative h-full min-w-0 flex-[1.35]" ref={dropdownRef}>
       <button
         type="button"
         aria-expanded={isOpen}
@@ -429,11 +433,11 @@ const CustomTimePicker = ({ value, onChange, options, minTime }) => {
   }, [isOpen]);
 
   return (
-    <div className="relative h-full" ref={dropdownRef}>
+    <div className="booking-time-picker relative h-full min-w-0 flex-1" ref={dropdownRef}>
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="w-[100px] h-full rounded-xl bg-gray-50 border border-gray-200 px-3 text-sm font-semibold text-gray-800 outline-none focus:border-gold focus:ring-1 focus:ring-gold hover:border-gold/50 transition flex items-center justify-between"
+        className="h-full w-full min-w-0 rounded-xl bg-gray-50 border border-gray-200 px-3 text-sm font-semibold text-gray-800 outline-none focus:border-gold focus:ring-1 focus:ring-gold hover:border-gold/50 transition flex items-center justify-between"
       >
         <div className="flex items-center gap-1.5">
           <Clock size={14} className="text-gray-400" />
@@ -627,7 +631,7 @@ const CustomVoucherPicker = ({ value, vouchers, onChange }) => {
   };
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className="booking-voucher-picker relative" ref={dropdownRef}>
       <button
         type="button"
         aria-expanded={isOpen}
@@ -1652,28 +1656,48 @@ export default function CreateBookingPage() {
       }
       const nextAdjacentNotice = vehiclePreflight.data?.data?.adjacentBookingNotice || null;
 
-      if (!keepSeparate && !editingClientItemId && nextAdjacentNotice?.relation === 'AFTER_EXISTING') {
+      if (!keepSeparate && !editingClientItemId && nextAdjacentNotice
+        && ['AFTER_EXISTING', 'BEFORE_EXISTING'].includes(nextAdjacentNotice.relation)) {
         const plate = (vehicleId ? selectedVehicle?.licensePlate : rawManualPlate)
           ?.replace(/[^A-Z0-9]/gi, '').toUpperCase();
         const bookings = await getMyBookings({ includeParkingStatus: true }).catch(() => null);
-        const candidate = bookings?.ok
-          && findPreviousBookingForExtension(bookings.data?.data || [], plate, startObj);
-        const previous = candidate
+        const rows = bookings?.ok ? bookings.data?.data || [] : [];
+        const candidate = nextAdjacentNotice.relation === 'BEFORE_EXISTING'
+          ? findNextBookingForPrepend(rows, plate, endObj)
+          : findPreviousBookingForExtension(rows, plate, startObj);
+        const adjacentBooking = candidate
           && String(candidate._id) === String(nextAdjacentNotice.existingBookingId)
           ? candidate
           : null;
-        if (previous) {
-          const times = {
-            newStart: previous.scheduledStart,
+        if (adjacentBooking) {
+          const prepend = nextAdjacentNotice.relation === 'BEFORE_EXISTING';
+          const expectedPreviousStart = new Date(adjacentBooking.scheduledStart).toISOString();
+          const expectedPreviousEnd = new Date(adjacentBooking.scheduledEnd).toISOString();
+          const times = prepend ? {
+            newStart: startObj.toISOString(),
+            newEnd: expectedPreviousEnd,
+            expectedPreviousStart,
+            expectedPreviousEnd,
+            operation: 'ADJACENT_MERGE',
+            adjacentStart: startObj.toISOString(),
+            adjacentEnd: endObj.toISOString(),
+          } : {
+            newStart: expectedPreviousStart,
             newEnd: endObj.toISOString(),
-            expectedPreviousEnd: new Date(previous.scheduledEnd).toISOString(),
+            expectedPreviousStart,
+            expectedPreviousEnd,
+            operation: 'ADJACENT_MERGE',
+            adjacentStart: startObj.toISOString(),
+            adjacentEnd: endObj.toISOString(),
           };
-          const { payload, response } = await quoteManualBookingContinuation(previous._id, times)
+          const { payload, response } = await quoteManualBookingContinuation(adjacentBooking._id, times)
             .catch(() => ({ payload: times, response: null }));
           setAdjacentBookingNotice(nextAdjacentNotice);
           setSeparateBookingChosen(false);
           setContinuation({
-            booking: previous, payload, requestedStart: startObj.toISOString(), slotCode: selectedSlot.slotCode,
+            booking: adjacentBooking, payload, direction: prepend ? 'PREPEND' : 'APPEND',
+            requestedStart: startObj.toISOString(), requestedEnd: endObj.toISOString(),
+            slotCode: selectedSlot.slotCode,
             quote: response?.ok ? response.data?.data : null,
             error: response?.ok ? '' : continuationErrorMessage(response, t),
           });
@@ -1822,10 +1846,22 @@ export default function CreateBookingPage() {
     }
   };
 
-  const continuationRange = (start, end) => new Intl.DateTimeFormat(locale, {
-    day: 'numeric', month: 'short', year: 'numeric',
-    hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
-  }).formatRange(new Date(start), new Date(end));
+  const continuationPeriod = (start, end) => {
+    const dateFormatter = new Intl.DateTimeFormat(locale, {
+      day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh',
+    });
+    const timeFormatter = new Intl.DateTimeFormat(locale, {
+      hour: '2-digit', minute: '2-digit', hour12: language !== 'vi', timeZone: 'Asia/Ho_Chi_Minh',
+    });
+    const startValue = new Date(start);
+    const endValue = new Date(end);
+    return {
+      startDate: dateFormatter.format(startValue),
+      startTime: timeFormatter.format(startValue),
+      endDate: dateFormatter.format(endValue),
+      endTime: timeFormatter.format(endValue),
+    };
+  };
 
   const handleEditCartItem = (item) => {
     const localStart = toDateTimeLocal(new Date(item.startTime));
@@ -2138,6 +2174,62 @@ export default function CreateBookingPage() {
         .time-scrollbar::-webkit-scrollbar-thumb:hover {
           background-color: #d1d5db;
         }
+        @media (max-width: 639px) {
+          .booking-editor {
+            min-width: 0;
+            overflow-wrap: anywhere;
+          }
+          .booking-editor .booking-date-time {
+            height: auto;
+            flex-wrap: wrap;
+          }
+          .booking-date-time > .booking-date-picker {
+            flex: 1.35 0 148px;
+            height: 44px;
+          }
+          .booking-date-time > .booking-time-picker {
+            flex: 1 0 100px;
+            height: 44px;
+          }
+          .booking-time-picker > button {
+            width: 100%;
+          }
+          .booking-date-picker [role="dialog"] {
+            width: min(292px, calc(100vw - 82px));
+          }
+          .booking-date-picker .grid-cols-7 > button {
+            max-width: 100%;
+          }
+          .booking-services .flex,
+          .booking-summary > .flex,
+          .booking-voucher-picker .flex {
+            min-width: 0;
+            flex-wrap: wrap;
+            gap: 8px;
+          }
+          .booking-services button > .flex {
+            flex: 1 1 120px;
+            flex-wrap: nowrap;
+          }
+          .booking-services button > .flex > div:last-child {
+            min-width: 0;
+          }
+          .booking-summary > .flex > span {
+            min-width: 0;
+            max-width: 100%;
+          }
+          .booking-summary > .flex > span:last-child {
+            margin-left: auto;
+            text-align: right;
+          }
+          .booking-summary svg {
+            flex-shrink: 0;
+          }
+          .booking-voucher-picker .truncate {
+            white-space: normal;
+            overflow: visible;
+          }
+        }
       `}} />
       <div className="max-w-[1400px] mx-auto w-full flex-1 flex flex-col">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-4">
@@ -2192,14 +2284,14 @@ export default function CreateBookingPage() {
           mapActiveHolds={visibleActiveHolds}
           bookingRestriction={profile?.bookingRestriction}
         /> : <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 flex-1 lg:min-h-0">
-          <section className="xl:col-span-4 flex flex-col gap-4 xl:overflow-y-auto time-scrollbar xl:pr-2 pb-4 h-full">
-            <div ref={bookingEditorRef} className="rounded-3xl bg-white border border-gray-200 p-4 shadow-sm shrink-0 scroll-mt-28">
+          <section className="min-w-0 xl:col-span-4 flex flex-col gap-4 xl:overflow-y-auto time-scrollbar xl:pr-2 pb-4 h-full">
+            <div ref={bookingEditorRef} className="booking-editor rounded-3xl bg-white border border-gray-200 p-4 shadow-sm shrink-0 scroll-mt-28">
               <h2 className="text-lg font-black mb-3 text-gray-900">{t('booking.details')}</h2>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4">
                 <div className="block">
                   <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold mb-1.5 block">{t('booking.startTime')}</span>
-                  <div className="flex min-w-0 gap-2 h-11">
+                  <div className="booking-date-time flex min-w-0 gap-2 h-11">
                     <CustomDatePicker
                       value={startDate}
                       minDate={todayDateStr}
@@ -2215,7 +2307,7 @@ export default function CreateBookingPage() {
                 </div>
                 <div className="block">
                   <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold mb-1.5 block">{t('booking.endTime')}</span>
-                  <div className="flex min-w-0 gap-2 h-11">
+                  <div className="booking-date-time flex min-w-0 gap-2 h-11">
                     <CustomDatePicker
                       value={endDate}
                       minDate={startDate}
@@ -2290,7 +2382,7 @@ export default function CreateBookingPage() {
 
               </div>
 
-              <div className="mt-4">
+              <div className="booking-services mt-4">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[11px] text-gray-400 uppercase tracking-widest font-bold">{t('booking.extraServices')}</span>
                   <span className="text-xs font-black text-gray-900">{formatMoney(serviceTotal)}</span>
@@ -2358,7 +2450,7 @@ export default function CreateBookingPage() {
                 )}
               </div>
 
-              <div className="mt-4 rounded-2xl border border-gray-100 bg-gray-50 p-3 space-y-2 shadow-inner">
+              <div className="booking-summary mt-4 rounded-2xl border border-gray-100 bg-gray-50 p-3 space-y-2 shadow-inner">
                 {lastAddedItem && (
                   <p className="text-xs font-bold text-emerald-700">{t('booking.lastAddedSummary', { slot: lastAddedItem.slotCode })}</p>
                 )}
@@ -2764,13 +2856,13 @@ export default function CreateBookingPage() {
           setAdjacentMoveAcknowledged(false);
           setSeparateBookingChosen(false);
         }} className="fixed inset-0 z-50 grid place-items-center bg-gray-950/60 p-3 backdrop-blur-sm sm:p-6">
-          <DialogPanel className="max-h-[calc(100dvh-1.5rem)] w-full max-w-xl overflow-y-auto rounded-[28px] border border-gray-200 bg-white text-gray-900 shadow-2xl sm:max-h-[calc(100dvh-3rem)]">
+          <DialogPanel className="scrollbar-hidden max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl overflow-y-auto rounded-[28px] border border-gray-200 bg-white text-gray-900 shadow-2xl sm:max-h-[calc(100dvh-3rem)]">
             <div className="flex items-center gap-3 px-4 pt-5 sm:px-6">
               <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gold/15 text-yellow-800">
                 <Bell size={21} aria-hidden="true" />
               </span>
               <DialogTitle className="min-w-0 flex-1 text-lg font-black leading-tight sm:text-xl">
-                {language === 'vi' ? 'Xử lý booking liền kề' : 'Handle adjacent booking'}
+                {t('booking.continuation.title')}
               </DialogTitle>
               <button type="button" aria-label={t('booking.cancel')} disabled={submitting} onClick={() => {
                 setContinuation(null);
@@ -2787,30 +2879,83 @@ export default function CreateBookingPage() {
                 <p className="mt-3 px-4 text-sm leading-relaxed text-gray-600 sm:px-6">
                   {t('booking.continuation.description', { plate: continuation.booking.licensePlate, currentSlot: continuation.booking.parkingSlot, newSlot: continuation.slotCode })}
                 </p>
-                {Date.parse(continuation.requestedStart) > Date.parse(continuation.payload.expectedPreviousEnd) && (
-                  <p className="mt-2 px-4 text-sm text-gray-600 sm:px-6">{t('booking.continuation.includesGap')}</p>
-                )}
-                <dl className="mx-4 mt-4 divide-y divide-gray-200 overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 text-sm sm:mx-6">
-                  {[
-                    ['current', continuation.booking.scheduledStart, continuation.booking.scheduledEnd],
-                    ['requested', continuation.requestedStart, continuation.payload.newEnd],
-                    ['extended', continuation.booking.scheduledStart, continuation.payload.newEnd],
-                  ].map(([label, start, end]) => (
-                    <div key={label} className={`grid gap-1 px-3 py-2.5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:items-baseline sm:gap-3 sm:px-4 ${label === 'extended' ? 'bg-gold/10' : ''}`}>
-                      <dt className={label === 'extended' ? 'font-bold text-gray-900' : 'font-medium text-gray-600'}>{t(`booking.continuation.${label}`)}</dt>
-                      <dd className="font-bold leading-snug tabular-nums text-gray-900 sm:text-right">{continuationRange(start, end)}</dd>
+                <div className="mt-3 flex flex-wrap gap-2 px-4 sm:px-6">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-bold text-gray-700">
+                    {language === 'vi' ? 'Xe' : 'Vehicle'} <strong className="text-gray-950">{continuation.booking.licensePlate}</strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-bold text-gray-700">
+                    <MapPin size={13} aria-hidden="true" className="text-yellow-700" />
+                    {language === 'vi' ? 'Ô hiện tại' : 'Current space'} <strong className="text-gray-950">{continuation.booking.parkingSlot}</strong>
+                  </span>
+                </div>
+                {(() => {
+                  const period = continuationPeriod(
+                    continuation.payload.newStart,
+                    continuation.payload.newEnd,
+                  );
+                  const label = continuation.direction === 'PREPEND'
+                    ? 'mergeWithNext'
+                    : 'mergeWithPrevious';
+                  return (
+                    <dl className="mx-4 mt-4 sm:mx-6">
+                      <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 shadow-sm sm:p-4">
+                        <dt className="mb-3 text-[11px] font-black uppercase tracking-[0.14em] text-amber-800">
+                          {t(`booking.continuation.${label}`)}
+                        </dt>
+                        <dd className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-4">
+                          <div className="min-w-0">
+                            <span className="block truncate text-[11px] font-semibold text-gray-500">{period.startDate}</span>
+                            <strong className="mt-0.5 block text-base font-black tabular-nums text-gray-950 sm:text-lg">{period.startTime}</strong>
+                          </div>
+                          <span className="grid size-8 place-items-center rounded-full bg-amber-200 text-amber-900">
+                            <ChevronRight size={17} aria-hidden="true" />
+                          </span>
+                          <div className="min-w-0 text-right">
+                            <span className="block truncate text-[11px] font-semibold text-gray-500">{period.endDate}</span>
+                            <strong className="mt-0.5 block text-base font-black tabular-nums text-gray-950 sm:text-lg">{period.endTime}</strong>
+                          </div>
+                        </dd>
+                      </div>
+                    </dl>
+                  );
+                })()}
+                {continuation.quote && (() => {
+                  const breakdown = continuation.quote.pricingBreakdown;
+                  const showTariffComparison = breakdown?.basis === 'MARGINAL_CURRENT_TARIFF'
+                    && Number.isFinite(breakdown.currentTariffPrice)
+                    && Number.isFinite(breakdown.mergedTariffPrice);
+                  return (
+                    <div className="mx-4 mt-3 rounded-2xl border border-amber-200 bg-amber-50/60 px-4 py-3 sm:mx-6">
+                      {showTariffComparison && (
+                        <div className="mb-3 grid grid-cols-2 gap-3 border-b border-amber-200/80 pb-3 text-sm">
+                          <div>
+                            <span className="block text-xs font-semibold text-gray-500">{t('booking.continuation.currentTariffPrice')}</span>
+                            <strong className="mt-0.5 block tabular-nums text-gray-900">{formatMoney(breakdown.currentTariffPrice)}</strong>
+                          </div>
+                          <div className="text-right">
+                            <span className="block text-xs font-semibold text-gray-500">{t('booking.continuation.mergedTariffPrice')}</span>
+                            <strong className="mt-0.5 block tabular-nums text-gray-900">{formatMoney(breakdown.mergedTariffPrice)}</strong>
+                          </div>
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                        <span className="inline-flex items-center gap-2 text-sm font-semibold text-gray-600">
+                          <span className="grid size-8 place-items-center rounded-xl bg-amber-100 text-amber-800"><Wallet size={17} aria-hidden="true" /></span>
+                          {t(continuation.quote.refundAmount > 0 ? 'booking.continuation.refund' : 'booking.continuation.fee')}
+                        </span>
+                        <strong className="text-lg font-black tabular-nums text-gray-950">{formatMoney(continuation.quote.refundAmount || continuation.quote.extraAmount)}</strong>
+                      </div>
+                      {breakdown && (
+                        <p className="mt-2 text-xs leading-relaxed text-gray-500">
+                          {t(breakdown.basis === 'MEMBERSHIP_COVERAGE'
+                            ? 'booking.continuation.membershipPricingExplanation'
+                            : 'booking.continuation.pricingExplanation')}
+                          {breakdown.dynamicMultiplier !== 1 ? ` ×${breakdown.dynamicMultiplier}` : ''}
+                        </p>
+                      )}
                     </div>
-                  ))}
-                </dl>
-                {continuation.quote && (
-                  <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-gray-200 px-3 py-2.5 sm:mx-6 sm:px-4">
-                    <span className="inline-flex items-center gap-2 text-sm font-semibold text-gray-600">
-                      <Wallet size={17} aria-hidden="true" className="shrink-0 text-yellow-800" />
-                      {t(continuation.quote.refundAmount > 0 ? 'booking.continuation.refund' : 'booking.continuation.fee')}
-                    </span>
-                    <strong className="text-base font-black tabular-nums text-gray-900">{formatMoney(continuation.quote.refundAmount || continuation.quote.extraAmount)}</strong>
-                  </div>
-                )}
+                  );
+                })()}
                 {(continuation.error || continuation.quote?.hasEnoughBalance === false) && (
                   <p role="status" className="mx-4 mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-medium text-amber-900 sm:mx-6">
                     <AlertCircle size={17} aria-hidden="true" className="mt-0.5 shrink-0" />
@@ -2878,7 +3023,7 @@ export default function CreateBookingPage() {
                     }
                   }} className="min-h-11 rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm font-bold text-gray-800 hover:bg-gray-100 disabled:opacity-50">
                     {continuation
-                      ? (language === 'vi' ? 'Quay lại gia hạn' : 'Back to extension')
+                      ? (language === 'vi' ? 'Quay lại gộp booking' : 'Back to booking merge')
                       : t('booking.cancel')}
                   </button>
                   <button type="button" disabled={submitting || !separateBookingReady} onClick={() => void handleAddOrUpdateCartItem({ keepSeparate: true })} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gold px-3 py-2.5 text-sm font-black text-gray-950 enabled:hover:brightness-95 disabled:opacity-50">

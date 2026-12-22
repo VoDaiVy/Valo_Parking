@@ -170,6 +170,10 @@ const bookingSchema = new mongoose.Schema(
     extensionHistory: [
       {
         idempotencyKey: { type: String, required: true, trim: true },
+        direction: { type: String, enum: ['APPEND', 'PREPEND'], default: 'APPEND' },
+        operation: { type: String, enum: ['ADJACENT_MERGE'], default: undefined },
+        previousStart: { type: Date },
+        newStart: { type: Date },
         previousEnd: { type: Date, required: true },
         newEnd: { type: Date, required: true },
         extraAmount: { type: Number, min: 0, required: true },

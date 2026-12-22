@@ -24,6 +24,80 @@ export function StaffCameraProvider({ children }) {
   const [isBackgroundStreaming, setIsBackgroundStreaming] = useState(false);
   const [hasLiveCameras, setHasLiveCameras] = useState(false);
 
+  // Global Parking Lot Surveillance Camera & 8s Auto-Scan state (persists across Staff/Admin route changes)
+  const [lotModalOpen, setLotModalOpen] = useState(false);
+  const [lotFloorId, setLotFloorId] = useState(null);
+  const [lotFloors, setLotFloors] = useState([]);
+  const [lotActiveSessions, setLotActiveSessions] = useState([]);
+  const [lotFloorAiStatusesMap, setLotFloorAiStatusesMap] = useState({});
+  const [lotCheckoutRequest, setLotCheckoutRequest] = useState(null);
+  const [lotBackgroundAlert, setLotBackgroundAlert] = useState(null);
+  const [lotAutoScanEnabled, setLotAutoScanEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('valo_parking_lot_auto_scan') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const lotCaptureSnapshotRef = useRef(null);
+
+  const openLotCameraModal = useCallback((floorId) => {
+    if (floorId !== undefined) setLotFloorId(floorId);
+    setLotModalOpen(true);
+  }, []);
+
+  const closeLotCameraModal = useCallback(() => {
+    setLotModalOpen(false);
+  }, []);
+
+  const setLotContextData = useCallback(({ floors, activeSessions, currentFloorId } = {}) => {
+    if (Array.isArray(floors)) setLotFloors(floors);
+    if (Array.isArray(activeSessions)) setLotActiveSessions(activeSessions);
+    if (currentFloorId !== undefined) setLotFloorId(currentFloorId);
+  }, []);
+
+  const updateLotScanResults = useCallback((results, floorId) => {
+    if (!floorId || !Array.isArray(results)) return;
+    setLotFloorAiStatusesMap((prev) => {
+      const currentPlates = new Set(
+        results
+          .filter((r) => r.occupied && (r.plate || r.detectedPlate))
+          .map((r) => (r.plate || r.detectedPlate).replace(/[^A-Z0-9]/gi, '').toUpperCase())
+      );
+
+      const updated = {};
+      Object.entries(prev).forEach(([fId, fSlots]) => {
+        if (fId === floorId) return;
+        updated[fId] = fSlots.filter((s) => {
+          const p = (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+          return !p || !currentPlates.has(p);
+        });
+      });
+      updated[floorId] = results;
+      return updated;
+    });
+  }, []);
+
+  const clearLotScanSlot = useCallback((targetCodesSet, targetPlateUpper) => {
+    setLotFloorAiStatusesMap((prev) => {
+      const updated = {};
+      Object.entries(prev).forEach(([fId, slots]) => {
+        updated[fId] = slots.filter((s) => {
+          const sCode = String(s.slotCode || '').trim().toUpperCase();
+          const sPlate = String(s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+          if (targetCodesSet && targetCodesSet.has(sCode)) return false;
+          if (targetPlateUpper && sPlate === targetPlateUpper) return false;
+          return true;
+        });
+      });
+      return updated;
+    });
+  }, []);
+
+  const resetLotScanResults = useCallback(() => {
+    setLotFloorAiStatusesMap({});
+  }, []);
+
   const streamsRef = useRef({ entry: null, exit: null });
   const configRef = useRef(null);
   const rolesRef = useRef({ leftRole: 'ENTRY', rightRole: 'EXIT' });
@@ -151,6 +225,8 @@ export function StaffCameraProvider({ children }) {
     bgActiveRef.current = false;
     setIsBackgroundStreaming(false);
     setHasLiveCameras(false);
+    setLotModalOpen(false);
+    setLotAutoScanEnabled(false);
     const { entry, exit } = streamsRef.current;
     [entry, exit].forEach((s) => {
       s?.getTracks?.().forEach((t) => t.stop());
@@ -677,6 +753,25 @@ export function StaffCameraProvider({ children }) {
         getGateLaneState,
         clearGateLaneState,
         isGateBusyAtKiosk,
+        // Global Parking Lot Surveillance Camera & 8s Auto-Scan
+        lotModalOpen,
+        lotFloorId,
+        lotFloors,
+        lotActiveSessions,
+        lotFloorAiStatusesMap,
+        lotAutoScanEnabled,
+        setLotAutoScanEnabled,
+        lotCaptureSnapshotRef,
+        lotCheckoutRequest,
+        setLotCheckoutRequest,
+        lotBackgroundAlert,
+        setLotBackgroundAlert,
+        openLotCameraModal,
+        closeLotCameraModal,
+        setLotContextData,
+        updateLotScanResults,
+        clearLotScanSlot,
+        resetLotScanResults,
       }}
     >
       {children}
