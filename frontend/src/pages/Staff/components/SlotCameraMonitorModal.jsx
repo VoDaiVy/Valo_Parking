@@ -159,6 +159,7 @@ export default function SlotCameraMonitorModal({
   onFloorCalibrationSaved = null,
   captureSnapshotRef = null,
   onBackgroundViolation = null,
+  preferRemoteCamera = false,
 }) {
   const [selectedFloorId, setSelectedFloorId] = useState(currentFloorId || (floors[0]?._id ?? null));
   const [mode, setMode] = useState('monitor'); // 'monitor' | 'calibrate'
@@ -823,7 +824,7 @@ export default function SlotCameraMonitorModal({
   }, [selectedCameraId]);
 
   // Remote Staff Camera Feed (lets Admin on another PC view & trigger Staff's USB camera when deployed)
-  const [remoteViewMode, setRemoteViewMode] = useState(false);
+  const [remoteViewMode, setRemoteViewMode] = useState(() => Boolean(preferRemoteCamera));
   const [remoteFeed, setRemoteFeed] = useState({
     image: null,
     status: 'offline',
@@ -970,13 +971,13 @@ export default function SlotCameraMonitorModal({
 
     const saved = activeFloor._id
       ? await persistCalibrationToServer(activeFloor._id, {
-          slots: slotRois,
-          corners: boardCorners,
-          rotation: cameraRotation,
-          cameraDeviceId: selectedCameraId || '',
-          cameraLabel: camLabel,
-          locked: true,
-        })
+        slots: slotRois,
+        corners: boardCorners,
+        rotation: cameraRotation,
+        cameraDeviceId: selectedCameraId || '',
+        cameraLabel: camLabel,
+        locked: true,
+      })
       : null;
 
     setIsSavingCalibration(false);
@@ -1140,9 +1141,11 @@ export default function SlotCameraMonitorModal({
     pendingManualScanRef.current = null;
   }, [activeFloor?._id]);
   const remoteScanRef = useRef(null);
-  const monitorSource = useParkingMonitorSource({ floorId: activeFloor?._id, active: cameraActive,
+  const monitorSource = useParkingMonitorSource({
+    floorId: activeFloor?._id, active: cameraActive,
     streamRef, mode, autoScan: autoScanEnabled, busyRef: scanBusyRef,
-    onCommand: command => remoteScanRef.current?.(command) });
+    onCommand: command => remoteScanRef.current?.(command)
+  });
   const monitorSourceReadyRef = useRef(false);
   useEffect(() => {
     monitorSyncFnRef.current = monitorSource.syncStream;
@@ -1253,9 +1256,11 @@ export default function SlotCameraMonitorModal({
         headers,
         body: JSON.stringify({
           image: base64Image,
-          ...(!isMonitorDisabled && effectiveSourceId ? { monitorSourceId: effectiveSourceId, monitorScanId: crypto.randomUUID(),
+          ...(!isMonitorDisabled && effectiveSourceId ? {
+            monitorSourceId: effectiveSourceId, monitorScanId: crypto.randomUUID(),
             monitorRequestId: monitorRequest?.requestId,
-            monitorFrame: (() => { const thumbnail = document.createElement('canvas'); thumbnail.width = Math.min(offscreen.width, 800); thumbnail.height = Math.round(offscreen.height * thumbnail.width / offscreen.width); thumbnail.getContext('2d').drawImage(offscreen, 0, 0, thumbnail.width, thumbnail.height); return thumbnail.toDataURL('image/jpeg', 0.6); })() } : {}),
+            monitorFrame: (() => { const thumbnail = document.createElement('canvas'); thumbnail.width = Math.min(offscreen.width, 800); thumbnail.height = Math.round(offscreen.height * thumbnail.width / offscreen.width); thumbnail.getContext('2d').drawImage(offscreen, 0, 0, thumbnail.width, thumbnail.height); return thumbnail.toDataURL('image/jpeg', 0.6); })()
+          } : {}),
           slots: slotsToScan,
           crops: cropsMap,
           aiMode: forceDeep ? 'gemini' : aiMode,
@@ -1674,7 +1679,7 @@ export default function SlotCameraMonitorModal({
 
   // Wait after each completed scan without restarting when parent polling renders.
   useEffect(() => {
-    if (!((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor')) return;
+    if (!((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor' && !remoteViewMode)) return;
     let cancelled = false;
     let timer;
     const scheduleNext = (delayMs) => {
@@ -1705,7 +1710,62 @@ export default function SlotCameraMonitorModal({
     };
   }, [autoScanEnabled, mode, isOpen, keepAliveInBackground]);
 
-  const hasScanned = Boolean(scanResults && scanResults.length > 0);
+  const remoteDbScanResults = useMemo(() => {
+    if (!remoteViewMode || !activeFloor?._id) return [];
+    const floorIdStr = String(activeFloor._id);
+    const byCode = new Map();
+    (dbSlots || []).forEach((s) => {
+      const sFloor = String(s.floorID?._id || s.floorID || '');
+      if (sFloor !== floorIdStr || !s.slotNumber) return;
+      const obs = s.aiObservation || {};
+      const vType = obs.violationType || null;
+      const isCalmTransit = ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE', 'MISPLACED_HELD'].includes(vType);
+      const isOverdue = vType === 'OVERDUE_TRANSIT' || vType === 'OVERDUE_EXIT';
+      const status = isCalmTransit
+        ? vType
+        : (obs.isViolation || isOverdue)
+          ? (vType || 'WRONG_SLOT_VIOLATION')
+          : obs.occupied
+            ? 'OCCUPIED_VALID'
+            : 'AVAILABLE';
+      byCode.set(String(s.slotNumber).trim().toUpperCase(), {
+        slotCode: s.slotNumber,
+        occupied: Boolean(obs.occupied),
+        plate: obs.detectedPlate || null,
+        detectedPlate: obs.detectedPlate || null,
+        isViolation: Boolean((obs.isViolation || isOverdue) && !isCalmTransit),
+        violationType: vType,
+        status,
+        expectedSlot: obs.expectedSlot || null,
+        expectedPlate: obs.expectedPlate || null,
+        violationMessage: obs.violationMessage || null,
+        evidenceSnapshot: obs.evidenceSnapshot || null,
+        lastScannedAt: obs.lastScannedAt || null,
+      });
+    });
+    return slotRois.map((roi) => {
+      const codeUpper = String(roi.slotCode || '').trim().toUpperCase();
+      return byCode.get(codeUpper) || {
+        slotCode: roi.slotCode,
+        occupied: false,
+        plate: null,
+        detectedPlate: null,
+        isViolation: false,
+        violationType: null,
+        status: 'AVAILABLE',
+      };
+    });
+  }, [remoteViewMode, activeFloor?._id, dbSlots, slotRois]);
+
+  const effectiveScanResults = remoteViewMode ? remoteDbScanResults : scanResults;
+
+  const hasScanned = remoteViewMode
+    ? Boolean(
+      remoteFeed.image ||
+      remoteFeed.lastScanAt ||
+      remoteDbScanResults.some((r) => r.lastScannedAt || r.occupied || r.isViolation)
+    )
+    : Boolean(scanResults && scanResults.length > 0);
 
   // Live non-physical fallback states from DB/Bookings/Holds for empty slots on the active floor
   const nonPhysicalFloorStateMap = useMemo(() => {
@@ -1778,16 +1838,16 @@ export default function SlotCameraMonitorModal({
   const resolveSlotStatus = useCallback((slotCode) => {
     const codeUpper = String(slotCode || '').trim().toUpperCase();
     const fallbackState = nonPhysicalFloorStateMap.get(codeUpper) || null;
-    if (!scanResults || scanResults.length === 0) {
+    if (!effectiveScanResults || effectiveScanResults.length === 0) {
       return fallbackState;
     }
-    const found = scanResults.find((r) => String(r.slotCode || '').trim().toUpperCase() === codeUpper) || null;
+    const found = effectiveScanResults.find((r) => String(r.slotCode || '').trim().toUpperCase() === codeUpper) || null;
     if (!found) return fallbackState;
     if (found.status === 'AVAILABLE' && fallbackState) {
       return { ...found, ...fallbackState };
     }
     return found;
-  }, [scanResults, nonPhysicalFloorStateMap]);
+  }, [effectiveScanResults, nonPhysicalFloorStateMap]);
 
   const allResolvedSlots = useMemo(() => {
     if (!hasScanned) return [];
@@ -2530,31 +2590,55 @@ export default function SlotCameraMonitorModal({
               <span>{cameraRotation}°</span>
             </button>
 
-            {/* Unified Auto-Scan (8s) Toggle & Live Status Pill */}
-            <button
-              type="button"
-              onClick={() => setAutoScanEnabled(!autoScanEnabled)}
-              role="switch"
-              aria-checked={autoScanEnabled}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${isScanning
-                ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
-                : autoScanEnabled
-                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25'
-                  : 'bg-black/40 border-white/10 text-gray-400 hover:text-white hover:border-white/20'
-                }`}
-              title={autoScanEnabled ? 'Auto-Scan (8s) is ON — click to pause' : 'Auto-Scan (8s) is OFF — click to enable'}
-            >
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${isScanning ? 'bg-amber-400 animate-ping' : autoScanEnabled ? 'bg-emerald-400' : 'bg-gray-500'}`}
-              />
-              <span>
-                {isScanning
-                  ? 'Scanning...'
+            {/* Unified Auto-Scan (8s) Toggle or Remote Staff Camera Status Pill */}
+            {remoteViewMode ? (
+              <div
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 shrink-0 ${remoteFeed.status === 'online'
+                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                    : remoteFeed.status === 'stale'
+                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                      : 'bg-black/40 border-white/10 text-gray-400'
+                  }`}
+                title="Status of the physical camera connected to the Staff workstation"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${remoteFeed.status === 'online'
+                      ? 'bg-emerald-400 animate-pulse'
+                      : remoteFeed.status === 'stale'
+                        ? 'bg-amber-400'
+                        : 'bg-gray-500'
+                    }`}
+                />
+                <span>
+                  Staff Cam: {remoteFeed.status === 'online' ? 'ONLINE' : remoteFeed.status === 'stale' ? 'IDLE' : 'OFFLINE'}
+                </span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAutoScanEnabled(!autoScanEnabled)}
+                role="switch"
+                aria-checked={autoScanEnabled}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${isScanning
+                  ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
                   : autoScanEnabled
-                    ? 'Auto-Scan (8s): ON'
-                    : 'Auto-Scan: OFF'}
-              </span>
-            </button>
+                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'bg-black/40 border-white/10 text-gray-400 hover:text-white hover:border-white/20'
+                  }`}
+                title={autoScanEnabled ? 'Auto-Scan (8s) is ON — click to pause' : 'Auto-Scan (8s) is OFF — click to enable'}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${isScanning ? 'bg-amber-400 animate-ping' : autoScanEnabled ? 'bg-emerald-400' : 'bg-gray-500'}`}
+                />
+                <span>
+                  {isScanning
+                    ? 'Scanning...'
+                    : autoScanEnabled
+                      ? 'Auto-Scan (8s): ON'
+                      : 'Auto-Scan: OFF'}
+                </span>
+              </button>
+            )}
 
             {/* Clean View / Grid Toggle */}
             <button
@@ -2710,6 +2794,7 @@ export default function SlotCameraMonitorModal({
                     <span>{isLayoutLocked ? 'Layout Locked' : 'Auto-Align Active'}</span>
                   </button>
                   {(() => {
+                    if (remoteViewMode) return null;
                     const savedLabel = activeFloor?.cameraCalibration?.cameraLabel || '';
                     const activeCamObj = availableCameras.find((c) => c.deviceId === selectedCameraId);
                     const isCamMismatch = Boolean(
@@ -2720,106 +2805,113 @@ export default function SlotCameraMonitorModal({
                     );
                     if (!isCamMismatch) return null;
                     return (
-                      <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-semibold">
-                        ⚠️ Saved cam: {savedLabel}
+                      <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-semibold">
+                        <span>⚠️ Saved cam: {savedLabel}</span>
+                        <button
+                          type="button"
+                          onClick={() => setRemoteViewMode(true)}
+                          className="px-1.5 py-0.5 rounded bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-200 border border-cyan-400/40 text-[10px] font-bold transition cursor-pointer"
+                        >
+                          Use Staff Remote
+                        </button>
                       </span>
                     );
                   })()}
                 </div>
 
                 <div className="flex items-center gap-2.5 ml-auto">
-                {/* Custom Cyber Glassmorphism AI Engine Selector */}
-                <div className="relative">
+                  {/* Custom Cyber Glassmorphism AI Engine Selector */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setIsAiDropdownOpen(!isAiDropdownOpen)}
+                      className="flex items-center gap-2 bg-[#121622]/90 hover:bg-[#181d2a] border border-white/10 hover:border-amber-400/40 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm select-none"
+                      title="Select AI Vision Engine"
+                    >
+                      <Sparkles size={13} className="text-amber-400" />
+                      <span className="text-gray-200">
+                        {aiMode === 'hybrid' ? '🚀 Smart Auto (Hybrid)' : aiMode === 'gemini' ? '✨ Gemini Vision (Cloud)' : '⚡ Edge ALPR (Offline)'}
+                      </span>
+                      <ChevronDown size={13} className={`text-gray-400 transition-transform duration-200 ${isAiDropdownOpen ? 'rotate-180 text-amber-400' : ''}`} />
+                    </button>
+
+                    {isAiDropdownOpen && (
+                      <>
+                        <div className="fixed inset-0 z-[55]" onClick={() => setIsAiDropdownOpen(false)} />
+                        <div className="absolute right-0 top-full mt-1.5 z-[60] w-64 bg-[#0e121b] border border-white/15 rounded-xl p-1.5 shadow-2xl space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAiMode('hybrid');
+                              setActiveAiEngine('hybrid_edge_gemini');
+                              setIsAiDropdownOpen(false);
+                              toast.success('Switched to 🚀 Smart Auto (Hybrid)', { id: 'ai-mode-toast', duration: 1500 });
+                            }}
+                            className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'hybrid' ? 'bg-amber-400/15 border border-amber-400/40 text-amber-200' : 'hover:bg-white/5 text-gray-300'}`}
+                          >
+                            <span className="text-base leading-none">🚀</span>
+                            <div>
+                              <div className="font-bold flex items-center gap-1.5">
+                                <span>Smart Auto</span>
+                                <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[9px] font-black uppercase">Recommended</span>
+                              </div>
+                              <div className="text-[10px] text-gray-400 mt-0.5">Edge ALPR + Cloud Gemini Verification</div>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAiMode('local');
+                              setActiveAiEngine('local_edge_alpr');
+                              setIsAiDropdownOpen(false);
+                              toast.success('Switched to ⚡ Edge ALPR Engine', { id: 'ai-mode-toast', duration: 1500 });
+                            }}
+                            className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'local' ? 'bg-emerald-500/15 border border-emerald-400/40 text-emerald-200' : 'hover:bg-white/5 text-gray-300'}`}
+                          >
+                            <span className="text-base leading-none">⚡</span>
+                            <div>
+                              <div className="font-bold">Edge ALPR Engine</div>
+                              <div className="text-[10px] text-gray-400 mt-0.5">100% on-device YOLOv8, zero token cost</div>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAiMode('gemini');
+                              setActiveAiEngine('gemini_2.5_flash_vision');
+                              setIsAiDropdownOpen(false);
+                              toast.success('Switched to ✨ Gemini 2.5 Flash Vision', { id: 'ai-mode-toast', duration: 1500 });
+                            }}
+                            className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'gemini' ? 'bg-purple-500/15 border border-purple-400/40 text-purple-200' : 'hover:bg-white/5 text-gray-300'}`}
+                          >
+                            <span className="text-base leading-none">✨</span>
+                            <div>
+                              <div className="font-bold">Gemini 2.5 Flash Vision</div>
+                              <div className="text-[10px] text-gray-400 mt-0.5">Cloud multimodal AI for complex perspective</div>
+                            </div>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Main Action Button (always clickable when camera stream is live, or triggers remote scan in Remote View) */}
                   <button
                     type="button"
-                    onClick={() => setIsAiDropdownOpen(!isAiDropdownOpen)}
-                    className="flex items-center gap-2 bg-[#121622]/90 hover:bg-[#181d2a] border border-white/10 hover:border-amber-400/40 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-sm select-none"
-                    title="Select AI Vision Engine"
+                    onClick={() => (remoteViewMode ? handleTriggerRemoteScan() : captureAndScanSlots(null, aiMode === 'gemini'))}
+                    disabled={remoteViewMode ? remoteFeed.requesting : isManualScanning}
+                    className="min-w-[162px] justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
+                    title={remoteViewMode ? 'Trigger Staff camera to capture & scan remotely' : 'Scan parking floor and verify vehicle states'}
                   >
-                    <Sparkles size={13} className="text-amber-400" />
-                    <span className="text-gray-200">
-                      {aiMode === 'hybrid' ? '🚀 Smart Auto (Hybrid)' : aiMode === 'gemini' ? '✨ Gemini Vision (Cloud)' : '⚡ Edge ALPR (Offline)'}
+                    <RefreshCw size={14} className={(remoteViewMode ? remoteFeed.requesting : isManualScanning) ? 'animate-spin' : ''} />
+                    <span>
+                      {remoteViewMode
+                        ? (remoteFeed.requesting ? 'Requesting...' : '⚡ Trigger Staff Scan')
+                        : (isManualScanning ? 'Analyzing...' : '⚡ Scan Parking Lot')}
                     </span>
-                    <ChevronDown size={13} className={`text-gray-400 transition-transform duration-200 ${isAiDropdownOpen ? 'rotate-180 text-amber-400' : ''}`} />
                   </button>
-
-                  {isAiDropdownOpen && (
-                    <>
-                      <div className="fixed inset-0 z-[55]" onClick={() => setIsAiDropdownOpen(false)} />
-                      <div className="absolute right-0 top-full mt-1.5 z-[60] w-64 bg-[#0e121b] border border-white/15 rounded-xl p-1.5 shadow-2xl space-y-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAiMode('hybrid');
-                            setActiveAiEngine('hybrid_edge_gemini');
-                            setIsAiDropdownOpen(false);
-                            toast.success('Switched to 🚀 Smart Auto (Hybrid)', { id: 'ai-mode-toast', duration: 1500 });
-                          }}
-                          className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'hybrid' ? 'bg-amber-400/15 border border-amber-400/40 text-amber-200' : 'hover:bg-white/5 text-gray-300'}`}
-                        >
-                          <span className="text-base leading-none">🚀</span>
-                          <div>
-                            <div className="font-bold flex items-center gap-1.5">
-                              <span>Smart Auto</span>
-                              <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[9px] font-black uppercase">Recommended</span>
-                            </div>
-                            <div className="text-[10px] text-gray-400 mt-0.5">Edge ALPR + Cloud Gemini Verification</div>
-                          </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAiMode('local');
-                            setActiveAiEngine('local_edge_alpr');
-                            setIsAiDropdownOpen(false);
-                            toast.success('Switched to ⚡ Edge ALPR Engine', { id: 'ai-mode-toast', duration: 1500 });
-                          }}
-                          className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'local' ? 'bg-emerald-500/15 border border-emerald-400/40 text-emerald-200' : 'hover:bg-white/5 text-gray-300'}`}
-                        >
-                          <span className="text-base leading-none">⚡</span>
-                          <div>
-                            <div className="font-bold">Edge ALPR Engine</div>
-                            <div className="text-[10px] text-gray-400 mt-0.5">100% on-device YOLOv8, zero token cost</div>
-                          </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAiMode('gemini');
-                            setActiveAiEngine('gemini_2.5_flash_vision');
-                            setIsAiDropdownOpen(false);
-                            toast.success('Switched to ✨ Gemini 2.5 Flash Vision', { id: 'ai-mode-toast', duration: 1500 });
-                          }}
-                          className={`w-full text-left p-2 rounded-lg text-xs transition flex items-start gap-2.5 cursor-pointer active:scale-95 ${aiMode === 'gemini' ? 'bg-purple-500/15 border border-purple-400/40 text-purple-200' : 'hover:bg-white/5 text-gray-300'}`}
-                        >
-                          <span className="text-base leading-none">✨</span>
-                          <div>
-                            <div className="font-bold">Gemini 2.5 Flash Vision</div>
-                            <div className="text-[10px] text-gray-400 mt-0.5">Cloud multimodal AI for complex perspective</div>
-                          </div>
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {/* Main Action Button (always clickable when camera stream is live, or triggers remote scan in Remote View) */}
-                <button
-                  type="button"
-                  onClick={() => (remoteViewMode ? handleTriggerRemoteScan() : captureAndScanSlots(null, aiMode === 'gemini'))}
-                  disabled={remoteViewMode ? remoteFeed.requesting : isManualScanning}
-                  className="min-w-[162px] justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
-                  title={remoteViewMode ? 'Trigger Staff camera to capture & scan remotely' : 'Scan parking floor and verify vehicle states'}
-                >
-                  <RefreshCw size={14} className={(remoteViewMode ? remoteFeed.requesting : isManualScanning) ? 'animate-spin' : ''} />
-                  <span>
-                    {remoteViewMode
-                      ? (remoteFeed.requesting ? 'Requesting...' : '⚡ Trigger Staff Scan')
-                      : (isManualScanning ? 'Analyzing...' : '⚡ Scan Parking Lot')}
-                  </span>
-                </button>
                 </div>
               </div>
             )}

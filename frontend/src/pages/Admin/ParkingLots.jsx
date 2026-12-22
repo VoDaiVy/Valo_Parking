@@ -1895,6 +1895,7 @@ export default function ParkingLots() {
           dbSlots={dbSlots}
           activeBookings={activeBookings}
           activeHolds={liveActiveHolds}
+          preferRemoteCamera={true}
           captureSnapshotRef={captureSlotSnapshotRef}
           onFloorCalibrationSaved={(updatedFloor) => {
             if (!updatedFloor?._id) return;
