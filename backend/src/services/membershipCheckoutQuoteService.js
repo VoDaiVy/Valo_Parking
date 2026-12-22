@@ -1,8 +1,11 @@
 const packageParking = require("./packageParkingService");
 const violations = require("./checkoutViolationService");
 const { buildParkingFeeBase } = require("./violationParkingBaseService");
-async function quoteMembershipCheckout(session, now = new Date()) {
-  const parking = await packageParking.quoteParking(session, now);
+async function quoteMembershipCheckout(session, now = new Date(), staffId = null) {
+  const cash = await require('../models/PaymentIntent').findOne({ sessionId: session._id, purpose: 'KIOSK_CHECKOUT', provider: 'CASH',
+    status: { $in: ['CREATED', 'PAID'] }, 'metadata.cashPreparedAt': { $exists: true } }).lean();
+  if (cash?.metadata?.quotedAt) now = new Date(cash.metadata.quotedAt);
+  const parking = cash?.metadata?.pricing || await packageParking.quoteParking(session, now);
   const parkingFeeBase = await buildParkingFeeBase({
     parkingSession: session,
     pricing: parking,
@@ -33,12 +36,12 @@ async function quoteMembershipCheckout(session, now = new Date()) {
     parkingAmountToPay: parking.amountToPay,
     violationAmount: violationQuote.total,
     violationCharges: violationQuote.items.map((item) => ({
-      violationId: item.violationId,
-      title: item.title,
-      amount: item.amount,
+      ...item,
     })),
     amountToPay,
+    quoteVersion: require('./checkoutInvoiceVersion').checkoutInvoiceVersion(session._id, parking.amountToPay, violationQuote, parking),
     canUseWallet,
+    cashPreparation: cash ? { cashPreparationId: String(cash._id), amountToPay: cash.amount, ownedByStaff: String(cash.metadata.staffId) === String(staffId) } : null,
   };
 }
 module.exports = { quoteMembershipCheckout };

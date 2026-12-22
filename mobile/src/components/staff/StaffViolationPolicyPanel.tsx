@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { staffViolationWorkflow } from '@/utils/staffViolationWorkflow';
 import { translateMessage } from '@/i18n/translate';
@@ -44,7 +44,10 @@ export function StaffViolationPolicyPanel({ logId, onUpdated, onNotify, refreshT
   onChangeRef.current = onIncidentChange;
   const canCreate = useRef(pending);
   const confirmationKey = useRef<string | null>(null);
-  const update = (data: ParkingIncident) => { incidentRef.current = data; setIncident(data); onChangeRef.current?.(data); };
+  const update = (data: ParkingIncident) => {
+    const stamped = { ...data, receivedAt: Date.now() };
+    incidentRef.current = stamped; setIncident(stamped); onChangeRef.current?.(stamped);
+  };
 
   const refresh = useCallback(async () => {
     if (inFlight.current) return;
@@ -69,7 +72,7 @@ export function StaffViolationPolicyPanel({ logId, onUpdated, onNotify, refreshT
     mounted.current = true;
     return () => { mounted.current = false; sequence.current++; };
   }, []);
-  useEffect(() => { void refresh(); }, [refresh, refreshToken]);
+  useEffect(() => { void refresh(); }, [refresh, refreshToken, pending]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
@@ -78,20 +81,22 @@ export function StaffViolationPolicyPanel({ logId, onUpdated, onNotify, refreshT
   useEffect(() => {
     const deadline = incident ? staffViolationWorkflow(incident).deadline : null;
     if (!deadline || incident?.active === false) return;
-    const remaining = new Date(deadline).getTime() - Date.now();
+    const server = Date.parse(incident?.serverNow || '');
+    const current = Number.isFinite(server) && incident?.receivedAt != null ? server + Date.now() - incident.receivedAt : Date.now();
+    const remaining = new Date(deadline).getTime() - current;
     if (remaining <= 0) return;
     const timer = setTimeout(() => void refresh(), Math.min(remaining + 300, 2147483647));
     return () => clearTimeout(timer);
   }, [incident, refresh]);
 
-  const act = async (action: IncidentAction) => {
+  const act = async (action: IncidentAction, extra: Record<string, unknown> = {}) => {
     if (!incident || inFlight.current || disabled) return;
     inFlight.current = true;
     sequence.current++;
     setBusy(true); onBusyChange(true); setError(''); setSuccess('');
     try {
-      if (!staffViolationWorkflow(incident).allowed.includes(action)) throw new Error('This action is no longer available. Refresh the incident.');
-      const payload: Record<string, unknown> = { note: note.trim() };
+      if (action !== 'reconcile-checkout' && !staffViolationWorkflow(incident).allowed.includes(action)) throw new Error('This action is no longer available. Refresh the incident.');
+      const payload: Record<string, unknown> = { note: note.trim(), ...extra };
       if (action === 'recheck') {
         confirmationKey.current ||= randomUUID();
         payload.stillViolating = true;
@@ -116,7 +121,8 @@ export function StaffViolationPolicyPanel({ logId, onUpdated, onNotify, refreshT
       if (mounted.current) setBusy(false);
     }
   };
-  const flow = incident ? staffViolationWorkflow(incident, now) : null;
+  const displayIncident = incident && !pending ? { ...incident, active: false, status: 'corrected', allowedActions: [] } : incident;
+  const flow = displayIncident ? staffViolationWorkflow(displayIncident, now) : null;
   const locked = Boolean(busy || disabled || loading);
   const button = (label: string, handler: () => void, primary = false, invalid = false) => (
     <Pressable accessibilityRole="button" accessibilityLabel={t(label)} accessibilityState={{ disabled: locked || invalid }}
@@ -142,11 +148,23 @@ export function StaffViolationPolicyPanel({ logId, onUpdated, onNotify, refreshT
     closed: flow?.issued ? 'The parking case is closed. The payment record is preserved.' : 'This case is closed. No charge was created.',
   };
   const stageIndex = flow ? ({ notify: 0, waiting: 1, reminder: 1, recheck: 2, recorded: 3, blocked: 3, closed: 4 })[flow.stage] : 0;
-  const seconds = flow?.deadline ? Math.max(0, Math.ceil((new Date(flow.deadline).getTime() - now) / 1000)) : 0;
+  const server = Date.parse(incident?.serverNow || '');
+  const synchronizedNow = Number.isFinite(server) && incident?.receivedAt != null ? server + now - incident.receivedAt : now;
+  const seconds = flow?.deadline ? Math.max(0, Math.ceil((new Date(flow.deadline).getTime() - synchronizedNow) / 1000)) : 0;
   const charge = incident?.violation || (typeof incident?.violationId === 'object' ? incident.violationId : null);
   const financialStatus = incident?.financialStatus || charge?.status || 'PENDING';
   const financialLabels: Record<string, string> = { PENDING: 'Pending', PAID: 'Paid', CANCELLED: 'Cancelled', OVERDUE: 'Overdue' };
   const money = (value?: number | null) => value == null ? '—' : new Intl.NumberFormat(vi ? 'vi-VN' : 'en-US').format(value) + ' VND';
+  if (flow?.closed) {
+    if (!flow.issued) return null;
+    return <View style={styles.panel}>
+      <Text style={styles.title}>{t('Case closed')}</Text>
+      <Text style={styles.text}>{t('The parking case is closed. The payment record is preserved.')}</Text>
+      <Text style={styles.muted}>{t('Recorded charge')} · {t(financialLabels[financialStatus] || financialStatus)}</Text>
+      <Text style={styles.amount}>{charge?.assessmentStatus === 'pending_checkout'
+        ? `${(charge.rateBasisPoints || 0) / 100}% · ${t('Calculated at checkout')}` : money(incident?.fineAmount)}</Text>
+    </View>;
+  }
   return <View style={styles.panel}>
     <View style={styles.heading}>
       <View style={styles.headingTitle}><Ionicons name="shield-checkmark-outline" size={20} color={COLORS.gold} /><Text style={styles.title}>{t('Guided resolution')}</Text></View>
@@ -177,7 +195,28 @@ export function StaffViolationPolicyPanel({ logId, onUpdated, onNotify, refreshT
       {flow.issued && <View style={styles.charge}>
         <Text style={styles.muted}>{t('Recorded charge')} · {t(financialLabels[financialStatus] || financialStatus)}</Text>
         <Text style={styles.amount}>{charge?.assessmentStatus === 'pending_checkout' ? t('Calculated at checkout') : money(incident.fineAmount)}</Text>
-        {charge?.rateBasisPoints != null && <Text style={styles.text}>{charge.rateBasisPoints / 100}% · {t('Calculated from the parking fee')}</Text>}
+        {charge?.rateBasisPoints != null && <Text style={styles.text}>{charge.rateBasisPoints / 100}% · {t(charge.percentageBase === 'NORMAL_TARIFF_PRE_PACKAGE' ? 'Normal tariff before package coverage' : 'Calculated from the parking fee')}</Text>}
+      </View>}
+      {incident.checkoutPayment && <View style={styles.charge}>
+        <Text style={styles.title}>{t('Open checkout receipt for this parking visit')}</Text>
+        {incident.checkoutPayment.receipts.map(receipt => <Text key={receipt.id} style={styles.text}>
+          {t(receipt.method === 'CASH' ? 'Cash' : 'Bank QR')} · {money(receipt.amount)} · {receipt.status}
+        </Text>)}
+        {incident.checkoutPayment.canCloseUnpaidQr && button('Verify & close unpaid QR to record violation', () => Alert.alert(
+          t('Close old unpaid QR?'), t('The bank must confirm no money was received. Then record the violation and request an updated invoice.'),
+          [{ text: t('Back'), style: 'cancel' }, { text: t('Confirm'), onPress: () => void act('reconcile-checkout', { confirmCloseUnpaidQr: true }) }],
+        ), true)}
+        {incident.checkoutPayment.receipts.filter(receipt => receipt.canCancelCash).map(receipt => <View key={receipt.id}>
+          {button('Release cash preparation — no cash received', () => Alert.alert(t('No cash received?'),
+            t('Only cancel if you have not received any cash for this invoice.'), [
+              { text: t('Back'), style: 'cancel' }, { text: t('Confirm no cash received'), onPress: () => void act('reconcile-checkout', { noCashReceived: true, cashPreparationId: receipt.id }) },
+            ]))}
+        </View>)}
+      </View>}
+      {!flow.issued && incident.applicableCharge && <View style={styles.charge}>
+        <Text style={styles.muted}>{t(incident.applicableCharge.warningOnly ? 'Warning tier recorded' : 'Policy charge — not recorded yet')}</Text>
+        <Text style={styles.text}>{incident.applicableCharge.warningOnly ? t('Warning only, no charge')
+          : incident.applicableCharge.rateBasisPoints ? `${incident.applicableCharge.rateBasisPoints / 100}% · ${t('Calculated at checkout')}` : money(incident.applicableCharge.amount)}</Text>
       </View>}
       {flow.assessed && incident.escalation && <View style={styles.tier}>
         <Text style={styles.text}>{t('Current tier {tier}', { tier: incident.escalation.tierIndex + 1 })}</Text>

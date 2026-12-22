@@ -13,8 +13,11 @@ export type IncidentAction =
   | 'escalate'
   | 'correct'
   | 'dismiss'
+  | 'reconcile-checkout'
   | 'disputes';
 export interface ParkingIncident {
+  serverNow?: string;
+  receivedAt?: number;
   _id: string;
   normalizedPlate: string;
   type?: string;
@@ -26,8 +29,13 @@ export interface ParkingIncident {
   stillViolating?: boolean;
   tierIndex?: number;
   paymentInProgress?: boolean;
+  checkoutPayment?: { sessionId: string; canCloseUnpaidQr: boolean; receipts: {
+    id: string; method: 'CASH' | 'BANK_QR'; amount: number; status: string; createdAt?: string;
+    canCloseUnpaid?: boolean; canCancelCash?: boolean;
+  }[] } | null;
   audit?: { action: string; note?: string; at: string }[];
   warningOnly?: boolean;
+  applicableCharge?: { warningOnly: boolean; amount?: number | null; rateBasisPoints?: number; percentageBase?: string; tierIndex?: number; previewOnly: true };
   delivery?: ViolationDelivery;
   logIds?: string[];
   sourceLogId?: string;
@@ -51,6 +59,7 @@ export interface ParkingIncident {
     assessmentStatus?: string;
     chargeType?: 'fixed' | 'percentage';
         rateBasisPoints?: number;
+        percentageBase?: string;
         fineAmount?: number | null;
         paymentDueAt?: string;
         evidenceImages?: string[];
@@ -62,6 +71,7 @@ export interface ParkingIncident {
     calculationSnapshot?: { rateBasisPoints?: number; amount: number; parkingFeeBase: { amount: number } };
     assessmentStatus?: string;
     rateBasisPoints?: number;
+    percentageBase?: string;
     fineAmount: number | null;
     paymentDueAt?: string;
     evidenceImages?: string[];

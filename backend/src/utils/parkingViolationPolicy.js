@@ -22,6 +22,8 @@ function normalizeViolationRule(input = createDefaultViolationRule()) {
   };
   if (!input || typeof input !== "object" || Array.isArray(input))
     fail("Violation rule is required");
+  if (input.schemaVersion !== undefined && ![1, 2].includes(input.schemaVersion)) fail('Unsupported violation rule version');
+  const packageRules = input.schemaVersion === 2;
   const integer = (v, min, max, label) => {
     if (!Number.isInteger(v) || v < min || v > max) fail(label + " is invalid");
     return v;
@@ -107,8 +109,29 @@ function normalizeViolationRule(input = createDefaultViolationRule()) {
       }
       return result;
     });
+    let packageFields = {};
+    if (packageRules) {
+      const mode = type.packageVehicleMode || 'inherit';
+      if (!['inherit', 'custom'].includes(mode)) fail('Invalid package vehicle mode');
+      packageFields = { packageVehicleMode: mode };
+      if (mode === 'custom') {
+        if (type.tiers.some(tier => !tier.packageCharge || typeof tier.packageCharge !== 'object')) fail('Every package tier needs a charge');
+        const normalized = normalizeViolationRule({ paymentWindowHours, repeatLookbackDays, evidenceMaxAgeMinutes,
+          types: [{ code: type.code, tierMode: type.tierMode, gracePeriodMinutes, correctionWindowMinutes,
+            tiers: type.tiers.map(tier => ({ ...tier.packageCharge,
+            ...(timed ? { afterMinutes: tier.afterMinutes } : { fromOccurrence: tier.fromOccurrence }) })) }] });
+        normalized.types[0].tiers.forEach((charge, index) => {
+          const { afterMinutes, fromOccurrence, ...formula } = charge;
+          void afterMinutes; void fromOccurrence;
+          if (formula.chargeType === 'percentage') formula.percentageBase = 'NORMAL_TARIFF_PRE_PACKAGE';
+          if (type.tiers[index].packageCharge.percentageBase && type.tiers[index].packageCharge.percentageBase !== 'NORMAL_TARIFF_PRE_PACKAGE') fail('Invalid package percentage base');
+          tiers[index].packageCharge = formula;
+        });
+      } else if (type.tiers.some(tier => tier.packageCharge != null)) fail('Inherited package tiers cannot contain custom charges');
+    } else if (type.packageVehicleMode !== undefined || type.tiers.some(tier => tier.packageCharge !== undefined)) fail('Package charges require schema version 2');
     return {
       code: type.code,
+      ...packageFields,
       ...(type.tierMode ? { tierMode: type.tierMode } : {}),
       gracePeriodMinutes,
       correctionWindowMinutes,
@@ -116,6 +139,7 @@ function normalizeViolationRule(input = createDefaultViolationRule()) {
     };
   });
   return {
+    ...(input.schemaVersion !== undefined ? { schemaVersion: input.schemaVersion } : {}),
     paymentWindowHours,
     repeatLookbackDays,
     evidenceMaxAgeMinutes,

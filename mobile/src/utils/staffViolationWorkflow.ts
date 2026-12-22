@@ -1,6 +1,8 @@
 import type { ParkingIncident } from '@/services/api/violationIncidents';
 
 export function staffViolationWorkflow(incident: ParkingIncident, now = Date.now()) {
+  const server = Date.parse(incident.serverNow || '');
+  if (Number.isFinite(server) && Number.isFinite(incident.receivedAt)) now = server + now - incident.receivedAt!;
   const allowed = incident.allowedActions || [];
   const closed = incident.active === false || ['corrected', 'dismissed'].includes(incident.status);
   const issued = Boolean(incident.violationId);
@@ -9,7 +11,7 @@ export function staffViolationWorkflow(incident: ParkingIncident, now = Date.now
   // An elapsed-time policy already contains a next tier before the first
   // recheck. The first assessment must still use the correction deadline.
   const assessed = issued || Boolean(incident.recheckedAt && incident.stillViolating);
-  const deadline = hasPolicy
+  const deadline = !closed && hasPolicy
     ? assessed && incident.escalation ? incident.escalation.nextTierAt || null : incident.correctionDeadline || null
     : null;
   const expired = Boolean(deadline && new Date(deadline).getTime() <= now);

@@ -39,7 +39,12 @@ export default function ViolationRuleSummary({ value }) {
             ? tier.afterMinutes === 0 ? t("Ngay khi h\u1ebft h\u1ea1n", "At correction deadline") : `+${minutes(tier.afterMinutes)}`
             : `${t("T\u1eeb l\u1ea7n", "From occurrence")} ${tier.fromOccurrence}`}</strong>
             {tier.chargeType === "percentage" && <small>{t("T\u00ednh tr\u00ean ph\u00ed g\u1eedi xe thu\u1ea7n khi checkout", "Net parking fee, calculated at checkout")}</small>}</div>
-          <span className={`violation-summary__charge ${tier.amount === 0 ? "is-warning" : ""}`}>{charge(tier)}</span>
+          <span className={`violation-summary__charge ${tier.amount === 0 ? "is-warning" : ""}`}>{charge(tier)}
+            {type.packageVehicleMode === 'custom' && tier.packageCharge && <small className="block mt-1 text-amber-300">
+              {vi ? 'Xe mua gói' : 'Package vehicles'}: {charge(tier.packageCharge)}
+              {tier.packageCharge.chargeType === 'percentage' && (vi ? ' phí trước quyền lợi gói' : ' of tariff before package coverage')}
+            </small>}
+          </span>
         </li>)}</ol>
         {timed && <p className="violation-summary__rule"><ArrowUpRight size={14} />{t("B\u1eadc m\u1edbi thay b\u1eadc c\u0169, kh\u00f4ng c\u1ed9ng d\u1ed3n. D\u1eebng t\u0103ng \u1edf b\u1eadc cu\u1ed1i.", "New tiers replace earlier charges, never add up. The final tier is the cap.")}</p>}
       </article>;

@@ -7,11 +7,18 @@ const fail = message => Object.assign(new Error(message), { statusCode: 409 });
 async function assertNoUnverifiedViolations(sessionId, session = null) {
   const cases = await Incident.find({ sessionId, active: true, correctionDeadline: { $lte: new Date() }, 'policySnapshot.rule': { $exists: true } }).session(session).lean();
   for (const item of cases) {
+    const current = await require('./violationResolutionSync').synchronizeIncidentResolution(item, session);
+    if (!current.active) continue;
     const rule = item.policySnapshot.rule;
     const type = rule.types?.find(type => type.code === item.type);
     if (!type) continue;
     const elapsed = Math.max(0, (Date.now() - new Date(item.correctionDeadline)) / 60000);
-    const q = require('./violationPolicyEngine').quoteViolation(rule, item.type, 0, elapsed);
+    let context = item.chargeContext;
+    if (rule.schemaVersion === 2 && !context) {
+      const original = await require('../models/Session').findById(sessionId).session(session).lean();
+      context = require('./violationChargeContextService').classifySession(original);
+    }
+    const q = require('./violationPolicyEngine').quoteViolation(rule, item.type, 0, elapsed, context);
     if (q.warningOnly) continue;
     const charge = item.violationId ? await Violation.findById(item.violationId).session(session).lean() : null;
     if (!charge || (q.tierMode === 'elapsed_time' && charge.status === 'PENDING' && !charge.checkoutReservation && q.tierIndex > (charge.tierIndex ?? -1))) {
@@ -53,25 +60,33 @@ async function quoteSessionViolations(sessionId, options = {}) {
     }
     if (row.chargeType === 'percentage') {
       const frozen = row.assessmentStatus === 'finalized' && row.calculationSnapshot;
-      const base = frozen ? row.calculationSnapshot.parkingFeeBase : options.parkingFeeBase;
+      const baseType = row.percentageBase || 'NET_PARKING_FEE';
+      const base = frozen ? row.calculationSnapshot.parkingFeeBase :
+        (options.parkingFeeBases?.[baseType] || (baseType === 'NORMAL_TARIFF_PRE_PACKAGE' ? options.parkingFeeBase?.normalTariffBeforePackage : options.parkingFeeBase));
+      if (baseType === 'NORMAL_TARIFF_PRE_PACKAGE' && (base?.baseType !== baseType || row.chargeContext?.vehicleGroup !== 'PACKAGE'
+        || String(row.chargeContext.sessionId) !== String(sessionId))) throw fail('The original package charge basis is unavailable. Staff review is required.');
       const amount = percentageAmount(base, row.rateBasisPoints, sessionId);
       if (frozen && row.fineAmount !== amount) throw fail('Stored percentage calculation is inconsistent');
-      items.push({ violationId: String(row._id), amount, title: row.title, chargeType: 'percentage', rateBasisPoints: row.rateBasisPoints,
+      items.push({ violationId: String(row._id), amount, title: row.title, chargeType: 'percentage', percentageBase: baseType, rateBasisPoints: row.rateBasisPoints,
         calculationSnapshot: frozen || { parkingFeeBase: base, rateBasisPoints: row.rateBasisPoints, amount } });
     } else items.push({ violationId: String(row._id), amount: row.fineAmount, title: row.title });
+    if (row.chargeContext?.vehicleGroup) items[items.length - 1].vehicleGroup = row.chargeContext.vehicleGroup;
     // Pin the confirmed tier even if adjacent tiers happen to have the same price.
     if (row.tierMode === 'elapsed_time') Object.assign(items[items.length - 1], {
       tierMode: row.tierMode, tierIndex: row.tierIndex, tierAfterMinutes: row.tierAfterMinutes,
     });
   }
   const result = { total: items.reduce((sum, item) => sum + item.amount, 0), items };
-  if (items.some(item => item.chargeType === 'percentage')) result.parkingFeeBase = items.find(item => item.calculationSnapshot)?.calculationSnapshot.parkingFeeBase;
+  if (items.some(item => item.chargeType === 'percentage')) {
+    result.parkingFeeBases = Object.fromEntries(items.filter(item => item.chargeType === 'percentage').map(item => [item.percentageBase, item.calculationSnapshot.parkingFeeBase]));
+    result.parkingFeeBase = options.parkingFeeBase || result.parkingFeeBases.NET_PARKING_FEE || items.find(item => item.calculationSnapshot)?.calculationSnapshot.parkingFeeBase;
+  }
   return result;
 }
 
 async function assertCurrentQuote(sessionId, quote, session) {
   assertQuote(quote);
-  const current = await quoteSessionViolations(sessionId, { session, parkingFeeBase: quote.parkingFeeBase });
+  const current = await quoteSessionViolations(sessionId, { session, parkingFeeBase: quote.parkingFeeBase, parkingFeeBases: quote.parkingFeeBases });
   if (signature(current) !== signature(quote)) throw fail('The issued charges changed. Refresh the checkout invoice');
 }
 
@@ -82,6 +97,8 @@ async function finalizePercentage(sessionId, item, session) {
     || calculation.amount !== item.amount || calculation.rateBasisPoints !== item.rateBasisPoints) throw fail('Invalid percentage calculation snapshot');
   const row = await Violation.findById(item.violationId).session(session).lean();
   if (!row || String(row.parkingSessionId) !== String(sessionId) || row.chargeType !== 'percentage' || row.rateBasisPoints !== item.rateBasisPoints) throw fail('Percentage formula changed');
+  if ((row.percentageBase || 'NET_PARKING_FEE') !== (item.percentageBase || 'NET_PARKING_FEE')
+    || (row.percentageBase === 'NORMAL_TARIFF_PRE_PACKAGE' && calculation.parkingFeeBase.baseType !== row.percentageBase)) throw fail('Percentage basis changed');
   if (row.assessmentStatus === 'finalized') {
     if (row.fineAmount !== item.amount || JSON.stringify(row.calculationSnapshot) !== JSON.stringify(calculation)) throw fail('Percentage quote is already locked by a different calculation');
     return;

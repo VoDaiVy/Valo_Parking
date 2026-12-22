@@ -1,6 +1,7 @@
 import type { APIResponse } from '@/types/api';
 
 import { apiClient } from './client';
+import type { CheckoutInvoice, CheckoutResponse } from './sessions';
 
 export interface StaffCustomerProfile {
   firstName?: string;
@@ -114,8 +115,13 @@ export interface StaffMembershipQrResolution {
 }
 
 export interface StaffMembershipTransitionPayload extends StaffBookingTransitionPayload {
-  paymentMethod?: 'cash' | 'wallet';
+  paymentMethod?: 'cash' | 'wallet' | 'vietqr' | 'qr';
+  checkoutAttemptId?: string;
+  paymentIntentId?: string;
+  cashPreparationId?: string;
+  useCheckoutAttempt?: boolean;
   expectedAmount?: number;
+  quoteVersion?: string;
   entitlementId?: string;
   vehicleId?: string;
   floorId?: string;
@@ -151,9 +157,11 @@ export interface TicketPackage {
 }
 
 export interface PackageParkingQuote {
+  quoteVersion?: string;
   parkingAmountToPay?: number;
   violationAmount?: number;
-  violationCharges?: { violationId: string; title: string; amount: number }[];
+  violationCharges?: CheckoutInvoice['violationCharges'];
+  cashPreparation?: CheckoutInvoice['cashPreparation'];
   canUseWallet?: boolean;
   packageName?: string;
   packageService?: string;
@@ -237,6 +245,8 @@ export const staffService = {
       `/staff/memberships/${credentialId}/transition`,
       data,
     ),
+  transitionMembershipCheckout: (credentialId: string, data: StaffMembershipTransitionPayload) =>
+    apiClient.post<CheckoutResponse>(`/staff/memberships/${credentialId}/transition`, data),
   getSubscriptions: () => apiClient.get<APIResponse<StaffSubscription[]>>('/subscriptions/all'),
   getTicketPackages: () => apiClient.get<APIResponse<TicketPackage[]>>('/ticket-packages'),
   getSessions: (params?: {

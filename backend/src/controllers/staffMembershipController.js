@@ -193,7 +193,7 @@ exports.resolveMembershipQr = async (req, res, next) => {
     ]);
 
     for (const parkingSession of activeSessions) {
-      try { parkingSession.checkoutQuote = await require('../services/membershipCheckoutQuoteService').quoteMembershipCheckout(parkingSession); }
+      try { parkingSession.checkoutQuote = await require('../services/membershipCheckoutQuoteService').quoteMembershipCheckout(parkingSession, new Date(), req.user._id); }
       catch (error) {
         parkingSession.checkoutError = error.message;
         parkingSession.checkoutErrorCode = error.code || null;

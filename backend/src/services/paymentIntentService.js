@@ -86,6 +86,20 @@ const createKioskPaymentIntent = async ({
   });
 
   if (existing) {
+    if (existing.provider === 'CASH' && existing.metadata?.cashPreparedAt) {
+      if (existing.sessionId?.toString() !== session._id.toString() || provider !== 'CASH' || existing.amount !== amount
+        || !['CREATED', 'PAID', 'SETTLED'].includes(existing.status)
+        || String(existing.metadata.staffId) !== String(confirmedBy)) throw Object.assign(new Error('The cash preparation changed. Reconcile the existing receipt.'), { statusCode: 409 });
+      if (cashReceivedAmount !== null) {
+        const updated = await PaymentIntent.findOneAndUpdate({ _id: existing._id, status: 'CREATED',
+          $or: [{ cashReceivedAmount: null }, { cashReceivedAmount, changeAmount }] },
+          { $set: { cashReceivedAmount, changeAmount, confirmedBy } }, { new: true });
+        if (updated) return updated;
+        if (existing.cashReceivedAmount !== cashReceivedAmount || existing.changeAmount !== changeAmount)
+          throw Object.assign(new Error('Cash confirmation differs from the recorded receipt.'), { statusCode: 409 });
+      }
+      return existing;
+    }
     if (existing.metadata?.violationQuote?.items?.length || metadata?.violationQuote?.items?.length) {
       // A local timeout is not evidence that the bank order is unpaid. Retain
       // its immutable snapshot and reservation for verification/reconciliation.
@@ -134,7 +148,7 @@ const createKioskPaymentIntent = async ({
   }
 
   try {
-    if (metadata?.violationQuote?.items?.length) {
+    if (metadata?.violationQuote?.items?.length || metadata?.cashPreparedAt) {
       const transaction = await mongoose.startSession();
       let intent;
       try {

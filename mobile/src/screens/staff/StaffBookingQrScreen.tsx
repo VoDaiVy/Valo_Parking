@@ -36,7 +36,7 @@ import {
   type StaffSession,
 } from '@/services/api/staff';
 import { resolveStaffParkingQr } from '@/services/staffParkingQr';
-import { StaffQrCheckoutSummary } from '@/components/staff/StaffQrCheckoutSummary';
+import { StaffCheckoutPaymentPanel } from '@/components/staff/StaffCheckoutPaymentPanel';
 import { useStaffAssistantLauncherHidden } from '@/contexts/StaffAssistantContext';
 
 type Props = NativeStackScreenProps<StaffManagementStackParamList, 'BookingScanner'>;
@@ -813,18 +813,14 @@ export function StaffBookingQrScreen({ navigation }: Props) {
                 />
               </View>
             ) : null}
-            {selectedAction === 'CHECK_OUT' && selectedSession?.checkoutQuote && (
-              <StaffQrCheckoutSummary
-                quote={selectedSession.checkoutQuote}
-                method={membershipPayment}
-                disabled={busy}
-                cashConfirmed={cashConfirmed}
-                onCashConfirmed={setCashConfirmed}
-                onMethod={(method) => {
-                  setMembershipPayment(method);
-                  setCashConfirmed(false);
-                }}
-              />
+            {membershipResolution && selectedAction === 'CHECK_OUT' && selectedSession?.checkoutQuote && !selectedSession.checkoutError && (
+              <StaffCheckoutPaymentPanel key={selectedSession._id} sessionId={selectedSession._id} exitImageBase64={evidenceBase64}
+                disabled={busy || !reason.trim() || !evidenceBase64}
+                quote={{ ...selectedSession.checkoutQuote, canAutoPay: selectedSession.checkoutQuote.canUseWallet }}
+                submitPayment={choice => staffService.transitionMembershipCheckout(membershipResolution.membership._id, {
+                  action: 'CHECK_OUT', payload: qrPayload, evidenceImageBase64: evidenceBase64, idempotencyKey,
+                  reason: reason.trim(), sessionId: selectedSession._id, ...choice,
+                })} onCompleted={() => setPhase('success')} />
             )}
             {membershipResolution && selectedAction === 'CHECK_OUT' && (
               <MembershipCheckoutNotice
@@ -854,6 +850,7 @@ export function StaffBookingQrScreen({ navigation }: Props) {
             {error ? <ErrorMessage message={translateUi(error)} /> : null}
           </ScrollView>
           <StickyActionBar bottom={stickyBottom} paddingBottom={stickyPaddingBottom}>
+            {!(membershipResolution && selectedAction === 'CHECK_OUT') && (
             <ActionButton
               disabled={
                 busy ||
@@ -875,7 +872,7 @@ export function StaffBookingQrScreen({ navigation }: Props) {
                     : 'Confirm vehicle check-out'
               }
               onPress={() => void submitTransition()}
-            />
+            />)}
             <ActionButton
               label={translateUi('Retake photo')}
               secondary

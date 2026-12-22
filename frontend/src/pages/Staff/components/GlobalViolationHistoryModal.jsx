@@ -1386,7 +1386,7 @@ export default function GlobalViolationHistoryModal({
                       <span>Violation Resolved</span>
                     </div>
                     <p className="text-slate-300">
-                      Handled by: <strong className="text-white">{selectedLog.resolverName || 'On-duty Staff'}</strong> at{' '}
+                      {selectedLog.resolutionAction === 'AUTO_CLEARED_BY_SCAN' ? 'Automatically cleared by the latest camera scan' : <>Handled by: <strong className="text-white">{selectedLog.resolverName || 'Staff'}</strong></>} at{' '}
                       {selectedLog.resolvedAt ? new Date(selectedLog.resolvedAt).toLocaleString() : 'N/A'}
                     </p>
                     {selectedLog.resolutionNote && (

@@ -270,6 +270,9 @@ const NOTIFICATION_TEMPLATES = {
   SERVICE_COMPLETED: {
     title: 'Your service is complete',
     content: '{serviceName} for {slotInfo} has been completed. Your vehicle is ready.',
+    type: 'BOOKING',
+    priority: 'SUCCESS',
+  },
 
   BOOKING_EXTENDED: {
     title: 'Booking times joined',

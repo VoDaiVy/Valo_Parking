@@ -74,15 +74,18 @@ const wrap = (fn) => async (req, res, next) => {
   }
 };
 async function load(req) {
-  const incident = await Incident.findById(id(req.params.id));
+  let incident = await Incident.findById(id(req.params.id));
   if (!incident) throw fail("Incident not found", 404);
   if (
     req.user.role === "customer" &&
     String(incident.userId) !== String(req.user._id)
   )
     throw fail("Forbidden", 403);
+  incident = await require('../services/violationResolutionSync').synchronizeIncidentResolution(incident);
   return incident;
 }
+// Timing is shared by both vehicle groups; this helper never assesses money.
+const timingQuote = (rule, type) => quoteViolation(rule, type, 0, 0, { vehicleGroup: 'STANDARD' });
 async function pinWarningPolicy(item) {
   if (item.policySnapshot || item.verifiedAt || item.policyEvaluatedAt || item.warnedAt
     || item.audit?.some(entry => ['notify', 'direct_contact'].includes(entry.action))) return;
@@ -94,8 +97,10 @@ async function pinWarningPolicy(item) {
   item.policySnapshot = { policyId: policy._id, versionId: version._id, versionNumber: version.versionNumber,
     title: version.title, requiresAcceptance: policy.requiresAcceptance === true, rule: version.violationRule };
 }
-async function view(incident, role) {
+async function view(incident, role, staffId = null) {
+  incident = await require('../services/violationResolutionSync').synchronizeIncidentResolution(incident);
   const data = incident.toObject();
+  data.serverNow = new Date().toISOString();
   data.warningOnly = !incident.policySnapshot?.rule;
   data.warnedAt = incident.warnedAt || incident.audit?.find(entry => ['notify', 'direct_contact'].includes(entry.action))?.at;
   if (data.warningOnly) delete data.correctionDeadline;
@@ -132,6 +137,30 @@ async function view(incident, role) {
     if (!incident.violationId) data.allowedActions.push("dismiss");
   }
   data.paymentInProgress = Boolean(data.violation?.checkoutReservation);
+  if (role !== 'customer' && incident.active && incident.sessionId) {
+    data.checkoutPayment = await require('../services/violationCheckoutState').violationCheckoutState(incident.sessionId, staffId);
+    data.paymentInProgress ||= Boolean(data.checkoutPayment);
+    if (data.checkoutPayment) {
+      data.allowedActions = data.allowedActions.filter(action => !['recheck', 'quote', 'issue', 'escalate'].includes(action));
+    }
+  }
+  if (incident.active && incident.policySnapshot?.rule) {
+    try {
+      const rule = incident.policySnapshot.rule;
+      const elapsed = incident.correctionDeadline ? Math.max(0, (Date.now() - new Date(incident.correctionDeadline)) / 60000) : 0;
+      let context = incident.chargeContext;
+      if (rule.schemaVersion === 2 && !context && incident.sessionId) {
+        context = require('../services/violationChargeContextService').classifySession(await Session.findById(incident.sessionId).lean());
+      }
+      const preview = incident.verifiedAt && incident.correctionDeadline && rule.types.find(type => type.code === incident.type)?.tierMode !== 'elapsed_time'
+        ? await quote(incident) : quoteViolation(rule, incident.type, 0, elapsed, context);
+      data.applicableCharge = { warningOnly: preview.warningOnly, amount: preview.amount, rateBasisPoints: preview.rateBasisPoints,
+        percentageBase: preview.percentageBase, tierIndex: preview.tierIndex, previewOnly: true };
+    } catch (error) {
+      if (error.code !== 'VIOLATION_PACKAGE_CONTEXT_REQUIRED') throw error;
+      data.chargeReviewRequired = true;
+    }
+  }
   if (incident.policySnapshot?.rule?.types?.find(type => type.code === incident.type)?.tierMode === 'elapsed_time' && incident.correctionDeadline) {
     const tiers = incident.policySnapshot.rule.types.find(type => type.code === incident.type).tiers;
     const elapsed = Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000);
@@ -154,7 +183,7 @@ async function view(incident, role) {
     )
       data.allowedActions.push("disputes", "dispute");
     if (
-      data.violation?.tierMode !== "elapsed_time" && data.financialStatus === "PENDING" && data.assessmentStatus !== "pending_checkout" &&
+      data.violation?.tierMode !== "elapsed_time" && data.violation?.chargeContext?.vehicleGroup !== 'PACKAGE' && data.financialStatus === "PENDING" && data.assessmentStatus !== "pending_checkout" &&
       incident.dispute?.status !== "open"
     )
       data.allowedActions.push("pay");
@@ -173,12 +202,13 @@ async function view(incident, role) {
   return data;
 }
 async function quote(incident, transaction = null) {
+  if (incident.policySnapshot?.rule?.schemaVersion === 2) await resolveIncidentSession(incident, transaction);
   if (!incident.policySnapshot?.rule)
     throw fail("No applicable published violation policy; warning only", 409);
   const rule = incident.policySnapshot.rule;
   if (rule.types.find(type => type.code === incident.type)?.tierMode === 'elapsed_time') {
     const elapsed = Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000);
-    const timed = quoteViolation(rule, incident.type, 0, elapsed);
+    const timed = quoteViolation(rule, incident.type, 0, elapsed, incident.chargeContext);
     return { ...timed, fineAmount: timed.amount, revision: String(incident.revision) + ':tier:' + timed.tierIndex };
   }
   const since = new Date(
@@ -198,8 +228,8 @@ async function quote(incident, transaction = null) {
   if (transaction) countQuery.session(transaction);
   const count = await countQuery;
   return {
-    ...quoteViolation(rule, incident.type, count, Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000)),
-    fineAmount: quoteViolation(rule, incident.type, count, Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000)).amount,
+    ...quoteViolation(rule, incident.type, count, Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000), incident.chargeContext),
+    fineAmount: quoteViolation(rule, incident.type, count, Math.max(0, (new Date(incident.recheckedAt || incident.correctionDeadline) - new Date(incident.correctionDeadline)) / 60000), incident.chargeContext).amount,
     revision: String(incident.revision) + ":" + count,
   };
 }
@@ -212,7 +242,7 @@ async function freshObservation(item, transaction = null) {
   const slot = await query;
   const observation = slot?.aiObservation;
   const maxAge = item.policySnapshot
-    ? quoteViolation(item.policySnapshot.rule, item.type, 0)
+    ? timingQuote(item.policySnapshot.rule, item.type)
         .evidenceMaxAgeMinutes
     : 5;
   if (
@@ -261,7 +291,7 @@ router.get(
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit);
-    const records = await Promise.all(items.map((item) => view(item, req.user.role)));
+    const records = await Promise.all(items.map((item) => view(item, req.user.role, req.user._id)));
     if (req.query.includeMeta !== 'true') return records;
     const [total, summaries] = await Promise.all([
       Incident.countDocuments(filter),
@@ -294,14 +324,35 @@ router.post(
 );
 router.get(
   "/:id",
-  wrap(async (req) => view(await load(req), req.user.role)),
+  wrap(async (req) => view(await load(req), req.user.role, req.user._id)),
 );
+router.post('/:id/reconcile-checkout', staff, wrap(async req => {
+  const item = await load(req);
+  if (!item.active) throw fail('This case is already closed.', 409);
+  const identity = await resolveIncidentSession(item);
+  const payment = await require('../services/violationCheckoutState').violationCheckoutState(identity.parkingSession._id, req.user._id);
+  if (!payment) return view(item, req.user.role, req.user._id);
+  if (req.body.noCashReceived === true && req.body.cashPreparationId) {
+    if (!payment.receipts.some(row => row.id === String(req.body.cashPreparationId) && row.canCancelCash))
+      throw fail('The cash receipt has received money or belongs to another staff member. Reconcile it before proceeding.', 409);
+    await require('../services/checkoutCashSwitchService').cancelPreparedCash(identity.parkingSession._id, req.user._id,
+      { ...req.body, note: 'Staff confirmed no cash received; invoice refresh before violation assessment.' });
+  } else {
+    if (req.body.confirmCloseUnpaidQr !== true || !payment.canCloseUnpaidQr)
+      throw fail('A received or cash payment needs its original checkout receipt. Do not collect or cancel it again.', 409);
+    // Existing provider integration verifies amountPaid === 0 and confirms a
+    // terminal bank state before it releases any receipt or charge reservation.
+    await require('../services/checkoutCashSwitchService').prepareCashCheckout(identity.parkingSession._id, req.user._id);
+  }
+  await Incident.updateOne({ _id: item._id }, { $inc: { revision: 1 }, $push: { audit: audit(req, 'CHECKOUT_RECEIPT_RECONCILED') } });
+  return view(await Incident.findById(item._id), req.user.role, req.user._id);
+}));
 router.post(
   "/:id/verify",
   staff,
   wrap(async (req) => {
     const item = await load(req);
-    if (item.status !== "detected") return view(item, req.user.role);
+    if (item.status !== "detected") return view(item, req.user.role, req.user._id);
     if (
       ![
         "WRONG_SLOT",
@@ -318,7 +369,8 @@ router.post(
       status: "published",
       deletedAt: null,
     });
-    const version = policy
+    const version = item.policySnapshot ? { ...item.policySnapshot, _id: item.policySnapshot.versionId,
+      violationRule: item.policySnapshot.rule } : policy
       ? await Version.findOne({
           policyId: policy._id,
           status: "published",
@@ -331,11 +383,7 @@ router.post(
       version?.violationRule &&
       (!version.effectiveDate || version.effectiveDate <= now)
     ) {
-      const applicable = quoteViolation(
-        version.violationRule,
-        req.body.type,
-        0,
-      );
+      const applicable = timingQuote(version.violationRule, req.body.type);
       const source = await Log.findById(item.logId).select("createdAt");
       if (
         !source ||
@@ -348,7 +396,7 @@ router.post(
     item.verifiedAt = now;
     item.verifiedBy = req.user._id;
     if (
-      version?.violationRule &&
+      !item.policySnapshot && version?.violationRule &&
       (!version.effectiveDate || version.effectiveDate <= now)
     )
       item.policySnapshot = {
@@ -359,10 +407,11 @@ router.post(
         requiresAcceptance: policy.requiresAcceptance === true,
         rule: version.violationRule,
       };
+    if (item.policySnapshot?.rule?.schemaVersion === 2) await resolveIncidentSession(item);
     item.audit.push(audit(req, "verify"));
     item.revision++;
     await item.save();
-    return view(item, req.user.role);
+    return view(item, req.user.role, req.user._id);
   }),
 );
 router.post(
@@ -386,7 +435,7 @@ router.post(
       staffName: req.user.username,
       io: req.app.get("io"),
       correctionWindowMinutes: item.policySnapshot?.rule
-        ? quoteViolation(item.policySnapshot.rule, item.type, 0).correctionWindowMinutes : null,
+        ? timingQuote(item.policySnapshot.rule, item.type).correctionWindowMinutes : null,
     });
     const sent = Object.values(delivery.channels || {}).some(
       (c) => c.status === "sent",
@@ -398,14 +447,14 @@ router.post(
       item.warnedAt = new Date(notifiedAt);
       item.policyEvaluatedAt = new Date();
       if (item.policySnapshot?.rule && !item.correctionDeadline) {
-        item.correctionDeadline = new Date(notifiedAt + quoteViolation(item.policySnapshot.rule, item.type, 0).correctionWindowMinutes * 60000);
+        item.correctionDeadline = new Date(notifiedAt + timingQuote(item.policySnapshot.rule, item.type).correctionWindowMinutes * 60000);
       } else if (!item.policySnapshot?.rule) item.correctionDeadline = undefined;
       item.status = "warned";
       item.audit.push(audit(req, "notify"));
       item.revision++;
       await item.save();
     }
-    return { ...(await view(item, req.user.role)), delivery };
+    return { ...(await view(item, req.user.role, req.user._id)), delivery };
   }),
 );
 router.post(
@@ -428,14 +477,14 @@ router.post(
       await pinWarningPolicy(item);
       item.warnedAt = new Date();
       item.policyEvaluatedAt = new Date();
-      if (item.policySnapshot?.rule && !item.correctionDeadline) item.correctionDeadline = new Date(Date.now() + quoteViolation(item.policySnapshot.rule, item.type, 0).correctionWindowMinutes * 60000);
+      if (item.policySnapshot?.rule && !item.correctionDeadline) item.correctionDeadline = new Date(Date.now() + timingQuote(item.policySnapshot.rule, item.type).correctionWindowMinutes * 60000);
       else if (!item.policySnapshot?.rule) item.correctionDeadline = undefined;
       item.status = "warned";
       item.revision++;
       item.audit.push(audit(req, "direct_contact"));
       await item.save();
     }
-    return view(item, req.user.role);
+    return view(item, req.user.role, req.user._id);
   }),
 );
 router.post('/:id/confirm-continued', staff, wrap(async req => {
@@ -443,13 +492,15 @@ router.post('/:id/confirm-continued', staff, wrap(async req => {
   const tx = await mongoose.startSession();
   try {
     await tx.withTransaction(async () => {
-      const item = await Incident.findById(id(req.params.id)).session(tx);
+      let item = await Incident.findById(id(req.params.id)).session(tx);
       if (!item) throw fail('Incident not found', 404);
       if (item.confirmationKeys?.includes(req.body.idempotencyKey)) return;
+      item = await require('../services/violationResolutionSync').synchronizeIncidentResolution(item, tx);
+      if (!item.active) throw fail('This violation has been resolved. Refresh the record; no new charge can be recorded.', 409);
       if (!item.active || item.dispute?.status === 'open' || !item.policySnapshot?.rule || !item.correctionDeadline || item.correctionDeadline > new Date())
         throw fail('Wait for the correction deadline before confirming', 409);
       const source = await Log.findById(item.logId).session(tx);
-      const applicable = quoteViolation(item.policySnapshot.rule, item.type, 0);
+      const applicable = timingQuote(item.policySnapshot.rule, item.type);
       if (!item.verifiedAt && (!source || Date.now() - source.createdAt < applicable.gracePeriodMinutes * 60000))
         throw fail('Observation grace period has not elapsed', 409);
       const observation = await freshObservation(item, tx);
@@ -474,7 +525,7 @@ router.post('/:id/confirm-continued', staff, wrap(async req => {
       if (item.violationId) await escalateInTransaction(operation, tx);
       else if (!q.warningOnly) await issueInTransaction(operation, tx);
     });
-    return view(await Incident.findById(id(req.params.id)), req.user.role);
+    return view(await Incident.findById(id(req.params.id)), req.user.role, req.user._id);
   } finally { await tx.endSession(); }
 }));
 router.post(
@@ -500,7 +551,7 @@ router.post(
       throw fail("Correction deadline has not elapsed", 409);
     if (req.body.stillViolating) {
       if (!item.verifiedAt && item.policySnapshot) {
-        const rule = quoteViolation(item.policySnapshot.rule, item.type, 0);
+        const rule = timingQuote(item.policySnapshot.rule, item.type);
         const source = await Log.findById(item.logId).select("createdAt");
         if (!source || Date.now() - source.createdAt < rule.gracePeriodMinutes * 60000)
           throw fail("Observation grace period has not elapsed", 409);
@@ -539,7 +590,7 @@ router.post(
           },
         },
       );
-    return view(item, req.user.role);
+    return view(item, req.user.role, req.user._id);
   }),
 );
 router.post(
@@ -561,8 +612,10 @@ router.post(
   }),
 );
 async function escalateInTransaction(req, tx) {
-      const item = await Incident.findById(id(req.params.id)).session(tx);
+      let item = await Incident.findById(id(req.params.id)).session(tx);
       if (!item?.violationId) throw fail('Issue a citation first', 409);
+      item = await require('../services/violationResolutionSync').synchronizeIncidentResolution(item, tx);
+      if (item.policySnapshot?.rule?.schemaVersion === 2 && process.env.PACKAGE_VIOLATION_POLICY_V2_ENABLED !== 'true') throw fail('New package policy assessments are disabled. Existing receipts remain payable.', 409);
       const charge = await Violation.findById(item.violationId).session(tx);
       if (charge?.escalationHistory?.some(entry => entry.idempotencyKey === req.body.idempotencyKey)) return;
       if (!item.active || !item.stillViolating || item.dispute?.status === 'open' || charge?.status !== 'PENDING' || charge.checkoutReservation || charge.paymentPausedAt)
@@ -592,11 +645,11 @@ router.post('/:id/escalate', staff, wrap(async req => {
     await tx.withTransaction(async () => {
       await escalateInTransaction(req, tx);
     });
-    return view(await Incident.findById(id(req.params.id)),req.user.role);
+    return view(await Incident.findById(id(req.params.id)),req.user.role, req.user._id);
   } finally { await tx.endSession(); }
 }));
 async function issueInTransaction(req, transaction) {
-        const item = await Incident.findById(id(req.params.id)).session(
+        let item = await Incident.findById(id(req.params.id)).session(
           transaction,
         );
         if (!item) throw fail("Incident not found", 404);
@@ -605,6 +658,7 @@ async function issueInTransaction(req, transaction) {
             throw fail("Incident already charged", 409);
           return Violation.findById(item.violationId).session(transaction);
         }
+        item = await require('../services/violationResolutionSync').synchronizeIncidentResolution(item, transaction);
         if (
           !req.body.idempotencyKey ||
           typeof req.body.idempotencyKey !== "string"
@@ -627,6 +681,7 @@ async function issueInTransaction(req, transaction) {
           { upsert: true, session: transaction },
         );
         const q = await quote(item, transaction);
+        if (item.policySnapshot?.rule?.schemaVersion === 2 && process.env.PACKAGE_VIOLATION_POLICY_V2_ENABLED !== 'true') throw fail('New package policy assessments are disabled. Existing receipts remain payable.', 409);
         if (q.revision !== req.body.revision)
           throw fail("Quote changed; request a new quote", 409);
         assertIssueReady(item, q, item.revision);
@@ -692,6 +747,8 @@ async function issueInTransaction(req, transaction) {
               fineAmount: q.amount,
               chargeType: q.deferred ? 'percentage' : 'fixed',
               rateBasisPoints: q.rateBasisPoints,
+              percentageBase: q.percentageBase,
+              chargeContext: item.chargeContext,
               occurrence: q.occurrence,
               assessmentStatus: q.deferred ? 'pending_checkout' : 'finalized',
               createdBy: req.user._id,
@@ -780,7 +837,7 @@ for (const action of ["correct", "dismiss"])
           },
         },
       );
-      return view(item, req.user.role);
+      return view(item, req.user.role, req.user._id);
     }),
   );
 router.post(
@@ -848,7 +905,7 @@ router.post(
           { session: tx },
         );
       });
-      return view(await load(req), req.user.role);
+      return view(await load(req), req.user.role, req.user._id);
     } finally {
       await tx.endSession();
     }
@@ -871,7 +928,7 @@ router.post(
         req.user,
         req.body.note,
       );
-      return view(await load(req), req.user.role);
+      return view(await load(req), req.user.role, req.user._id);
     }
     const tx = await mongoose.startSession();
     try {
@@ -926,7 +983,7 @@ router.post(
           { session: tx },
         );
       });
-      return view(await load(req), req.user.role);
+      return view(await load(req), req.user.role, req.user._id);
     } finally {
       await tx.endSession();
     }

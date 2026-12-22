@@ -198,7 +198,8 @@ export function ViolationsScreen({ navigation, route }: Props) {
                     : 'No charge issued'}
               </Text>
               {charge?.rateBasisPoints && <Text style={styles.text}>{charge.rateBasisPoints / 100}%{charge.calculationSnapshot ? ` ? ${money(charge.calculationSnapshot.parkingFeeBase.amount)} = ${money(amount)}` : ''}</Text>}
-              {charge?.calculationSnapshot?.parkingFeeBase.amount === 0 && <Text style={styles.text}>{vi ? "Phí gửi xe thuần bằng 0 nên khoản phạt theo phần trăm bằng 0." : "The net parking fee is zero, so the percentage charge is zero."}</Text>}
+              {charge?.percentageBase === 'NORMAL_TARIFF_PRE_PACKAGE' && <Text style={styles.text}>{vi ? 'Cơ sở: bảng giá trước quyền lợi gói' : 'Basis: normal tariff before package coverage'}</Text>}
+              {charge?.percentageBase !== 'NORMAL_TARIFF_PRE_PACKAGE' && charge?.calculationSnapshot?.parkingFeeBase.amount === 0 && <Text style={styles.text}>{vi ? "Phí gửi xe thuần bằng 0 nên khoản phạt theo phần trăm bằng 0." : "The net parking fee is zero, so the percentage charge is zero."}</Text>}
               {financialStatus && (
                 <Text style={styles.text}>
                   {vi ? 'Thanh toán' : 'Payment'}: {financialStatus}

@@ -884,30 +884,20 @@ export function ExitLaneConsole({
           {Number(ctrl.invoiceData.violationAmount || 0) > 0 && <div className="space-y-2 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-sm">
             <p className="flex justify-between gap-3 text-slate-300"><span>Parking fee</span><strong>{formatGateCurrency(ctrl.invoiceData.parkingAmountToPay || 0)}</strong></p>
             {(ctrl.invoiceData.violationCharges || []).map(charge => <div key={charge.violationId} className="text-amber-300"><p className="flex justify-between gap-3"><span>{charge.title}</span><strong>{formatGateCurrency(charge.amount)}</strong></p>
-              {charge.rateBasisPoints && <p className="mt-1 text-xs text-slate-400">{charge.rateBasisPoints / 100}% × {formatGateCurrency(charge.calculationSnapshot?.parkingFeeBase?.amount || 0)}</p>}
+              {charge.rateBasisPoints && <p className="mt-1 text-xs text-slate-400">{charge.rateBasisPoints / 100}% × {formatGateCurrency(charge.calculationSnapshot?.parkingFeeBase?.amount || 0)} · {charge.percentageBase === 'NORMAL_TARIFF_PRE_PACKAGE' ? 'Normal tariff before package coverage' : 'Net parking fee'}</p>}
             </div>)}
             <p className="flex justify-between gap-3 border-t border-white/10 pt-2 text-white"><span>Total to collect</span><strong>{formatGateCurrency(ctrl.invoiceData.totalAmount)}</strong></p>
             <p className="text-xs leading-relaxed text-slate-400">Cash confirmation will close an unpaid checkout QR first. If bank payment is already received, verify that payment instead.</p>
           </div>}
           {ctrl.invoiceData.totalAmount > 0 ? (
             <div className="space-y-2">
-              {ctrl.invoiceData.canAutoPay && (
-                <button
-                  type="button"
-                  onClick={() => ctrl.checkOut(null, false, 'wallet')}
-                  disabled={ctrl.isCheckingOut}
-                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-500 py-2 text-xs font-black text-black hover:brightness-110 transition shadow-md shadow-cyan-500/20 active:scale-95 cursor-pointer"
-                >
-                  {ctrl.isCheckingOut ? <Loader2 size={13} className="animate-spin" /> : <Zap size={13} />}
-                  <span>Auto-Debit Wallet &amp; Open Gate ({formatGateCurrency(ctrl.invoiceData.totalAmount)})</span>
-                </button>
-              )}
-
               <div className="rounded-lg border border-white/10 bg-[#121214] p-2 space-y-1.5 text-xs">
+                <p className="text-xs text-slate-300">{ctrl.invoiceData.cashPreparationId ? 'Receive the displayed total, then confirm with the blue button below.' : 'Use the blue button below to prepare payment. A QR or kiosk payment already completed will not be collected again.'}</p>
+                {ctrl.invoiceData.cashPreparationId && <button type="button" disabled={ctrl.isCheckingOut} onClick={() => ctrl.cancelCash()} className="text-xs text-slate-400 underline">Cancel - no cash received</button>}
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1 font-bold text-amber-300 text-[11px]">
                     <Banknote size={13} className="text-amber-400" />
-                    <span>{ctrl.invoiceData.canAutoPay ? 'Or Collect Cash / VietQR' : 'Collect Cash / VietQR'}</span>
+                    <span>{ctrl.invoiceData.cashPreparationId ? 'Cash received from customer' : 'Payment at exit'}</span>
                   </span>
                   {ctrl.invoiceData.hasWallet && !ctrl.invoiceData.canAutoPay && (
                     <span className="rounded bg-red-400/20 px-1.5 py-0.5 text-[9px] font-bold text-red-300 border border-red-400/30">
@@ -921,6 +911,7 @@ export function ExitLaneConsole({
                     <input
                       type="text"
                       inputMode="numeric"
+                      disabled={!ctrl.invoiceData.cashPreparationId || ctrl.isCheckingOut}
                       value={formatInputCurrency(ctrl.cashReceivedAmount)}
                       onChange={(e) => {
                         const raw = e.target.value.replace(/\D/g, '');
@@ -1068,10 +1059,10 @@ export function ExitLaneConsole({
               {ctrl.isCheckingOut ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
               <span>
                 {Number(ctrl.cashReceivedAmount) >= Number(ctrl.invoiceData?.totalAmount || 0) && Number(ctrl.invoiceData?.totalAmount || 0) > 0
-                  ? 'Collect Cash & Open Gate'
+                  ? (ctrl.invoiceData?.cashPreparationId ? 'Confirm Cash Received & Open Gate' : 'Prepare Cash Collection')
                   : Number(ctrl.invoiceData?.totalAmount || 0) === 0
                     ? 'Free Pass & Open Gate'
-                    : (t ? t('gateControlUi.checkoutOpen') : 'Check-out & Open Gate')}
+                    : (ctrl.invoiceData?.canAutoPay ? 'Pay from Wallet & Open Gate' : 'Prepare Cash Collection')}
               </span>
             </button>
           ) : (
