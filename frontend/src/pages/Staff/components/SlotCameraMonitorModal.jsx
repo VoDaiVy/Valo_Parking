@@ -1,4 +1,6 @@
 import { useParkingMonitorSource } from '../../../hooks/useParkingMonitorSource';
+import { useSocket } from '../../../hooks/useSocket';
+import { parkingMonitorRequest } from '../../../services/parkingMonitorService';
 import AnimatedNumber from '../../../components/AnimatedNumber';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
@@ -820,7 +822,20 @@ export default function SlotCameraMonitorModal({
     }
   }, [selectedCameraId]);
 
-  const cameraActive = isOpen || (keepAliveInBackground && autoScanEnabled);
+  // Remote Staff Camera Feed (lets Admin on another PC view & trigger Staff's USB camera when deployed)
+  const [remoteViewMode, setRemoteViewMode] = useState(false);
+  const [remoteFeed, setRemoteFeed] = useState({
+    image: null,
+    status: 'offline',
+    cameraStatus: 'stopped',
+    lastScanAt: null,
+    canRequestScan: false,
+    loading: false,
+    requesting: false,
+  });
+  const monitorSocket = useSocket();
+
+  const cameraActive = (isOpen && !remoteViewMode) || (keepAliveInBackground && autoScanEnabled);
 
   useEffect(() => {
     if (cameraActive) {
@@ -836,6 +851,58 @@ export default function SlotCameraMonitorModal({
       }
     };
   }, [cameraActive, startCamera]);
+
+  const fetchRemoteCameraFeed = useCallback(async () => {
+    if (!activeFloor?._id) return;
+    setRemoteFeed((prev) => ({ ...prev, loading: true }));
+    try {
+      const data = await parkingMonitorRequest(`/camera/${activeFloor._id}`);
+      setRemoteFeed((prev) => ({
+        ...prev,
+        image: data?.image || prev.image || null,
+        status: data?.status || 'offline',
+        cameraStatus: data?.cameraStatus || 'stopped',
+        lastScanAt: data?.lastScanAt || null,
+        canRequestScan: Boolean(data?.canRequestScan),
+        loading: false,
+      }));
+    } catch {
+      setRemoteFeed((prev) => ({ ...prev, loading: false }));
+    }
+  }, [activeFloor?._id]);
+
+  useEffect(() => {
+    if (!isOpen || !remoteViewMode || !activeFloor?._id) return undefined;
+    void fetchRemoteCameraFeed();
+    const timer = setInterval(() => void fetchRemoteCameraFeed(), 4000);
+    const onUpdated = (evt) => {
+      if (!evt?.floorId || String(evt.floorId) === String(activeFloor._id)) {
+        void fetchRemoteCameraFeed();
+      }
+    };
+    monitorSocket?.on('parking-monitor:updated', onUpdated);
+    return () => {
+      clearInterval(timer);
+      monitorSocket?.off('parking-monitor:updated', onUpdated);
+    };
+  }, [isOpen, remoteViewMode, activeFloor?._id, fetchRemoteCameraFeed, monitorSocket]);
+
+  const handleTriggerRemoteScan = useCallback(async () => {
+    if (!activeFloor?._id) return;
+    setRemoteFeed((prev) => ({ ...prev, requesting: true }));
+    try {
+      await parkingMonitorRequest('/scan-requests', {
+        floorId: activeFloor._id,
+        requestId: crypto.randomUUID(),
+      });
+      toast.success('Scan command sent to Staff camera! Refreshing frame...', { id: 'remote-scan-req' });
+      setTimeout(() => void fetchRemoteCameraFeed(), 1800);
+    } catch (err) {
+      toast.error(err?.message || 'Staff camera is offline or not in monitor mode.', { id: 'remote-scan-req' });
+    } finally {
+      setRemoteFeed((prev) => ({ ...prev, requesting: false }));
+    }
+  }, [activeFloor?._id, fetchRemoteCameraFeed]);
 
   // Nudge / Move All Slots
   const handleGlobalMove = (dx, dy) => {
@@ -2408,25 +2475,45 @@ export default function SlotCameraMonitorModal({
 
             <div className="flex items-center gap-1.5 bg-black/40 px-2.5 py-1.5 rounded-lg border border-white/10">
               <span className="text-gray-400 text-[11px]">Cam:</span>
-              <select
-                value={selectedCameraId}
-                onChange={(e) => {
-                  setSelectedCameraId(e.target.value);
-                  try {
-                    localStorage.setItem('valo_parking_lot_camera_id', e.target.value);
-                    localStorage.setItem('valo_selected_camera_id', e.target.value);
-                  } catch {
-                    /* ignore localStorage write errors */
-                  }
-                }}
-                className="w-[190px] truncate bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
-              >
-                {availableCameras.map((cam, i) => (
-                  <option key={cam.deviceId || i} value={cam.deviceId} className="bg-[#151922] text-white">
-                    {cam.label || `Camera ${i + 1}`}
+              {remoteViewMode ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-cyan-300 font-bold text-xs">📡 Remote Staff Camera</span>
+                  <button
+                    type="button"
+                    onClick={() => setRemoteViewMode(false)}
+                    className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-gray-200 text-[10px] font-bold transition cursor-pointer"
+                  >
+                    Use Local Cam
+                  </button>
+                </div>
+              ) : (
+                <select
+                  value={selectedCameraId}
+                  onChange={(e) => {
+                    if (e.target.value === '__REMOTE_STAFF__') {
+                      setRemoteViewMode(true);
+                      return;
+                    }
+                    setSelectedCameraId(e.target.value);
+                    try {
+                      localStorage.setItem('valo_parking_lot_camera_id', e.target.value);
+                      localStorage.setItem('valo_selected_camera_id', e.target.value);
+                    } catch {
+                      /* ignore localStorage write errors */
+                    }
+                  }}
+                  className="w-[190px] truncate bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
+                >
+                  {availableCameras.map((cam, i) => (
+                    <option key={cam.deviceId || i} value={cam.deviceId} className="bg-[#151922] text-white">
+                      {cam.label || `Camera ${i + 1}`}
+                    </option>
+                  ))}
+                  <option value="__REMOTE_STAFF__" className="bg-[#151922] text-cyan-300">
+                    📡 View Staff Remote Camera
                   </option>
-                ))}
-              </select>
+                </select>
+              )}
             </div>
 
             {/* Single Rotate Button (0° → 90° → 180° → 270°) */}
@@ -2718,16 +2805,20 @@ export default function SlotCameraMonitorModal({
                   )}
                 </div>
 
-                {/* Main Action Button (always clickable when camera stream is live, even with Auto-Scan OFF) */}
+                {/* Main Action Button (always clickable when camera stream is live, or triggers remote scan in Remote View) */}
                 <button
                   type="button"
-                  onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                  disabled={isManualScanning}
+                  onClick={() => (remoteViewMode ? handleTriggerRemoteScan() : captureAndScanSlots(null, aiMode === 'gemini'))}
+                  disabled={remoteViewMode ? remoteFeed.requesting : isManualScanning}
                   className="min-w-[162px] justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
-                  title="Scan parking floor and verify vehicle states"
+                  title={remoteViewMode ? 'Trigger Staff camera to capture & scan remotely' : 'Scan parking floor and verify vehicle states'}
                 >
-                  <RefreshCw size={14} className={isManualScanning ? 'animate-spin' : ''} />
-                  <span>{isManualScanning ? 'Analyzing...' : '⚡ Scan Parking Lot'}</span>
+                  <RefreshCw size={14} className={(remoteViewMode ? remoteFeed.requesting : isManualScanning) ? 'animate-spin' : ''} />
+                  <span>
+                    {remoteViewMode
+                      ? (remoteFeed.requesting ? 'Requesting...' : '⚡ Trigger Staff Scan')
+                      : (isManualScanning ? 'Analyzing...' : '⚡ Scan Parking Lot')}
+                  </span>
                 </button>
                 </div>
               </div>
@@ -2746,14 +2837,42 @@ export default function SlotCameraMonitorModal({
             onMouseUp={handleMouseUp}
             className="lg:col-span-2 relative bg-black flex items-center justify-center overflow-hidden border-r border-white/10 select-none cursor-crosshair transform-gpu"
           >
-            <video
-              ref={videoRef}
-              playsInline
-              muted
-              onLoadedData={() => monitorSource.syncStream?.()}
-              style={videoStyle}
-            />
-            <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-10" />
+            {remoteViewMode ? (
+              <div className="relative w-full h-full flex items-center justify-center bg-[#0a0c12]">
+                {remoteFeed.image ? (
+                  <img
+                    src={remoteFeed.image}
+                    alt="Staff Remote Camera Feed"
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <div className="text-center p-6 space-y-2 max-w-sm">
+                    <Camera size={32} className="mx-auto text-cyan-400/70" />
+                    <p className="text-sm font-bold text-white">No Remote Snapshot Yet</p>
+                    <p className="text-xs text-gray-400">
+                      Staff computer has camera status <strong className="text-cyan-300">{remoteFeed.status}</strong>. Click <strong>Trigger Staff Scan</strong> to capture and scan from the Staff workstation camera.
+                    </p>
+                  </div>
+                )}
+                <div className="absolute bottom-3 right-3 z-20 flex items-center gap-2 bg-black/85 px-3 py-1.5 rounded-xl border border-cyan-500/30 text-[11px] text-cyan-200">
+                  <span>Staff Cam: <strong className="uppercase">{remoteFeed.status}</strong></span>
+                  {remoteFeed.lastScanAt && (
+                    <span className="text-gray-400 font-mono">• {new Date(remoteFeed.lastScanAt).toLocaleTimeString()}</span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  onLoadedData={() => monitorSource.syncStream?.()}
+                  style={videoStyle}
+                />
+                <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-10" />
+              </>
+            )}
 
             {/* Futuristic Viewfinder Target Brackets */}
             <div className="absolute top-3 right-3 w-4 h-4 border-t-2 border-r-2 border-cyan-400/40 pointer-events-none z-10 rounded-tr-sm" />
@@ -2802,23 +2921,32 @@ export default function SlotCameraMonitorModal({
 
             {/* Camera Lease / Connection Status HUD Banner */}
             {cameraActive && monitorSource.error && (
-              <div role="alert" className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between gap-3 bg-rose-950/95 px-4 py-2.5 rounded-xl border border-rose-500/60 text-xs shadow-2xl">
+              <div role="alert" className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between gap-2 flex-wrap bg-rose-950/95 px-4 py-2.5 rounded-xl border border-rose-500/60 text-xs shadow-2xl">
                 <div className="flex items-center gap-2 text-rose-200">
                   <AlertTriangle size={16} className="text-rose-400 shrink-0" />
                   <span>{monitorSource.error}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await monitorSource.takeOver?.();
-                    if (res?.ok) {
-                      toast.success('Camera control claimed for this floor.', { id: 'cam-lease-claimed' });
-                    }
-                  }}
-                  className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-[11px] shrink-0 transition cursor-pointer"
-                >
-                  Take Over Camera
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setRemoteViewMode(true)}
+                    className="px-3 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-extrabold text-[11px] transition cursor-pointer"
+                  >
+                    📡 View Staff Camera (Remote)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await monitorSource.takeOver?.();
+                      if (res?.ok) {
+                        toast.success('Camera control claimed for this floor.', { id: 'cam-lease-claimed' });
+                      }
+                    }}
+                    className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-[11px] transition cursor-pointer"
+                  >
+                    Take Over Camera
+                  </button>
+                </div>
               </div>
             )}
             {cameraActive && !monitorSource.ready && !monitorSource.error && mode === 'monitor' && (
@@ -3077,12 +3205,16 @@ export default function SlotCameraMonitorModal({
                   </p>
                   <button
                     type="button"
-                    onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                    disabled={isScanning}
+                    onClick={() => (remoteViewMode ? handleTriggerRemoteScan() : captureAndScanSlots(null, aiMode === 'gemini'))}
+                    disabled={remoteViewMode ? remoteFeed.requesting : isScanning}
                     className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
                     <Zap size={14} />
-                    <span>{isScanning ? 'Analyzing...' : '⚡ Scan Parking Lot Now'}</span>
+                    <span>
+                      {remoteViewMode
+                        ? (remoteFeed.requesting ? 'Requesting...' : '⚡ Trigger Staff Scan Now')
+                        : (isScanning ? 'Analyzing...' : '⚡ Scan Parking Lot Now')}
+                    </span>
                   </button>
                 </div>
               ) : sortedAndFilteredSlots.length === 0 ? (
