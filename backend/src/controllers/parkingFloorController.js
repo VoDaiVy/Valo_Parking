@@ -474,3 +474,111 @@ exports.getLiveMapData = async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 };
+
+const isNormalizedPoint = (pt) =>
+  Array.isArray(pt) &&
+  pt.length >= 2 &&
+  Number.isFinite(Number(pt[0])) &&
+  Number.isFinite(Number(pt[1])) &&
+  Number(pt[0]) >= 0 &&
+  Number(pt[0]) <= 1 &&
+  Number(pt[1]) >= 0 &&
+  Number(pt[1]) <= 1;
+
+/**
+ * Persist calibrated slot polygons, perspective corners, camera rotation,
+ * device metadata, and lock status onto ParkingFloor so every Staff/Admin session
+ * uses the exact same locked parking grid without re-calibrating daily.
+ */
+exports.updateFloorCameraCalibration = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!require("mongoose").isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: "Invalid floor ID" });
+    }
+
+    const floor = await ParkingFloor.findById(id);
+    if (!floor) {
+      return res.status(404).json({ success: false, message: "Parking floor not found" });
+    }
+
+    const {
+      slots,
+      corners,
+      rotation,
+      cameraDeviceId,
+      cameraLabel,
+      locked,
+    } = req.body || {};
+
+    const nextCalibration = {
+      slots: floor.cameraCalibration?.slots || [],
+      corners: floor.cameraCalibration?.corners || [],
+      rotation: floor.cameraCalibration?.rotation ?? 0,
+      cameraDeviceId: floor.cameraCalibration?.cameraDeviceId || "",
+      cameraLabel: floor.cameraCalibration?.cameraLabel || "",
+      locked: Boolean(floor.cameraCalibration?.locked),
+      updatedAt: new Date(),
+      updatedBy: req.user?._id || null,
+    };
+
+    if (slots !== undefined) {
+      if (!Array.isArray(slots) || slots.length === 0) {
+        return res.status(400).json({ success: false, message: "slots must be a non-empty array" });
+      }
+      const sanitizedSlots = [];
+      for (const s of slots) {
+        const slotCode = String(s?.slotCode || "").trim().toUpperCase();
+        const polygon = Array.isArray(s?.polygon) ? s.polygon : [];
+        if (!slotCode || polygon.length < 3 || !polygon.every(isNormalizedPoint)) {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid polygon coordinates for slot ${slotCode || "unknown"}`,
+          });
+        }
+        sanitizedSlots.push({
+          slotCode,
+          polygon: polygon.map((p) => [Number(Number(p[0]).toFixed(4)), Number(Number(p[1]).toFixed(4))]),
+        });
+      }
+      nextCalibration.slots = sanitizedSlots;
+    }
+
+    if (corners !== undefined) {
+      if (!Array.isArray(corners) || (corners.length !== 0 && (corners.length !== 4 || !corners.every(isNormalizedPoint)))) {
+        return res.status(400).json({ success: false, message: "corners must be an empty array or 4 normalized [x, y] points" });
+      }
+      nextCalibration.corners = corners.map((p) => [Number(Number(p[0]).toFixed(4)), Number(Number(p[1]).toFixed(4))]);
+    }
+
+    if (rotation !== undefined) {
+      const rotNum = Number(rotation);
+      if (![0, 90, 180, 270].includes(rotNum)) {
+        return res.status(400).json({ success: false, message: "rotation must be 0, 90, 180, or 270" });
+      }
+      nextCalibration.rotation = rotNum;
+    }
+
+    if (cameraDeviceId !== undefined) nextCalibration.cameraDeviceId = String(cameraDeviceId || "").trim();
+    if (cameraLabel !== undefined) nextCalibration.cameraLabel = String(cameraLabel || "").trim();
+    if (locked !== undefined) {
+      nextCalibration.locked = Boolean(locked);
+    } else if (slots !== undefined) {
+      // Saving calibrated slots locks the layout by default to prevent scan drift
+      nextCalibration.locked = true;
+    }
+
+    floor.cameraCalibration = nextCalibration;
+    await floor.save();
+
+    return res.status(200).json({
+      success: true,
+      message: nextCalibration.locked
+        ? "Camera calibration saved and locked for this floor."
+        : "Camera calibration updated.",
+      data: floor,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};

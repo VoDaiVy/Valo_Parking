@@ -1013,6 +1013,7 @@ function GlobalLotSurveillanceHost() {
           keepAliveInBackground={true}
           externalAutoScan={Boolean(lotState?.lotAutoScanEnabled)}
           onAutoScanChange={handleLotAutoScanChange}
+          onFloorCalibrationSaved={staffCamera?.updateLotFloorCalibration}
           captureSnapshotRef={staffCamera?.lotCaptureSnapshotRef}
           onSlotStatusUpdate={handleLotSlotStatusUpdate}
           onBackgroundViolation={handleLotBackgroundViolation}

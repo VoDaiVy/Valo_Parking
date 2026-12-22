@@ -116,6 +116,13 @@ export function StaffCameraProvider({ children }) {
     }
   }, []);
 
+  const updateLotFloorCalibration = useCallback((updatedFloor) => {
+    if (!updatedFloor?._id) return;
+    setLotFloors((prev) =>
+      prev.map((f) => (String(f._id) === String(updatedFloor._id) ? updatedFloor : f))
+    );
+  }, []);
+
   const updateLotScanResults = useCallback((results, floorId) => {
     if (!floorId || !Array.isArray(results)) return;
     setLotFloorAiStatusesMap((prev) => {
@@ -878,6 +885,7 @@ export function StaffCameraProvider({ children }) {
     openLotCameraModal,
     closeLotCameraModal,
     setLotContextData,
+    updateLotFloorCalibration,
     updateLotScanResults,
     clearLotScanSlot,
     resetLotScanResults,
@@ -901,6 +909,7 @@ export function StaffCameraProvider({ children }) {
     openLotCameraModal,
     closeLotCameraModal,
     setLotContextData,
+    updateLotFloorCalibration,
     updateLotScanResults,
     clearLotScanSlot,
     resetLotScanResults,
