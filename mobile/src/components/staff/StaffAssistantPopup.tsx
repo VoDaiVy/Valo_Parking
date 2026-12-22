@@ -24,6 +24,7 @@ import { assistantService, type CopilotReply } from '@/services/api/assistant';
 import { ValoAIMascot } from './ValoAIMascot';
 
 interface Props {
+  launcherHidden?: boolean;
   visible: boolean;
   onOpen: () => void;
   onClose: () => void;
@@ -46,7 +47,7 @@ const FIELD_LABELS: Record<string, string> = {
   priority: 'Priority',
 };
 
-export function StaffAssistantPopup({ visible, onOpen, onClose }: Props) {
+export function StaffAssistantPopup({ visible, launcherHidden = false, onOpen, onClose }: Props) {
   const { t: translateUi } = useLanguage();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -178,7 +179,7 @@ export function StaffAssistantPopup({ visible, onOpen, onClose }: Props) {
 
   return (
     <>
-      {!visible && !keyboardVisible ? (
+      {!visible && !keyboardVisible && !launcherHidden ? (
         <Animated.View
           {...launcherPan.panHandlers}
           onTouchStart={() => { dragged.current = false; }}

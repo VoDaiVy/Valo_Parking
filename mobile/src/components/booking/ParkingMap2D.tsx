@@ -1,3 +1,4 @@
+import type { MonitorSlot } from '@/services/api/parkingMonitor';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -70,6 +71,7 @@ interface ParkingMap2DProps {
   selectionMode?: 'booking' | 'membership';
   selectedSlots?: SubscriptionSlotSelection[];
   onToggleSlot?: (slot: SubscriptionSlotSelection) => void;
+  monitorSlots?: MonitorSlot[];
   interactionMode?: 'selection' | 'monitor';
   inspectedSlotCode?: string | null;
   onInspectSlot?: (slot: ParkingSlotInspection) => void;
@@ -86,6 +88,7 @@ export const ParkingMap2D = ({
   selectionMode = 'booking',
   selectedSlots = [],
   onToggleSlot,
+  monitorSlots,
   interactionMode = 'selection',
   inspectedSlotCode = null,
   onInspectSlot,
@@ -96,6 +99,7 @@ export const ParkingMap2D = ({
   const [liveSlots, setLiveSlots] = useState<LiveParkingSlot[] | null>(null);
   const [liveError, setLiveError] = useState(false);
   useEffect(() => {
+    if (interactionMode === 'monitor' && monitorSlots) return;
     let cancelled = false;
     let pending = false;
     const refresh = async () => {
@@ -111,7 +115,7 @@ export const ParkingMap2D = ({
     void refresh();
     const interval = setInterval(() => void refresh(), 15000);
     return () => { cancelled = true; clearInterval(interval); };
-  }, []);
+  }, [interactionMode, monitorSlots]);
   const liveSlotLookup = useMemo(() => liveSlots === null ? null : new Map(liveSlots.map(slot => [`${slot.floorId}:${String(slot.id).trim().toUpperCase()}`, slot])), [liveSlots]);
 
   const layout = useMemo(() => parseParkingMapLayout(floor.layoutData ?? floor.layout), [floor.layout, floor.layoutData]);
@@ -156,6 +160,12 @@ export const ParkingMap2D = ({
 
   const floorId = String(floor._id ?? floor.id ?? floor.floorNumber);
   const getSlotInteractionState = useCallback((slotName: string) => {
+    if (interactionMode === 'monitor' && monitorSlots) {
+      const item = monitorSlots.find(slot => slot.floorId === floorId && slot.slotCode === slotName.trim().toUpperCase());
+      const dbSlot = dbSlots?.find(slot => String(slot.slotNumber).toUpperCase() === slotName.trim().toUpperCase());
+      return { activeSession: item?.session || undefined, dbSlot, slotData: undefined,
+        status: item?.operationalStatus || 'held' as const, isSelectable: Boolean(item) };
+    }
     const normalizedSlotName = slotName.toUpperCase();
     const isVipLayoutSlot = isVipParkingSlotLayoutName(slotName);
     const bookingSlotData = slotLookup[normalizedSlotName];
@@ -214,7 +224,7 @@ export const ParkingMap2D = ({
         ? true
         : isParkingSlotSelectable(status, Boolean(slotData)) && liveAvailable,
     };
-  }, [activeHolds, activeSessions, dbSlots, floorId, interactionMode, selectionMode, slotLookup, liveSlotLookup]);
+  }, [monitorSlots, activeHolds, activeSessions, dbSlots, floorId, interactionMode, selectionMode, slotLookup, liveSlotLookup]);
 
   useEffect(() => {
     if (selectionMode === 'membership' || !selectedSlot || String(selectedSlot.floorId) !== floorId) return;
@@ -276,7 +286,8 @@ export const ParkingMap2D = ({
           : selectedSlot?.slotCode?.toUpperCase() === slotName && String(selectedSlot?.floorId) === floorId;
 
       const appearance = parkingSlotAppearance(status, el.type, isSelected);
-      const color = appearance.text;
+      const monitored = interactionMode === 'monitor' ? monitorSlots?.find(slot => slot.floorId === floorId && slot.slotCode === slotName) : null;
+      const color = monitored?.observation.isViolation ? '#b91c1c' : appearance.text;
 
       return (
         <Pressable
@@ -286,12 +297,12 @@ export const ParkingMap2D = ({
             styles.slotBox,
             {
               backgroundColor: appearance.background,
-              borderColor: appearance.border,
+              borderColor: monitored?.observation.isViolation ? '#dc2626' : appearance.border,
               overflow: 'hidden',
             },
           ]}
           disabled={!isSelectable}
-          accessibilityLabel={`${slotName}, ${status}`}
+          accessibilityLabel={`${slotName}, ${status}${monitored?.observation.isViolation ? ", violation" : ""}`}
           accessibilityRole="button"
           accessibilityState={{ disabled: !isSelectable, selected: isSelected }}
           onPress={() => {
@@ -315,7 +326,7 @@ export const ParkingMap2D = ({
         >
           {status === 'maintenance' ? <Svg width="100%" height="100%" style={StyleSheet.absoluteFill} pointerEvents="none"><Defs><Pattern id={`maintenance-${el.id.replace(/[^a-zA-Z0-9]/g, '')}`} width={28} height={28} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><Rect width={14} height={28} fill="rgba(239,68,68,0.2)"/><Rect x={14} width={14} height={28} fill="rgba(127,29,29,0.3)"/></Pattern></Defs><Rect width="100%" height="100%" fill={`url(#maintenance-${el.id.replace(/[^a-zA-Z0-9]/g, '')})`}/></Svg> : null}
           <Text style={[styles.slotBoxText, { color, fontSize: el.w < 40 ? 8 : 10, marginBottom: 4 }]}>{el.name}</Text>
-            <Ionicons name={status === 'occupied' ? 'car' : el.type === 'slot-ev' ? 'flash-outline' : el.type === 'slot-handicap' ? 'accessibility-outline' : el.type === 'slot-moto' ? 'bicycle-outline' : 'car-outline'} size={el.w < 40 ? 14 : 20} color={color} />
+            <Ionicons name={monitored?.observation.isViolation ? 'alert-circle' : status === 'occupied' ? 'car' : el.type === 'slot-ev' ? 'flash-outline' : el.type === 'slot-handicap' ? 'accessibility-outline' : el.type === 'slot-moto' ? 'bicycle-outline' : 'car-outline'} size={el.w < 40 ? 14 : 20} color={color} />
         </Pressable>
       );
     }

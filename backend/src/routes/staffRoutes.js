@@ -17,6 +17,13 @@ const router = express.Router();
 
 router.use(protect, authorize('staff', 'admin'));
 
+router.get('/dashboard', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, data: await require('../services/staffDashboardService').overview() });
+  } catch (error) { next(error); }
+});
+
 router.get('/overview-summary', getOverviewSummary);
 router.post('/bookings/qr/resolve', resolveBookingQr);
 router.post('/bookings/:id/transition', transitionBookingByQr);

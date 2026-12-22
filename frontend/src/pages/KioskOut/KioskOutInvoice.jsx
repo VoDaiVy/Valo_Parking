@@ -22,12 +22,10 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
     const handleCheckoutDone = (payload) => {
       if (completedRef.current) return;
       const currentSessionId = sessionData?.session?._id;
-      const currentPlate = sessionData?.observedLicensePlate || sessionData?.session?.licensePlate || sessionData?.licensePlate;
 
       const matchesSession = payload?.sessionId && currentSessionId && String(payload.sessionId) === String(currentSessionId);
-      const matchesPlate = payload?.licensePlate && currentPlate && String(payload.licensePlate).replace(/[^A-Z0-9]/gi, '').toUpperCase() === String(currentPlate).replace(/[^A-Z0-9]/gi, '').toUpperCase();
 
-      if (matchesSession || matchesPlate) {
+      if (matchesSession) {
         completedRef.current = true;
         onCheckoutSuccess();
       }
@@ -170,6 +168,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
           paymentIntentId,
           keepPaused,
           expectedAmount: Number(currentData?.amountToPay || 0),
+          quoteVersion: currentData?.quoteVersion,
           checkoutToken: currentData?.checkoutToken,
           exitGate: targetGate || 'EXIT_1',
         })
@@ -184,6 +183,12 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
           onCheckoutSuccess();
         }
       } else {
+        if (paymentMethod === 'wallet' && data.code === 'CHECKOUT_WALLET_INSUFFICIENT') {
+          autoCheckoutTriggeredRef.current = null;
+          setSessionData(previous => ({ ...previous, canAutoPay: false }));
+          setCheckoutError(''); setPaymentError(''); setIsProcessing(false);
+          return;
+        }
         if (res.status === 409 && data.data?.amountToPay != null) {
           setSessionData(previous => ({ ...previous, ...data.data,
             session: data.data.session || previous?.session,
@@ -459,7 +464,7 @@ export default function KioskOutInvoice({ sessionData: initialSessionData, exitI
               )}
             </div>
 
-            {violationAmount > 0 && <div className="mt-4 space-y-2 text-sm text-amber-300"><p>Parking fee: {formatVND(parkingAmountToPay)}</p>{violationCharges.map(charge => <p key={charge.violationId}>{charge.title}{charge.calculationSnapshot?.rateBasisPoints ? ` (${charge.calculationSnapshot.rateBasisPoints / 100}% ? ${Number(charge.calculationSnapshot.parkingFeeBase?.amount || 0).toLocaleString()} VND)` : ""}: {formatVND(charge.amount)}</p>)}<p>{canAutoPay ? 'The booking or session account wallet will pay the parking fee and issued charges.' : 'Scan to pay or contact staff at the counter.'}</p></div>}
+            {violationAmount > 0 && <div className="mt-4 space-y-2 text-sm text-amber-300"><p>Parking fee: {formatVND(parkingAmountToPay)}</p>{violationCharges.map(charge => <p key={charge.violationId}>{charge.title}{charge.percentageBase === 'NORMAL_TARIFF_PRE_PACKAGE' ? ' (tariff before package coverage)' : ''}{charge.calculationSnapshot?.rateBasisPoints ? ` (${charge.calculationSnapshot.rateBasisPoints / 100}% x ${Number(charge.calculationSnapshot.parkingFeeBase?.amount || 0).toLocaleString()} VND)` : ""}: {formatVND(charge.amount)}</p>)}<p>{canAutoPay ? 'The booking or session account wallet will pay the parking fee and issued charges.' : 'Scan to pay or contact staff at the counter.'}</p></div>}
             <div className="mt-6 pt-6 border-t border-white/5 flex justify-between items-end">
               <span className="text-gray-400 text-sm font-semibold">TOTAL AMOUNT</span>
               <span className="text-4xl font-black text-yellow-400">{formatVND(paymentData?.amountToPay ?? amountToPay)}</span>

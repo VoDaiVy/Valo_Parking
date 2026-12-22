@@ -1295,7 +1295,9 @@ export default function GlobalViolationHistoryModal({
                   <div className="flex items-center justify-between text-xs font-bold text-slate-400">
                     <span className="flex items-center gap-1.5 uppercase tracking-wider text-[11px]">
                       <Eye size={14} className="text-amber-400" />
-                      {viewFullImage ? 'Full Parking Lot Camera View' : 'AI Cropped Violation Slot View'}
+                      {viewFullImage || (!displayEvidenceUrl && displayFullUrl)
+                        ? 'Full Parking Lot Camera View'
+                        : 'AI Cropped Violation Slot View'}
                     </span>
                     {displayFullUrl && displayEvidenceUrl && (
                       <button
@@ -1386,7 +1388,7 @@ export default function GlobalViolationHistoryModal({
                       <span>Violation Resolved</span>
                     </div>
                     <p className="text-slate-300">
-                      Handled by: <strong className="text-white">{selectedLog.resolverName || 'On-duty Staff'}</strong> at{' '}
+                      {selectedLog.resolutionAction === 'AUTO_CLEARED_BY_SCAN' ? 'Automatically cleared by the latest camera scan' : <>Handled by: <strong className="text-white">{selectedLog.resolverName || 'Staff'}</strong></>} at{' '}
                       {selectedLog.resolvedAt ? new Date(selectedLog.resolvedAt).toLocaleString() : 'N/A'}
                     </p>
                     {selectedLog.resolutionNote && (

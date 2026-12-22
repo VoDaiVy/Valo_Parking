@@ -1,4 +1,7 @@
 import { useLanguage } from '@/contexts/LanguageContext';
+import { SessionActionsPanel } from '@/components/staff/SessionActionsPanel';
+import { sessionsService } from '@/services/api/sessions';
+import type { StaffSession } from '@/services/api/staff';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -9,6 +12,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -78,6 +82,19 @@ export function GateControlPanel() {
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<GateAction | null>(null);
   const requestInFlight = useRef(false);
+  const [exitPlate, setExitPlate] = useState('');
+  const [exitSession, setExitSession] = useState<StaffSession | null>(null);
+  const [findingSession, setFindingSession] = useState(false);
+  const findExitSession = async () => {
+    if (!exitPlate.trim() || findingSession) return;
+    setFindingSession(true);
+    try {
+      const response = await sessionsService.getExitQuote(exitPlate.trim());
+      if (!response.success || !response.data?.session) throw new Error('No active parking session found.');
+      setExitSession(response.data.session);
+    } catch (error) { showError(error instanceof Error ? error.message : 'Unable to load checkout.'); }
+    finally { setFindingSession(false); }
+  };
 
   const refreshStatus = useCallback(async () => {
     if (requestInFlight.current) return;
@@ -205,6 +222,16 @@ export function GateControlPanel() {
             </View>
 
             <ScrollView contentContainerStyle={styles.sheetContent} showsVerticalScrollIndicator={false}>
+              <View style={{ gap: 12, paddingVertical: 12 }}>
+                <Text style={styles.sheetTitle}>{translateUi('Vehicle checkout & payment')}</Text>
+                <TextInput value={exitPlate} onChangeText={setExitPlate} autoCapitalize="characters"
+                  placeholder={translateUi('Vehicle license plate')} placeholderTextColor={COLORS.textSecondary}
+                  style={{ color: COLORS.textPrimary, borderWidth: 1, borderColor: COLORS.border, padding: 12, borderRadius: 10 }} />
+                <Pressable disabled={findingSession} onPress={() => void findExitSession()} style={styles.secondaryButton}>
+                  <Text style={styles.secondaryButtonText}>{translateUi(findingSession ? 'Loading...' : 'Find active parking session')}</Text>
+                </Pressable>
+                {exitSession && <SessionActionsPanel key={exitSession._id} session={exitSession} onUpdated={updated => { setExitSession(updated); void refreshStatus(); }} />}
+              </View>
               <View style={styles.gateSelector}>
                 {GATE_OPTIONS.map((option) => {
                   const active = selectedGate === option.gate;

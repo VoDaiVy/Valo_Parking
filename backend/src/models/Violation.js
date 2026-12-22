@@ -4,6 +4,8 @@ const violationSchema = new mongoose.Schema(
   {
     incidentId: { type: mongoose.Schema.Types.ObjectId, ref: 'ParkingViolationIncident' },
     policySnapshot: mongoose.Schema.Types.Mixed,
+    chargeContext: { type: mongoose.Schema.Types.Mixed, immutable: true },
+    percentageBase: { type: String, enum: ['NET_PARKING_FEE', 'NORMAL_TARIFF_PRE_PACKAGE'], immutable: true },
     paymentDueAt: Date,
     paymentPausedAt: Date,
     guestCharge: { type: Boolean, default: false, immutable: true },

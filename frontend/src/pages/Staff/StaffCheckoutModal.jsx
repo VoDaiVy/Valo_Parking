@@ -126,6 +126,8 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
       const totalAmount = Number(invoice.amountToPay || 0);
       setInvoiceData({
         ...invoice,
+        cashPreparationId: invoice.cashPreparation?.ownedByStaff ? invoice.cashPreparation.cashPreparationId : null,
+        cashKeepPaused: invoice.cashPreparation?.keepPaused === true,
         checkoutToken: invoice.checkoutToken || data.checkoutToken || null,
         totalAmount,
         parkingFee: Number(invoice.totalPrice || 0),
@@ -144,7 +146,27 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
     }
   };
 
+  const prepareCash = async (keepPaused = false, cancel = false) => {
+    if (cancel && !window.confirm('Confirm NO cash has been received?')) return;
+    setStep('submitting'); setErrorMsg('');
+    try {
+      const res = await fetch(`${API_BASE}/sessions/${session._id}/${cancel ? 'cancel' : 'prepare'}-cash-checkout`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('accessToken')}` },
+        body: JSON.stringify(cancel ? { cashPreparationId: invoiceData.cashPreparationId, noCashReceived: true, note: 'Staff confirmed no cash received; changed payment method.' }
+          : { expectedAmount: Number(invoiceData.totalAmount), quoteVersion: invoiceData.quoteVersion, exitGate: 'EXIT_1', keepPaused }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) throw new Error(result.message || 'Unable to prepare cash collection.');
+      setInvoiceData(current => ({ ...current, cashPreparationId: cancel ? null : result.data.cashPreparationId, cashKeepPaused: keepPaused }));
+      setCashReceivedAmount('');
+    } catch (error) { setErrorMsg(error.message); }
+    finally { setStep('invoice'); }
+  };
+
   const handleConfirmCheckout = async (keepPaused = false) => {
+    if (paymentMethod === 'CASH' && invoiceData.totalAmount > 0 && (!invoiceData.cashPreparationId || Boolean(invoiceData.cashKeepPaused) !== keepPaused)) {
+      setErrorMsg('Prepare the cash invoice with the same exit choice before receiving money.'); return;
+    }
     setStep('submitting');
     setErrorMsg('');
     try {
@@ -164,6 +186,8 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
           paymentMethod: paymentMethod === 'CASH' ? 'cash' : paymentMethod === 'WALLET' ? 'wallet' : 'vietqr',
           cashReceivedAmount: paymentMethod === 'CASH' ? Number(cashReceivedAmount) : null,
           expectedAmount: Number(invoiceData?.totalAmount || 0),
+          quoteVersion: invoiceData?.quoteVersion,
+          cashPreparationId: paymentMethod === 'CASH' ? invoiceData?.cashPreparationId : undefined,
           checkoutToken: invoiceData?.checkoutToken || null,
           keepPaused,
         })
@@ -335,6 +359,10 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
 
                 <PackageParkingBreakdown pricing={invoiceData.pricingBreakdown} paymentStatus="unpaid" />
 
+                {(invoiceData.violationCharges || []).map(charge => <div key={charge.violationId} className="mb-3 text-sm text-amber-200">
+                  <p>{charge.title}: {Number(charge.amount).toLocaleString()} VND</p>
+                  {charge.rateBasisPoints && <p className="text-xs text-slate-400">{charge.rateBasisPoints / 100}% × {Number(charge.calculationSnapshot?.parkingFeeBase?.amount || 0).toLocaleString()} VND · {charge.percentageBase === 'NORMAL_TARIFF_PRE_PACKAGE' ? 'Normal tariff before package coverage' : 'Net parking fee'}</p>}
+                </div>)}
                 {invoiceData.isSubActive ? (
                    <div className="bg-purple-500/10 border border-purple-500/20 rounded-lg p-3 my-2 text-center">
                      <p className="text-purple-400 font-bold uppercase text-sm tracking-wider">VIP Subscription Active</p>
@@ -343,8 +371,8 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
                 ) : (
                   <>
                     <div className="flex justify-between items-center pb-3 border-b border-white/5 mb-3">
-                      <span className="text-gray-400 text-sm">Base Price</span>
-                      <span className="text-white font-medium">{(invoiceData.amountToPay || 0).toLocaleString()} VND</span>
+                      <span className="text-gray-400 text-sm">Parking fee after package coverage</span>
+                      <span className="text-white font-medium">{(invoiceData.parkingAmountToPay ?? invoiceData.amountToPay ?? 0).toLocaleString()} VND</span>
                     </div>
                     {invoiceData.refundAmount > 0 && (
                       <div className="flex justify-between items-center pb-3 border-b border-white/5 mb-3">
@@ -412,6 +440,16 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
                 />
               </div>
 
+              {paymentMethod === 'CASH' && invoiceData.totalAmount > 0 && <div className="mb-4 space-y-2 text-sm text-amber-200">
+                {invoiceData.cashPreparationId ? <>
+                  <p>Cash invoice reserved. Receive the full total before confirming below.</p>
+                  <button type="button" onClick={() => void prepareCash(false, true)} className="underline">Cancel — no cash received</button>
+                </> : <>
+                  <p>Reserve the invoice and close any unpaid QR before accepting cash.</p>
+                  <button type="button" onClick={() => void prepareCash(false)} className="rounded-lg bg-amber-400 p-2 font-bold text-black">Prepare cash &amp; end session</button>
+                  {invoiceData.isEarlyExit && <button type="button" onClick={() => void prepareCash(true)} className="ml-2 rounded-lg border border-amber-400 p-2">Prepare cash &amp; retain space</button>}
+                </>}
+              </div>}
               {paymentMethod === 'CASH' && invoiceData.totalAmount > 0 && (
                 <div className="mb-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-3">
                   <label className="block text-xs font-bold uppercase tracking-widest text-yellow-300">
@@ -419,6 +457,7 @@ export default function StaffCheckoutModal({ isOpen, onClose, session, onSuccess
                   </label>
                   <input
                     type="number"
+                    disabled={!invoiceData.cashPreparationId}
                     min={invoiceData.totalAmount}
                     step="1000"
                     value={cashReceivedAmount}

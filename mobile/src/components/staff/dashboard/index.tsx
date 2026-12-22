@@ -171,11 +171,13 @@ export function StatusPulse({ tone = 'success' }: { tone?: Tone }) {
 }
 
 export function StaffCommandHeader({
+  dataStatus = 'ready',
   dateLabel,
   displayName,
   avatar,
   onAvatarPress,
 }: {
+  dataStatus?: 'loading' | 'ready' | 'error';
   dateLabel: string;
   displayName: string;
   avatar?: string;
@@ -212,8 +214,8 @@ export function StaffCommandHeader({
           <Text style={styles.liveText}>STAFF</Text>
         </View>
         <View style={styles.headerStatus}>
-          <StatusPulse />
-          <Text style={styles.liveText}>{t('liveLabel').toUpperCase()}</Text>
+          {dataStatus === 'ready' ? <StatusPulse /> : <Ionicons name="ellipse" size={8} color={COLORS.warning} />}
+          <Text style={[styles.liveText, dataStatus !== 'ready' && { color: COLORS.warning }]}>{t(dataStatus === 'loading' ? 'Loading…' : dataStatus === 'error' ? 'Data unavailable' : 'Updated').toUpperCase()}</Text>
         </View>
       </View>
     </DashboardEntry>
@@ -258,7 +260,7 @@ export function StaffMetricsStrip({
   const { t } = useLanguage();
   return (
     <View style={styles.metricsStrip}>
-      <MetricCell icon="car-sport-outline" label={t('vehicles')} value={vehicles} />
+      <MetricCell icon="car-sport-outline" label={t('Vehicles today')} value={vehicles} />
       <View style={styles.metricDivider} />
       <MetricCell icon="pulse-outline" label={t('active')} tone="success" value={active} />
       <View style={styles.metricDivider} />

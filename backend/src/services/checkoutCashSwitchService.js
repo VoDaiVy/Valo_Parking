@@ -51,11 +51,32 @@ async function prepareCashCheckout(sessionId, staffId) {
         const model = attempt ? CheckoutAttempt : PaymentIntent;
         const changed = await model.updateOne({ _id: row._id, status: row.status }, { $set: attempt
           ? { status: 'cancelled' }
-          : { status: 'CANCELLED', 'metadata.cashSwitchAt': new Date(), 'metadata.cashSwitchBy': String(staffId) } }, { session: tx });
+          : { status: 'CANCELLED', metadata: { ...(row.metadata || {}), cashSwitchAt: new Date(), cashSwitchBy: String(staffId) } } }, { session: tx });
         if (changed.matchedCount !== 1) throw fail('The bank receipt changed during cash switching. Verify its latest status.');
         await violations.releaseSessionViolations({ reservation: { kind: attempt ? 'attempt' : 'intent', id: row._id }, session: tx });
       }
     });
   } finally { await tx.endSession(); }
 }
-module.exports = { prepareCashCheckout };
+async function cancelPreparedCash(sessionId, staffId, body = {}) {
+  if (body.noCashReceived !== true || typeof body.note !== 'string' || body.note.trim().length < 5 || body.note.length > 1000)
+    throw fail('Confirm no cash was received and record a cancellation reason.', 400);
+  const tx = await mongoose.startSession();
+  let receipt;
+  try {
+    await tx.withTransaction(async () => {
+      const active = await Session.findOneAndUpdate({ _id: sessionId, status: 'active', checkOutTime: null }, { $inc: { violationEnforcementRevision: 1 } }, { session: tx });
+      if (!active) throw fail('Parking session is no longer active.');
+      receipt = await PaymentIntent.findOneAndUpdate({ _id: body.cashPreparationId, sessionId, provider: 'CASH',
+        purpose: 'KIOSK_CHECKOUT', status: 'CREATED', cashReceivedAmount: null, 'metadata.staffId': staffId,
+        'metadata.cashPreparedAt': { $exists: true } }, { $set: { status: 'CANCELLED', 'metadata.cashCancelledAt': new Date(),
+          'metadata.cashCancellationNote': body.note.trim(), 'metadata.cashCancelledBy': String(staffId) } }, { session: tx, new: true });
+      if (!receipt) throw fail('Cash receipt cannot be cancelled. Reconcile whether payment was received.');
+      receipt.idempotencyKey = `closed:${receipt._id}`;
+      await receipt.save({ session: tx });
+      await violations.releaseSessionViolations({ reservation: { kind: 'intent', id: receipt._id }, session: tx });
+    });
+    return { cashPreparationId: receipt._id, status: receipt.status };
+  } finally { await tx.endSession(); }
+}
+module.exports = { prepareCashCheckout, cancelPreparedCash };

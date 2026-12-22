@@ -719,7 +719,6 @@ export function useExitLaneController({
   setSnapshot,
   captureFrame,
   cameraConfigRef,
-  triggerBarrier,
   refreshFloorsAndSessions,
   emitKioskExitSync,
 }) {
@@ -778,6 +777,8 @@ export function useExitLaneController({
     if (invoice) {
       setInvoiceData({
         ...invoice,
+        cashPreparationId: invoice.cashPreparation?.ownedByStaff ? invoice.cashPreparation.cashPreparationId : null,
+        cashKeepPaused: invoice.cashPreparation?.keepPaused === true,
         checkoutToken: invoice.checkoutToken || null,
         totalAmount: Number(invoice.amountToPay || 0),
         violationAmount: Number(invoice.violationAmount || 0),
@@ -822,6 +823,8 @@ export function useExitLaneController({
         const invoice = data.data || data;
         setInvoiceData({
           ...invoice,
+          cashPreparationId: invoice.cashPreparation?.ownedByStaff ? invoice.cashPreparation.cashPreparationId : null,
+          cashKeepPaused: invoice.cashPreparation?.keepPaused === true,
           checkoutToken: invoice.checkoutToken || data.checkoutToken || null,
           totalAmount: Number(invoice.amountToPay || 0),
           violationAmount: Number(invoice.violationAmount || 0),
@@ -958,6 +961,41 @@ export function useExitLaneController({
     }
   }, [cameraLane, cameraConfigRef, captureFrame, setSnapshot, gate, lookupSession, reset, plate]);
 
+  const prepareCash = useCallback(async (keepPausedChoice = false) => {
+    if (!invoiceData?.session || isCheckingOut) return;
+    setIsCheckingOut(true);
+    try {
+      const res = await fetch(`${API_BASE}/sessions/${invoiceData.session._id}/prepare-cash-checkout`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('accessToken')}` },
+        body: JSON.stringify({ expectedAmount: Number(invoiceData.totalAmount || 0), quoteVersion: invoiceData.quoteVersion, exitGate: gate, keepPaused: keepPausedChoice }),
+      });
+      const result = await res.json();
+      if (res.ok && result.success && result.replayed) {
+        setInvoiceData(null); setCashReceivedAmount(''); setStatusInfo(null); setPlate('');
+        toast.success('This session was already checked out. No additional payment was collected.');
+        refreshFloorsAndSessions(); return;
+      }
+      if (!res.ok || !result.success || !result.data?.cashPreparationId) throw new Error(result.message || 'Unable to prepare cash collection.');
+      setInvoiceData(current => ({ ...current, cashPreparationId: result.data.cashPreparationId, cashKeepPaused: keepPausedChoice }));
+      toast.success('Cash invoice reserved. You can now collect the displayed total.');
+    } catch (error) { toast.error(error.message || 'Unable to prepare cash collection. Refresh the invoice.'); }
+    finally { setIsCheckingOut(false); }
+  }, [invoiceData, isCheckingOut, gate, refreshFloorsAndSessions]);
+  const cancelCash = async () => {
+    if (!invoiceData?.cashPreparationId || isCheckingOut) return;
+    if (!window.confirm('Confirm that NO cash has been received for this invoice?')) return;
+    setIsCheckingOut(true);
+    try {
+      const res = await fetch(`${API_BASE}/sessions/${invoiceData.session._id}/cancel-cash-checkout`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('accessToken')}` },
+        body: JSON.stringify({ cashPreparationId: invoiceData.cashPreparationId, noCashReceived: true, note: 'Staff confirmed no cash received; changed payment method.' }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) throw new Error(result.message || 'Cash cancellation requires reconciliation.');
+      setInvoiceData(current => ({ ...current, cashPreparationId: null })); setCashReceivedAmount('');
+      toast.success('Cash preparation cancelled. Refresh before using another payment method.');
+    } catch (error) { toast.error(error.message); } finally { setIsCheckingOut(false); }
+  };
   const checkOut = useCallback(async (overrideInvoice = null, keepPausedChoice = false, paymentMethodChoice = null) => {
     const inv = overrideInvoice || invoiceData;
     if (!inv || !inv.session) {
@@ -971,6 +1009,12 @@ export function useExitLaneController({
       paymentMethodChoice || (cashReceivedAmount ? 'cash' : dueAmount === 0 ? 'cash' : (inv.canAutoPay ? 'wallet' : 'cash'));
     const isCash = chosenMethod === 'cash';
     const isWallet = chosenMethod === 'wallet';
+    if (isCash && dueAmount > 0 && !inv.cashPreparationId) {
+      await prepareCash(keepPausedChoice); return;
+    }
+    if (isCash && inv.cashPreparationId && Boolean(inv.cashKeepPaused) !== keepPausedChoice) {
+      toast.error('The exit choice differs from the reserved cash invoice. Cancel before collecting money and prepare again.'); return;
+    }
 
     if (isCash && dueAmount > 0 && effectiveCashAmount < dueAmount) {
       toast.error(`Please collect at least ${formatGateCurrency(dueAmount)} in cash.`);
@@ -993,6 +1037,8 @@ export function useExitLaneController({
           exitImageBase64: snapshotRef.current || null,
           paymentMethod: chosenMethod,
           expectedAmount: dueAmount,
+          quoteVersion: inv.quoteVersion,
+          cashPreparationId: isCash ? inv.cashPreparationId : undefined,
           cashReceivedAmount: isCash && dueAmount > 0 ? effectiveCashAmount : null,
           depositChangeToWallet: isCash && depositChangeToWallet,
           checkoutToken: inv.checkoutToken || null,
@@ -1014,7 +1060,8 @@ export function useExitLaneController({
         } else {
           toast.success(`[${gate}] Checked out ${inv.session.licensePlate}.${paymentMethodNote}${changeMessage} Opening barrier...`);
         }
-        await triggerBarrier('open', gate, inv.session.licensePlate, '', 'CHECKOUT_SUCCESS', 'Checkout completed');
+        // The backend opens the exit after settlement; do not send a second command.
+        if (data.replayed) toast.success('Already checked out. No additional payment collected.');
 
         // Bắn broadcast channel cục bộ để Kiosk Out chuyển màn hình ngay tức thì (0ms latency)
         if (typeof BroadcastChannel !== 'undefined') {
@@ -1052,7 +1099,7 @@ export function useExitLaneController({
     } finally {
       setIsCheckingOut(false);
     }
-  }, [invoiceData, cashReceivedAmount, depositChangeToWallet, gate, triggerBarrier, setSnapshot, refreshFloorsAndSessions]);
+  }, [invoiceData, cashReceivedAmount, depositChangeToWallet, gate, prepareCash, setSnapshot, refreshFloorsAndSessions]);
 
   const handlePlateChange = useCallback((nextVal) => {
     const upper = String(nextVal || '').toUpperCase();
@@ -1118,6 +1165,8 @@ export function useExitLaneController({
     lookupSession,
     scanPlate,
     checkOut,
+    prepareCash,
+    cancelCash,
     reset,
     getPersistState,
     restoreState,

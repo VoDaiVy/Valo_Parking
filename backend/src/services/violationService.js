@@ -113,6 +113,7 @@ const payViolation = async (violationId, userId, app = null) => {
       throw error(`Violation is already ${existingViolation.status.toLowerCase()}`, 400);
     }
     if (violation.tierMode === 'elapsed_time') throw error('This time-based charge is paid with the final confirmed tier at parking checkout', 409);
+      if (violation.chargeContext?.vehicleGroup === 'PACKAGE') throw error('This package vehicle charge is paid with the parking checkout invoice', 409);
     if (violation.assessmentStatus === 'pending_checkout') throw error('This percentage charge is calculated and paid at parking checkout', 409);
     if (violation.checkoutReservation) {
       throw error('A checkout payment is already in progress for this charge. Complete or cancel that payment first.', 409);
