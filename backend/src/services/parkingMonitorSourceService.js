@@ -54,24 +54,27 @@ async function expire() {
   );
 }
 async function heartbeat(
-  { floorId, sourceId, ownerId, cameraStatus, autoScan, mode, busy },
+  { floorId, sourceId, ownerId, cameraStatus, autoScan, mode, busy, forceClaim },
   io,
 ) {
   if (!validKey(sourceId)) throw fail("Invalid camera source.", 400);
   await Promise.all([Source.init(), Request.init()]);
   const now = new Date();
+  const notActivelyScanning = { $or: [{ lockUntil: null }, { lockUntil: { $lte: now } }] };
+  const claimFilter =
+    forceClaim === true
+      ? [{ sourceId, ownerId }, notActivelyScanning]
+      : [
+          { sourceId, ownerId },
+          { ownerId, ...notActivelyScanning },
+          { leaseUntil: { $lte: now }, ...notActivelyScanning },
+        ];
   let source;
   try {
     source = await Source.findOneAndUpdate(
       {
         floorId,
-        $or: [
-          { sourceId, ownerId },
-          {
-            leaseUntil: { $lte: now },
-            $or: [{ lockUntil: null }, { lockUntil: { $lte: now } }],
-          },
-        ],
+        $or: claimFilter,
       },
       {
         $set: {

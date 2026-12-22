@@ -2354,17 +2354,19 @@ async def scan_parking_slots(request: ScanSlotsRequest):
             cur_thumb = slot_thumbs.get(sc)
             prev = cache_snapshot.get(sc)
 
+            prof = fg_profiles.get(sc)
             if prev and cur_thumb is not None and prev.get('thumb') is not None and (now - prev.get('timestamp', 0)) <= 30.0:
                 prev_res = prev.get('result', {})
                 if prev_res.get('occupied') and prev_res.get('plate'):
-                    mad = float(np.mean(np.abs(cur_thumb - prev['thumb'])))
-                    if mad < 7.5:
-                        cached_results[sc] = dict(prev_res)
-                        cache_hits += 1
-                        continue
+                    # Do not serve stale cached vehicle if foreground core is clearly empty and no YOLO plate exists
+                    if prof is None or prof['core_fg'] >= 0.28 or has_yolo_plate:
+                        mad = float(np.mean(np.abs(cur_thumb - prev['thumb'])))
+                        if mad < 7.5:
+                            cached_results[sc] = dict(prev_res)
+                            cache_hits += 1
+                            continue
 
             if not has_yolo_plate:
-                prof = fg_profiles.get(sc)
                 if prof is not None:
                     # Khử thị sai 3D góc nghiêng: ô chỉ có xe nếu vùng lõi giữa ô thực sự bị che >= 35%
                     if prof['core_fg'] < 0.35:
