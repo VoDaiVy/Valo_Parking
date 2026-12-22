@@ -191,6 +191,7 @@ const renewWithWallet = async ({ userId, subscriptionId, idempotencyKey, app = n
     });
     await session.commitTransaction();
 
+    require('./spendRewardService').queueSpendingSource('SubscriptionRenewal', activated.renewal._id, app);
     await require('./membershipNotifications').notifyRenewal(activated.renewal, 'subscription', app);
     return publicRenewalResult(activated.renewal, {
       alreadyProcessed: false,
@@ -341,6 +342,7 @@ const verifyPayosRenewal = async ({ userId, orderCode, app = null }) => {
       session,
     });
     await session.commitTransaction();
+    require('./spendRewardService').queueSpendingSource('SubscriptionRenewal', activated.renewal._id, app);
     await require('./membershipNotifications').notifyRenewal(activated.renewal, 'subscription', app);
     return publicRenewalResult(activated.renewal, { alreadyProcessed: false });
   } catch (error) {

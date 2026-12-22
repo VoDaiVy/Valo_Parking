@@ -3616,6 +3616,7 @@ exports.kioskCheckout = async (req, res, next) => {
         console.log(`Booking ${booking._id} set to PAUSED. Slot ${booking.parkingSlot} is retained.`);
       } else {
         const settled = await bookingRefundService.settleBookingEvent({
+          app: req.app,
           bookingId: booking._id,
           eventKey: `booking:${booking._id}:early-checkout`,
           eventType: 'early_checkout',
@@ -3938,6 +3939,9 @@ exports.kioskCheckout = async (req, res, next) => {
         req.app
       );
     }
+
+    require('../services/spendRewardService').queueSpendingSource(
+      booking ? 'Booking' : 'Session', booking?._id || session._id, req.app);
 
     // Broadcast sự kiện Checkout hoàn tất (đặc biệt khi nhân viên thu tiền mặt tại Gate)
     // để Tablet Kiosk Out lập tức chuyển sang màn hình thành công

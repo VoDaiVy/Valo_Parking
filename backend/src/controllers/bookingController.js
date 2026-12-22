@@ -1470,6 +1470,7 @@ exports.cancelBooking = async (req, res, next) => {
     // Hoàn tiền đặt chỗ vào Wallet (kể cả thanh toán trước đó bằng VietQR)
     const refundBreakdown = await bookingRefundService.quoteCancellation(booking, now);
     const settled = await bookingRefundService.settleBookingEvent({
+      app: req.app,
       bookingId: booking._id,
       eventKey: `booking:${booking._id}:cancellation`,
       eventType: 'cancellation',
@@ -1783,6 +1784,7 @@ exports.extendBooking = async (req, res, next) => {
     await dbSession.commitTransaction();
     booking = updated;
     emitBookingChanged(req.app, booking);
+    queuePaidBookingRewards(booking._id, req.app);
     const vietnamTimeRange = new Intl.DateTimeFormat('vi-VN', {
       timeZone: 'Asia/Ho_Chi_Minh',
       day: '2-digit', month: '2-digit', year: 'numeric',
@@ -1977,6 +1979,7 @@ exports.modifyAiBookingTime = async (req, res, next) => {
     }
 
     emitBookingChanged(req.app, booking);
+    queuePaidBookingRewards(booking._id, req.app);
     res.status(200).json({
       success: true,
       message: 'Booking time updated successfully',
@@ -2987,6 +2990,7 @@ exports.checkOutBooking = async (req, res, next) => {
       now
     );
     const settled = await bookingRefundService.settleBookingEvent({
+      app: req.app,
       bookingId: booking._id,
       eventKey: `booking:${booking._id}:early-checkout`,
       eventType: 'early_checkout',
