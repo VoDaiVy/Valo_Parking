@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import ParkingLotsBuilder from "./ParkingLotsBuilder/ParkingLotsBuilder";
 import { filterElementsForFloor, addOppositeDownRamp } from '../../utils/parkingFloorRules.mjs';
+import { mergeFloorObservations, removeFloorObservation } from '../../utils/parkingSlotIdentity.mjs';
 import ParkingMapGrid from "../../components/ParkingMapGrid";
 import AdminSelect from "../../components/Admin/AdminSelect";
 import { getAllFloors, createFloor, updateFloorLayout, deleteFloor, getFloorSlots } from "../../services/parkingFloorService";
@@ -374,29 +375,7 @@ export default function ParkingLots() {
         sessionId: s.aiObservation.sessionId,
       }));
 
-    const freshScans = Object.values(floorAiStatusesMap).flat();
-    const map = new Map();
-    dbStatuses.forEach((s) => map.set(s.slotCode?.toUpperCase(), s));
-    freshScans.forEach((s) => map.set(s.slotCode?.toUpperCase(), s));
-
-    const seenPlates = new Set();
-    const seenSlots = new Set();
-    const result = [];
-
-    for (const slot of map.values()) {
-      const slotKey = `${slot.slotCode?.toUpperCase()}`;
-      const plate = (slot.plate || slot.detectedPlate || slot.session?.licensePlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-      
-      if (seenSlots.has(slotKey)) continue;
-      seenSlots.add(slotKey);
-
-      if (plate) {
-        if (seenPlates.has(plate)) continue;
-        seenPlates.add(plate);
-      }
-      result.push(slot);
-    }
-    return result;
+    return mergeFloorObservations(dbStatuses, floorAiStatusesMap);
   }, [dbSlots, floorAiStatusesMap]);
 
   // Violations list computed from AI surveillance
@@ -405,9 +384,6 @@ export default function ParkingLots() {
     return aiSlotStatuses.filter((s) => {
       const isWrongSlot = s.status === 'WRONG_SLOT_VIOLATION' || s.violationType === 'WRONG_SLOT_VIOLATION';
       const isUnauth = s.status === 'UNAUTHORIZED_PARKING' || s.violationType === 'UNAUTHORIZED_PARKING' || s.status === 'UNAUTHORIZED_OCCUPANCY';
-      if (isWrongSlot && s.expectedSlot && s.slotCode && s.expectedSlot.toUpperCase() === s.slotCode.toUpperCase()) {
-        return false;
-      }
       return (isWrongSlot || isUnauth) && s.isViolation;
     });
   }, [aiSlotStatuses]);
@@ -417,7 +393,7 @@ export default function ParkingLots() {
       const res = await clearAllViolationsApi(currentFloorId || null);
       if (res.success || res.ok) {
         toast.success(res.message || res.data?.message || 'Violations reset and cleared successfully!');
-        setFloorAiStatusesMap({});
+        setFloorAiStatusesMap(prev => currentFloorId ? removeFloorObservation(prev, currentFloorId) : {});
         fetchDbSlots(currentFloorId);
         fetchLiveData();
       } else {
@@ -430,20 +406,24 @@ export default function ParkingLots() {
 
   // When selectedItem changes, load its individual history logs
   useEffect(() => {
+    let cancelled = false;
     if (selectedItem?.id && selectedItem.type !== 'zone') {
+      setSlotLogs([]);
       setSlotTab('details');
       setLoadingSlotLogs(true);
       getSlotLogs(selectedItem.id, selectedItem.floorId)
         .then((res) => {
+          if (cancelled) return;
           if (res?.success) setSlotLogs(res.data || []);
           else if (res?.ok && res.data?.data) setSlotLogs(res.data.data || []);
           else setSlotLogs([]);
         })
-        .catch(() => setSlotLogs([]))
-        .finally(() => setLoadingSlotLogs(false));
+        .catch(() => { if (!cancelled) setSlotLogs([]); })
+        .finally(() => { if (!cancelled) setLoadingSlotLogs(false); });
     } else {
       setSlotLogs([]);
     }
+    return () => { cancelled = true; };
   }, [selectedItem?.id, selectedItem?.floorId, selectedItem?.type]);
 
   const handleTriggerCheckout = (sessionOrSlot) => {
@@ -910,6 +890,8 @@ export default function ParkingLots() {
                         onClick={() => {
                           setSelectedViolation({
                             ...(aiObs || {}),
+                            floorId: selectedItem.floorId,
+                            session: currentSession || selectedItem.aiStatus?.session || null,
                             slotCode: selectedItem.id,
                             actualSlot: selectedItem.id,
                             detectedPlate: aiObs?.detectedPlate,
@@ -1408,24 +1390,7 @@ export default function ParkingLots() {
           }}
           onSlotStatusUpdate={(results, floorId) => {
             if (!floorId) return;
-            setFloorAiStatusesMap((prev) => {
-              const currentPlates = new Set(
-                results
-                  .filter((r) => r.occupied && (r.plate || r.detectedPlate))
-                  .map((r) => (r.plate || r.detectedPlate).replace(/[^A-Z0-9]/gi, '').toUpperCase())
-              );
-
-              const updated = {};
-              Object.entries(prev).forEach(([fId, fSlots]) => {
-                if (fId === floorId) return;
-                updated[fId] = fSlots.filter((s) => {
-                  const p = (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-                  return !p || !currentPlates.has(p);
-                });
-              });
-              updated[floorId] = results;
-              return updated;
-            });
+            setFloorAiStatusesMap(prev => ({ ...prev, [floorId]: results.map(row => ({ ...row, floorId })) }));
           }}
           onCheckoutSlot={(sessionOrSlot) => {
             handleTriggerCheckout(sessionOrSlot);
@@ -1439,16 +1404,10 @@ export default function ParkingLots() {
           isOpen={Boolean(selectedViolation)}
           onClose={() => setSelectedViolation(null)}
           violation={selectedViolation}
-          onReassignSuccess={(sessionId, newSlotCode) => {
+          onReassignSuccess={() => {
             fetchLiveData();
-            fetchDbSlots(currentFloorId);
-            setFloorAiStatusesMap((prev) => {
-              const updated = {};
-              Object.entries(prev).forEach(([fId, slots]) => {
-                updated[fId] = slots.filter((s) => s.slotCode !== selectedViolation.slotCode);
-              });
-              return updated;
-            });
+            fetchDbSlots(selectedViolation.floorId);
+            setFloorAiStatusesMap(prev => removeFloorObservation(prev, selectedViolation.floorId, selectedViolation.slotCode));
           }}
           onCheckout={(session) => {
             handleTriggerCheckout(session);
@@ -1462,18 +1421,13 @@ export default function ParkingLots() {
         onClose={() => setShowHistoryModal(false)}
         floors={floors}
         currentFloorId={currentFloorId}
-        onViolationResolved={(slotCode) => {
+        onViolationResolved={(slotCode, _expectedSlot, floorId) => {
           fetchLiveData();
-          fetchDbSlots(currentFloorId);
-          if (slotCode) {
-            setFloorAiStatusesMap((prev) => {
-              const updated = {};
-              Object.entries(prev).forEach(([fId, slots]) => {
-                updated[fId] = slots.filter((s) => s.slotCode !== slotCode);
-              });
-              return updated;
-            });
-          }
+          fetchDbSlots(floorId || currentFloorId);
+          setFloorAiStatusesMap(prev => {
+            if (!slotCode) return floorId ? removeFloorObservation(prev, floorId) : {};
+            return removeFloorObservation(prev, floorId, slotCode);
+          });
         }}
       />
 

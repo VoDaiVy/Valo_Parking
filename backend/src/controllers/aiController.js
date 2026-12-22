@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { normalizeLicensePlate } = require('../utils/licensePlateUtils');
 const { scheduleViolationSnapshotUpload } = require('../utils/violationSnapshotStorage');
+const { parkingSlotKey, requireFloorScope } = require('../utils/parkingSlotIdentity');
 const { violationLogFilter } = require('../utils/violationLogEligibility');
 
 const isLikelyVietnamesePlate = (plate = '') => {
@@ -628,6 +629,10 @@ exports.scanParkingSlots = async (req, res) => {
       });
     }
 
+    if (!mongoose.isValidObjectId(currentFloor?.id)) {
+      return res.status(400).json({ success: false, message: 'A valid parking floor ID is required.' });
+    }
+
     const base64Data = image.replace(/^data:image\/\w+;base64,/, '');
     const mimeMatch = image.match(/^data:(image\/\w+);base64,/);
     const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
@@ -660,13 +665,10 @@ You MUST set "isParkingLotScene": false and explain the reason in English.
 - If this IS a legitimate parking lot or diorama, set "isParkingLotScene": true.
 
 STEP 2 - VERIFY PARKING FLOOR LEVEL (CRITICAL):
-Determine which parking floor this camera is physically pointing at by examining the printed slot codes:
-- FLOOR 2 characteristics:
-  * Printed slot codes start with 'E', 'F', 'G', or 'H' (e.g. E1..E10, F1..F7, G1..G5, H1..H5).
-  If you observe Floor 2 indicators, set "detectedFloorNumber": 2, "detectedFloorName": "Floor 2".
-- FLOOR 1 characteristics:
-  * Printed slot codes start with 'A', 'B', 'C', or 'D' (e.g. A1..A5, B1..B5, C1..C5, D1..D5).
-  If you observe Floor 1 indicators, set "detectedFloorNumber": 1, "detectedFloorName": "Floor 1".
+Determine the floor ONLY from an explicit visible floor sign (for example "Floor 2").
+Zone names, slot codes and license plates are NOT floor identifiers; different floors may all contain A1..A10.
+If no explicit floor sign is visible, set "floorSignVisible": false and "detectedFloorNumber": null.
+If a floor sign is visible, set "floorSignVisible": true and return that sign's floor number and name.
 
 Currently selected floor in user system: "${selectedFloorName}" (Floor ${selectedFloorNumber}).
 If the camera is physically viewing a different floor than "${selectedFloorName}", set "isFloorMismatch": true!
@@ -709,7 +711,8 @@ Match each vehicle present in an occupied slot to its exact slot code and printe
 Return RAW JSON only (no markdown, no backticks):
 {
   "isParkingLotScene": true,
-  "detectedFloorNumber": 1,
+  "floorSignVisible": false,
+  "detectedFloorNumber": null,
   "detectedFloorName": "Floor 1",
   "isFloorMismatch": false,
   "slots": [
@@ -745,9 +748,9 @@ If isParkingLotScene is false:
         }
 
         if (parsed && typeof parsed === 'object') {
-          if (parsed.detectedFloorNumber || parsed.detectedFloorName) {
+          if (parsed.floorSignVisible === true && Number(parsed.detectedFloorNumber) > 0) {
             geminiFloorResult = {
-              detectedFloorNumber: parsed.detectedFloorNumber || (parsed.detectedFloorName?.includes('2') ? 2 : 1),
+              detectedFloorNumber: Number(parsed.detectedFloorNumber),
               detectedFloorName: parsed.detectedFloorName || `Floor ${parsed.detectedFloorNumber || 1}`,
               isFloorMismatch: Boolean(parsed.isFloorMismatch),
             };
@@ -1011,32 +1014,10 @@ If isParkingLotScene is false:
     // -------------------------------------------------------------
     // Intelligent Floor Verification: Verify camera is pointing at the selected floor
     // -------------------------------------------------------------
-    const floor1Plates = ['43B-204.08', '11A-123.45', '78A-987.31', '77C-143.99', '99A-280.96', '13C-343.21', '43B-204.04', '19H-438.99'];
-    const floor2Plates = ['12B-223.47', '55H-443.23', '90A-280.96', '99A-280.96', '99C-643.99', '22B-123.45', '93A-289.87'];
-
-    let f1Evidence = 0;
-    let f2Evidence = 0;
-
-    if (geminiFloorResult?.detectedFloorNumber === 2) f2Evidence += 10;
-    if (geminiFloorResult?.detectedFloorNumber === 1) f1Evidence += 10;
-
-    for (const s of scannedSlots) {
-      const p = s.plate ? s.plate.trim() : null;
-      if (p) {
-        if (floor2Plates.includes(p)) f2Evidence += 5;
-        if (floor1Plates.includes(p)) f1Evidence += 5;
-      }
-    }
-
-    let detectedFloorNumber = null;
-    let detectedFloorName = null;
-    if (f2Evidence > f1Evidence && f2Evidence >= 4) {
-      detectedFloorNumber = 2;
-      detectedFloorName = 'Floor 2';
-    } else if (f1Evidence > f2Evidence && f1Evidence >= 4) {
-      detectedFloorNumber = 1;
-      detectedFloorName = 'Floor 1';
-    }
+    // Display codes and vehicle plates can repeat or move between floors.
+    // A visible floor sign is the only camera evidence used for mismatch checks.
+    const detectedFloorNumber = geminiFloorResult?.detectedFloorNumber || null;
+    const detectedFloorName = geminiFloorResult?.detectedFloorName || null;
 
     // Kiểm tra danh sách tầng thực tế trong DB: Nếu người dùng đã xóa Tầng 2 hoặc chỉ có 1 tầng duy nhất, tuyệt đối KHÔNG báo lệch tầng
     const ParkingFloorModel = require('../models/ParkingFloor');
@@ -1060,7 +1041,7 @@ If isParkingLotScene is false:
         detectedFloorName,
         selectedFloorNumber,
         selectedFloorName,
-        warningMessage: `Floor Mismatch: Camera is viewing ${detectedFloorName} (Zone ${detectedFloorNumber === 2 ? 'E, F, G, H' : 'A, B, C, D'}), but ${selectedFloorName} is currently selected!`,
+        warningMessage: `Floor Mismatch: Camera is viewing ${detectedFloorName}, but ${selectedFloorName} is currently selected!`,
         totalSlots: slots.length,
         slots: [], // Prevent rendering mismatched false slot overlays!
         model: usedModel,
@@ -1078,20 +1059,10 @@ If isParkingLotScene is false:
       const MembershipSlotEntitlement = require('../models/MembershipSlotEntitlement');
       const Slot = require('../models/Slot');
       const SlotAuditLog = require('../models/SlotAuditLog');
-      const ParkingFloor = require('../models/ParkingFloor');
       const SlotMaintenanceLog = require('../models/SlotMaintenanceLog');
       const { resolveScannedSlotStatuses } = require('../utils/slotScanResolver');
 
-      let targetFloorId = currentFloor?.id;
-      if (!targetFloorId && selectedFloorNumber) {
-        const floorDoc = await ParkingFloor.findOne({
-          $or: [
-            { floorNumber: selectedFloorNumber },
-            { name: new RegExp(`Floor ${selectedFloorNumber}|Tầng ${selectedFloorNumber}|${selectedFloorNumber}`, 'i') }
-          ]
-        }).lean().catch(() => null);
-        if (floorDoc) targetFloorId = floorDoc._id;
-      }
+      const targetFloorId = currentFloor.id;
 
       const nowDate = new Date();
       const [activeSessions, allVehicles, allBookings, activeHolds, activeVipEntitlements, existingSlots] = await Promise.all([
@@ -1114,6 +1085,7 @@ If isParkingLotScene is false:
           ...(targetFloorId ? { floorId: targetFloorId } : {}),
         }).select('floorId slotCode licensePlate startTime endTime expiresAt bookingSource').lean().catch(() => []),
         MembershipSlotEntitlement.find({
+          floorId: targetFloorId,
           status: { $in: ['active', 'transfer_locked'] },
           expireAt: { $gt: nowDate }
         })
@@ -1276,6 +1248,7 @@ If isParkingLotScene is false:
 
       const pendingEarlyMoveWrites = [];
       const enrichedSlots = resolveScannedSlotStatuses({
+        floorId: targetFloorId,
         normalizedScannedSlots,
         activeSessions,
         allVehicles,
@@ -1869,14 +1842,15 @@ const enrichViolationLog = (log, { slotMap, activePlateMap, occupiedPlateSlotMap
   const currentVehicleSlot = occupiedInfo?.slotNumber || activeSess?.parkingSlot || null;
   const currentFloorName = occupiedInfo?.floorName || null;
   const expectedSlotNorm = (log.expectedSlot || '').toUpperCase().trim();
+  const vehicleSlotKey = parkingSlotKey(occupiedInfo?.floorId || activeSess?.floorId, currentVehicleSlot);
+  const expectedSlotKey = parkingSlotKey(activeSess?.floorId || log.sessionId?.floorId || log.floorId, expectedSlotNorm);
+  const violationSlotKey = parkingSlotKey(log.floorId, log.slotCode);
 
   const isNowInCorrectSlot = Boolean(
-    currentVehicleSlot && expectedSlotNorm && currentVehicleSlot.toUpperCase() === expectedSlotNorm
+    vehicleSlotKey && expectedSlotKey && vehicleSlotKey === expectedSlotKey
   );
   const isRoamingMismatch = Boolean(
-    currentVehicleSlot &&
-    currentVehicleSlot.toUpperCase() !== String(log.slotCode || '').toUpperCase() &&
-    currentVehicleSlot.toUpperCase() !== expectedSlotNorm
+    vehicleSlotKey && vehicleSlotKey !== violationSlotKey && vehicleSlotKey !== expectedSlotKey
   );
 
   let vehicleCurrentStatus;
@@ -2200,16 +2174,15 @@ exports.getSlotLogs = async (req, res) => {
     const { floorId } = req.query;
 
     const normalizedCode = String(slotCode).trim().toUpperCase();
-    const slotQuery = { slotNumber: normalizedCode };
-    if (floorId) slotQuery.floorID = floorId;
+    const scopedFloorId = requireFloorScope(floorId);
+    const slotQuery = { slotNumber: normalizedCode, floorID: scopedFloorId };
     const targetSlot = await Slot.findOne(slotQuery).lean();
 
     const auditFilter = targetSlot
-      ? { $or: [{ slotCode: normalizedCode, ...(floorId ? { floorId } : {}) }, { slotId: targetSlot._id }] }
-      : { slotCode: normalizedCode, ...(floorId ? { floorId } : {}) };
+      ? { $or: [{ slotCode: normalizedCode, floorId: scopedFloorId }, { slotId: targetSlot._id }] }
+      : { slotCode: normalizedCode, floorId: scopedFloorId };
 
-    const sessionFilter = { parkingSlot: normalizedCode };
-    if (floorId) sessionFilter.floorId = floorId;
+    const sessionFilter = { parkingSlot: normalizedCode, floorId: scopedFloorId };
 
     const [auditLogs, maintenanceLogs, sessionLogs] = await Promise.all([
       SlotAuditLog.find(auditFilter)
@@ -2271,7 +2244,7 @@ exports.getSlotLogs = async (req, res) => {
       data: combined,
     });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };
 
@@ -2297,6 +2270,11 @@ exports.resolveViolation = async (req, res) => {
       auditLogDoc = await SlotAuditLog.findById(logId);
     }
 
+    if (logId && !auditLogDoc) return res.status(404).json({ success: false, message: 'Violation log not found.' });
+    const scopedFloorId = action === 'DISMISS_EMPTY_SLOTS'
+      ? (floorId ? requireFloorScope(floorId) : null)
+      : requireFloorScope(floorId, auditLogDoc?.floorId);
+
     if (action === 'REASSIGN_SLOT') {
       let targetSession = null;
       if (sessionId) {
@@ -2310,14 +2288,18 @@ exports.resolveViolation = async (req, res) => {
         targetSession = await Session.findOne({
           licensePlate: new RegExp(`^${normPlate}$`, 'i'),
           status: 'active',
+          floorId: scopedFloorId,
         });
       }
       if (!targetSession && slotCode) {
         targetSession = await Session.findOne({
           parkingSlot: new RegExp(`^${slotCode}$`, 'i'),
           status: 'active',
+          floorId: scopedFloorId,
         });
       }
+
+      if (targetSession) requireFloorScope(scopedFloorId, targetSession.floorId);
 
       if (targetSession && (targetSession.status === 'completed' || targetSession.checkOutTime)) {
         return res.status(400).json({
@@ -2327,10 +2309,8 @@ exports.resolveViolation = async (req, res) => {
       }
 
       const assignedNewSlot = (newSlotCode || slotCode).toUpperCase();
-      const assignedFloorFilter = (floorId || targetSession?.floorId || auditLogDoc?.floorId)
-        ? { floorID: floorId || targetSession?.floorId || auditLogDoc?.floorId, slotNumber: assignedNewSlot }
-        : { slotNumber: assignedNewSlot };
-      const currentSlot = await Slot.findOne(assignedFloorFilter) || await Slot.findOne({ slotNumber: assignedNewSlot });
+      const currentSlot = await Slot.findOne({ floorID: scopedFloorId, slotNumber: assignedNewSlot });
+      if (!currentSlot) return res.status(404).json({ success: false, message: 'Parking slot not found on this floor.' });
       if (currentSlot && !currentSlot.aiObservation?.occupied && currentSlot.status !== 'occupied') {
         return res.status(400).json({
           success: false,
@@ -2345,10 +2325,7 @@ exports.resolveViolation = async (req, res) => {
 
         if (oldSlotCode && oldSlotCode.toUpperCase() !== assignedNewSlot) {
           const oldSlotUpper = oldSlotCode.toUpperCase();
-          const oldSlotFilter = (targetSession.floorId || floorId)
-            ? { floorID: targetSession.floorId || floorId, slotNumber: oldSlotUpper }
-            : { slotNumber: oldSlotUpper };
-          const oldSlotDoc = await Slot.findOne(oldSlotFilter) || await Slot.findOne({ slotNumber: oldSlotUpper });
+          const oldSlotDoc = await Slot.findOne({ floorID: scopedFloorId, slotNumber: oldSlotUpper });
           const isOldOccupied = Boolean(oldSlotDoc?.aiObservation?.occupied);
           const SlotMaintenanceLog = require('../models/SlotMaintenanceLog');
           const oldMaintenance = await SlotMaintenanceLog.findOne({
@@ -2395,7 +2372,7 @@ exports.resolveViolation = async (req, res) => {
       // Lock new slot to occupied status cleanly
       const resolvedPlate = targetSession?.licensePlate || auditLogDoc?.detectedPlate || currentSlot?.aiObservation?.detectedPlate || null;
       await Slot.updateOne(
-        currentSlot ? { _id: currentSlot._id } : { slotNumber: assignedNewSlot },
+        { _id: currentSlot._id },
         {
           $set: {
             status: 'occupied',
@@ -2422,7 +2399,7 @@ exports.resolveViolation = async (req, res) => {
         });
       } else {
         await SlotAuditLog.updateMany(
-          { slotCode: slotCode.toUpperCase(), status: 'PENDING' },
+          { floorId: scopedFloorId, slotCode: slotCode.toUpperCase(), status: 'PENDING' },
           {
             status: 'RESOLVED',
             resolutionAction: 'REASSIGN_SLOT',
@@ -2441,15 +2418,13 @@ exports.resolveViolation = async (req, res) => {
     }
 
     if (action === 'DISMISS_EMPTY_SLOTS') {
-      // Find all PENDING audit logs
-      const pendingLogs = await SlotAuditLog.find({ status: 'PENDING' });
-      const pendingCodes = [...new Set(pendingLogs.map(l => l.slotCode).filter(Boolean))];
-      const slots = await Slot.find({ slotNumber: { $in: pendingCodes } }).lean();
-      const emptySlotCodes = new Set(
-        slots.filter(s => !s.aiObservation?.occupied && s.status !== 'occupied').map(s => s.slotNumber.toUpperCase())
-      );
-
-      const toDismissLogs = pendingLogs.filter(l => emptySlotCodes.has(l.slotCode?.toUpperCase()));
+      const pendingLogs = await SlotAuditLog.find({ status: 'PENDING', ...(scopedFloorId ? { floorId: scopedFloorId } : {}) });
+      const slotFilters = pendingLogs.filter(log => parkingSlotKey(log.floorId, log.slotCode))
+        .map(log => ({ floorID: log.floorId, slotNumber: String(log.slotCode).trim().toUpperCase() }));
+      const slots = slotFilters.length ? await Slot.find({ $or: slotFilters }).lean() : [];
+      const emptySlots = new Set(slots.filter(slot => !slot.aiObservation?.occupied && slot.status !== 'occupied')
+        .map(slot => parkingSlotKey(slot.floorID, slot.slotNumber)));
+      const toDismissLogs = pendingLogs.filter(log => emptySlots.has(parkingSlotKey(log.floorId, log.slotCode)));
       const toDismissIds = toDismissLogs.map(l => l._id);
 
       if (toDismissIds.length > 0) {
@@ -2512,7 +2487,7 @@ exports.resolveViolation = async (req, res) => {
         });
       } else {
         await SlotAuditLog.updateMany(
-          { slotCode: slotCode.toUpperCase(), status: 'PENDING' },
+          { floorId: scopedFloorId, slotCode: slotCode.toUpperCase(), status: 'PENDING' },
           {
             status: targetStatus,
             resolutionAction: action,
@@ -2527,10 +2502,7 @@ exports.resolveViolation = async (req, res) => {
       // PHYSICAL GROUND TRUTH: If vehicle is physically parked, lock status to 'occupied' to prevent double booking!
       // Exception: SELF_CORRECTED means staff confirmed the car already moved out of the wrong slot.
       const codeUpper = slotCode.toUpperCase();
-      const targetFloor = floorId || auditLogDoc?.floorId;
-      const currentSlot = (targetFloor
-        ? await Slot.findOne({ floorID: targetFloor, slotNumber: codeUpper })
-        : null) || await Slot.findOne({ slotNumber: codeUpper });
+      const currentSlot = await Slot.findOne({ floorID: scopedFloorId, slotNumber: codeUpper });
 
       if (currentSlot) {
         const isPhysicallyOccupied = isSelfCorrected ? false : Boolean(currentSlot.aiObservation?.occupied);
@@ -2577,7 +2549,7 @@ exports.resolveViolation = async (req, res) => {
 
     return res.status(400).json({ success: false, message: 'Invalid resolution action' });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };
 
@@ -2627,7 +2599,7 @@ exports.clearAllViolations = async (req, res) => {
     }
 
     await SlotAuditLog.updateMany(
-      { status: 'PENDING' },
+      { status: 'PENDING', ...(floorId ? { floorId } : {}) },
       {
         $set: {
           status: 'DISMISSED',
@@ -2652,7 +2624,7 @@ exports.clearAllViolations = async (req, res) => {
 // @access  Public / Staff
 exports.getDriverContactInfo = async (req, res) => {
   try {
-    const { plate, slotCode } = req.query;
+    const { plate, slotCode, floorId } = req.query;
     const cleanPlate = (plate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
     const cleanSlot = (slotCode || '').trim().toUpperCase();
 
@@ -2726,9 +2698,10 @@ exports.getDriverContactInfo = async (req, res) => {
 
     // 4. Look up VIP owner of slotCode if it's an entitlement slot
     let vipOwner = null;
-    if (cleanSlot) {
+    if (cleanSlot && floorId) {
       const ent = await MembershipSlotEntitlement.findOne({
         slotCode: cleanSlot,
+        floorId,
         status: { $in: ['active', 'transfer_locked'] },
         expireAt: { $gt: new Date() },
       })
@@ -2851,7 +2824,7 @@ exports.confirmSlotParked = async (req, res) => {
     const SlotAuditLog = require('../models/SlotAuditLog');
 
     let session = sessionId ? await Session.findById(sessionId) : null;
-    if (!session && assignedSlotCode) {
+    if (!session && assignedSlotCode && floorId) {
       const filter = { parkingSlot: String(assignedSlotCode).trim().toUpperCase(), status: 'active' };
       if (floorId) filter.floorId = floorId;
       session = await Session.findOne(filter);
@@ -2860,10 +2833,10 @@ exports.confirmSlotParked = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Active parking session not found.' });
     }
 
-    const targetFloorId = floorId || session.floorId;
+    const targetFloorId = requireFloorScope(floorId, session.floorId);
     const actualSlotDoc = await Slot.findOne({
       slotNumber: targetCode,
-      ...(targetFloorId ? { floorID: targetFloorId } : {}),
+      floorID: targetFloorId,
     });
     if (!actualSlotDoc) {
       return res.status(404).json({ success: false, message: `Parking slot ${targetCode} not found on this floor.` });
@@ -2881,7 +2854,7 @@ exports.confirmSlotParked = async (req, res) => {
     if (oldSlotCode && oldSlotCode !== targetCode) {
       const oldSlotDoc = await Slot.findOne({
         slotNumber: oldSlotCode,
-        ...(targetFloorId ? { floorID: targetFloorId } : {}),
+        floorID: targetFloorId,
       });
       if (oldSlotDoc) {
         await Slot.updateOne(
@@ -2982,7 +2955,7 @@ exports.confirmSlotParked = async (req, res) => {
     });
   } catch (err) {
     console.error('confirmSlotParked error:', err);
-    return res.status(500).json({ success: false, message: err.message || 'Failed to confirm parked vehicle.' });
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message || 'Failed to confirm parked vehicle.' });
   }
 };
 
@@ -3005,7 +2978,7 @@ exports.cancelHangingSession = async (req, res) => {
     const BarrierAuditLog = require('../models/BarrierAuditLog');
 
     let session = sessionId ? await Session.findById(sessionId) : null;
-    if (!session && slotCode) {
+    if (!session && slotCode && floorId) {
       const filter = { parkingSlot: String(slotCode).trim().toUpperCase(), status: 'active' };
       if (floorId) filter.floorId = floorId;
       session = await Session.findOne(filter);
@@ -3016,7 +2989,7 @@ exports.cancelHangingSession = async (req, res) => {
 
     const now = new Date();
     const targetCode = String(slotCode || session.parkingSlot || '').trim().toUpperCase();
-    const targetFloorId = floorId || session.floorId;
+    const targetFloorId = requireFloorScope(floorId, session.floorId);
     const staffName = req.user?.fullName || req.user?.username || 'Staff';
 
     session.status = 'cancelled';
@@ -3027,7 +3000,7 @@ exports.cancelHangingSession = async (req, res) => {
     if (targetCode) {
       const slotDoc = await Slot.findOne({
         slotNumber: targetCode,
-        ...(targetFloorId ? { floorID: targetFloorId } : {}),
+        floorID: targetFloorId,
       });
       if (slotDoc) {
         await Slot.updateOne(
@@ -3084,7 +3057,7 @@ exports.cancelHangingSession = async (req, res) => {
     });
   } catch (err) {
     console.error('cancelHangingSession error:', err);
-    return res.status(500).json({ success: false, message: err.message || 'Failed to cancel hanging session.' });
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message || 'Failed to cancel hanging session.' });
   }
 };
 
@@ -3109,7 +3082,7 @@ exports.resolveOverdueExit = async (req, res) => {
     const BarrierAuditLog = require('../models/BarrierAuditLog');
 
     let session = sessionId ? await Session.findById(sessionId) : null;
-    if (!session && targetCode) {
+    if (!session && targetCode && floorId) {
       const filter = { parkingSlot: targetCode, status: 'active' };
       if (floorId) filter.floorId = floorId;
       session = await Session.findOne(filter);
@@ -3119,10 +3092,10 @@ exports.resolveOverdueExit = async (req, res) => {
     }
 
     const now = new Date();
-    const targetFloorId = floorId || session.floorId;
+    const targetFloorId = requireFloorScope(floorId, session.floorId);
     const staffName = req.user?.fullName || req.user?.username || 'Staff';
     const slotDoc = targetCode
-      ? await Slot.findOne({ slotNumber: targetCode, ...(targetFloorId ? { floorID: targetFloorId } : {}) })
+      ? await Slot.findOne({ slotNumber: targetCode, floorID: targetFloorId })
       : null;
 
     if (type === 'STILL_PARKED') {
@@ -3242,7 +3215,7 @@ exports.resolveOverdueExit = async (req, res) => {
     });
   } catch (err) {
     console.error('resolveOverdueExit error:', err);
-    return res.status(500).json({ success: false, message: err.message || 'Failed to resolve overdue exit.' });
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message || 'Failed to resolve overdue exit.' });
   }
 };
 

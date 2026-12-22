@@ -3,6 +3,7 @@ import { Car, Zap, Maximize, TreePine, ArrowRight, Accessibility, Navigation, La
 import ParkingTrafficElement from './ParkingTrafficElement';
 import { getTrafficTool, orderMapElements } from './parkingTraffic.mjs';
 import { isDownRamp } from '../utils/parkingFloorRules.mjs';
+import { indexParkingSlots, parkingSlotKey, parkingId, normalizeSlotCode } from '../utils/parkingSlotIdentity.mjs';
 import { surveillanceSlotState } from '../utils/surveillanceSlotState';
 
 const SlotElement = React.memo(({ el, floorId, style, isHovered, session, isMaintenance, isReserved, isHeld, aiStatus, dbSlot, canViewLicensePlate, onMouseEnter, onMouseLeave, onClick }) => {
@@ -290,7 +291,6 @@ export default function ParkingMapGrid({
   onZoneClick,
   activeSessions = [],
   dbSlots = [],
-  availableSlots = null,
   activeHolds = [],
   activeBookings = [],
   aiSlotStatuses = [],
@@ -308,43 +308,9 @@ export default function ParkingMapGrid({
   const containerRef = useRef(null);
 
   // O(1) Lookup Maps for Performance Optimization
-  const sessionMap = useMemo(() => {
-    return activeSessions.reduce((acc, curr) => {
-      const fId = String(curr.floorId?._id || curr.floorId || '');
-      const slotCode = String(curr.parkingSlot || '').trim().toUpperCase();
-      acc[`${fId}-${slotCode}`] = curr;
-      if (slotCode) acc[slotCode] = curr;
-      return acc;
-    }, {});
-  }, [activeSessions]);
-
-  const dbSlotMap = useMemo(() => {
-    return dbSlots.reduce((acc, curr) => {
-      acc[`${curr.floorID}-${curr.slotNumber}`] = curr;
-      return acc;
-    }, {});
-  }, [dbSlots]);
-
-  const availableSlotMap = useMemo(() => {
-    if (!availableSlots) return null;
-    return availableSlots.reduce((acc, curr) => {
-      acc[`${curr.floorId}-${curr.slotCode}`] = true;
-      return acc;
-    }, {});
-  }, [availableSlots]);
-
-  const aiSlotMap = useMemo(() => {
-    if (!Array.isArray(aiSlotStatuses)) return {};
-    return aiSlotStatuses.reduce((acc, curr) => {
-      const code = String(curr.slotCode || '').trim().toUpperCase();
-      if (code) {
-        const fId = String(curr.floorId?._id || curr.floorId || '');
-        if (fId) acc[`${fId}-${code}`] = curr;
-        acc[code] = curr;
-      }
-      return acc;
-    }, {});
-  }, [aiSlotStatuses]);
+  const sessionMap = useMemo(() => indexParkingSlots(activeSessions, 'parkingSlot'), [activeSessions]);
+  const dbSlotMap = useMemo(() => indexParkingSlots(dbSlots, 'slotNumber', 'floorID'), [dbSlots]);
+  const aiSlotMap = useMemo(() => indexParkingSlots(aiSlotStatuses, 'slotCode'), [aiSlotStatuses]);
 
   const canViewLicensePlate = useMemo(() => {
     try {
@@ -468,23 +434,22 @@ export default function ParkingMapGrid({
       if (el.type.startsWith('slot')) {
         const isHovered = hoveredSlotId === el.id;
         const normalizedSlotName = String(el.name || el.id || '').trim().toUpperCase();
-        const session = sessionMap[`${floorId}-${normalizedSlotName}`] || sessionMap[normalizedSlotName];
-        const dbSlot = dbSlotMap[`${floorId}-${el.name || el.id}`] || dbSlotMap[`${floorId}-${normalizedSlotName}`];
+        const session = sessionMap[parkingSlotKey(floorId, normalizedSlotName)];
+        const dbSlot = dbSlotMap[parkingSlotKey(floorId, normalizedSlotName)];
         const isMaintenance = dbSlot?.status === 'maintenance';
 
         const hasName = !!el.name && el.name.trim() !== '';
         // Only evaluate if it has a valid name (real slot). Phantom unnamed slots are not reserved.
-        const isAvailable = (hasName && availableSlotMap) ? !!availableSlotMap[`${floorId}-${el.name}`] : (hasName ? false : true);
 
-        let isHeld = false;
+        let isHeld = ['booked', 'reserved'].includes(dbSlot?.status);
         let holdInfo = null;
         if (activeHolds && hasName) {
-          holdInfo = activeHolds.find(h => String(h.floorId) === String(floorId) && String(h.slotCode).toUpperCase() === String(el.name).toUpperCase()) || null;
-          isHeld = Boolean(holdInfo);
+          holdInfo = activeHolds.find(h => parkingId(h.floorId) === parkingId(floorId) && normalizeSlotCode(h.slotCode) === normalizeSlotCode(el.name)) || null;
+          isHeld = isHeld || Boolean(holdInfo);
         }
 
         const isReserved = !!dbSlot?.subscriptionType;
-        const aiStatus = aiSlotMap[`${floorId}-${normalizedSlotName}`] || aiSlotMap[normalizedSlotName];
+        const aiStatus = aiSlotMap[parkingSlotKey(floorId, normalizedSlotName)];
         const aiResolved = aiStatus ? surveillanceSlotState(aiStatus) : null;
 
         const isPhysicallyOccupied = aiStatus
@@ -495,14 +460,14 @@ export default function ParkingMapGrid({
               Boolean(dbSlot?.aiObservation?.sessionId) ||
               ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(dbSlot?.aiObservation?.violationType)
             );
-        // If a slot is booked but a car hasn't physically checked in (no session), it's unavailable.
-        // We render it as 'Held' (Orange) to distinguish from 'Occupied' (Red).
+        // Only an actual booking/hold can reserve a slot. An older availability
+        // response may not include slots generated on a new floor yet.
         let booking = null;
-        if (hasName && availableSlotMap && !isAvailable && !session && !isMaintenance && !isReserved && !isPhysicallyOccupied) {
-          isHeld = true;
+        if (hasName && !session && !isMaintenance && !isReserved && !isPhysicallyOccupied) {
           if (activeBookings) {
-            booking = activeBookings.find(b => String(b.floorId) === String(floorId) && String(b.parkingSlot).toUpperCase() === String(el.name).toUpperCase());
+            booking = activeBookings.find(b => parkingId(b.floorId) === parkingId(floorId) && normalizeSlotCode(b.parkingSlot) === normalizeSlotCode(el.name));
           }
+          isHeld = isHeld || Boolean(booking);
         }
 
         return (
@@ -612,7 +577,7 @@ export default function ParkingMapGrid({
       if (el.type === 'group') {
         return (
           <div key={el.id} style={{ ...style, transform: `translateZ(0px) rotateZ(${el.rot || 0}deg)`, transformStyle: 'preserve-3d' }} className="pointer-events-none">
-            {el.children && renderDynamicElements(el.children)}
+            {el.children && renderDynamicElements(el.children, floorId)}
           </div>
         );
       }

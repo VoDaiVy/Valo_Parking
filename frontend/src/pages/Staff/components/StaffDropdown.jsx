@@ -5,6 +5,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import { getSelectedDropdownOption, normalizeDropdownOptions } from './staffDropdownOptions.js';
 
 export default function StaffDropdown({
+  id,
   value,
   onChange,
   options,
@@ -28,6 +29,7 @@ export default function StaffDropdown({
       {({ open }) => (
         <>
           <Menu.Button
+            id={id}
             type="button"
             disabled={disabled || normalizedOptions.length === 0}
             aria-label={ariaLabel}

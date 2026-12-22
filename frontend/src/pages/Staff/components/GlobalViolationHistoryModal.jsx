@@ -554,7 +554,7 @@ export default function GlobalViolationHistoryModal({
       if (res.success) {
         toast.success(res.message || 'Violation resolved successfully!');
         fetchLogs({ targetPage: 1, append: false, clearCache: true });
-        if (onViolationResolved) onViolationResolved(log.slotCode, log.expectedSlot);
+        if (onViolationResolved) onViolationResolved(log.slotCode, log.expectedSlot, log.floorId?._id || log.floorId);
       } else {
         toast.error(res.message || 'Failed to resolve violation');
       }
@@ -576,11 +576,12 @@ export default function GlobalViolationHistoryModal({
     try {
       const res = await resolveViolation({
         action: 'DISMISS_EMPTY_SLOTS',
+        floorId: floorFilter || undefined,
       });
       if (res.success) {
         toast.success(res.message || 'Cleared empty-slot violation alerts!');
         fetchLogs({ targetPage: 1, append: false, clearCache: true });
-        if (onViolationResolved) onViolationResolved(null);
+        if (onViolationResolved) onViolationResolved(null, null, floorFilter || null);
       } else {
         toast.error(res.message || 'Unable to clear empty-slot alerts');
       }
@@ -599,7 +600,7 @@ export default function GlobalViolationHistoryModal({
       if (res.success) {
         toast.success(res.message || 'All violation alerts have been reset!');
         fetchLogs({ targetPage: 1, append: false, clearCache: true });
-        if (onViolationResolved) onViolationResolved(null);
+        if (onViolationResolved) onViolationResolved(null, null, floorFilter || null);
       } else {
         toast.error(res.message || 'Unable to reset alerts');
       }

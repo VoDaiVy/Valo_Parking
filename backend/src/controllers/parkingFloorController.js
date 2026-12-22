@@ -216,6 +216,15 @@ exports.updateFloorLayout = async (req, res) => {
           updateOne: {
             filter: { floorID: id, slotNumber: slotIdentifier },
             update: {
+              // Operational data belongs to the inserted slot, never to a layout element.
+              $setOnInsert: {
+                status: 'available',
+                reservedFor: null,
+                reservedBySubscriptionId: null,
+                reservedByEntitlementId: null,
+                reservedUntil: null,
+                aiObservation: { occupied: false, detectedPlate: null, isViolation: false, sessionId: null },
+              },
               $set: {
                 zoneID: matchedZoneId,
                 slotType: sEl.type.replace('slot-', '') || 'hourly',

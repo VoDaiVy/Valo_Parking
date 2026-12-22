@@ -1,0 +1,51 @@
+/* One compact row on desktop. Colors remain owned by the Admin/Staff theme. */
+body[data-valo-typography] .g3-session-page .g3-toolbar.session-filters {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-block: 10px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.session-filters :is(.session-filter-grid, .session-checkin-filter, .session-checkin-grid) { display: contents; }
+.session-filters .session-filter-field { flex: 0 0 auto; min-width: 0; }
+.session-filters .session-filter-search { flex: 1 1 220px; min-width: 150px; max-width: 360px; }
+body[data-valo-typography] .g3-session-page .session-filters .g3-search { flex: none; width: 100%; max-width: none; }
+body[data-valo-typography] .g3-session-page .session-filters :is(input, .staff-dropdown > button, .admin-datetime-trigger) {
+  width: 100%; min-width: 0; height: 40px; min-height: 40px;
+  border-radius: 10px; font-size: var(--admin-type-body, 13px) !important;
+  font-weight: 500 !important; letter-spacing: normal; text-transform: none;
+}
+body[data-valo-typography] .g3-session-page .session-filters .staff-dropdown > button { padding-inline: 10px; }
+.session-filters .staff-dropdown > button > span { overflow: visible; white-space: nowrap; text-overflow: clip; }
+.session-filters .session-filter-date { width: 150px; }
+.session-filters .session-filter-range { width: 176px; }
+.session-filters .admin-datetime { margin: 0; width: 100%; }
+.session-filters .admin-datetime-trigger { padding: 0 9px; gap: 7px; }
+.session-filters .admin-datetime-trigger > svg { flex-shrink: 0; width: 15px; color: #b9a266; }
+.session-filters .admin-datetime-trigger > span { display: flex; align-items: center; gap: 6px; white-space: nowrap; font: inherit; }
+.session-filters .admin-datetime-trigger small { margin: 0; font: inherit; color: #a9b0ba; }
+.session-filters[data-invalid="true"] .session-filter-range .admin-datetime-trigger { border-color: #fb7185; }
+body[data-valo-typography] .g3-session-page .session-filters .session-clear-time {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 28px; width: 28px; height: 40px; min-height: 40px; padding: 0;
+  border: 0; border-radius: 8px; color: #b6bec9; background: transparent;
+}
+.session-clear-time:hover { background: rgb(255 255 255 / .05); color: white; }
+.session-clear-time:focus-visible { outline: 2px solid #ffd555; outline-offset: -2px; }
+.session-date-picker-panel { width: 320px; }
+.session-date-picker-panel .admin-datetime-content { grid-template-columns: minmax(0, 1fr); }
+/* Tablet/mobile can wrap; desktop keeps every active filter on one row. */
+@media (max-width: 1023px) {
+  body[data-valo-typography] .g3-session-page .g3-toolbar.session-filters { flex-wrap: wrap; overflow: visible; }
+  .session-filters .session-filter-search { flex: 1 1 240px; max-width: none; }
+}
+@media (max-width: 639px) {
+  .session-filters .session-filter-search { flex-basis: 100%; }
+  .session-filters .session-filter-field:not(.session-filter-search) { flex: 1 1 140px; }
+  body[data-valo-typography] .g3-session-page .session-filters :is(input, .staff-dropdown > button, .admin-datetime-trigger) { height: 44px; min-height: 44px; }
+  body[data-valo-typography] .g3-session-page .session-filters .session-clear-time { height: 44px; min-height: 44px; flex-basis: 32px; }
+}

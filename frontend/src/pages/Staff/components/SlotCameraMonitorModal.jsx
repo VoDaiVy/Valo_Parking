@@ -1071,8 +1071,17 @@ export default function SlotCameraMonitorModal({
   const stableSlotLockRef = useRef(new Map());
   const unauthPendingCountRef = useRef(new Map());
 
+  const captureAndScanSlotsRef = useRef(null);
+  const activeScanFloorRef = useRef(null);
+  useEffect(() => {
+    activeScanFloorRef.current = activeFloor?._id;
+    return () => { activeScanFloorRef.current = null; };
+  }, [activeFloor?._id]);
+
   // Capture and scan slots
   const captureAndScanSlots = useCallback(async (customSlots = null, forceDeep = false, isAutoScanCall = false) => {
+    const scanFloorId = activeFloor?._id;
+    if (!scanFloorId) return;
     const slotsToScan = Array.isArray(customSlots) && customSlots.length > 0 ? customSlots : slotRois;
     if (!videoRef.current || !videoRef.current.videoWidth || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
 
@@ -1175,6 +1184,7 @@ export default function SlotCameraMonitorModal({
       });
 
       const data = await response.json();
+      if (activeScanFloorRef.current !== scanFloorId) return;
       setLastScanDuration(((Date.now() - scanStartTime) / 1000).toFixed(1));
       if (data.model) {
         setActiveAiEngine(data.model);
@@ -1219,7 +1229,7 @@ export default function SlotCameraMonitorModal({
 
       if (data.success && Array.isArray(data.slots)) {
         const currentFloorKey = activeFloor?._id || activeFloor?.name || 'default';
-        const freshSlots = data.slots;
+        const freshSlots = data.slots.map(row => ({ ...row, floorId: scanFloorId }));
 
         // Only update slot boundaries from scan when layout is NOT manually locked
         if (!isLayoutLocked) {
@@ -1235,18 +1245,6 @@ export default function SlotCameraMonitorModal({
           }
         }
 
-        // Build map of freshly confirmed plates -> list of slotCodes (prevents ghost green card when vehicle moves/re-aligns)
-        const freshPlateSlots = new Map();
-        freshSlots.forEach((r) => {
-          if (r.occupied && (r.plate || r.detectedPlate)) {
-            const np = (r.plate || r.detectedPlate).replace(/[^A-Z0-9]/gi, '').toUpperCase();
-            if (np) {
-              if (!freshPlateSlots.has(np)) freshPlateSlots.set(np, []);
-              freshPlateSlots.get(np).push(r.slotCode?.toUpperCase());
-            }
-          }
-        });
-
         // Temporal Stabilization for Auto-Scan (8s):
         // 1. Plate Lock: if a slot already had a confirmed plate and stays occupied with unreadable OCR, hold the locked plate up to 2 scans
         // 2. 2-Scan Debounce: suppress single-frame unreadable UNAUTHORIZED_PARKING glitches
@@ -1256,7 +1254,7 @@ export default function SlotCameraMonitorModal({
         }
 
         const smoothedSlots = freshSlots.map((slotRes) => {
-          const sc = String(slotRes.slotCode || '').toUpperCase();
+          const sc = `${currentFloorKey}:${String(slotRes.slotCode || '').toUpperCase()}`;
           const prevLock = stableSlotLockRef.current.get(sc);
           const hasPlate = Boolean(slotRes.plate || slotRes.detectedPlate);
 
@@ -1314,18 +1312,7 @@ export default function SlotCameraMonitorModal({
         });
 
         setScanResults(smoothedSlots);
-        setFloorScanResultsMap((prev) => {
-          const updated = {};
-          Object.entries(prev).forEach(([fId, fSlots]) => {
-            if (fId === currentFloorKey) return;
-            updated[fId] = fSlots.filter((s) => {
-              const p = (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-              return !p || !freshPlateSlots.has(p);
-            });
-          });
-          updated[currentFloorKey] = smoothedSlots;
-          return updated;
-        });
+        setFloorScanResultsMap(prev => ({ ...prev, [currentFloorKey]: smoothedSlots }));
 
         if (onSlotStatusUpdate) {
           onSlotStatusUpdate(smoothedSlots, currentFloorKey);
@@ -1336,21 +1323,21 @@ export default function SlotCameraMonitorModal({
           const vt = s.violationType || s.status;
           const isViol = ['WRONG_SLOT_VIOLATION', 'BOOKING_SLOT_CONFLICT', 'UNAUTHORIZED_PARKING', 'DOUBLE_PARKING_VIOLATION', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(vt);
           if (!isViol) {
-            unauthPendingCountRef.current.delete(String(s.slotCode || '').toUpperCase());
+            unauthPendingCountRef.current.delete(`${currentFloorKey}:${String(s.slotCode || '').toUpperCase()}`);
             return false;
           }
           // 2-Scan Debounce for unreadable UNAUTHORIZED_PARKING during Auto-Scan (8s)
           const hasPlate = Boolean(s.plate || s.detectedPlate || s.expectedPlate);
           if (isAutoScanCall && vt === 'UNAUTHORIZED_PARKING' && !hasPlate) {
-            const scKey = String(s.slotCode || '').toUpperCase();
+            const scKey = `${currentFloorKey}:${String(s.slotCode || '').toUpperCase()}`;
             const hits = (unauthPendingCountRef.current.get(scKey) || 0) + 1;
             unauthPendingCountRef.current.set(scKey, hits);
             return hits >= 2;
           }
-          unauthPendingCountRef.current.delete(String(s.slotCode || '').toUpperCase());
+          unauthPendingCountRef.current.delete(`${currentFloorKey}:${String(s.slotCode || '').toUpperCase()}`);
           return true;
         });
-        const vKey = activeViolations.map((v) => `${v.slotCode}:${v.plate || v.detectedPlate || v.expectedPlate || ''}:${v.violationType || v.status}`).sort().join('|');
+        const vKey = activeViolations.map((v) => `${currentFloorKey}:${v.slotCode}:${v.plate || v.detectedPlate || v.expectedPlate || ''}:${v.violationType || v.status}`).sort().join('|');
         if (activeViolations.length > 0 && vKey !== lastAlertedViolationsRef.current) {
           lastAlertedViolationsRef.current = vKey;
           playAlertSound('violation');
@@ -1389,6 +1376,10 @@ export default function SlotCameraMonitorModal({
     }
   }, [activeFloor, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, onBackgroundViolation, playAlertSound, cameraRotation, isOpen]);
 
+  useEffect(() => {
+    captureAndScanSlotsRef.current = captureAndScanSlots;
+  }, [captureAndScanSlots]);
+
   // Auto-switch floor when AI detects camera is pointing at another floor
   const handleAutoSwitchFloor = useCallback((targetFloorNumber, targetFloorName) => {
     if (!floors || floors.length === 0) return;
@@ -1410,12 +1401,12 @@ export default function SlotCameraMonitorModal({
       setScanResults([]);
       toast.success(`Switched to ${targetFloor.name}. Re-scanning...`);
       setTimeout(() => {
-        captureAndScanSlots(null, aiMode === 'gemini');
+        captureAndScanSlotsRef.current?.(null, aiMode === 'gemini');
       }, 450);
     } else {
       toast.error(`Target floor not found in facility.`);
     }
-  }, [floors, captureAndScanSlots, aiMode]);
+  }, [floors, aiMode]);
 
   // 1-Click Fast Reassign to resolve wrong-slot violations
   const handleQuickReassignSlot = useCallback(async (session, targetSlotCode, slotConflict = null) => {
@@ -1555,8 +1546,6 @@ export default function SlotCameraMonitorModal({
     };
   }, [captureSnapshotRef, captureSingleSlotEvidence]);
 
-  const captureAndScanSlotsRef = useRef(captureAndScanSlots);
-  captureAndScanSlotsRef.current = captureAndScanSlots;
 
   // Rock-solid Auto-Scan loop (runs every 8s regardless of modal open/close state)
   useEffect(() => {
@@ -2966,7 +2955,7 @@ export default function SlotCameraMonitorModal({
                       type="button"
                       onClick={() => {
                         setFloorMismatch(null);
-                        captureAndScanSlots(null, aiMode === 'gemini');
+                        captureAndScanSlotsRef.current?.(null, aiMode === 'gemini');
                       }}
                       disabled={isScanning}
                       className="w-full px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 font-bold text-xs transition flex items-center justify-center gap-1.5 border border-white/10 cursor-pointer"

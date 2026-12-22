@@ -11,6 +11,7 @@ import StaffDropdown from './components/StaffDropdown.jsx';
 import './components/staffManagement.css';
 import './components/staffSessionManagement.css';
 import '../Admin/sessionManagement.css';
+import './components/sessionFilters.css';
 import { sessionMetrics } from './sessionMetrics.js';
 import './components/sessionDetails.css';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -267,138 +268,131 @@ export default function SessionManagement() {
 
       <section className="g3-management-content g3-session-panel overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0b0b0b] shadow-[0_24px_80px_rgba(0,0,0,0.35)]">
         {!loading && !error && (
-          <div className="g3-toolbar flex flex-col gap-3 border-b border-white/[0.07] bg-[#0d0d0d] p-4 lg:flex-row lg:items-center">
-            <label className="g3-search relative min-w-0 flex-1 lg:max-w-md">
-              <span className="sr-only">{t('sessionManagementUi.searchSessions', { defaultValue: 'Search sessions' })}</span>
-              <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-600" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(event) => {
-                  setSearchQuery(event.target.value);
-                  setCurrentPage(1);
-                }}
-                placeholder={t('sessionManagementUi.searchPlaceholder', { defaultValue: 'Search license plate or phone...' })}
-                className="h-11 w-full rounded-xl border border-white/10 bg-[#080808] pl-10 pr-4 text-sm font-semibold text-white outline-none transition-colors placeholder:text-slate-700 focus:border-[#ffd555]/40 focus:ring-2 focus:ring-[#ffd555]/10"
-              />
-            </label>
-
-            <div className="g3-session-sort-status grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-center">
-              <StaffDropdown
-                value={dateScope}
-                onChange={(value) => {
-                  setDateScope(value);
-                  setCurrentPage(1);
-                }}
-                options={[
-                  ['today', 'Today Only'],
-                  ['7d', 'Last 7 Days'],
-                  ['30d', 'Last 30 Days'],
-                  ['all', 'All History'],
-                ]}
-                ariaLabel="Filter sessions by date scope"
-                className="w-full sm:min-w-36"
-                buttonClassName="text-xs font-black uppercase tracking-[0.08em]"
-              />
-
-              <StaffDropdown
-                value={statusFilter}
-                onChange={(value) => {
-                    setStatusFilter(value);
-                    setCurrentPage(1);
-                }}
-                options={[
-                  ['all', t('sessionManagementUi.allStatuses', { defaultValue: 'All statuses' })],
-                  ['active', t('sessionManagementUi.active', { defaultValue: 'Active' })],
-                  ['completed', t('sessionManagementUi.completed', { defaultValue: 'Completed' })],
-                  ['cancelled', t('sessionManagementUi.cancelled', { defaultValue: 'Cancelled' })],
-                ]}
-                ariaLabel={t('sessionManagementUi.filterStatus', { defaultValue: 'Filter sessions by status' })}
-                className="w-full sm:min-w-40"
-                buttonClassName="text-xs font-black uppercase tracking-[0.08em]"
-              />
-
-              <StaffDropdown
-                value={sortBy}
-                onChange={(value) => {
-                    setSortBy(value);
-                    setCurrentPage(1);
-                }}
-                options={[
-                  ['newest', t('sessionManagementUi.newest', { defaultValue: 'Newest first' })],
-                  ['oldest', t('sessionManagementUi.oldest', { defaultValue: 'Oldest first' })],
-                  ['price-high', t('sessionManagementUi.priceHigh', { defaultValue: 'Price: high to low' })],
-                  ['price-low', t('sessionManagementUi.priceLow', { defaultValue: 'Price: low to high' })],
-                ]}
-                ariaLabel={t('sessionManagementUi.sortSessions', { defaultValue: 'Sort sessions' })}
-                align="right"
-                className="w-full sm:min-w-48"
-                buttonClassName="text-xs font-black uppercase tracking-[0.08em]"
-                menuClassName="w-52"
-              />
+          <div className="g3-toolbar session-filters" data-invalid={invalidTimeRange || undefined} role="search" aria-label={t('sessionManagementUi.sessionFilters', { defaultValue: 'Parking session filters' })}>
+            <div className="session-filter-grid">
+              <div className="session-filter-field session-filter-search">
+                <label className="sr-only" htmlFor="session-search">{t('sessionManagementUi.searchSessions', { defaultValue: 'Search sessions' })}</label>
+                <div className="g3-search relative">
+                  <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
+                  <input
+                    id="session-search" type="search" value={searchQuery}
+                    onChange={event => { setSearchQuery(event.target.value); setCurrentPage(1); }}
+                    placeholder={`${t('sessionManagementUi.searchSessions', { defaultValue: 'Search sessions' })}...`}
+                    className="h-11 w-full rounded-xl border border-white/10 bg-[#080808] pl-10 pr-4 text-sm text-white outline-none transition-colors placeholder:text-slate-500 focus:border-[#ffd555]/40 focus:ring-2 focus:ring-[#ffd555]/10"
+                  />
+                </div>
+              </div>
+              <div className="session-filter-field">
+                <label className="sr-only" htmlFor="session-activity-period">{t('sessionManagementUi.activityPeriod', { defaultValue: 'Activity period' })}</label>
+                <StaffDropdown id="session-activity-period" value={dateScope}
+                  onChange={value => { setDateScope(value); setCurrentPage(1); }}
+                  options={[
+                    ['today', t('sessionManagementUi.todayOnly', { defaultValue: 'Today Only' })],
+                    ['7d', t('sessionManagementUi.last7Days', { defaultValue: 'Last 7 Days' })],
+                    ['30d', t('sessionManagementUi.last30Days', { defaultValue: 'Last 30 Days' })],
+                    ['all', t('sessionManagementUi.allHistory', { defaultValue: 'All History' })],
+                  ]}
+                  ariaLabel={t('sessionManagementUi.activityPeriod', { defaultValue: 'Activity period' })}
+                  className="w-full" menuClassName="min-w-max"
+                />
+              </div>
+              <div className="session-filter-field">
+                <label className="sr-only" htmlFor="session-status">{t('sessionManagementUi.status', { defaultValue: 'Status' })}</label>
+                <StaffDropdown id="session-status" value={statusFilter}
+                  onChange={value => { setStatusFilter(value); setCurrentPage(1); }}
+                  options={[
+                    ['all', t('sessionManagementUi.allStatuses', { defaultValue: 'All Statuses' })],
+                    ['active', t('sessionManagementUi.active', { defaultValue: 'Active' })],
+                    ['completed', t('sessionManagementUi.completed', { defaultValue: 'Completed' })],
+                    ['cancelled', t('sessionManagementUi.cancelled', { defaultValue: 'Cancelled' })],
+                  ]}
+                  ariaLabel={t('sessionManagementUi.filterStatus', { defaultValue: 'Filter sessions by status' })}
+                  className="w-full" menuClassName="min-w-max"
+                />
+              </div>
+              <div className="session-filter-field session-filter-sort">
+                <label className="sr-only" htmlFor="session-sort">{t('sessionManagementUi.sortLabel', { defaultValue: 'Sort by' })}</label>
+                <StaffDropdown id="session-sort" value={sortBy}
+                  onChange={value => { setSortBy(value); setCurrentPage(1); }}
+                  options={[
+                    ['newest', t('sessionManagementUi.newest', { defaultValue: 'Newest first' })],
+                    ['oldest', t('sessionManagementUi.oldest', { defaultValue: 'Oldest first' })],
+                    ['price-high', t('sessionManagementUi.priceHigh', { defaultValue: 'Price: high to low' })],
+                    ['price-low', t('sessionManagementUi.priceLow', { defaultValue: 'Price: low to high' })],
+                  ]}
+                  ariaLabel={t('sessionManagementUi.sortSessions', { defaultValue: 'Sort sessions' })}
+                  align="right" className="w-full" menuClassName="min-w-max"
+                />
+              </div>
             </div>
             {isAdminPage && (
-              <>
-                <StaffDropdown
-                  className="admin-session-time-mode"
-                  align="right"
-                  value={timeFilter.mode}
-                  onChange={mode => updateTimeFilter({ mode, value: '', from: '', to: '' })}
-                  options={[
-                    ['all', t('sessionManagementUi.allTime', { defaultValue: 'All time' })],
-                    ['day', t('sessionManagementUi.byDay', { defaultValue: 'By day' })],
-                    ['month', t('sessionManagementUi.byMonth', { defaultValue: 'By month' })],
-                    ['year', t('sessionManagementUi.byYear', { defaultValue: 'By year' })],
-                    ['range', t('sessionManagementUi.dateRange', { defaultValue: 'Date & time range' })],
-                  ]}
-                  ariaLabel={t('sessionManagementUi.timeFilter', { defaultValue: 'Time filter mode' })}
-                />
-                {timeFilter.mode !== 'all' && (
-                  <section aria-label={t('sessionManagementUi.filterByTime', { defaultValue: 'Filter by check-in time' })} className="admin-session-time-filter">
-                    <div className="admin-session-time-fields">
-                      {timeFilter.mode === 'range' ? (
-                        <>
-                          <div className="admin-session-range-field">
-                            <span className="admin-session-range-label text-slate-400">{t('sessionManagementUi.from', { defaultValue: 'From' })}</span>
-                            <AdminDateTimePicker label={t('sessionManagementUi.checkInFrom', { defaultValue: 'Check-in from (Vietnam time)' })} value={timeFilter.from} onChange={from => updateTimeFilter({ from })} />
-                          </div>
-                          <div className="admin-session-range-field">
-                            <span className="admin-session-range-label text-slate-400">{t('sessionManagementUi.to', { defaultValue: 'To' })}</span>
-                            <AdminDateTimePicker label={t('sessionManagementUi.checkInTo', { defaultValue: 'Check-in to (Vietnam time)' })} value={timeFilter.to} onChange={to => updateTimeFilter({ to })} />
-                          </div>
-                        </>
+              <section className="session-checkin-filter" aria-label={t('sessionManagementUi.filterByTime', { defaultValue: 'Filter by check-in time' })}>
+                <div className="session-checkin-grid">
+                  <div className="session-filter-field">
+                    <label className="sr-only" htmlFor="session-checkin-mode">{t('sessionManagementUi.checkInFilter', { defaultValue: 'Check-in time' })}</label>
+                    <StaffDropdown id="session-checkin-mode" value={timeFilter.mode}
+                      onChange={mode => updateTimeFilter({ mode, value: '', from: '', to: '' })}
+                      options={[
+                        ['all', t('sessionManagementUi.anyCheckIn', { defaultValue: 'Any check-in time' })],
+                        ['day', t('sessionManagementUi.byDay', { defaultValue: 'By day' })],
+                        ['month', t('sessionManagementUi.byMonth', { defaultValue: 'By month' })],
+                        ['year', t('sessionManagementUi.byYear', { defaultValue: 'By year' })],
+                        ['range', t('sessionManagementUi.dateRange', { defaultValue: 'Date & Time Range' })],
+                      ]}
+                      ariaLabel={t('sessionManagementUi.timeFilter', { defaultValue: 'Time filter mode' })}
+                      className="w-full" menuClassName="min-w-max"
+                    />
+                  </div>
+                  {timeFilter.mode === 'range' ? (
+                    <>
+                      <div className="session-filter-field session-filter-range">
+                        <label className="sr-only" htmlFor="session-checkin-from">{t('sessionManagementUi.from', { defaultValue: 'From' })}</label>
+                        <AdminDateTimePicker id="session-checkin-from" language={language}
+                          placeholder={t('sessionManagementUi.from', { defaultValue: 'From' })}
+                          label={t('sessionManagementUi.checkInFrom', { defaultValue: 'Check-in from (Vietnam time)' })}
+                          value={timeFilter.from} onChange={from => updateTimeFilter({ from })} />
+                      </div>
+                      <div className="session-filter-field session-filter-range">
+                        <label className="sr-only" htmlFor="session-checkin-to">{t('sessionManagementUi.to', { defaultValue: 'To' })}</label>
+                        <AdminDateTimePicker id="session-checkin-to" language={language}
+                          placeholder={t('sessionManagementUi.to', { defaultValue: 'To' })}
+                          label={t('sessionManagementUi.checkInTo', { defaultValue: 'Check-in to (Vietnam time)' })}
+                          value={timeFilter.to} onChange={to => updateTimeFilter({ to })} />
+                      </div>
+                    </>
+                  ) : timeFilter.mode !== 'all' && (
+                    <div className="session-filter-field session-filter-date">
+                      <label className="sr-only" htmlFor="session-checkin-value">{timeFilter.mode === 'day'
+                        ? t('sessionManagementUi.date', { defaultValue: 'Date' })
+                        : timeFilter.mode === 'month' ? t('sessionManagementUi.month', { defaultValue: 'Month' })
+                          : t('sessionManagementUi.year', { defaultValue: 'Year' })}</label>
+                      {timeFilter.mode === 'day' ? (
+                        <AdminDateTimePicker id="session-checkin-value" mode="date" language={language}
+                          panelClassName="session-date-picker-panel"
+                          label={t('sessionManagementUi.date', { defaultValue: 'Date' })}
+                          value={timeFilter.value ? `${timeFilter.value}T00:00` : ''}
+                          onChange={value => updateTimeFilter({ value: value.slice(0, 10) })} />
                       ) : (
-                        <label>
-                          <span className="sr-only">{timeFilter.mode === 'day'
-                            ? t('sessionManagementUi.date', { defaultValue: 'Date' })
-                            : timeFilter.mode === 'month'
-                              ? t('sessionManagementUi.month', { defaultValue: 'Month' })
-                              : t('sessionManagementUi.year', { defaultValue: 'Year' })}</span>
-                          <input
-                            type={timeFilter.mode === 'day' ? 'date' : timeFilter.mode === 'month' ? 'month' : 'number'}
-                            min={timeFilter.mode === 'year' ? '1000' : undefined}
-                            max={timeFilter.mode === 'year' ? '9999' : undefined}
-                            placeholder={t('sessionManagementUi.yearPlaceholder', { defaultValue: 'YYYY' })}
-                            value={timeFilter.value}
-                            onChange={event => updateTimeFilter({ value: event.target.value })}
-                            className="h-11 rounded-xl border border-white/10 bg-[#080808] px-3 text-sm text-white outline-none focus:border-yellow-300/50 [color-scheme:dark]"
-                          />
-                        </label>
+                        <input id="session-checkin-value"
+                          type={timeFilter.mode === 'month' ? 'month' : 'number'}
+                          min={timeFilter.mode === 'year' ? '1000' : undefined}
+                          max={timeFilter.mode === 'year' ? '9999' : undefined}
+                          placeholder={t('sessionManagementUi.yearPlaceholder', { defaultValue: 'YYYY' })}
+                          value={timeFilter.value} onChange={event => updateTimeFilter({ value: event.target.value })}
+                          className="h-11 w-full rounded-xl border border-white/10 bg-[#111] px-3 text-sm text-white outline-none focus:border-yellow-300/50 [color-scheme:dark]"
+                        />
                       )}
-                      <button
-                        type="button"
-                        onClick={() => updateTimeFilter({ mode: 'all', value: '', from: '', to: '' })}
-                        title={t('sessionManagementUi.clearTime', { defaultValue: 'Clear time filter' })}
-                        aria-label={t('sessionManagementUi.clearTime', { defaultValue: 'Clear time filter' })}
-                        className="inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-white/5 hover:text-white"
-                      >
-                        <X size={16} />
-                      </button>
                     </div>
-                    {invalidTimeRange && <p role="alert" className="mt-2 text-xs text-rose-300">{t('sessionManagementUi.invalidTimeRange', { defaultValue: 'End time must be on or after start time.' })}</p>}
-                  </section>
-                )}
-              </>
+                  )}
+                  {timeFilter.mode !== 'all' && <button type="button" className="session-clear-time"
+                    aria-label={t('sessionManagementUi.clearTime', { defaultValue: 'Clear time filter' })}
+                    title={t('sessionManagementUi.clearTime', { defaultValue: 'Clear time filter' })}
+                    onClick={() => updateTimeFilter({ mode: 'all', value: '', from: '', to: '' })}>
+                    <X size={15} aria-hidden="true" />
+                  </button>}
+                </div>
+                {invalidTimeRange && <p role="alert" className="sr-only">{t('sessionManagementUi.invalidTimeRange', { defaultValue: 'End time must be on or after start time.' })}</p>}
+              </section>
             )}
           </div>
         )}

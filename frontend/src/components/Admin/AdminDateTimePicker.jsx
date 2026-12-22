@@ -95,12 +95,12 @@ function Calendar({ value, onChange, label, close, mode, language, nowValue, pan
   </PopoverPanel>;
 }
 
-export default function AdminDateTimePicker({ value, onChange, label, mode, language = 'en', disabled = false, nowValue, panelClassName, min, max }) {
+export default function AdminDateTimePicker({ id, value, onChange, label, placeholder, mode, language = 'en', disabled = false, nowValue, panelClassName, min, max }) {
   return <Popover className="admin-datetime">
     {({ open, close }) => <>
-      <PopoverButton type="button" disabled={disabled} className="admin-datetime-trigger" aria-label={label}>
+      <PopoverButton id={id} type="button" disabled={disabled} className="admin-datetime-trigger" aria-label={label}>
         <CalendarDays size={18} aria-hidden="true" />
-        <span>{mode === 'time' ? (value ? format(new Date(value), 'HH:mm') : language === 'vi' ? 'Ch\u1ecdn gi\u1edd' : 'Choose time') : (value ? format(new Date(value), 'dd MMM yyyy', { locale: language === 'vi' ? vi : enUS }) : language === 'vi' ? 'Ch\u1ecdn ng\u00e0y' : 'Choose date')}{!mode && <small>{value ? format(new Date(value), 'HH:mm') : 'Choose time'}</small>}</span>
+        <span>{!value && placeholder ? placeholder : mode === 'time' ? (value ? format(new Date(value), 'HH:mm') : language === 'vi' ? 'Ch\u1ecdn gi\u1edd' : 'Choose time') : (value ? format(new Date(value), 'dd MMM yyyy', { locale: language === 'vi' ? vi : enUS }) : language === 'vi' ? 'Ch\u1ecdn ng\u00e0y' : 'Choose date')}{!mode && (value || !placeholder) && <small>{value ? format(new Date(value), 'HH:mm') : language === 'vi' ? 'Ch\u1ecdn gi\u1edd' : 'Choose time'}</small>}</span>
       </PopoverButton>
       {open && <Calendar value={value} onChange={onChange} label={label} close={close} mode={mode} language={language} nowValue={nowValue} panelClassName={panelClassName} min={min} max={max} />}
     </>}

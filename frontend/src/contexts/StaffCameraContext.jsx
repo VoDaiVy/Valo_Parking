@@ -125,30 +125,15 @@ export function StaffCameraProvider({ children }) {
 
   const updateLotScanResults = useCallback((results, floorId) => {
     if (!floorId || !Array.isArray(results)) return;
-    setLotFloorAiStatusesMap((prev) => {
-      const currentPlates = new Set(
-        results
-          .filter((r) => r.occupied && (r.plate || r.detectedPlate))
-          .map((r) => (r.plate || r.detectedPlate).replace(/[^A-Z0-9]/gi, '').toUpperCase())
-      );
-
-      const updated = {};
-      Object.entries(prev).forEach(([fId, fSlots]) => {
-        if (fId === floorId) return;
-        updated[fId] = fSlots.filter((s) => {
-          const p = (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-          return !p || !currentPlates.has(p);
-        });
-      });
-      updated[floorId] = results;
-      return updated;
-    });
+    setLotFloorAiStatusesMap(prev => ({ ...prev, [floorId]: results.map(row => ({ ...row, floorId })) }));
   }, []);
 
-  const clearLotScanSlot = useCallback((targetCodesSet, targetPlateUpper) => {
+  const clearLotScanSlot = useCallback((targetCodesSet, targetPlateUpper, floorId) => {
+    if (!floorId) return;
     setLotFloorAiStatusesMap((prev) => {
       const updated = {};
       Object.entries(prev).forEach(([fId, slots]) => {
+        if (fId !== String(floorId?._id || floorId)) { updated[fId] = slots; return; }
         updated[fId] = slots.filter((s) => {
           const sCode = String(s.slotCode || '').trim().toUpperCase();
           const sPlate = String(s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
@@ -161,8 +146,13 @@ export function StaffCameraProvider({ children }) {
     });
   }, []);
 
-  const resetLotScanResults = useCallback(() => {
-    setLotFloorAiStatusesMap({});
+  const resetLotScanResults = useCallback((floorId = null) => {
+    setLotFloorAiStatusesMap(prev => {
+      if (!floorId) return {};
+      const next = { ...prev };
+      delete next[String(floorId?._id || floorId)];
+      return next;
+    });
   }, []);
 
   const streamsRef = useRef({ entry: null, exit: null });
