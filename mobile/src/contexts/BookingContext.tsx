@@ -278,6 +278,10 @@ export const BookingProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     const bookingHandler = (payload: unknown) => {
       const event = payload as BookingChangedEvent;
+      if (event.serviceRequestId || event.serviceStatus) {
+        void fetchBookings();
+        return;
+      }
       setBookings((current) =>
         current.map((booking) => {
           if (booking._id !== event.bookingId) return booking;
@@ -302,7 +306,7 @@ export const BookingProvider = ({ children }: { children: ReactNode }) => {
       socket.off('booking:changed', bookingHandler);
       socket.off('slot:status_changed', slotHandler);
     };
-  }, [socket, updateSlotStatus]);
+  }, [socket, updateSlotStatus, fetchBookings]);
 
   const value = useMemo<BookingContextValue>(
     () => ({

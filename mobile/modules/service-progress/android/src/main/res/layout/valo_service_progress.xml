@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent" android:layout_height="wrap_content"
+  android:orientation="vertical" android:padding="12dp" android:background="#15171A">
+  <TextView android:id="@+id/valo_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#F5F5F5" android:textSize="15sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
+  <TextView android:id="@+id/valo_vehicle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:textColor="#D4D4D4" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
+  <TextView android:id="@+id/valo_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:textColor="#E2BA4B" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
+  <ProgressBar android:id="@+id/valo_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="8dp" android:layout_marginTop="10dp" android:progressTint="#E2BA4B" android:progressBackgroundTint="#404040" />
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="6dp">
+    <TextView android:id="@+id/valo_step_requested" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textColor="#D4D4D4" android:textSize="11sp" />
+    <TextView android:id="@+id/valo_step_working" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textColor="#E2BA4B" android:textSize="11sp" android:gravity="center" />
+    <TextView android:id="@+id/valo_step_done" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textColor="#D4D4D4" android:textSize="11sp" android:gravity="end" />
+  </LinearLayout>
+</LinearLayout>

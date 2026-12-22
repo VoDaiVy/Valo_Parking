@@ -165,6 +165,11 @@ const normalizeServices = (value: unknown): BookingServiceItem[] => {
       name,
       price: firstNumber(service, ['price']),
       timeCost: firstNumber(service, ['timeCost', 'durationMinutes', 'estimatedTimeMinutes'], 0) || undefined,
+      status: firstString(service, ['status'], 'pending'),
+      startedAt: firstString(service, ['startedAt']) || undefined,
+      processedAt: firstString(service, ['processedAt']) || undefined,
+      estimatedCompletionAt: firstString(service, ['estimatedCompletionAt']) || undefined,
+      completedAt: firstString(service, ['completedAt']) || undefined,
     }];
   });
 };
@@ -258,7 +263,11 @@ class BookingService {
   }
 
   updateServiceRequest(id: string, payload: FormData | { action: string; reason?: string }) {
-    return apiClient.patch<APIResponse<ServiceRequest>>(`/bookings/service-requests/${id}`, payload);
+    return apiClient.patch<APIResponse<ServiceRequest>>(
+      `/bookings/service-requests/${id}`,
+      payload,
+      payload instanceof FormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined,
+    );
   }
 
   getCancellationQuote(bookingId: string) {

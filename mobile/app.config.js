@@ -25,6 +25,7 @@ module.exports = ({ config }) => {
     },
     plugins: [
       ...(config.plugins || []),
+      './plugins/withServiceProgress',
       ...(allowDevelopmentHttp ? [withDevelopmentHttp] : []),
       ...(iosClientId
         ? [[
