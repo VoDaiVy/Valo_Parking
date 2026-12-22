@@ -37,6 +37,7 @@ export function useParkingMonitorSource({
   mode,
   autoScan,
   busyRef,
+  capturePreview,
   onCommand,
 }) {
   const [publisherId] = useState(() => getTabPublisherId());
@@ -51,8 +52,8 @@ export function useParkingMonitorSource({
   const [command, setCommand] = useState(null);
   const latest = useRef(null);
   useEffect(() => {
-    latest.current = { mode, autoScan, onCommand };
-  }, [mode, autoScan, onCommand]);
+    latest.current = { mode, autoScan, capturePreview, onCommand };
+  }, [mode, autoScan, capturePreview, onCommand]);
   const lease = useRef(null);
   const delivered = useRef(null);
   const beatRef = useRef(null);
@@ -73,6 +74,10 @@ export function useParkingMonitorSource({
         const running = streamRef.current
           ?.getVideoTracks()
           .some((track) => track.readyState === "live");
+        const previewImage =
+          running && !busyRef.current && typeof latest.current?.capturePreview === "function"
+            ? latest.current.capturePreview()
+            : null;
         const data = await parkingMonitorRequest("/sources/heartbeat", {
           floorId,
           sourceId: publisherId,
@@ -81,6 +86,7 @@ export function useParkingMonitorSource({
           autoScan: latest.current.autoScan,
           busy: busyRef.current,
           ...(forceClaim ? { forceClaim: true } : {}),
+          ...(previewImage ? { previewImage } : {}),
         });
         if (disposed) return { ok: false, disabled: false, sourceId: publisherId };
         lease.current = running && data.mode === "monitor" ? floorId : null;

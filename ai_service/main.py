@@ -2567,6 +2567,29 @@ async def scan_parking_slots(request: ScanSlotsRequest):
                 tag = f" [ENCROACH from {res['primarySlot']}]" if res.get('occupiedByOverlap') else ""
                 print(f"[ALPR Engine] >>> Slot {sc} OCCUPIED: Plate={res['plate']}, Conf={res['confidence']:.2f}{tag}")
 
+        readable_count = sum(1 for r in results if r.get('occupied') and r.get('plate'))
+        unreadable_count = sum(1 for r in results if r.get('occupied') and not r.get('plate'))
+        if readable_count == 0 and unreadable_count >= 3 and parking_slots_model is not None:
+            det_slot_count = len(physical_slots) if physical_slots else 0
+            if det_slot_count < 4:
+                try:
+                    check_res = parking_slots_model(img, conf=0.15, verbose=False)[0]
+                    det_slot_count = len(check_res.boxes) if check_res.boxes is not None else 0
+                except Exception:
+                    det_slot_count = 4
+            if det_slot_count < 4:
+                with _scan_cache_lock:
+                    _scan_cache.clear()
+                reason = "Camera angle is misaligned or facing room space instead of the parking lot! Please point camera at the parking floor."
+                print(f"[ALPR Engine] ⚠️ Camera Misaligned (unreadable={unreadable_count}, yolo_slots={det_slot_count}): {reason}")
+                return {
+                    "success": True,
+                    "isParkingLotScene": False,
+                    "invalidReason": reason,
+                    "totalSlots": len(request.slots),
+                    "slots": []
+                }
+
         # Dọn cache hết hạn
         with _scan_cache_lock:
             expired_keys = [k for k, v in _scan_cache.items() if now - v['timestamp'] > CACHE_TTL_SECONDS * 3]

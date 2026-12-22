@@ -522,6 +522,7 @@ export default function SlotCameraMonitorModal({
   });
 
   const videoRef = useRef(null);
+  const remoteImgRef = useRef(null);
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const modalRootRef = useRef(null);
@@ -1140,9 +1141,37 @@ export default function SlotCameraMonitorModal({
     unauthPendingCountRef.current.clear();
     pendingManualScanRef.current = null;
   }, [activeFloor?._id]);
+  const capturePreviewFrame = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return null;
+    try {
+      const MAX_W = 640;
+      const MAX_H = 360;
+      const swapDims = cameraRotation === 90 || cameraRotation === 270;
+      const srcW = swapDims ? video.videoHeight : video.videoWidth;
+      const srcH = swapDims ? video.videoWidth : video.videoHeight;
+      const scale = Math.min(1, MAX_W / srcW, MAX_H / srcH);
+      const outW = Math.max(1, Math.round(video.videoWidth * scale));
+      const outH = Math.max(1, Math.round(video.videoHeight * scale));
+      const offscreen = document.createElement('canvas');
+      renderOrientedCanvas(
+        offscreen,
+        video,
+        { sx: 0, sy: 0, sw: video.videoWidth, sh: video.videoHeight },
+        outW,
+        outH,
+        cameraRotation
+      );
+      return offscreen.toDataURL('image/jpeg', 0.55);
+    } catch {
+      return null;
+    }
+  }, [cameraRotation]);
+
   const remoteScanRef = useRef(null);
-  const monitorSource = useParkingMonitorSource({ floorId: activeFloor?._id, active: cameraActive,
+  const monitorSource = useParkingMonitorSource({ floorId: activeFloor?._id, active: cameraActive && !remoteViewMode,
     streamRef, mode, autoScan: autoScanEnabled, busyRef: scanBusyRef,
+    capturePreview: capturePreviewFrame,
     onCommand: command => remoteScanRef.current?.(command) });
   const monitorSourceReadyRef = useRef(false);
   useEffect(() => {
@@ -1904,20 +1933,31 @@ export default function SlotCameraMonitorModal({
       });
   }, [slotRois, activeZoneFilter, activeStatusFilter, resolveSlotStatus]);
 
-  // Precise Video Render Rect to eliminate letterboxing distortions
+  // Precise Video Render Rect to eliminate letterboxing distortions (supports both local video and remote Staff snapshot)
   const getVideoRenderRect = useCallback(() => {
-    const video = videoRef.current;
     const container = containerRef.current;
-    if (!video || !video.videoWidth || !video.videoHeight || !container) {
-      const w = container ? container.clientWidth : 1;
-      const h = container ? container.clientHeight : 1;
-      return { x: 0, y: 0, width: w, height: h };
-    }
+    if (!container) return { x: 0, y: 0, width: 1, height: 1 };
     const cw = container.clientWidth;
     const ch = container.clientHeight;
-    const swapDims = cameraRotation === 90 || cameraRotation === 270;
-    const vw = swapDims ? video.videoHeight : video.videoWidth;
-    const vh = swapDims ? video.videoWidth : video.videoHeight;
+    let vw = 0;
+    let vh = 0;
+    if (remoteViewMode) {
+      const img = remoteImgRef.current;
+      if (img && img.naturalWidth && img.naturalHeight) {
+        vw = img.naturalWidth;
+        vh = img.naturalHeight;
+      }
+    } else {
+      const video = videoRef.current;
+      if (video && video.videoWidth && video.videoHeight) {
+        const swapDims = cameraRotation === 90 || cameraRotation === 270;
+        vw = swapDims ? video.videoHeight : video.videoWidth;
+        vh = swapDims ? video.videoWidth : video.videoHeight;
+      }
+    }
+    if (!vw || !vh) {
+      return { x: 0, y: 0, width: cw || 1, height: ch || 1 };
+    }
     const videoRatio = vw / vh;
     const containerRatio = cw / ch;
 
@@ -1934,7 +1974,7 @@ export default function SlotCameraMonitorModal({
       offsetY = (ch - renderH) / 2;
     }
     return { x: offsetX, y: offsetY, width: renderW, height: renderH };
-  }, [cameraRotation]);
+  }, [cameraRotation, remoteViewMode]);
 
   const videoStyle = useMemo(() => {
     const vr = getVideoRenderRect();
@@ -2337,7 +2377,7 @@ export default function SlotCameraMonitorModal({
       if (ro) ro.disconnect();
       if (animId) cancelAnimationFrame(animId);
     };
-  }, [isOpen, mode, activeCornerIndex, activeHandleIndex, drawOverlay]);
+  }, [isOpen, mode, activeCornerIndex, activeHandleIndex, drawOverlay, remoteViewMode, remoteFeed.image]);
 
   // Interactive Dragging on Calibrate & Selecting Slots
   const handleMouseDown = (e) => {
@@ -2486,15 +2526,17 @@ export default function SlotCameraMonitorModal({
                 <Sparkles size={13} />
                 <span>Live Monitor</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setMode('calibrate')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition flex items-center gap-1.5 ${mode === 'calibrate' ? 'bg-amber-400 text-black shadow-md' : 'text-gray-400 hover:text-white'
-                  }`}
-              >
-                <Sliders size={13} />
-                <span>Calibrate Floor</span>
-              </button>
+              {!remoteViewMode && (
+                <button
+                  type="button"
+                  onClick={() => setMode('calibrate')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition flex items-center gap-1.5 ${mode === 'calibrate' ? 'bg-amber-400 text-black shadow-md' : 'text-gray-400 hover:text-white'
+                    }`}
+                >
+                  <Sliders size={13} />
+                  <span>Calibrate Floor</span>
+                </button>
+              )}
             </div>
 
             <button
@@ -2930,22 +2972,30 @@ export default function SlotCameraMonitorModal({
             {remoteViewMode ? (
               <div className="relative w-full h-full flex items-center justify-center bg-[#0a0c12]">
                 {remoteFeed.image ? (
-                  <img
-                    src={remoteFeed.image}
-                    alt="Staff Remote Camera Feed"
-                    className="w-full h-full object-contain"
-                  />
+                  <>
+                    <img
+                      ref={remoteImgRef}
+                      src={remoteFeed.image}
+                      alt="Staff Remote Camera Feed"
+                      onLoad={() => drawOverlay()}
+                      className="w-full h-full object-contain"
+                    />
+                    <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-10" />
+                  </>
                 ) : (
                   <div className="text-center p-6 space-y-2 max-w-sm">
                     <Camera size={32} className="mx-auto text-cyan-400/70" />
-                    <p className="text-sm font-bold text-white">No Remote Snapshot Yet</p>
+                    <p className="text-sm font-bold text-white">Waiting for Staff Camera Feed</p>
                     <p className="text-xs text-gray-400">
-                      Staff computer has camera status <strong className="text-cyan-300">{remoteFeed.status}</strong>. Click <strong>Trigger Staff Scan</strong> to capture and scan from the Staff workstation camera.
+                      Staff computer has camera status <strong className="text-cyan-300 uppercase">{remoteFeed.status}</strong>. Enable <strong>Lot ON</strong> on the Staff workstation or click <strong>Trigger Staff Scan</strong> to stream &amp; analyze.
                     </p>
                   </div>
                 )}
                 <div className="absolute bottom-3 right-3 z-20 flex items-center gap-2 bg-black/85 px-3 py-1.5 rounded-xl border border-cyan-500/30 text-[11px] text-cyan-200">
                   <span>Staff Cam: <strong className="uppercase">{remoteFeed.status}</strong></span>
+                  {activeFloor?.cameraCalibration?.cameraLabel && (
+                    <span className="text-gray-300 font-mono truncate max-w-[160px]">• {activeFloor.cameraCalibration.cameraLabel}</span>
+                  )}
                   {remoteFeed.lastScanAt && (
                     <span className="text-gray-400 font-mono">• {new Date(remoteFeed.lastScanAt).toLocaleTimeString()}</span>
                   )}
