@@ -17,11 +17,16 @@ const staffSuggestions = ['Which vehicles are currently parked?', 'Find recent b
 
 export default function ValoAICopilot({ contentRef }) {
   const userRole = getRole();
+  const isAdmin = userRole === 'admin';
   const suggestions = userRole === 'admin' ? englishSuggestions : userRole === 'staff' ? staffSuggestions : adminSuggestions;
   const navigate = useNavigate();
   const socket = useContext(SocketContext);
-  const { position, setPosition, mascotRef, visible, clampPosition, persistPosition } = useMascotPosition(contentRef);
+  const { position, setPosition, mascotRef, visible, clampPosition, persistPosition } = useMascotPosition(contentRef, {
+    snapToCorners: isAdmin,
+    storageKey: isAdmin ? 'valo-ai-admin-position-v1' : 'valo-ai-position-v1',
+  });
   const [dragging, setDragging] = useState(false);
+  const [snapping, setSnapping] = useState(false);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('chat');
   const [messages, setMessages] = useState([]);
@@ -44,12 +49,12 @@ export default function ValoAICopilot({ contentRef }) {
   const bulkReadInFlight = useRef(false);
   const [filter, setFilter] = useState('all');
   const currentFilter = useRef(filter);
-  currentFilter.current = filter;
   const [selected, setSelected] = useState(null);
   const [preview, setPreview] = useState(null);
   const drag = useRef(null);
   const dragged = useRef(false);
   const previewTimer = useRef(null);
+  const snappingTimer = useRef(null);
   const seenNotificationIds = useRef(null);
   const bottomRef = useRef(null);
 
@@ -108,10 +113,14 @@ export default function ValoAICopilot({ contentRef }) {
     return () => { socket.off('ai:notification', onNotice); clearTimeout(previewTimer.current); };
   }, [socket, refresh]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages, busy]);
+  useEffect(() => { currentFilter.current = filter; }, [filter]);
+  useEffect(() => () => clearTimeout(snappingTimer.current), []);
 
   const onPointerDown = (event) => {
     if (event.button !== undefined && event.button !== 0) return;
     drag.current = { x: event.clientX, y: event.clientY, position };
+    clearTimeout(snappingTimer.current);
+    setSnapping(false);
     dragged.current = false;
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -123,7 +132,11 @@ export default function ValoAICopilot({ contentRef }) {
     if (dragged.current) { const next = clampPosition({ x: drag.current.position.x + dx, y: drag.current.position.y + dy }); drag.current.latest = next; setPosition(next); setDragging(true); }
   };
   const onPointerUp = () => {
-    if (drag.current && dragged.current) setPosition(persistPosition(drag.current.latest || position));
+    if (drag.current && dragged.current) {
+      if (isAdmin) setSnapping(true);
+      setPosition(persistPosition(drag.current.latest || position));
+      if (isAdmin) snappingTimer.current = setTimeout(() => setSnapping(false), 260);
+    }
     drag.current = null;
     setDragging(false);
     if (dragged.current) setTimeout(() => { dragged.current = false; }, 0);
@@ -259,7 +272,7 @@ export default function ValoAICopilot({ contentRef }) {
     markRead={markRead} readingIds={readingIds}
     markAllRead={markAllRead} markingAllRead={markingAllRead}
     notificationLoading={notificationLoading} hasMore={hasMore} loadMore={() => refresh(filter, notificationPage.current + 1, true)}
-    dragging={dragging} userRole={userRole}
+    dragging={dragging} snapping={snapping} userRole={userRole}
   />;
 }
 

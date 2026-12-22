@@ -1,7 +1,8 @@
 .valo-ai-anchor { position: fixed; z-index: 85; width: 92px; height: 100px; touch-action: none; user-select: none; }
+.valo-ai-anchor.is-snapping { transition: left .24s cubic-bezier(.2,.8,.2,1), top .24s cubic-bezier(.2,.8,.2,1); }
 /* Lower only on these Admin workspaces; exclude Vehicles (including 3D Models/previews), Parking Lots/maps, and other roles. */
 body[data-valo-typography="admin"]:has(:is(.admin-account-management, .admin-services, .admin-session-management, .admin-vip-memberships, .admin-ticket-packages, .admin-policy-consistency, .admin-voucher-consistency, .admin-revenue-analytics, .admin-notification-page, .admin-profile)) .valo-ai-anchor { z-index: 30; }
-body[data-valo-typography="admin"]:has(:is(.admin-account-management, .admin-services, .admin-session-management, .admin-vip-memberships, .admin-ticket-packages, .admin-policy-consistency, .admin-voucher-consistency, .admin-revenue-analytics, .admin-notification-page, .admin-profile)) .admin-ai-panel { z-index: 31; }
+body[data-valo-typography="admin"]:has(:is(.admin-account-management, .admin-services, .admin-session-management, .admin-vip-memberships, .admin-ticket-packages, .admin-policy-consistency, .admin-voucher-consistency, .admin-revenue-analytics, .admin-notification-page, .admin-profile)) .admin-ai-panel:not(.is-open) { z-index: 31; }
 .valo-ai-trigger { position: relative; width: 92px; height: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0; border: 0; background: transparent; cursor: grab; perspective: 480px; transform-style: preserve-3d; }
 .valo-ai-trigger:active { cursor: grabbing; }
 .valo-ai-car { position: relative; z-index: 2; display: block; transform-style: preserve-3d; filter: drop-shadow(0 7px 5px rgba(31, 16, 0, .38)); transition: transform .28s cubic-bezier(.2,.8,.2,1), filter .28s; }
@@ -20,6 +21,7 @@ body[data-valo-typography="admin"]:has(:is(.admin-account-management, .admin-ser
 .valo-ai-preview small { display: block; margin-top: 5px; color: #ad750b; font-weight: 700; }
 .valo-ai-panel { position: fixed; z-index: 90; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #ecc458; border-radius: 22px; background: #fcfcfd; color: #252936; box-shadow: 0 19px 55px rgba(0,0,0,.36), 0 0 0 2px rgba(255,205,75,.12); opacity: 0; pointer-events: none; transform: translateY(12px) scale(.88); transition: opacity .22s ease, transform .22s cubic-bezier(.2,.8,.2,1); font-family: Montserrat, sans-serif; font-size: 12px; font-weight: 400; line-height: 1.5; }
 .valo-ai-panel.is-open { opacity: 1; pointer-events: auto; transform: translateY(0) scale(1); }
+body[data-valo-typography="admin"] .admin-ai-panel.is-open { z-index: 2147483000; }
 .valo-ai-panel button, .valo-ai-panel input, .valo-ai-panel textarea { font-family: inherit; }
 .valo-ai-panel button { cursor: pointer; }
 .valo-ai-panel button:disabled { opacity: .5; cursor: not-allowed; }
@@ -140,7 +142,7 @@ body[data-valo-typography="admin"]:has(:is(.admin-account-management, .admin-ser
 @keyframes valo-message-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes valo-dot { 50% { transform: translateY(-3px); opacity: .5; } }
 @media (max-width: 639px) { .valo-ai-panel { border-radius: 19px; }.valo-ai-message-stack { max-width: 83%; }.valo-ai-preview { width: min(245px, calc(100vw - 28px)); } }
-@media (prefers-reduced-motion: reduce) { .valo-ai-car svg, .valo-ai-trigger.has-notification .valo-ai-car, .valo-ai-trigger.is-thinking .valo-ai-platform, .valo-ai-badge, .valo-ai-message-row, .valo-ai-thinking i { animation: none; }.valo-ai-panel, .valo-ai-car { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .valo-ai-car svg, .valo-ai-trigger.has-notification .valo-ai-car, .valo-ai-trigger.is-thinking .valo-ai-platform, .valo-ai-badge, .valo-ai-message-row, .valo-ai-thinking i { animation: none; }.valo-ai-panel, .valo-ai-car, .valo-ai-anchor.is-snapping { transition: none; } }
 /* Admin inherits the exact Staff presentation; only Admin-specific content/actions need adapters. */
 .admin-ai-panel .valo-ai-welcome > span { flex: none; }
 .admin-ai-panel .admin-ai-record-links { margin: 7px 0 0; padding-left: 19px; overflow-wrap: anywhere; }
