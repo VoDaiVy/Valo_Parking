@@ -106,6 +106,11 @@ export default function GateControl() {
 
   const scheduleClearGateLane = useCallback((gateKey) => {
     const norm = String(gateKey || 'ENTRY_1').toUpperCase();
+    const gateNow = gatesStateRef.current?.[norm];
+    // Tuyệt đối không xóa thông tin làn khi barrier vẫn đang mở
+    if (gateNow?.open || gateNow?.holdOpen) {
+      return;
+    }
     if (kioskReturnedReadyRef.current[norm] && barrierClosedReadyRef.current[norm]) {
       if (pendingClearTimersRef.current[norm]) {
         clearTimeout(pendingClearTimersRef.current[norm]);
@@ -114,11 +119,14 @@ export default function GateControl() {
       clearGateLaneRef.current?.(norm);
       return;
     }
+    if (!barrierClosedReadyRef.current[norm]) return;
     if (pendingClearTimersRef.current[norm]) return;
     pendingClearTimersRef.current[norm] = setTimeout(() => {
       delete pendingClearTimersRef.current[norm];
+      const latestGate = gatesStateRef.current?.[norm];
+      if (latestGate?.open || latestGate?.holdOpen) return;
       clearGateLaneRef.current?.(norm);
-    }, 2500);
+    }, 5000);
   }, []);
 
   // ─── 1. FETCH STATUS VÀ SOCKET LẮNG NGHE ───
@@ -667,6 +675,10 @@ export default function GateControl() {
       }),
       onForegroundToggle: async (enable) => {
         if (enable) {
+          setAutoScanDual(true);
+          try {
+            localStorage.setItem('valo_auto_scan', 'true');
+          } catch {}
           await startCamera('entry', entryDeviceId);
           await startCamera('exit', exitDeviceId);
         } else {
@@ -680,11 +692,21 @@ export default function GateControl() {
           if (exitVideoRef.current) exitVideoRef.current.srcObject = null;
           setEntryCameraActive(false);
           setExitCameraActive(false);
-          staffCamera?.stopAllCameras?.();
+          staffCamera?.stopGateCameras?.();
         }
       },
     });
   }, [staffCamera, entryDeviceId, exitDeviceId, leftRole, rightRole, startCamera]);
+
+  useEffect(() => {
+    const onAutoScanEvent = (e) => {
+      if (typeof e?.detail?.enabled === 'boolean') {
+        setAutoScanDual(e.detail.enabled);
+      }
+    };
+    window.addEventListener('valo:gate_auto_scan_changed', onAutoScanEvent);
+    return () => window.removeEventListener('valo:gate_auto_scan_changed', onAutoScanEvent);
+  }, []);
 
   useEffect(() => {
     const claimed = staffCamera?.claimFromBackground?.();
@@ -1072,22 +1094,24 @@ export default function GateControl() {
     const timer = setInterval(() => {
       const now = Date.now();
       const tasks = [];
+      const { leftCtrl: lc, rightCtrl: rc } = latestControllersRef.current;
 
       const entryVideo = entryVideoRef.current;
       const currentGatesState = gatesStateRef.current || {};
       const isLeftBarrierOpen = Boolean(currentGatesState.ENTRY_1?.open || currentGatesState.ENTRY_1?.holdOpen);
-      const entryCooldown = leftCtrl.plate ? 3000 : 1200;
+      const entryCooldown = lc?.plate ? 3000 : 1200;
       if (
         !isLeftBarrierOpen &&
+        !lc?.justCompletedPlateRef?.current &&
         entryVideo &&
         entryVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-        !leftCtrl.scanLockRef.current &&
+        !lc?.scanLockRef?.current &&
         now - lastAutoEntryAtRef.current >= entryCooldown
       ) {
         const sig = computeLaneFrameSignature(entryVideo, 'entry', cameraConfigRef.current);
         const motionChanged = !entryMotionSigRef.current || hasLaneMotionChanged(entryMotionSigRef.current, sig);
         // Nếu đã có biển số: chỉ quét lại khi khung hình thay đổi (để phát hiện xe rời đi và tự reset), không spam khi xe đứng yên
-        if (motionChanged || !leftCtrl.plate) {
+        if (motionChanged || !lc?.plate) {
           entryMotionSigRef.current = sig;
           lastAutoEntryAtRef.current = now;
           tasks.push(handleScanBothRef.current.left?.(true));
@@ -1096,17 +1120,18 @@ export default function GateControl() {
 
       const exitVideo = exitVideoRef.current;
       const isRightBarrierOpen = Boolean(currentGatesState.EXIT_1?.open || currentGatesState.EXIT_1?.holdOpen);
-      const exitCooldown = rightCtrl.plate ? 3000 : 1200;
+      const exitCooldown = rc?.plate ? 3000 : 1200;
       if (
         !isRightBarrierOpen &&
+        !rc?.justCompletedPlateRef?.current &&
         exitVideo &&
         exitVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-        !rightCtrl.scanLockRef.current &&
+        !rc?.scanLockRef?.current &&
         now - lastAutoExitAtRef.current >= exitCooldown
       ) {
         const sig = computeLaneFrameSignature(exitVideo, 'exit', cameraConfigRef.current);
         const motionChanged = !exitMotionSigRef.current || hasLaneMotionChanged(exitMotionSigRef.current, sig);
-        if (motionChanged || !rightCtrl.plate) {
+        if (motionChanged || !rc?.plate) {
           exitMotionSigRef.current = sig;
           lastAutoExitAtRef.current = now;
           tasks.push(handleScanBothRef.current.right?.(true));
@@ -1119,7 +1144,7 @@ export default function GateControl() {
     }, 800);
 
     return () => clearInterval(timer);
-  }, [autoScanDual, leftCtrl, rightCtrl, staffCamera]);
+  }, [autoScanDual]);
 
   // Read query parameters from URL (e.g. from Realtime Gate Spotlight Modal)
   const [searchParams] = useSearchParams();
@@ -1495,6 +1520,12 @@ export default function GateControl() {
               type="button"
               onClick={() => {
                 const next = !autoScanDual;
+                if (next) {
+                  entryMotionSigRef.current = null;
+                  exitMotionSigRef.current = null;
+                  lastAutoEntryAtRef.current = 0;
+                  lastAutoExitAtRef.current = 0;
+                }
                 setAutoScanDual(next);
                 localStorage.setItem('valo_auto_scan', String(next));
                 if (socket) {

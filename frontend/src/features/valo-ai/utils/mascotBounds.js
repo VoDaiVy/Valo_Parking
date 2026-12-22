@@ -19,6 +19,21 @@ export function clampMascot(position, bounds) {
   };
 }
 
+export function nearestMascotCorner(position, bounds) {
+  const current = clampMascot(position, bounds);
+  const corners = [
+    { x: bounds.minX, y: bounds.minY },
+    { x: bounds.maxX, y: bounds.minY },
+    { x: bounds.minX, y: bounds.maxY },
+    { x: bounds.maxX, y: bounds.maxY },
+  ];
+  return corners.reduce((nearest, corner) => {
+    const distance = (corner.x - current.x) ** 2 + (corner.y - current.y) ** 2;
+    const nearestDistance = (nearest.x - current.x) ** 2 + (nearest.y - current.y) ** 2;
+    return distance < nearestDistance ? corner : nearest;
+  });
+}
+
 export function measureMascotBounds(content, mascot, viewportWindow = window) {
   if (!content || !mascot) return null;
   const visual = viewportWindow.visualViewport;

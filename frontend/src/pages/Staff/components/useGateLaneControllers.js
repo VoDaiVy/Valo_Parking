@@ -55,6 +55,7 @@ export function useEntryLaneController({
   const entrySyncRef = useRef(null);
   const syncedHoldRef = useRef(null);
   const lastScannedPlateRef = useRef('');
+  const justCompletedPlateRef = useRef('');
   const emptyFramesCountRef = useRef(0);
 
   const setOtherSelectedSlotKey = useCallback((key) => {
@@ -81,6 +82,7 @@ export function useEntryLaneController({
     setIsScanning(false);
     emptyFramesCountRef.current = 0;
     lastScannedPlateRef.current = '';
+    justCompletedPlateRef.current = '';
     lastVerifiedPlateRef.current = '';
     toast.dismiss(`entry-verify-${gate}`);
     toast.dismiss(`gate-scan-${gate}`);
@@ -293,14 +295,14 @@ export function useEntryLaneController({
       setIsScanning(true);
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
+        const timeoutId = setTimeout(() => controller.abort(), 20000);
         const scanRes = await fetch(`${API_BASE}/ai/scan-plate`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${localStorage.getItem('accessToken')}`,
           },
-          body: JSON.stringify({ image: imageToScan, lane: cameraLane, gate }),
+          body: JSON.stringify({ image: imageToScan, lane: cameraLane, gate, autoScan: isAuto }),
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
@@ -332,6 +334,12 @@ export function useEntryLaneController({
         }
 
         emptyFramesCountRef.current = 0;
+
+        // Nếu xe vừa hoàn tất check-out và chưa rời khỏi cổng (barrier chưa đóng) -> bỏ qua không quét lại để tránh báo chưa check-in
+        if (isAuto && justCompletedPlateRef.current && detectedPlate === justCompletedPlateRef.current) {
+          return;
+        }
+        justCompletedPlateRef.current = '';
 
         // Nếu xe vẫn là xe cũ đang đứng ở cổng và input đã có biển số -> Bỏ qua không spam thông báo
         if (isAuto && plateRef.current && normalizeLicensePlate(plateRef.current) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
@@ -689,6 +697,7 @@ export function useEntryLaneController({
     dismissSameOwnerBooking,
     setDismissSameOwnerBooking,
     scanLockRef,
+    justCompletedPlateRef,
     fetchFloorSlotOptions,
     verifyPlate,
     applySyncedEntry,
@@ -725,6 +734,7 @@ export function useExitLaneController({
   const snapshotRef = useRef(snapshot);
   const plateRef = useRef(plate);
   const lastScannedPlateRef = useRef('');
+  const justCompletedPlateRef = useRef('');
   const emptyFramesCountRef = useRef(0);
   const isAutoSettingPlateRef = useRef(false);
 
@@ -745,6 +755,7 @@ export function useExitLaneController({
     setIsScanning(false);
     emptyFramesCountRef.current = 0;
     lastScannedPlateRef.current = '';
+    justCompletedPlateRef.current = '';
     toast.dismiss(`exit-lookup-${gate}`);
     toast.dismiss(`gate-scan-${gate}`);
     toast.dismiss(`remote-detect-${gate}`);
@@ -883,11 +894,11 @@ export function useExitLaneController({
       setIsScanning(true);
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
+        const timeoutId = setTimeout(() => controller.abort(), 20000);
         const scanRes = await fetch(`${API_BASE}/ai/scan-plate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: imageToScan, lane: cameraLane, gate }),
+          body: JSON.stringify({ image: imageToScan, lane: cameraLane, gate, autoScan: isAuto }),
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
@@ -918,6 +929,12 @@ export function useExitLaneController({
         }
 
         emptyFramesCountRef.current = 0;
+
+        // Nếu xe vừa hoàn tất check-out và chưa rời khỏi cổng (barrier chưa đóng) -> bỏ qua không quét lại để tránh báo chưa check-in
+        if (isAuto && justCompletedPlateRef.current && detectedPlate === justCompletedPlateRef.current) {
+          return;
+        }
+        justCompletedPlateRef.current = '';
 
         // Nếu xe vẫn là xe cũ đang đứng ở cổng và input đã có biển số -> Bỏ qua không spam thông báo
         if (isAuto && plateRef.current && normalizeLicensePlate(plateRef.current) === detectedPlate && detectedPlate === lastScannedPlateRef.current) {
@@ -1060,12 +1077,15 @@ export function useExitLaneController({
           } catch { /* Socket delivery remains available if BroadcastChannel fails. */ }
         }
 
-        setPlate('');
-        setInvoiceData(null);
-        setStatusInfo(null);
-        setSnapshot(null);
-        setCashReceivedAmount('');
-        setDepositChangeToWallet(false);
+        // Giữ nguyên thông tin xe & trạng thái chờ xe qua barrier, KHÔNG xóa trắng ngay để tránh Auto-Scan quét lại báo chưa check-in
+        justCompletedPlateRef.current = normalizeLicensePlate(inv.session.licensePlate);
+        lastScannedPlateRef.current = justCompletedPlateRef.current;
+        setStatusInfo({
+          type: 'success',
+          text: keepPausedChoice
+            ? `Session PAUSED for ${inv.session.licensePlate} — Waiting for vehicle to exit barrier...`
+            : `Checked out ${inv.session.licensePlate} — Waiting for vehicle to pass barrier...`,
+        });
         refreshFloorsAndSessions();
       } else {
         if (res.status === 409 && data.data?.amountToPay != null) {
@@ -1140,6 +1160,7 @@ export function useExitLaneController({
     depositChangeToWallet,
     setDepositChangeToWallet,
     scanLockRef,
+    justCompletedPlateRef,
     applySyncedExit,
     lookupSession,
     scanPlate,

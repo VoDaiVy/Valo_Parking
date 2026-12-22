@@ -4,8 +4,14 @@ const authHeader = () => ({
   Authorization: `Bearer ${localStorage.getItem('accessToken')}`,
 });
 
-export const getAllSessions = ({ cache, excludeImages = false, signal } = {}) => {
-  const query = excludeImages ? '?excludeImages=true' : '';
+export const getAllSessions = ({ cache, excludeImages = false, date = '', summary = false, activeOnly = false, signal } = {}) => {
+  const params = new URLSearchParams();
+  if (excludeImages) params.set('excludeImages', 'true');
+  if (date) params.set('date', date);
+  if (summary) params.set('summary', 'true');
+  if (activeOnly) params.set('activeOnly', 'true');
+  const qs = params.toString();
+  const query = qs ? `?${qs}` : '';
   return apiFetch(`/sessions${query}`, {
     method: 'GET',
     headers: authHeader(),

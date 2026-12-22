@@ -1295,7 +1295,9 @@ export default function GlobalViolationHistoryModal({
                   <div className="flex items-center justify-between text-xs font-bold text-slate-400">
                     <span className="flex items-center gap-1.5 uppercase tracking-wider text-[11px]">
                       <Eye size={14} className="text-amber-400" />
-                      {viewFullImage ? 'Full Parking Lot Camera View' : 'AI Cropped Violation Slot View'}
+                      {viewFullImage || (!displayEvidenceUrl && displayFullUrl)
+                        ? 'Full Parking Lot Camera View'
+                        : 'AI Cropped Violation Slot View'}
                     </span>
                     {displayFullUrl && displayEvidenceUrl && (
                       <button

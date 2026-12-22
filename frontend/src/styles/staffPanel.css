@@ -35,6 +35,8 @@ body[data-valo-typography="staff"] .staff-dashboard-shell .dashboard-page-conten
 body[data-valo-typography="staff"] .staff-dashboard-shell.staff-density-active .staff-dashboard-main .dashboard-page-content .staff-notification-management .snm-event-list { flex: 0 0 auto; height: auto; overflow: visible; }
 /* Real scroll space lets bottom actions move clear of the draggable launcher. */
 body[data-valo-typography="staff"] .dashboard-page-content::after { content: ''; display: block; height: 116px; flex-shrink: 0; pointer-events: none; }
+body[data-valo-typography="staff"] .dashboard-page-content:has(.staff-live-responsive) { overflow-y: hidden; }
+body[data-valo-typography="staff"] .dashboard-page-content:has(.staff-live-responsive)::after { display: none; }
 body[data-valo-typography="staff"] .dashboard-page-content { scroll-padding-bottom: 116px; }
 body[data-valo-typography="staff"] .valo-ai-panel :is(.valo-ai-conversation, .valo-ai-notification-view) { min-height: 0; overscroll-behavior: contain; }
 body[data-valo-typography="staff"] .valo-ai-panel :is(.valo-ai-header, .valo-ai-tabs, .valo-ai-compose, footer) { flex-shrink: 0; }
@@ -134,14 +136,15 @@ body[data-valo-typography="staff"] .staff-live-monitor > .absolute.right-0 { max
 body[data-valo-typography="staff"] .staff-dashboard-topbar { height: auto; min-height: 70px; gap: 8px; padding-block: 8px; }
 body[data-valo-typography="staff"] .staff-shell-toolbar { flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 0; }
 body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-control { width: auto; padding-inline: 8px; }
-body[data-valo-typography="staff"] .staff-shell-toolbar > :is(.staff-shell-role-badge, .staff-topbar-language, .staff-topbar-camera) { background: transparent; border: 0; box-shadow: none; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > :is(.staff-shell-role-badge, .staff-topbar-language, .staff-topbar-camera, .staff-topbar-lot-camera) { background: transparent; border: 0; box-shadow: none; }
 body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-role-badge { display: flex; color: #34DDA5; }
-body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-topbar-camera { color: #9CA3AF; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > :is(.staff-topbar-camera, .staff-topbar-lot-camera) { color: #9CA3AF; }
 body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-topbar-camera[aria-checked="true"] { color: #34DDA5; }
+body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-topbar-lot-camera[aria-checked="true"] { color: #22D3EE; }
 body[data-valo-typography="staff"] .staff-shell-toolbar > .staff-shell-report-button { border-radius: 8px; }
 body[data-valo-typography="staff"] .staff-shell-toolbar > button[title="Logout"],
 body[data-valo-typography="staff"] .staff-shell-toolbar > .relative > button { background: transparent; border: 0; box-shadow: none; }
-body[data-valo-typography="staff"] .staff-shell-toolbar > :is(.staff-topbar-language, .staff-topbar-camera):hover,
+body[data-valo-typography="staff"] .staff-shell-toolbar > :is(.staff-topbar-language, .staff-topbar-camera, .staff-topbar-lot-camera):hover,
 body[data-valo-typography="staff"] .staff-shell-toolbar > button[title="Logout"]:hover,
 body[data-valo-typography="staff"] .staff-shell-toolbar > .relative > button:hover { background: rgb(255 255 255 / 5%); }
 body[data-valo-typography="staff"] .staff-topbar-divider { width: 1px; height: 24px; background: var(--staff-border); flex-shrink: 0; }
@@ -232,7 +235,8 @@ body[data-valo-typography="staff"] .staff-camera-dialog .from-amber-400 { backgr
   body[data-valo-typography="staff"] .staff-dashboard-topbar { padding-inline: 12px; align-items: flex-start; }
   body[data-valo-typography="staff"] .staff-dashboard-topbar > button { flex-shrink: 0; min-height: 36px; }
   body[data-valo-typography="staff"] .staff-live-responsive { height: 100%; min-height: 480px; }
-  body[data-valo-typography="staff"] .staff-live-responsive-toolbar { position: relative; inset: auto; margin: 12px; flex-shrink: 0; gap: 8px; }
+  body[data-valo-typography="staff"] .staff-live-responsive-hud { position: relative; inset: auto; margin: 12px 12px 0; flex-shrink: 0; }
+  body[data-valo-typography="staff"] .staff-live-responsive-toolbar { position: relative; inset: auto; margin: 0; flex-shrink: 0; gap: 8px; }
   body[data-valo-typography="staff"] .staff-live-responsive-toolbar > div { max-width: 100%; }
   body[data-valo-typography="staff"] .staff-live-responsive-toolbar > .min-w-\[190px\] { min-width: 0; flex: 1 1 150px; }
   body[data-valo-typography="staff"] .staff-live-responsive > .flex-1 { min-height: 0; }

@@ -144,14 +144,14 @@ body[data-valo-typography="staff"] .g4-session-details .g4-session-close:hover {
 
 /* Coverage uses the existing packageContext / appliedEntitlement visibility rules. */
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-dialog {
-  max-width: min(1160px, calc(100vw - 32px));
+  max-width: min(1040px, calc(100vw - 32px));
 }
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-header { padding: 10px 16px; }
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-body {
-  grid-template-columns: minmax(0, 4fr) repeat(2, minmax(0, 3fr));
+  grid-template-columns: minmax(210px, .78fr) repeat(2, minmax(0, 1fr));
   grid-template-rows: auto auto;
   align-items: start;
-  gap: 14px 18px;
+  gap: 12px 16px;
   padding: 14px 16px;
 }
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-vehicle { padding-bottom: 8px; gap: 8px; }
@@ -160,7 +160,7 @@ body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-sta
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing {
   grid-column: 1;
   min-width: 0;
-  padding-right: 18px;
+  padding-right: 16px;
   border-right: 1px solid #ffffff0f;
   overflow-wrap: anywhere;
 }
@@ -191,7 +191,12 @@ body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pri
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing dl > div:last-child { border-color: #34d39926; padding-top: 10px; }
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing dl > div:last-child dd { color: #6ee7b7; }
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-record { gap: 10px; }
-body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-image { height: 150px; }
+body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-image {
+  width: 100%;
+  height: 160px;
+  min-height: 160px;
+  max-height: 160px;
+}
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-image img { width: 100%; height: 100%; object-fit: contain; }
 body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-footer {
   padding: 10px 16px;
@@ -208,16 +213,38 @@ body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-foo
   padding: 0;
   border: 0;
 }
-@media (max-width: 767px) {
+@media (max-width: 900px) {
+  body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-dialog {
+    max-width: min(720px, calc(100vw - 24px));
+  }
   body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-body {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-pricing {
+    grid-column: 1 / -1;
     padding-right: 0;
-    padding-bottom: 16px;
+    padding-bottom: 14px;
     border-right: 0;
     border-bottom: 1px solid #ffffff0f;
+  }
+}
+@media (max-width: 640px) {
+  body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-image {
+    height: 180px;
+    min-height: 180px;
+    max-height: 180px;
+  }
+  body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-footer {
+    align-items: stretch;
+  }
+  body[data-valo-typography="staff"] .g4-session-details--coverage .g4-session-close {
+    flex-basis: 104px;
+    width: 104px;
+    min-width: 104px;
   }
 }
 

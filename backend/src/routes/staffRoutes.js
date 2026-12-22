@@ -6,6 +6,7 @@ const {
   transitionBookingByQr,
   updateCustomerStatus,
   updateCustomer,
+  getOverviewSummary,
 } = require('../controllers/staffController');
 const {
   resolveMembershipQr,
@@ -23,6 +24,7 @@ router.get('/dashboard', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+router.get('/overview-summary', getOverviewSummary);
 router.post('/bookings/qr/resolve', resolveBookingQr);
 router.post('/bookings/:id/transition', transitionBookingByQr);
 router.post('/memberships/qr/resolve', resolveMembershipQr);

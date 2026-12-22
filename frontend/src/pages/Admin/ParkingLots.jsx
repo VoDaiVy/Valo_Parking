@@ -1397,6 +1397,15 @@ export default function ParkingLots() {
           floors={floors}
           currentFloorId={currentFloorId}
           activeSessions={activeSessions}
+          dbSlots={dbSlots}
+          activeBookings={activeBookings}
+          activeHolds={activeHolds}
+          onFloorCalibrationSaved={(updatedFloor) => {
+            if (!updatedFloor?._id) return;
+            setFloors((prev) =>
+              prev.map((f) => (String(f._id) === String(updatedFloor._id) ? updatedFloor : f))
+            );
+          }}
           onSlotStatusUpdate={(results, floorId) => {
             if (!floorId) return;
             setFloorAiStatusesMap((prev) => {

@@ -3998,12 +3998,44 @@ exports.kioskCheckout = async (req, res, next) => {
  */
 exports.getAllSessions = async (req, res, next) => {
   try {
-    if (['page', 'limit', 'range', 'date', 'status', 'search'].some(key => req.query[key] !== undefined)) {
+    // Mobile uses a paginated response; web summary/date requests retain the array contract.
+    const dateScope = String(req.query.date || '').trim().toLowerCase();
+    const paginated = ['page', 'limit', 'range', 'status', 'search']
+      .some(key => req.query[key] !== undefined)
+      || (dateScope && !['today', '7d', '30d'].includes(dateScope));
+    if (paginated) {
       res.set('Cache-Control', 'no-store');
       return res.json(await require('../services/sessionListService').list(req.query));
     }
-    let query = Session.find().sort({ checkInTime: -1 });
-    if (String(req.query.excludeImages || '').toLowerCase() === 'true') {
+    const filter = {};
+    const activeOnly = String(req.query.activeOnly || '').toLowerCase() === 'true';
+    const isSummary = String(req.query.summary || '').toLowerCase() === 'true';
+    const dateParam = String(req.query.date || '').trim().toLowerCase();
+
+    if (activeOnly) {
+      filter.status = 'active';
+    } else if (['today', '7d', '30d'].includes(dateParam)) {
+      // Compute date bounds in Vietnam timezone (UTC+7)
+      const vnOffsetMs = 7 * 60 * 60 * 1000;
+      const nowVn = new Date(Date.now() + vnOffsetMs);
+      const daysBack = dateParam === 'today' ? 0 : dateParam === '7d' ? 6 : 29;
+      const startOfDay = new Date(
+        Date.UTC(nowVn.getUTCFullYear(), nowVn.getUTCMonth(), nowVn.getUTCDate() - daysBack, 0, 0, 0, 0) - vnOffsetMs
+      );
+      const endOfDay = new Date(
+        Date.UTC(nowVn.getUTCFullYear(), nowVn.getUTCMonth(), nowVn.getUTCDate(), 23, 59, 59, 999) - vnOffsetMs
+      );
+      filter.$or = [
+        { checkInTime: { $gte: startOfDay, $lte: endOfDay } },
+        { checkOutTime: { $gte: startOfDay, $lte: endOfDay } },
+        { status: 'active' },
+      ];
+    }
+
+    let query = Session.find(filter).sort({ checkInTime: -1 });
+    if (isSummary) {
+      query = query.select('licensePlate parkingSlot floorId vehicleType checkInTime expectedDurationHours status phone');
+    } else if (String(req.query.excludeImages || '').toLowerCase() === 'true') {
       query = query.select('-entryImage_url -exitImage_url');
     }
     const sessions = await query.lean();

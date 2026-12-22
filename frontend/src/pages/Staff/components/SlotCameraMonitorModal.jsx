@@ -2,6 +2,7 @@ import { useParkingMonitorSource } from '../../../hooks/useParkingMonitorSource'
 import AnimatedNumber from '../../../components/AnimatedNumber';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { surveillanceSlotState, formatConflictSummary } from '../../../utils/surveillanceSlotState';
 import {
   X,
   Camera,
@@ -9,14 +10,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Sliders,
-  Maximize2,
-  ChevronRight,
   Sparkles,
   Layers,
   ArrowRight,
   ShieldAlert,
-  ShieldCheck,
-  Car,
   Phone,
   Clock,
   LogOut,
@@ -27,7 +24,6 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowDown,
-  LayoutGrid,
   RotateCcw,
   RotateCw,
   Eye,
@@ -35,8 +31,6 @@ import {
   Volume2,
   VolumeX,
   Zap,
-  Check,
-  Focus,
   ChevronDown,
   Lock,
   Unlock
@@ -79,12 +73,25 @@ const ROBOFLOW_CALIBRATED_SLOTS = [
 // Helper to guarantee 100% clean English violation messages even if legacy backend data contains Vietnamese
 const formatViolationEnglish = (res, slotCode) => {
   if (!res) return '';
-  const rawPlate = res.plate || res.detectedPlate || res.expectedPlate || res.session?.licensePlate;
-  const plateDisp = rawPlate ? formatLicensePlateDisplay(rawPlate) : '';
-  const subj = plateDisp ? `Vehicle ${plateDisp}` : 'Unidentified vehicle';
+  const hasVietnamese = (txt = '') => /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(txt);
+  const isConflictSpecificMsg = Boolean(
+    res.violationMessage &&
+    !hasVietnamese(res.violationMessage) &&
+    (res.slotConflict || /BOOKED|HELD|VIP slot|Booking conflict|Slot collision|check-in/i.test(res.violationMessage))
+  );
+  if (isConflictSpecificMsg) {
+    return res.violationMessage;
+  }
+
   const isWrong = res.status === 'WRONG_SLOT_VIOLATION' || res.violationType === 'WRONG_SLOT_VIOLATION';
+  const isBookingConflict = res.status === 'BOOKING_SLOT_CONFLICT' || res.violationType === 'BOOKING_SLOT_CONFLICT';
   const isDoubleParking = res.status === 'DOUBLE_PARKING_VIOLATION' || res.violationType === 'DOUBLE_PARKING_VIOLATION' || Boolean(res.occupiedByOverlap);
   const isUnauth = res.status === 'UNAUTHORIZED_PARKING' || res.violationType === 'UNAUTHORIZED_PARKING';
+  const rawPlate = isUnauth
+    ? (res.plate || res.detectedPlate || '')
+    : (res.plate || res.detectedPlate || res.expectedPlate || res.session?.licensePlate);
+  const plateDisp = rawPlate ? formatLicensePlateDisplay(rawPlate) : '';
+  const subj = plateDisp ? `Vehicle ${plateDisp}` : 'Unidentified vehicle';
   const isPending = res.status === 'CHECKED_IN_PENDING_PARK' || res.violationType === 'CHECKED_IN_PENDING_PARK';
   const isOverdueTransit = res.status === 'OVERDUE_TRANSIT' || res.violationType === 'OVERDUE_TRANSIT';
   const isExiting = res.status === 'EXITING_TO_GATE' || res.violationType === 'EXITING_TO_GATE';
@@ -96,6 +103,9 @@ const formatViolationEnglish = (res, slotCode) => {
       return `${subj} parked at ${res.primarySlot} is occupying too much of adjacent slot ${slotCode}!`;
     }
     return `${subj} is straddling across two parking slots (encroaching ${slotCode})!`;
+  }
+  if (isBookingConflict) {
+    return res.violationMessage || `Booking conflict at slot ${slotCode}${plateDisp ? ` involving ${plateDisp}` : ''}!`;
   }
   if (isWrong) {
     if (res.expectedSlot) {
@@ -124,7 +134,7 @@ const formatViolationEnglish = (res, slotCode) => {
   if (isExiting) {
     return `${subj} left slot ${slotCode} and is heading toward exit gate (pending checkout).`;
   }
-  if (res.violationMessage && !/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(res.violationMessage)) {
+  if (res.violationMessage && !hasVietnamese(res.violationMessage)) {
     return res.violationMessage;
   }
   return 'Parking policy exception detected.';
@@ -136,10 +146,15 @@ export default function SlotCameraMonitorModal({
   floors = [],
   currentFloorId,
   activeSessions = [],
+  dbSlots = [],
+  activeBookings = [],
+  activeHolds = [],
   onCheckoutSlot,
   onSlotStatusUpdate,
   keepAliveInBackground = false,
+  externalAutoScan,
   onAutoScanChange = null,
+  onFloorCalibrationSaved = null,
   captureSnapshotRef = null,
   onBackgroundViolation = null,
 }) {
@@ -469,19 +484,25 @@ export default function SlotCameraMonitorModal({
   const [activeAiEngine, setActiveAiEngine] = useState('');
   const [lastScanDuration, setLastScanDuration] = useState(null);
   const [isAutoDetecting, setIsAutoDetecting] = useState(false);
-  const [autoScanEnabled, setAutoScanEnabled] = useState(() => {
+  const [internalAutoScan, setInternalAutoScan] = useState(() => {
     try {
       return localStorage.getItem('valo_parking_lot_auto_scan') === 'true';
     } catch {
       return false;
     }
   });
-  useEffect(() => {
+  const isControlledAutoScan = externalAutoScan !== undefined;
+  const autoScanEnabled = isControlledAutoScan ? Boolean(externalAutoScan) : internalAutoScan;
+  const setAutoScanEnabled = useCallback((nextOrUpdater) => {
+    const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(autoScanEnabled) : Boolean(nextOrUpdater);
     try {
-      localStorage.setItem('valo_parking_lot_auto_scan', String(autoScanEnabled));
+      localStorage.setItem('valo_parking_lot_auto_scan', String(next));
     } catch { }
-    if (onAutoScanChange) onAutoScanChange(autoScanEnabled);
-  }, [autoScanEnabled, onAutoScanChange]);
+    if (!isControlledAutoScan) {
+      setInternalAutoScan(next);
+    }
+    if (onAutoScanChange) onAutoScanChange(next);
+  }, [autoScanEnabled, isControlledAutoScan, onAutoScanChange]);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [showGridOverlay, setShowGridOverlay] = useState(true); // Mặc định hiển thị lưới ô đỗ để người dùng luôn thấy khung viền ô đỗ
   const [cameraMisalignedWarning, setCameraMisalignedWarning] = useState(null);
@@ -500,7 +521,15 @@ export default function SlotCameraMonitorModal({
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
+  const modalRootRef = useRef(null);
   const streamRef = useRef(null);
+
+  // Blur focused element inside modal before hiding with aria-hidden to avoid Chromium warning
+  useEffect(() => {
+    if (!isOpen && modalRootRef.current && document.activeElement && modalRootRef.current.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }, [isOpen]);
 
   const wasOpenRef = useRef(false);
   useEffect(() => {
@@ -541,95 +570,137 @@ export default function SlotCameraMonitorModal({
     setScanResults(floorScanResultsMapRef.current[floorId] || []);
   }, [activeFloor]);
 
-  const lastLoadedFloorIdRef = useRef(null);
+  const lastLoadedFloorSignatureRef = useRef(null);
+  const [isSavingCalibration, setIsSavingCalibration] = useState(false);
+
+  const normalizeLoadedSlots = useCallback((rawSlots) => {
+    const expectedSlotNames = new Set(floorData.allSlots.map((s) => s.toUpperCase()));
+    if (!Array.isArray(rawSlots) || rawSlots.length === 0) return null;
+    const valid = rawSlots.every((s) => {
+      if (!s?.slotCode || !expectedSlotNames.has(String(s.slotCode).trim().toUpperCase())) return false;
+      if (!Array.isArray(s.polygon) || s.polygon.length < 3) return false;
+      return s.polygon.every((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])));
+    });
+    if (!valid || rawSlots.length !== floorData.allSlots.length) return null;
+    return rawSlots.map((s) => ({
+      slotCode: String(s.slotCode).trim().toUpperCase(),
+      polygon: s.polygon.map((p) => [Number(p[0]), Number(p[1])]),
+    }));
+  }, [floorData.allSlots]);
 
   useEffect(() => {
     if (!activeFloor) return;
     const floorId = activeFloor._id || activeFloor.name || 'default';
+    const dbCal = activeFloor.cameraCalibration;
+    const sig = `${floorId}:${dbCal?.updatedAt || ''}:${dbCal?.locked ? 1 : 0}`;
 
-    // Chỉ tải lại layout khi người dùng thực sự đổi sang tầng khác
-    if (lastLoadedFloorIdRef.current === floorId) {
+    if (lastLoadedFloorSignatureRef.current === sig) {
       return;
     }
-    lastLoadedFloorIdRef.current = floorId;
+    lastLoadedFloorSignatureRef.current = sig;
 
     const storageKey = `valo_slot_roi_floor_v7_${floorId}`;
+    const cStorageKey = `valo_board_corners_v7_${floorId}`;
+    const lockKey = `valo_layout_locked_v8_${floorId}`;
+    const rotKey = `valo_slot_camera_rotation_${floorId}`;
     let loaded = false;
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        const expectedSlotNames = new Set(floorData.allSlots.map((s) => s.toUpperCase()));
-        const isValidForThisFloor =
-          Array.isArray(parsed) &&
-          parsed.length === floorData.allSlots.length &&
-          parsed.length > 0 &&
-          parsed.every((s) => {
-            if (!s.slotCode || !expectedSlotNames.has(s.slotCode.toUpperCase())) return false;
-            if (!Array.isArray(s.polygon) || s.polygon.length < 4) return false;
-            const xs = s.polygon.map((p) => p[0]);
-            const w = Math.max(...xs) - Math.min(...xs);
-            return w >= 0.04;
-          });
 
-        if (isValidForThisFloor) {
-          // Check if parsed coordinates are from old camera position (pre-UGREEN 4K)
-          // With UGREEN 4K: A1 top-y should be >= 0.18, D1 left-x should be >= 0.40
-          const a1 = parsed.find((s) => s.slotCode === 'A1');
-          const d1 = parsed.find((s) => s.slotCode === 'D1');
-          const c1 = parsed.find((s) => s.slotCode === 'C1');
-          // Stale if A1 is at y<0.15 (too high - old close-up camera)
-          const isStaleWallCoords = a1 && a1.polygon && Math.min(...a1.polygon.map((p) => p[1])) < 0.15;
-          // Stale if D1 x < 0.35 (too far left - old coordinate system)
-          const isStaleShiftedCoords = d1 && d1.polygon && Math.min(...d1.polygon.map((p) => p[0])) < 0.35;
-          // Stale if C1 and D1 overlap vertically with A1 (all in same row - bad calibration)
-          const a1MinY = a1 && a1.polygon ? Math.min(...a1.polygon.map((p) => p[1])) : 0;
-          const c1MinY = c1 && c1.polygon ? Math.min(...c1.polygon.map((p) => p[1])) : 0;
-          const isRowsMerged = c1 && a1 && Math.abs(c1MinY - a1MinY) < 0.08; // C/D row too close to A/B row
-          // Inverted if A1 is in the bottom half of the screen (y > 0.5) from prior rotation bug
-          const isInverted = a1 && a1.polygon && Math.min(...a1.polygon.map((p) => p[1])) > 0.5;
-
-          if (!isStaleWallCoords && !isStaleShiftedCoords && !isRowsMerged && !isInverted) {
-            setSlotRois(parsed);
-            setSelectedSlotIndex(-1);
-            loaded = true;
-          } else if (isInverted) {
-            // Clean up inverted cache so layout automatically recovers
-            localStorage.removeItem(storageKey);
-            localStorage.removeItem(`valo_board_corners_v7_${floorId}`);
-          }
-        }
-      }
-    } catch (e) { }
-
-    if (!loaded) {
-      const layoutGrid = generateFloorLayoutGrid(activeFloor);
-      setSlotRois(layoutGrid);
+    // 1. Authoritative shared DB calibration (persists across browsers/devices/restarts)
+    const dbSlotsNormalized = normalizeLoadedSlots(dbCal?.slots);
+    if (dbSlotsNormalized) {
+      setSlotRois(dbSlotsNormalized);
       setSelectedSlotIndex(-1);
+      if (Array.isArray(dbCal.corners) && dbCal.corners.length === 4) {
+        setBoardCorners(dbCal.corners);
+        localStorage.setItem(cStorageKey, JSON.stringify(dbCal.corners));
+      }
+      if ([0, 90, 180, 270].includes(Number(dbCal.rotation))) {
+        setCameraRotation(Number(dbCal.rotation));
+        localStorage.setItem(rotKey, String(dbCal.rotation));
+      }
+      const lockedFlag = Boolean(dbCal.locked);
+      setIsLayoutLocked(lockedFlag);
+      localStorage.setItem(storageKey, JSON.stringify(dbSlotsNormalized));
+      localStorage.setItem(lockKey, String(lockedFlag));
+      loaded = true;
     }
 
-    // Also restore saved board corners & manual lock state for this floor
+    // 2. LocalStorage fallback when floor has no DB calibration yet
+    if (!loaded) {
+      try {
+        const saved = localStorage.getItem(storageKey);
+        if (saved) {
+          const parsed = normalizeLoadedSlots(JSON.parse(saved));
+          if (parsed) {
+            const a1 = parsed.find((s) => s.slotCode === 'A1');
+            const isInverted = a1 && a1.polygon && Math.min(...a1.polygon.map((p) => p[1])) > 0.5;
+            if (!isInverted) {
+              setSlotRois(parsed);
+              setSelectedSlotIndex(-1);
+              loaded = true;
+            } else {
+              localStorage.removeItem(storageKey);
+              localStorage.removeItem(cStorageKey);
+            }
+          }
+        }
+      } catch {
+        // ignore storage parse error
+      }
+
+      if (!loaded) {
+        const layoutGrid = generateFloorLayoutGrid(activeFloor);
+        setSlotRois(layoutGrid);
+        setSelectedSlotIndex(-1);
+      }
+
+      try {
+        const savedCorners = localStorage.getItem(cStorageKey);
+        if (savedCorners) {
+          const parsedCorners = JSON.parse(savedCorners);
+          if (Array.isArray(parsedCorners) && parsedCorners.length === 4) {
+            setBoardCorners(parsedCorners);
+          }
+        }
+        setIsLayoutLocked(localStorage.getItem(lockKey) === 'true');
+        const savedRot = localStorage.getItem(rotKey) ?? localStorage.getItem('valo_slot_camera_rotation');
+        if (savedRot != null) {
+          const num = Number(savedRot);
+          if ([0, 90, 180, 270].includes(num)) {
+            setCameraRotation(num);
+          }
+        }
+      } catch {
+        // ignore storage parse error
+      }
+    }
+  }, [activeFloor, normalizeLoadedSlots, generateFloorLayoutGrid]);
+
+  const persistCalibrationToServer = useCallback(async (floorId, payload) => {
+    if (!floorId) return null;
     try {
-      const cStorageKey = `valo_board_corners_v7_${floorId}`;
-      const savedCorners = localStorage.getItem(cStorageKey);
-      if (savedCorners) {
-        const parsedCorners = JSON.parse(savedCorners);
-        if (Array.isArray(parsedCorners) && parsedCorners.length === 4) {
-          setBoardCorners(parsedCorners);
+      const token = localStorage.getItem('token') || localStorage.getItem('accessToken') || '';
+      const res = await fetch(`${API_BASE}/parking-floors/${floorId}/camera-calibration`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && data?.data) {
+        lastLoadedFloorSignatureRef.current = `${floorId}:${data.data.cameraCalibration?.updatedAt || ''}:${data.data.cameraCalibration?.locked ? 1 : 0}`;
+        if (onFloorCalibrationSaved) {
+          onFloorCalibrationSaved(data.data);
         }
+        return data.data;
       }
-      const lockKey = `valo_layout_locked_v8_${floorId}`;
-      setIsLayoutLocked(localStorage.getItem(lockKey) === 'true');
-      const rKey = `valo_slot_camera_rotation_${floorId}`;
-      const savedRot = localStorage.getItem(rKey) ?? localStorage.getItem('valo_slot_camera_rotation');
-      if (savedRot != null) {
-        const num = Number(savedRot);
-        if ([0, 90, 180, 270].includes(num)) {
-          setCameraRotation(num);
-        }
-      }
-    } catch (e) { }
-  }, [activeFloor, floorData.allSlots, generateFloorLayoutGrid]);
+    } catch (err) {
+      console.warn('Persist camera calibration warning:', err?.message);
+    }
+    return null;
+  }, [onFloorCalibrationSaved]);
 
   const handleRotateCamera = useCallback((delta = 90) => {
     const nextRotation = (cameraRotation + delta) % 360;
@@ -638,7 +709,6 @@ export default function SlotCameraMonitorModal({
     localStorage.setItem(`valo_slot_camera_rotation_${fKey}`, String(nextRotation));
     localStorage.setItem('valo_slot_camera_rotation', String(nextRotation));
 
-    // If slotRois is currently inverted (A1 at bottom half y > 0.5), auto restore canonical layout
     setSlotRois((currentSlots) => {
       const a1 = Array.isArray(currentSlots) ? currentSlots.find((s) => s.slotCode === 'A1') : null;
       const isInverted = a1 && a1.polygon && Math.min(...a1.polygon.map((p) => p[1])) > 0.5;
@@ -651,8 +721,11 @@ export default function SlotCameraMonitorModal({
       return currentSlots;
     });
 
-    toast.success(`Camera angle set to ${nextRotation}°. Canonical slot order preserved.`);
-  }, [cameraRotation, activeFloor, generateFloorLayoutGrid]);
+    if (activeFloor?._id && isLayoutLocked) {
+      persistCalibrationToServer(activeFloor._id, { rotation: nextRotation });
+    }
+    toast.success(`Camera rotated to ${nextRotation}°`, { id: 'cam-rotate-toast', duration: 1500 });
+  }, [cameraRotation, activeFloor, generateFloorLayoutGrid, isLayoutLocked, persistCalibrationToServer, DEFAULT_BOARD_CORNERS]);
 
   // Load cameras with persistent dedicated Parking Lot memory (separated from Gate Control cameras)
   useEffect(() => {
@@ -663,23 +736,29 @@ export default function SlotCameraMonitorModal({
         const videoDevices = devices.filter((d) => d.kind === 'videoinput');
         setAvailableCameras(videoDevices);
         if (videoDevices.length > 0) {
+          const dbCalId = activeFloor?.cameraCalibration?.cameraDeviceId || '';
+          const dbCalLabel = (activeFloor?.cameraCalibration?.cameraLabel || '').trim().toLowerCase();
           const savedLotCamId =
             localStorage.getItem('valo_parking_lot_camera_id') ||
             localStorage.getItem('valo_selected_camera_id');
-          const matchedSaved = videoDevices.find((d) => d.deviceId === savedLotCamId);
+          const matchedDbCam =
+            (dbCalId && videoDevices.find((d) => d.deviceId === dbCalId)) ||
+            (dbCalLabel && videoDevices.find((d) => (d.label || '').trim().toLowerCase() === dbCalLabel)) ||
+            null;
+          const matchedSaved = matchedDbCam || videoDevices.find((d) => d.deviceId === savedLotCamId);
           if (matchedSaved) {
             setSelectedCameraId(matchedSaved.deviceId);
           } else if (!selectedCameraId) {
-            // Avoid Gate Control's saved camera when 2 separate webcams are present
-            let gateCamIds = new Set();
+            // Avoid Gate Control's saved cameras when 2 separate webcams are present
+            const gateCamIds = new Set();
             try {
-              const gateCfgRaw = localStorage.getItem('valo_gate_camera_config');
-              if (gateCfgRaw) {
-                const gc = JSON.parse(gateCfgRaw);
-                if (gc?.entryDeviceId) gateCamIds.add(gc.entryDeviceId);
-                if (gc?.exitDeviceId) gateCamIds.add(gc.exitDeviceId);
-              }
-            } catch { }
+              const entryCamId = localStorage.getItem('valo_entry_cam');
+              const exitCamId = localStorage.getItem('valo_exit_cam');
+              if (entryCamId) gateCamIds.add(entryCamId);
+              if (exitCamId) gateCamIds.add(exitCamId);
+            } catch {
+              /* ignore localStorage read errors */
+            }
             const externalCam =
               videoDevices.find(
                 (d) =>
@@ -696,10 +775,10 @@ export default function SlotCameraMonitorModal({
         console.error('Failed to enumerate cameras:', err);
       }
     }
-    if (isOpen || (keepAliveInBackground && autoScanEnabled)) {
+    if ((isOpen || (keepAliveInBackground && autoScanEnabled)) && availableCameras.length === 0) {
       loadCameras();
     }
-  }, [isOpen, keepAliveInBackground, autoScanEnabled, selectedCameraId]);
+  }, [isOpen, keepAliveInBackground, autoScanEnabled, selectedCameraId, availableCameras.length, activeFloor?.cameraCalibration?.cameraDeviceId, activeFloor?.cameraCalibration?.cameraLabel]);
 
   // Start Camera Stream
   const startCamera = useCallback(async () => {
@@ -711,13 +790,13 @@ export default function SlotCameraMonitorModal({
         video: selectedCameraId
           ? {
             deviceId: { exact: selectedCameraId },
-            width: { ideal: 1920, min: 1280 },
-            height: { ideal: 1080, min: 720 },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
           }
           : {
             facingMode: 'environment',
-            width: { ideal: 1920, min: 1280 },
-            height: { ideal: 1080, min: 720 },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
           },
         audio: false,
       };
@@ -804,30 +883,73 @@ export default function SlotCameraMonitorModal({
     }
   };
 
-  // Save Calibration to LocalStorage & lock so Scan Parking Lot won't overwrite manual layout
-  const handleSaveCalibration = () => {
-    if (!activeFloor) return;
+  // Save Calibration to Database (ParkingFloor.cameraCalibration) & LocalStorage and lock layout
+  const handleSaveCalibration = async () => {
+    if (!activeFloor || isSavingCalibration) return;
+    setIsSavingCalibration(true);
     const fKey = activeFloor._id || activeFloor.name || 'default';
+    const currentCamObj = availableCameras.find((c) => c.deviceId === selectedCameraId) || null;
+    const camLabel = currentCamObj?.label || '';
+
     localStorage.setItem(`valo_slot_roi_floor_v7_${fKey}`, JSON.stringify(slotRois));
     localStorage.setItem(`valo_board_corners_v7_${fKey}`, JSON.stringify(boardCorners));
     localStorage.setItem(`valo_layout_locked_v8_${fKey}`, 'true');
     localStorage.setItem(`valo_slot_camera_rotation_${fKey}`, String(cameraRotation));
     localStorage.setItem('valo_slot_camera_rotation', String(cameraRotation));
     setIsLayoutLocked(true);
+
+    const saved = activeFloor._id
+      ? await persistCalibrationToServer(activeFloor._id, {
+          slots: slotRois,
+          corners: boardCorners,
+          rotation: cameraRotation,
+          cameraDeviceId: selectedCameraId || '',
+          cameraLabel: camLabel,
+          locked: true,
+        })
+      : null;
+
+    setIsSavingCalibration(false);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2000);
+    toast.success(
+      saved
+        ? `Saved & locked ${activeFloor.name} layout to database.`
+        : `Saved & locked ${activeFloor.name} layout locally.`
+    );
   };
 
-  const handleToggleLayoutLock = () => {
+  const handleToggleLayoutLock = async () => {
     if (!activeFloor) return;
     const fKey = activeFloor._id || activeFloor.name || 'default';
     const nextLocked = !isLayoutLocked;
     setIsLayoutLocked(nextLocked);
     localStorage.setItem(`valo_layout_locked_v8_${fKey}`, String(nextLocked));
-    toast.success(nextLocked ? 'Layout locked: scans will preserve your calibrated grid.' : 'Auto-align unlocked: next scan will automatically detect perspective & slot grid.');
+    if (nextLocked) {
+      localStorage.setItem(`valo_slot_roi_floor_v7_${fKey}`, JSON.stringify(slotRois));
+      localStorage.setItem(`valo_board_corners_v7_${fKey}`, JSON.stringify(boardCorners));
+    }
+    if (activeFloor._id) {
+      const currentCamObj = availableCameras.find((c) => c.deviceId === selectedCameraId) || null;
+      await persistCalibrationToServer(activeFloor._id, {
+        ...(nextLocked ? {
+          slots: slotRois,
+          corners: boardCorners,
+          rotation: cameraRotation,
+          cameraDeviceId: selectedCameraId || '',
+          cameraLabel: currentCamObj?.label || '',
+        } : {}),
+        locked: nextLocked,
+      });
+    }
+    toast.success(
+      nextLocked
+        ? 'Layout locked: scans will preserve your calibrated grid.'
+        : 'Unlocked (Auto-Align): scans or Calibrate Floor can update grid.'
+    );
   };
 
-  const handleResetToDiorama = () => {
+  const handleResetToDiorama = async () => {
     if (!activeFloor) return;
     const fKey = activeFloor._id || activeFloor.name || 'default';
     const storageKey = `valo_slot_roi_floor_v7_${fKey}`;
@@ -841,6 +963,14 @@ export default function SlotCameraMonitorModal({
     setSlotRois(layout);
     localStorage.setItem(storageKey, JSON.stringify(layout));
     setSelectedSlotIndex(-1);
+    if (activeFloor._id) {
+      await persistCalibrationToServer(activeFloor._id, {
+        slots: layout,
+        corners: DEFAULT_BOARD_CORNERS,
+        rotation: cameraRotation,
+        locked: false,
+      });
+    }
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2000);
   };
@@ -930,21 +1060,38 @@ export default function SlotCameraMonitorModal({
   const occupancyMemoryRef = useRef(new Map());
 
   const scanBusyRef = useRef(false);
+  const pendingManualScanRef = useRef(null);
+  const [isManualScanning, setIsManualScanning] = useState(false);
+  const stableSlotLockRef = useRef(new Map());
+  const unauthPendingCountRef = useRef(new Map());
+  useEffect(() => {
+    stableSlotLockRef.current.clear();
+    unauthPendingCountRef.current.clear();
+    pendingManualScanRef.current = null;
+  }, [activeFloor?._id]);
   const remoteScanRef = useRef(null);
   const monitorSource = useParkingMonitorSource({ floorId: activeFloor?._id, active: cameraActive,
     streamRef, mode, autoScan: autoScanEnabled, busyRef: scanBusyRef,
     onCommand: command => remoteScanRef.current?.(command) });
 
   // Capture and scan slots
-  const captureAndScanSlots = useCallback(async (customSlots = null, forceDeep = false, monitorRequest = null) => {
+  const captureAndScanSlots = useCallback(async (customSlots = null, forceDeep = false, options = {}) => {
+    const { isAutoScanCall = false, monitorRequest = null } = options;
     const slotsToScan = Array.isArray(customSlots) && customSlots.length > 0 ? customSlots : slotRois;
-    if (!videoRef.current || !videoRef.current.videoWidth || scanBusyRef.current || !monitorSource.ready || (!monitorSource.disabled && !monitorSource.owns()) || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
+    if (!videoRef.current || !videoRef.current.videoWidth || !monitorSource.ready || (!monitorSource.disabled && !monitorSource.owns()) || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
+    if (scanBusyRef.current) {
+      if (!isAutoScanCall && !monitorRequest) {
+        pendingManualScanRef.current = { customSlots, forceDeep };
+        setIsManualScanning(true);
+      }
+      return;
+    }
     scanBusyRef.current = true;
     setIsScanning(true);
+    if (!isAutoScanCall) setIsManualScanning(true);
     const scanStartTime = Date.now();
     try {
       const video = videoRef.current;
-      // Cap resolution at 1600×900 (keeps far-row plates sharp while cutting payload & decode ~40%)
       const MAX_W = 1600;
       const MAX_H = 900;
       const swapDims = cameraRotation === 90 || cameraRotation === 270;
@@ -964,45 +1111,48 @@ export default function SlotCameraMonitorModal({
       );
       const base64Image = offscreen.toDataURL('image/jpeg', 0.85);
 
-      // Lightweight evidence crops (320px for Gemini Deep Vision, 160px for fast Edge ALPR audit logs)
+      // Capture every ROI from this exact frame: any slot may become a new
+      // violation, and the server needs its crop alongside the full image.
       const cropsMap = {};
-      const useLargeCrops = forceDeep || aiMode === 'gemini';
-      const cropTargetW = useLargeCrops ? 320 : 160;
-      const cropQuality = useLargeCrops ? 0.85 : 0.72;
-      try {
-        for (const s of slotsToScan) {
-          if (s.polygon && s.polygon.length >= 3) {
-            const xs = s.polygon.map((p) => p[0]);
-            const ys = s.polygon.map((p) => p[1]);
-            let minX = Math.min(...xs);
-            let maxX = Math.max(...xs);
-            let minY = Math.min(...ys);
-            let maxY = Math.max(...ys);
+      {
+        const useLargeCrops = forceDeep || aiMode === 'gemini';
+        const cropTargetW = useLargeCrops ? 320 : 160;
+        const cropQuality = useLargeCrops ? 0.85 : 0.72;
+        const cropCanvas = document.createElement('canvas');
+        const cctx = cropCanvas.getContext('2d');
+        try {
+          for (const s of slotsToScan) {
+            if (s.polygon && s.polygon.length >= 3) {
+              const xs = s.polygon.map((p) => p[0]);
+              const ys = s.polygon.map((p) => p[1]);
+              let minX = Math.min(...xs);
+              let maxX = Math.max(...xs);
+              let minY = Math.min(...ys);
+              let maxY = Math.max(...ys);
 
-            const padX = (maxX - minX) * 0.20;
-            const padY = (maxY - minY) * 0.20;
-            minX = Math.max(0, minX - padX);
-            maxX = Math.min(1, maxX + padX);
-            minY = Math.max(0, minY - padY);
-            maxY = Math.min(1, maxY + padY);
+              const padX = (maxX - minX) * 0.20;
+              const padY = (maxY - minY) * 0.20;
+              minX = Math.max(0, minX - padX);
+              maxX = Math.min(1, maxX + padX);
+              minY = Math.max(0, minY - padY);
+              maxY = Math.min(1, maxY + padY);
 
-            const sx = minX * offscreen.width;
-            const sy = minY * offscreen.height;
-            const sWidth = (maxX - minX) * offscreen.width;
-            const sHeight = (maxY - minY) * offscreen.height;
+              const sx = minX * offscreen.width;
+              const sy = minY * offscreen.height;
+              const sWidth = (maxX - minX) * offscreen.width;
+              const sHeight = (maxY - minY) * offscreen.height;
 
-            if (sWidth > 10 && sHeight > 10) {
-              const cropCanvas = document.createElement('canvas');
-              cropCanvas.width = cropTargetW;
-              cropCanvas.height = Math.round(cropTargetW * (sHeight / sWidth)) || 120;
-              const cctx = cropCanvas.getContext('2d');
-              cctx.drawImage(offscreen, sx, sy, sWidth, sHeight, 0, 0, cropCanvas.width, cropCanvas.height);
-              cropsMap[s.slotCode] = cropCanvas.toDataURL('image/jpeg', cropQuality);
+              if (sWidth > 10 && sHeight > 10 && cctx) {
+                cropCanvas.width = cropTargetW;
+                cropCanvas.height = Math.round(cropTargetW * (sHeight / sWidth)) || 120;
+                cctx.drawImage(offscreen, sx, sy, sWidth, sHeight, 0, 0, cropCanvas.width, cropCanvas.height);
+                cropsMap[s.slotCode] = cropCanvas.toDataURL('image/jpeg', cropQuality);
+              }
             }
           }
+        } catch (cropErr) {
+          console.warn('Slot crop error:', cropErr);
         }
-      } catch (cropErr) {
-        console.warn('Slot crop error:', cropErr);
       }
 
       const token = localStorage.getItem('token') || localStorage.getItem('accessToken') || '';
@@ -1106,13 +1256,67 @@ export default function SlotCameraMonitorModal({
           }
         });
 
-        // Live Ground Truth: Always use fresh scan results directly (no ghost car memory lag)
-        const smoothedSlots = freshSlots;
-        const currentPlates = new Set(freshSlots.filter(s => s.occupied)
-          .map(s => (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase())
-          .filter(Boolean));
+        // Temporal Stabilization for Auto-Scan (8s):
+        // 1. Plate Lock: if a slot already had a confirmed plate and stays occupied with unreadable OCR, hold the locked plate up to 2 scans
+        // 2. 2-Scan Debounce: suppress single-frame unreadable UNAUTHORIZED_PARKING glitches
+        if (!isAutoScanCall) {
+          stableSlotLockRef.current.clear();
+          unauthPendingCountRef.current.clear();
+        }
+
+        // Shared monitoring publishes the server result to mobile. Client-only plate
+        // smoothing is reserved for legacy mode so both devices see the same vehicle.
+        const smoothedSlots = freshSlots.map((slotRes) => {
+          if (!monitorSource.disabled) return slotRes;
+          const sc = String(slotRes.slotCode || '').toUpperCase();
+          const prevLock = stableSlotLockRef.current.get(sc);
+          const hasPlate = Boolean(slotRes.plate || slotRes.detectedPlate);
+
+          if (isAutoScanCall && slotRes.occupied && !hasPlate && prevLock && prevLock.grace < 2) {
+            stableSlotLockRef.current.set(sc, { ...prevLock, grace: prevLock.grace + 1 });
+            return {
+              ...prevLock.result,
+              slotCode: slotRes.slotCode,
+              polygon: slotRes.polygon || prevLock.result.polygon,
+            };
+          }
+
+          // If a previously confirmed session/booking plate suddenly flips to a different UNREGISTERED misread on 1 noisy frame, hold the locked plate up to 2 scans
+          const prevWasConfirmed = Boolean(
+            prevLock &&
+            ['OCCUPIED_VALID', 'WRONG_SLOT_VIOLATION'].includes(prevLock.result.violationType || prevLock.result.status)
+          );
+          const prevNorm = String(prevLock?.result?.plate || prevLock?.result?.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+          const newNorm = String(slotRes.plate || slotRes.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+          if (
+            isAutoScanCall &&
+            slotRes.occupied &&
+            hasPlate &&
+            prevWasConfirmed &&
+            prevNorm &&
+            newNorm !== prevNorm &&
+            (slotRes.violationType || slotRes.status) === 'UNAUTHORIZED_PARKING' &&
+            prevLock.grace < 2
+          ) {
+            stableSlotLockRef.current.set(sc, { ...prevLock, grace: prevLock.grace + 1 });
+            return {
+              ...prevLock.result,
+              slotCode: slotRes.slotCode,
+              polygon: slotRes.polygon || prevLock.result.polygon,
+            };
+          }
+
+          if (slotRes.occupied && hasPlate && !slotRes.occupiedByOverlap) {
+            stableSlotLockRef.current.set(sc, { result: slotRes, grace: 0 });
+          } else if (!slotRes.occupied) {
+            stableSlotLockRef.current.delete(sc);
+          }
+
+          return slotRes;
+        });
+
         occupancyMemoryRef.current.clear();
-        freshSlots.forEach((s) => {
+        smoothedSlots.forEach((s) => {
           if (s.occupied && s.plate) {
             occupancyMemoryRef.current.set(s.slotCode?.toUpperCase(), {
               lastPlate: s.plate,
@@ -1128,7 +1332,7 @@ export default function SlotCameraMonitorModal({
             if (fId === currentFloorKey) return;
             updated[fId] = fSlots.filter((s) => {
               const p = (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-              return !p || !currentPlates.has(p);
+              return !p || !freshPlateSlots.has(p);
             });
           });
           updated[currentFloorKey] = smoothedSlots;
@@ -1139,11 +1343,25 @@ export default function SlotCameraMonitorModal({
           onSlotStatusUpdate(smoothedSlots, currentFloorKey);
         }
 
-        // Smart Audio & Background Toast Alert: notify Staff even when working on other tabs
-        const activeViolations = smoothedSlots.filter((s) =>
-          ['WRONG_SLOT_VIOLATION', 'UNAUTHORIZED_PARKING', 'DOUBLE_PARKING_VIOLATION', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(s.status) ||
-          ['WRONG_SLOT_VIOLATION', 'UNAUTHORIZED_PARKING', 'DOUBLE_PARKING_VIOLATION', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(s.violationType)
-        );
+        // Smart Audio & Background Toast/Popup Alert: notify Staff even when working on other tabs
+        const activeViolations = smoothedSlots.filter((s) => {
+          const vt = s.violationType || s.status;
+          const isViol = ['WRONG_SLOT_VIOLATION', 'BOOKING_SLOT_CONFLICT', 'UNAUTHORIZED_PARKING', 'DOUBLE_PARKING_VIOLATION', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(vt);
+          if (!isViol) {
+            unauthPendingCountRef.current.delete(String(s.slotCode || '').toUpperCase());
+            return false;
+          }
+          // 2-Scan Debounce for unreadable UNAUTHORIZED_PARKING during Auto-Scan (8s)
+          const hasPlate = Boolean(s.plate || s.detectedPlate || s.expectedPlate);
+          if (isAutoScanCall && vt === 'UNAUTHORIZED_PARKING' && !hasPlate) {
+            const scKey = String(s.slotCode || '').toUpperCase();
+            const hits = (unauthPendingCountRef.current.get(scKey) || 0) + 1;
+            unauthPendingCountRef.current.set(scKey, hits);
+            return hits >= 2;
+          }
+          unauthPendingCountRef.current.delete(String(s.slotCode || '').toUpperCase());
+          return true;
+        });
         const vKey = activeViolations.map((v) => `${v.slotCode}:${v.plate || v.detectedPlate || v.expectedPlate || ''}:${v.violationType || v.status}`).sort().join('|');
         if (activeViolations.length > 0 && vKey !== lastAlertedViolationsRef.current) {
           lastAlertedViolationsRef.current = vKey;
@@ -1173,6 +1391,14 @@ export default function SlotCameraMonitorModal({
     } finally {
       scanBusyRef.current = false;
       setIsScanning(false);
+      setIsManualScanning(false);
+      if (pendingManualScanRef.current) {
+        const pending = pendingManualScanRef.current;
+        pendingManualScanRef.current = null;
+        setTimeout(() => {
+          captureAndScanSlotsRef.current?.(pending.customSlots, pending.forceDeep);
+        }, 50);
+      }
     }
   }, [monitorSource, activeFloor, slotRois, aiMode, isLayoutLocked, onSlotStatusUpdate, onBackgroundViolation, playAlertSound, cameraRotation, isOpen]);
 
@@ -1180,7 +1406,7 @@ export default function SlotCameraMonitorModal({
     remoteScanRef.current = command => {
       if (String(command.floorId) !== String(activeFloor?._id) || new Date(command.expiresAt) <= new Date()
         || scanBusyRef.current || !videoRef.current?.videoWidth || !slotRois.length || !monitorSource.ready) return false;
-      void captureAndScanSlots(null, false, command);
+      void captureAndScanSlots(null, false, { monitorRequest: command });
       return true;
     };
     return () => { remoteScanRef.current = null; };
@@ -1215,8 +1441,15 @@ export default function SlotCameraMonitorModal({
   }, [floors, captureAndScanSlots, aiMode]);
 
   // 1-Click Fast Reassign to resolve wrong-slot violations
-  const handleQuickReassignSlot = useCallback(async (session, targetSlotCode) => {
+  const handleQuickReassignSlot = useCallback(async (session, targetSlotCode, slotConflict = null) => {
     if (!session || !session._id || !targetSlotCode || reassigningSlot) return;
+    if (slotConflict && ['BOOKED', 'HELD', 'VIP', 'SESSION_OVERLAP'].includes(slotConflict.type)) {
+      const conflictNote = formatConflictSummary(slotConflict);
+      const confirmed = window.confirm(
+        `Warning: Slot ${targetSlotCode} currently has a reservation conflict (${conflictNote}).\n\nDo you still want to reassign ${session.licensePlate || 'this vehicle'} to ${targetSlotCode}?`
+      );
+      if (!confirmed) return;
+    }
     setReassigningSlot(targetSlotCode);
     try {
       const token = localStorage.getItem('token') || localStorage.getItem('accessToken') || '';
@@ -1358,29 +1591,114 @@ export default function SlotCameraMonitorModal({
     const scheduleNext = (delayMs) => {
       timer = setTimeout(async () => {
         if (cancelled) return;
+        const videoReady = Boolean(videoRef.current && videoRef.current.videoWidth > 0);
+        if (!videoReady) {
+          scheduleNext(500);
+          return;
+        }
+        const scanT0 = Date.now();
         try {
-          await captureAndScanSlotsRef.current?.();
+          await captureAndScanSlotsRef.current?.(null, false, { isAutoScanCall: true });
         } finally {
-          if (!cancelled) scheduleNext(8000);
+          if (!cancelled) {
+            const elapsed = Date.now() - scanT0;
+            scheduleNext(Math.max(3000, 8000 - elapsed));
+          }
         }
       }, delayMs);
     };
-    scheduleNext(1500);
+
+    scheduleNext(1000);
+
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isOpen, keepAliveInBackground, autoScanEnabled, mode]);
+  }, [autoScanEnabled, mode, isOpen, keepAliveInBackground]);
 
   const hasScanned = Boolean(scanResults && scanResults.length > 0);
 
+  // Live non-physical fallback states from DB/Bookings/Holds for empty slots on the active floor
+  const nonPhysicalFloorStateMap = useMemo(() => {
+    const map = new Map();
+    const floorIdStr = String(activeFloor?._id || selectedFloorId || '');
+    if (!floorIdStr) return map;
+
+    const nowMs = Date.now();
+    const windowEndMs = nowMs + 60 * 1000;
+
+    const dbByCode = new Map();
+    (dbSlots || []).forEach((s) => {
+      const sFloor = String(s.floorID?._id || s.floorID || '');
+      if (sFloor === floorIdStr && s.slotNumber) {
+        dbByCode.set(String(s.slotNumber).trim().toUpperCase(), s);
+      }
+    });
+
+    const holdByCode = new Map();
+    (activeHolds || []).forEach((h) => {
+      const hFloor = String(h.floorId?._id || h.floorId || '');
+      if (hFloor !== floorIdStr || !h.slotCode) return;
+      if (h.expiresAt && new Date(h.expiresAt).getTime() <= nowMs) return;
+      if (h.startTime && new Date(h.startTime).getTime() > windowEndMs) return;
+      if (h.endTime && new Date(h.endTime).getTime() <= nowMs) return;
+      holdByCode.set(String(h.slotCode).trim().toUpperCase(), h);
+    });
+
+    const bookingByCode = new Map();
+    (activeBookings || []).forEach((b) => {
+      const bFloor = String(b.floorId?._id || b.floorId || '');
+      if (bFloor !== floorIdStr || !b.parkingSlot) return;
+      bookingByCode.set(String(b.parkingSlot).trim().toUpperCase(), b);
+    });
+
+    slotRois.forEach((slot) => {
+      const code = String(slot.slotCode || '').trim().toUpperCase();
+      if (!code) return;
+      const dbSlot = dbByCode.get(code);
+      const hold = holdByCode.get(code);
+      const booking = bookingByCode.get(code);
+
+      if (hold) {
+        map.set(code, {
+          slotCode: slot.slotCode,
+          status: 'HELD',
+          occupied: false,
+          isViolation: false,
+          expectedSlot: slot.slotCode,
+          expectedPlate: hold.licensePlate || null,
+          holdInfo: hold,
+        });
+      } else if (booking || (dbSlot?.status === 'booked' && dbSlot?.status !== 'maintenance')) {
+        map.set(code, {
+          slotCode: slot.slotCode,
+          status: 'BOOKED',
+          occupied: false,
+          isViolation: false,
+          expectedSlot: slot.slotCode,
+          expectedPlate: booking?.licensePlate || null,
+          bookingInfo: booking || null,
+        });
+      }
+    });
+
+    return map;
+  }, [activeFloor?._id, selectedFloorId, dbSlots, activeHolds, activeBookings, slotRois]);
+
   // Resolve Slot Status and Derived Values BEFORE drawOverlay (Fixing Hook Hoisting)
   const resolveSlotStatus = useCallback((slotCode) => {
+    const codeUpper = String(slotCode || '').trim().toUpperCase();
+    const fallbackState = nonPhysicalFloorStateMap.get(codeUpper) || null;
     if (!scanResults || scanResults.length === 0) {
-      return null;
+      return fallbackState;
     }
-    return scanResults.find((r) => r.slotCode === slotCode) || null;
-  }, [scanResults]);
+    const found = scanResults.find((r) => String(r.slotCode || '').trim().toUpperCase() === codeUpper) || null;
+    if (!found) return fallbackState;
+    if (found.status === 'AVAILABLE' && fallbackState) {
+      return { ...found, ...fallbackState };
+    }
+    return found;
+  }, [scanResults, nonPhysicalFloorStateMap]);
 
   const allResolvedSlots = useMemo(() => {
     if (!hasScanned) return [];
@@ -1391,30 +1709,10 @@ export default function SlotCameraMonitorModal({
   }, [slotRois, resolveSlotStatus, hasScanned]);
 
   const totalSlots = slotRois.length;
-  const isTransitRes = (r) => {
-    const vt = r?.violationType || r?.status;
-    return vt === 'CHECKED_IN_PENDING_PARK' || vt === 'EXITING_TO_GATE' || vt === 'MISPLACED_HELD';
-  };
-  const isOverdueRes = (r) => {
-    const vt = r?.violationType || r?.status;
-    return vt === 'OVERDUE_TRANSIT' || vt === 'OVERDUE_EXIT';
-  };
-  const occupiedSlots = hasScanned
-    ? allResolvedSlots.filter((r) => !isOverdueRes(r) && !isTransitRes(r) && (r.occupied || r.status === 'OCCUPIED_VALID' || r.isViolation)).length
-    : 0;
 
   const violations = useMemo(() => {
     if (!hasScanned) return [];
-    const list = allResolvedSlots.filter((r) => {
-      if (isTransitRes(r)) return false;
-      return (
-        r.status === 'WRONG_SLOT_VIOLATION' ||
-        r.status === 'DOUBLE_PARKING_VIOLATION' ||
-        r.violationType === 'DOUBLE_PARKING_VIOLATION' ||
-        r.status === 'UNAUTHORIZED_PARKING' ||
-        Boolean(r.isViolation)
-      );
-    });
+    const list = allResolvedSlots.filter((r) => surveillanceSlotState(r).isViolation);
     const seenKeys = new Set();
     return list.filter((v) => {
       const p = (v.plate || v.detectedPlate || v.expectedPlate || v.session?.licensePlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
@@ -1432,59 +1730,31 @@ export default function SlotCameraMonitorModal({
   const unauthCount = useMemo(() => violations.filter((v) => v.status === 'UNAUTHORIZED_PARKING' || v.violationType === 'UNAUTHORIZED_PARKING').length, [violations]);
   const pendingCount = useMemo(() => hasScanned ? allResolvedSlots.filter((v) => ['CHECKED_IN_PENDING_PARK', 'OVERDUE_TRANSIT', 'MISPLACED_HELD'].includes(v.status) || ['CHECKED_IN_PENDING_PARK', 'OVERDUE_TRANSIT', 'MISPLACED_HELD'].includes(v.violationType)).length : 0, [allResolvedSlots, hasScanned]);
   const exitingCount = useMemo(() => hasScanned ? allResolvedSlots.filter((v) => ['EXITING_TO_GATE', 'OVERDUE_EXIT'].includes(v.status) || ['EXITING_TO_GATE', 'OVERDUE_EXIT'].includes(v.violationType)).length : 0, [allResolvedSlots, hasScanned]);
-  const validCount = useMemo(() => hasScanned ? allResolvedSlots.filter((s) => s.status === 'OCCUPIED_VALID' || (s.occupied && !s.isViolation)).length : 0, [allResolvedSlots, hasScanned]);
-  const availableCount = hasScanned ? Math.max(0, totalSlots - occupiedSlots - pendingCount - exitingCount) : 0;
+  const validCount = useMemo(() => hasScanned ? allResolvedSlots.filter((s) => surveillanceSlotState(s).isValidParked).length : 0, [allResolvedSlots, hasScanned]);
+  const availableCount = useMemo(() => hasScanned ? allResolvedSlots.filter((s) => surveillanceSlotState(s).isTrulyAvailable).length : 0, [allResolvedSlots, hasScanned]);
 
-  // Smart sorted & filtered slot list: Pinned alerts on top, followed by transit/parked, then available
+  // Smart sorted & filtered slot list: Pinned alerts on top, followed by transit/parked, booked/held, then available
   const sortedAndFilteredSlots = useMemo(() => {
     return slotRois
       .filter((s) => {
-        // Zone filter
         if (activeZoneFilter !== 'ALL' && !s.slotCode.startsWith(activeZoneFilter)) {
           return false;
         }
-        // Status filter
-        const res = resolveSlotStatus(s.slotCode);
-        const vt = res?.violationType || res?.status;
-        const isWrong = vt === 'WRONG_SLOT_VIOLATION';
-        const isDouble = vt === 'DOUBLE_PARKING_VIOLATION' || Boolean(res?.occupiedByOverlap);
-        const isUnauth = vt === 'UNAUTHORIZED_PARKING';
-        const isOverdue = vt === 'OVERDUE_TRANSIT' || vt === 'OVERDUE_EXIT';
-        const isPending = vt === 'CHECKED_IN_PENDING_PARK';
-        const isExiting = vt === 'EXITING_TO_GATE';
-        const isMisplacedHeld = vt === 'MISPLACED_HELD';
-        const isTransit = isPending || isExiting || isMisplacedHeld;
-        const isAlert = isWrong || isDouble || isUnauth || isOverdue || (Boolean(res?.isViolation) && !isTransit);
-        const isValid = res?.status === 'OCCUPIED_VALID' || (res?.occupied && !isWrong && !isDouble && !isUnauth && !isOverdue);
-        const isEmpty = !res?.occupied && !isWrong && !isDouble && !isUnauth && !isOverdue && !isTransit;
-
-        if (activeStatusFilter === 'ALERTS') return isAlert;
-        if (activeStatusFilter === 'VALID') return isValid;
-        if (activeStatusFilter === 'EMPTY') return isEmpty;
+        const st = surveillanceSlotState(resolveSlotStatus(s.slotCode));
+        if (activeStatusFilter === 'ALERTS') return st.isViolation;
+        if (activeStatusFilter === 'VALID') return st.isValidParked;
+        if (activeStatusFilter === 'EMPTY') return st.isTrulyAvailable;
         return true;
       })
       .sort((a, b) => {
-        const resA = resolveSlotStatus(a.slotCode);
-        const resB = resolveSlotStatus(b.slotCode);
-        const vtA = resA?.violationType || resA?.status;
-        const vtB = resB?.violationType || resB?.status;
-        const isTransitA = vtA === 'CHECKED_IN_PENDING_PARK' || vtA === 'EXITING_TO_GATE' || vtA === 'MISPLACED_HELD';
-        const isTransitB = vtB === 'CHECKED_IN_PENDING_PARK' || vtB === 'EXITING_TO_GATE' || vtB === 'MISPLACED_HELD';
-        const isAlertA = vtA === 'WRONG_SLOT_VIOLATION' || vtA === 'UNAUTHORIZED_PARKING' || vtA === 'OVERDUE_TRANSIT' || vtA === 'OVERDUE_EXIT' || (Boolean(resA?.isViolation) && !isTransitA);
-        const isAlertB = vtB === 'WRONG_SLOT_VIOLATION' || vtB === 'UNAUTHORIZED_PARKING' || vtB === 'OVERDUE_TRANSIT' || vtB === 'OVERDUE_EXIT' || (Boolean(resB?.isViolation) && !isTransitB);
+        const stA = surveillanceSlotState(resolveSlotStatus(a.slotCode));
+        const stB = surveillanceSlotState(resolveSlotStatus(b.slotCode));
 
-        // Pin active alerts to the top, followed by transit vehicles (arriving/exiting)
-        if (isAlertA && !isAlertB) return -1;
-        if (!isAlertA && isAlertB) return 1;
-        if (isTransitA && !isTransitB) return -1;
-        if (!isTransitA && isTransitB) return 1;
+        if (stA.isViolation !== stB.isViolation) return stA.isViolation ? -1 : 1;
+        if (stA.isTransit !== stB.isTransit) return stA.isTransit ? -1 : 1;
+        if (stA.isOccupied !== stB.isOccupied) return stA.isOccupied ? -1 : 1;
+        if (stA.isReservedEmpty !== stB.isReservedEmpty) return stA.isReservedEmpty ? -1 : 1;
 
-        // Occupied cars next
-        const occA = resA?.occupied ? 1 : 0;
-        const occB = resB?.occupied ? 1 : 0;
-        if (occA !== occB) return occB - occA;
-
-        // Natural alphanumeric order
         return a.slotCode.localeCompare(b.slotCode, undefined, { numeric: true });
       });
   }, [slotRois, activeZoneFilter, activeStatusFilter, resolveSlotStatus]);
@@ -1568,13 +1838,15 @@ export default function SlotCameraMonitorModal({
     return [Number(mx.toFixed(4)), Number(my.toFixed(4))];
   }, [getVideoRenderRect]);
 
-  // Draw overlays on Canvas
+  // Draw overlays on Canvas (avoid reallocating GPU backing store when dimensions match)
   const drawOverlay = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas || !containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
-    const width = (canvas.width = rect.width);
-    const height = (canvas.height = rect.height);
+    const width = Math.max(1, Math.round(rect.width));
+    const height = Math.max(1, Math.round(rect.height));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, width, height);
 
@@ -1632,18 +1904,20 @@ export default function SlotCameraMonitorModal({
       const pts = activePoly.map(([nx, ny]) => toScreenCoords(nx, ny));
       if (pts.length < 3) return;
 
-      const vtDraw = result?.violationType || result?.status;
-      const isDoubleParking = vtDraw === 'DOUBLE_PARKING_VIOLATION' || Boolean(result?.occupiedByOverlap);
-      const isWrongSlot = vtDraw === 'WRONG_SLOT_VIOLATION';
-      const isUnauthorized = vtDraw === 'UNAUTHORIZED_PARKING';
-      const isOverdueTransit = vtDraw === 'OVERDUE_TRANSIT';
-      const isOverdueExit = vtDraw === 'OVERDUE_EXIT';
-      const isMisplacedHeld = vtDraw === 'MISPLACED_HELD';
-      const isPendingPark = vtDraw === 'CHECKED_IN_PENDING_PARK';
-      const isExiting = vtDraw === 'EXITING_TO_GATE';
-      const isTransit = isPendingPark || isExiting || isMisplacedHeld;
-      const isViolation = isDoubleParking || isWrongSlot || isUnauthorized || isOverdueTransit || isOverdueExit || (Boolean(result?.isViolation) && !isTransit);
-      const isOccupied = !isOverdueTransit && !isOverdueExit && !isMisplacedHeld && (result?.occupied || result?.status === 'OCCUPIED_VALID' || isViolation);
+      const stDraw = surveillanceSlotState(result);
+      const isDoubleParking = stDraw.isDoubleParking;
+      const isWrongSlot = stDraw.isWrongSlot;
+      const isUnauthorized = stDraw.isUnauthorized;
+      const isOverdueTransit = stDraw.isOverdueTransit;
+      const isOverdueExit = stDraw.isOverdueExit;
+      const isMisplacedHeld = stDraw.isMisplacedHeld;
+      const isPendingPark = stDraw.isPendingPark;
+      const isExiting = stDraw.isExiting;
+      const isTransit = stDraw.isTransit;
+      const isHeldSlot = stDraw.isHeldSlot;
+      const isBookedSlot = stDraw.isBookedSlot;
+      const isReservedEmpty = stDraw.isReservedEmpty;
+      const isOccupied = stDraw.isOccupied;
       const isSelected = sIdx === selectedSlotIndex;
 
       // Giữ khung bám sát vạch sơn thực tế (hệ số 1.01), tránh phình sang ô bên cạnh khi nhìn góc nghiêng
@@ -1740,6 +2014,22 @@ export default function SlotCameraMonitorModal({
           ctx.fillStyle = 'rgba(16, 185, 129, 0.20)';
           ctx.fill();
           ctx.stroke();
+        } else if (isHeldSlot) {
+          ctx.strokeStyle = '#f97316';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([6, 4]);
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (isBookedSlot) {
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([6, 4]);
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
         } else if (showGridOverlay) {
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
           ctx.lineWidth = 1;
@@ -1765,8 +2055,7 @@ export default function SlotCameraMonitorModal({
         const bLen = 12;
 
         ctx.save();
-        ctx.strokeStyle = isDoubleParking ? '#f97316' : isWrongSlot ? '#f43f5e' : isUnauthorized ? '#f59e0b' : isPendingPark ? '#c084fc' : isExiting ? '#22d3ee' : isOccupied ? '#10b981' : '#38bdf8';
-        ctx.strokeStyle = isDoubleParking ? '#f97316' : isWrongSlot ? '#f43f5e' : (isUnauthorized || isOverdueTransit || isOverdueExit) ? '#f59e0b' : isMisplacedHeld ? '#94a3b8' : isPendingPark ? '#c084fc' : isExiting ? '#22d3ee' : isOccupied ? '#10b981' : '#38bdf8';
+        ctx.strokeStyle = isDoubleParking ? '#f97316' : isWrongSlot ? '#f43f5e' : (isUnauthorized || isOverdueTransit || isOverdueExit || isBookedSlot) ? '#f59e0b' : isHeldSlot ? '#f97316' : isMisplacedHeld ? '#94a3b8' : isPendingPark ? '#c084fc' : isExiting ? '#22d3ee' : isOccupied ? '#10b981' : '#38bdf8';
         ctx.lineWidth = 2.5;
 
         for (let ci = 0; ci < 4; ci++) {
@@ -1809,7 +2098,11 @@ export default function SlotCameraMonitorModal({
                     ? `↗ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ''}`
                     : isOccupied
                       ? `✅ ${slot.slotCode}${plateText ? ` • ${formatLicensePlateDisplay(plateText)}` : ''}`
-                      : slot.slotCode;
+                      : isHeldSlot
+                        ? `⏳ ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ' • HELD'}`
+                        : isBookedSlot
+                          ? `📅 ${slot.slotCode}${pendingPlate ? ` • ${formatLicensePlateDisplay(pendingPlate)}` : ' • BOOKED'}`
+                          : slot.slotCode;
 
       const textMetrics = ctx.measureText(slotText);
       const pillW = textMetrics.width + 10;
@@ -1823,11 +2116,7 @@ export default function SlotCameraMonitorModal({
       pillX = Math.max(4, Math.min(canvasW - pillW - 4, pillX));
       const pillY = Math.max(4, topCenterY - pillH - 3);
 
-      // Pill backdrop with high-tech glow & shadow
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
-      ctx.shadowBlur = 5;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 2;
+      // Pill backdrop (no shadowBlur to keep Canvas 2D rendering lag-free)
       ctx.fillStyle = isDoubleParking
         ? 'rgba(234, 88, 12, 0.95)'
         : isWrongSlot
@@ -1842,7 +2131,11 @@ export default function SlotCameraMonitorModal({
                   ? 'rgba(8, 145, 178, 0.95)'
                   : isOccupied
                     ? 'rgba(5, 150, 105, 0.95)'
-                    : 'rgba(15, 23, 42, 0.88)';
+                    : isHeldSlot
+                      ? 'rgba(194, 65, 12, 0.92)'
+                      : isBookedSlot
+                        ? 'rgba(180, 83, 9, 0.92)'
+                        : 'rgba(15, 23, 42, 0.88)';
       ctx.beginPath();
       ctx.roundRect(pillX, pillY, pillW, pillH, 4);
       ctx.fill();
@@ -1853,7 +2146,7 @@ export default function SlotCameraMonitorModal({
         ? 'rgba(255, 255, 255, 0.5)'
         : isWrongSlot
           ? 'rgba(255, 255, 255, 0.45)'
-          : isUnauthorized
+          : (isUnauthorized || isReservedEmpty)
             ? 'rgba(255, 255, 255, 0.4)'
             : isTransit
               ? 'rgba(255, 255, 255, 0.45)'
@@ -1870,18 +2163,36 @@ export default function SlotCameraMonitorModal({
       ctx.fillText(slotText, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
       ctx.restore();
     });
-  }, [mode, boardCorners, toScreenCoords, slotRois, resolveSlotStatus, selectedSlotIndex, activeCornerIndex, activeHandleIndex, showGridOverlay]);
+  }, [mode, boardCorners, toScreenCoords, slotRois, resolveSlotStatus, selectedSlotIndex, activeCornerIndex, activeHandleIndex, showGridOverlay, cameraMisalignedWarning]);
 
+  // Event-driven canvas overlay draw + ResizeObserver (replaces heavy 60fps continuous loop)
   useEffect(() => {
-    if (!isOpen) return;
-    let animId;
-    const render = () => {
-      drawOverlay();
-      animId = requestAnimationFrame(render);
+    if (!isOpen) return undefined;
+    drawOverlay();
+
+    const container = containerRef.current;
+    const ro = typeof ResizeObserver !== 'undefined' && container
+      ? new ResizeObserver(() => {
+        drawOverlay();
+      })
+      : null;
+    if (ro && container) ro.observe(container);
+
+    const isDragging = mode === 'calibrate' && (activeCornerIndex !== null || activeHandleIndex !== null);
+    let animId = null;
+    if (isDragging) {
+      const renderDrag = () => {
+        drawOverlay();
+        animId = requestAnimationFrame(renderDrag);
+      };
+      animId = requestAnimationFrame(renderDrag);
+    }
+
+    return () => {
+      if (ro) ro.disconnect();
+      if (animId) cancelAnimationFrame(animId);
     };
-    render();
-    return () => cancelAnimationFrame(animId);
-  }, [isOpen, drawOverlay]);
+  }, [isOpen, mode, activeCornerIndex, activeHandleIndex, drawOverlay]);
 
   // Interactive Dragging on Calibrate & Selecting Slots
   const handleMouseDown = (e) => {
@@ -1970,10 +2281,11 @@ export default function SlotCameraMonitorModal({
 
   return createPortal(
     <div
+      ref={modalRootRef}
       style={isOpen ? { zIndex: 9999 } : undefined}
       className={
         isOpen
-          ? 'fixed inset-0 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6 animate-in fade-in duration-200'
+          ? 'fixed inset-0 flex items-center justify-center bg-black/90 p-3 sm:p-6'
           : 'fixed -left-[9999px] top-0 w-[640px] h-[360px] opacity-0 pointer-events-none overflow-hidden'
       }
       aria-hidden={!isOpen}
@@ -2004,18 +2316,18 @@ export default function SlotCameraMonitorModal({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Audio Toggle */}
+            {/* Compact Audio Toggle */}
             <button
               type="button"
               onClick={toggleSound}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 shadow-sm ${isSoundEnabled
+              className={`p-2 rounded-xl border transition flex items-center justify-center shadow-sm ${isSoundEnabled
                 ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
                 : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
                 }`}
-              title={isSoundEnabled ? 'Mute AI Audio Alerts' : 'Enable AI Audio Alerts'}
+              title={isSoundEnabled ? 'Audio Alerts ON (Click to mute)' : 'Audio Alerts OFF (Click to enable)'}
+              aria-label="Toggle audio alerts"
             >
-              {isSoundEnabled ? <Volume2 size={14} className="text-amber-400 animate-pulse" /> : <VolumeX size={14} />}
-              <span>Audio: {isSoundEnabled ? 'ON' : 'OFF'}</span>
+              {isSoundEnabled ? <Volume2 size={16} className="text-amber-400" /> : <VolumeX size={16} />}
             </button>
 
             {/* Mode Switcher */}
@@ -2050,9 +2362,9 @@ export default function SlotCameraMonitorModal({
           </div>
         </div>
 
-        {/* Floor & Camera Selector Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-2.5 bg-[#151922] border-b border-white/10 text-xs">
-          <div className="flex items-center gap-3 flex-wrap">
+        {/* Floor & Camera Selector Header (2 fixed rows so toolbar never jumps/reflows during scans) */}
+        <div className="flex flex-col gap-2 px-6 py-2.5 bg-[#151922] border-b border-white/10 text-xs shrink-0">
+          <div className="flex items-center gap-3 flex-nowrap overflow-x-auto">
             <span className="text-gray-400 font-bold uppercase tracking-wider text-[11px]">Floor:</span>
             <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10">
               {floors.map((f) => (
@@ -2081,9 +2393,11 @@ export default function SlotCameraMonitorModal({
                   try {
                     localStorage.setItem('valo_parking_lot_camera_id', e.target.value);
                     localStorage.setItem('valo_selected_camera_id', e.target.value);
-                  } catch (err) { }
+                  } catch {
+                    /* ignore localStorage write errors */
+                  }
                 }}
-                className="bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
+                className="w-[190px] truncate bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
               >
                 {availableCameras.map((cam, i) => (
                   <option key={cam.deviceId || i} value={cam.deviceId} className="bg-[#151922] text-white">
@@ -2093,62 +2407,62 @@ export default function SlotCameraMonitorModal({
               </select>
             </div>
 
-            {/* Camera Setup Rotation / Flip Controls */}
-            <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/10" title="Rotate camera setup angle (0° → 90° → 180° → 270°)">
-              <button
-                type="button"
-                onClick={() => handleRotateCamera(90)}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold transition cursor-pointer ${cameraRotation !== 0
-                  ? 'bg-amber-400 text-black shadow'
-                  : 'text-gray-300 hover:text-white hover:bg-white/5'
-                  }`}
-                title="Rotate Camera 90° clockwise (0° → 90° → 180° → 270°)"
-              >
-                <RotateCw size={12} className={cameraRotation !== 0 ? 'text-black' : 'text-amber-400'} />
-                <span>{cameraRotation}°</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRotateCamera(180)}
-                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${cameraRotation === 180
-                  ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40'
-                  : 'text-gray-400 hover:text-white hover:bg-white/5'
-                  }`}
-                title="Quick Flip 180° (Invert upside-down mounted camera)"
-              >
-                <RefreshCw size={11} />
-                <span>Flip 180°</span>
-              </button>
-            </div>
+            {/* Single Rotate Button (0° → 90° → 180° → 270°) */}
+            <button
+              type="button"
+              onClick={() => handleRotateCamera(90)}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer shrink-0 ${cameraRotation !== 0
+                ? 'bg-amber-400/20 border-amber-400/50 text-amber-300'
+                : 'bg-black/40 border-white/10 text-gray-300 hover:text-white hover:border-white/20'
+                }`}
+              title="Rotate Camera 90° clockwise (0° → 90° → 180° → 270°)"
+            >
+              <RotateCw size={13} className="text-amber-400" />
+              <span>{cameraRotation}°</span>
+            </button>
 
-            {/* Auto Scan Toggle */}
-            <label className="flex items-center gap-2 cursor-pointer select-none bg-black/40 px-3 py-1.5 rounded-xl border border-white/10 hover:border-white/20 transition">
-              <input
-                type="checkbox"
-                checked={autoScanEnabled}
-                onChange={(e) => setAutoScanEnabled(e.target.checked)}
-                className="rounded accent-amber-400 cursor-pointer"
+            {/* Unified Auto-Scan (8s) Toggle & Live Status Pill */}
+            <button
+              type="button"
+              onClick={() => setAutoScanEnabled(!autoScanEnabled)}
+              role="switch"
+              aria-checked={autoScanEnabled}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${isScanning
+                ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                : autoScanEnabled
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'bg-black/40 border-white/10 text-gray-400 hover:text-white hover:border-white/20'
+                }`}
+              title={autoScanEnabled ? 'Auto-Scan (8s) is ON — click to pause' : 'Auto-Scan (8s) is OFF — click to enable'}
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${isScanning ? 'bg-amber-400 animate-ping' : autoScanEnabled ? 'bg-emerald-400' : 'bg-gray-500'}`}
               />
-              <span className="text-gray-300 font-semibold text-xs">Auto Scan (8s)</span>
-              {isScanning && <RefreshCw size={12} className="animate-spin text-amber-400" />}
-            </label>
+              <span>
+                {isScanning
+                  ? 'Scanning...'
+                  : autoScanEnabled
+                    ? 'Auto-Scan (8s): ON'
+                    : 'Auto-Scan: OFF'}
+              </span>
+            </button>
 
             {/* Clean View / Grid Toggle */}
             <button
               type="button"
               onClick={() => setShowGridOverlay(!showGridOverlay)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 ${showGridOverlay
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 shrink-0 ${showGridOverlay
                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
                 : 'bg-black/40 border-white/10 text-gray-400 hover:text-white'
                 }`}
               title="Toggle slot grid boundary overlay"
             >
               {showGridOverlay ? <Eye size={13} className="text-emerald-400" /> : <EyeOff size={13} />}
-              <span>{showGridOverlay ? 'Slot Grid: ON' : 'Slot Grid: AUTO'}</span>
+              <span>{showGridOverlay ? 'Grid: ON' : 'Grid: AUTO'}</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap justify-end">
+          <div className="flex items-center gap-2 flex-wrap justify-between">
             {mode === 'calibrate' ? (
               <>
                 <button
@@ -2159,20 +2473,7 @@ export default function SlotCameraMonitorModal({
                   title="Auto-align slots using YOLOv8-Seg & Homography perspective"
                 >
                   <Wand2 size={13} className={isAutoDetecting ? 'animate-spin' : 'text-purple-400'} />
-                  <span>{isAutoDetecting ? 'Calibrating...' : 'AI Auto Calibration'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleLayoutLock}
-                  className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition border flex items-center gap-1 ${isLayoutLocked
-                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/30'
-                    : 'bg-white/5 border-white/15 text-gray-300 hover:bg-white/10'
-                    }`}
-                  title={isLayoutLocked ? 'Locked: Scan preserves manual layout' : 'Unlocked: Scan auto-aligns perspective & slot grid via AI'}
-                >
-                  {isLayoutLocked ? <Lock size={12} /> : <Unlock size={12} />}
-                  <span>{isLayoutLocked ? 'Locked' : 'Auto-Align'}</span>
+                  <span>{isAutoDetecting ? 'Calibrating...' : 'AI Auto-Align'}</span>
                 </button>
 
                 {/* Global Scale & Shift Controls */}
@@ -2200,7 +2501,7 @@ export default function SlotCameraMonitorModal({
                     className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
                     title="Expand Width (+8%)"
                   >
-                    ↔ Width+
+                    ↔ W+
                   </button>
                   <button
                     type="button"
@@ -2208,7 +2509,7 @@ export default function SlotCameraMonitorModal({
                     className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
                     title="Narrow Width (-8%)"
                   >
-                    ↔ Width-
+                    ↔ W-
                   </button>
                   <button
                     type="button"
@@ -2216,7 +2517,7 @@ export default function SlotCameraMonitorModal({
                     className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
                     title="Extend Length (+8%)"
                   >
-                    ↕ Length+
+                    ↕ L+
                   </button>
                   <button
                     type="button"
@@ -2224,7 +2525,7 @@ export default function SlotCameraMonitorModal({
                     className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition font-mono text-[10px] font-bold"
                     title="Shorten Length (-8%)"
                   >
-                    ↕ Length-
+                    ↕ L-
                   </button>
                   <div className="w-px h-3 bg-white/15 mx-0.5" />
                   <button
@@ -2261,27 +2562,63 @@ export default function SlotCameraMonitorModal({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleResetToDiorama}
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs transition border border-amber-500/30 flex items-center gap-1"
-                  title="Restore default 27 slots layout"
-                >
-                  <RotateCcw size={13} />
-                  <span>Reset (27 Slots)</span>
-                </button>
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={handleResetToDiorama}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs transition border border-amber-500/30 flex items-center gap-1"
+                    title="Restore default grid layout"
+                  >
+                    <RotateCcw size={13} />
+                    <span>Reset</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={handleSaveCalibration}
-                  className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs transition flex items-center gap-1.5 shadow-md active:scale-95"
-                >
-                  <Save size={14} />
-                  <span>{saveSuccess ? 'Saved!' : 'Save Layout'}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveCalibration}
+                    disabled={isSavingCalibration}
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-black font-extrabold text-xs transition flex items-center gap-1.5 shadow-md active:scale-95"
+                    title="Save calibration to database and lock layout"
+                  >
+                    <Save size={14} />
+                    <span>{isSavingCalibration ? 'Saving...' : saveSuccess ? 'Saved & Locked!' : 'Save & Lock Layout'}</span>
+                  </button>
+                </div>
               </>
             ) : (
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center justify-between w-full gap-2.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleToggleLayoutLock}
+                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition border flex items-center gap-1.5 cursor-pointer ${isLayoutLocked
+                      ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'bg-amber-500/15 border-amber-400/40 text-amber-300 hover:bg-amber-500/25'
+                      }`}
+                    title={isLayoutLocked ? 'Layout Locked in DB — click to unlock for auto-align' : 'Auto-Align active — click to lock current grid'}
+                  >
+                    {isLayoutLocked ? <Lock size={13} /> : <Unlock size={13} />}
+                    <span>{isLayoutLocked ? 'Layout Locked' : 'Auto-Align Active'}</span>
+                  </button>
+                  {(() => {
+                    const savedLabel = activeFloor?.cameraCalibration?.cameraLabel || '';
+                    const activeCamObj = availableCameras.find((c) => c.deviceId === selectedCameraId);
+                    const isCamMismatch = Boolean(
+                      isLayoutLocked &&
+                      savedLabel &&
+                      activeCamObj?.label &&
+                      activeCamObj.label.trim().toLowerCase() !== savedLabel.trim().toLowerCase()
+                    );
+                    if (!isCamMismatch) return null;
+                    return (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-semibold">
+                        ⚠️ Saved cam: {savedLabel}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                <div className="flex items-center gap-2.5 ml-auto">
                 {/* Custom Cyber Glassmorphism AI Engine Selector */}
                 <div className="relative">
                   <button
@@ -2300,7 +2637,7 @@ export default function SlotCameraMonitorModal({
                   {isAiDropdownOpen && (
                     <>
                       <div className="fixed inset-0 z-[55]" onClick={() => setIsAiDropdownOpen(false)} />
-                      <div className="absolute right-0 top-full mt-1.5 z-[60] w-64 bg-[#0e121b]/95 backdrop-blur-xl border border-white/15 rounded-xl p-1.5 shadow-2xl space-y-1 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="absolute right-0 top-full mt-1.5 z-[60] w-64 bg-[#0e121b] border border-white/15 rounded-xl p-1.5 shadow-2xl space-y-1">
                         <button
                           type="button"
                           onClick={() => {
@@ -2359,17 +2696,18 @@ export default function SlotCameraMonitorModal({
                   )}
                 </div>
 
-                {/* Main Action Button */}
+                {/* Main Action Button (always clickable to override an in-flight Auto-Scan) */}
                 <button
                   type="button"
                   onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                  disabled={isScanning || !monitorSource.ready}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  disabled={isManualScanning || !monitorSource.ready}
+                  className="min-w-[162px] justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
                   title="Scan parking floor and verify vehicle states"
                 >
-                  <RefreshCw size={14} className={isScanning ? 'animate-spin' : ''} />
-                  <span>{isScanning ? 'Analyzing...' : '⚡ Scan Parking Lot'}</span>
+                  <RefreshCw size={14} />
+                  <span>{isManualScanning ? 'Analyzing...' : '⚡ Scan Parking Lot'}</span>
                 </button>
+                </div>
               </div>
             )}
           </div>
@@ -2384,7 +2722,7 @@ export default function SlotCameraMonitorModal({
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
-            className="lg:col-span-2 relative bg-black flex items-center justify-center overflow-hidden border-r border-white/10 select-none cursor-crosshair"
+            className="lg:col-span-2 relative bg-black flex items-center justify-center overflow-hidden border-r border-white/10 select-none cursor-crosshair transform-gpu"
           >
             <video
               ref={videoRef}
@@ -2399,12 +2737,9 @@ export default function SlotCameraMonitorModal({
             <div className="absolute bottom-3 left-3 w-4 h-4 border-b-2 border-l-2 border-cyan-400/40 pointer-events-none z-10 rounded-bl-sm" />
             <div className="absolute bottom-3 right-3 w-4 h-4 border-b-2 border-r-2 border-cyan-400/40 pointer-events-none z-10 rounded-br-sm" />
 
-            {/* Live Telemetry HUD Bar on Camera Feed */}
-            <div className="absolute top-3 left-3 z-20 flex items-center gap-2 bg-black/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/15 text-xs shadow-lg">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-              </span>
+            {/* Live Telemetry HUD Bar on Camera Feed (no backdrop-blur/animate-ping over live video) */}
+            <div className="absolute top-3 left-3 z-20 flex items-center gap-2 bg-black/90 px-3 py-1.5 rounded-xl border border-white/15 text-xs shadow-lg">
+              <span className="inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
               <span className="font-mono font-black text-emerald-400 uppercase tracking-wider text-[11px]">AI Computer Vision</span>
               <span className="text-gray-600">•</span>
               <span className="font-mono text-gray-300 text-[11px] flex items-center gap-1">
@@ -2446,9 +2781,9 @@ export default function SlotCameraMonitorModal({
           {cameraActive && !monitorSource.ready && !monitorSource.error && <p role="status" className="p-3 text-sm text-amber-300">Connecting parking camera to the shared monitor...</p>}
           {monitorSource.error && <p role="alert" className="p-3 text-sm text-red-300">{monitorSource.error}</p>}
             {cameraMisalignedWarning && (
-              <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-rose-950/95 backdrop-blur-xl px-4 py-3 rounded-xl border border-rose-500/60 text-xs shadow-2xl animate-in fade-in slide-in-from-top-2">
+              <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-rose-950/95 px-4 py-3 rounded-xl border border-rose-500/60 text-xs shadow-2xl">
                 <div className="flex items-center gap-2.5 text-rose-200">
-                  <ShieldAlert size={18} className="text-rose-400 shrink-0 animate-bounce" />
+                  <ShieldAlert size={18} className="text-rose-400 shrink-0" />
                   <div>
                     <strong className="text-white block font-black uppercase tracking-wide text-[11px]">
                       CAMERA ANGLE MISALIGNED:
@@ -2464,10 +2799,10 @@ export default function SlotCameraMonitorModal({
 
             {/* Floor Mismatch HUD Warning Banner */}
             {floorMismatch && (
-              <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-amber-950/95 backdrop-blur-xl px-4 py-3 rounded-xl border border-amber-500/60 text-xs shadow-2xl animate-in fade-in slide-in-from-top-2">
+              <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-amber-950/95 px-4 py-3 rounded-xl border border-amber-500/60 text-xs shadow-2xl">
                 <div className="flex items-center gap-3 text-amber-200">
                   <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0">
-                    <Layers size={18} className="text-amber-400 animate-pulse" />
+                    <Layers size={18} className="text-amber-400" />
                   </div>
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
@@ -2496,7 +2831,7 @@ export default function SlotCameraMonitorModal({
             )}
 
             {/* Bottom Status Telemetry */}
-            <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-black/80 backdrop-blur-md px-3.5 py-2 rounded-xl border border-white/15 text-xs shadow-md">
+            <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-black/90 px-3.5 py-2 rounded-xl border border-white/15 text-xs shadow-md">
               <span className="font-extrabold text-amber-400 font-mono">{activeFloor?.name || 'Floor'}</span>
               <span className="text-gray-600">•</span>
               {hasScanned ? (
@@ -2504,7 +2839,7 @@ export default function SlotCameraMonitorModal({
                   <Layers size={13} className="text-cyan-400" />
                   <span>Parked: <strong className="text-emerald-400 font-black">{validCount}</strong></span>
                   <span className="text-gray-600">|</span>
-                  <span>Alerts: <strong className={violations.length > 0 ? "text-rose-400 font-black animate-pulse" : "text-gray-400 font-black"}>{violations.length}</strong></span>
+                  <span>Alerts: <strong className={violations.length > 0 ? "text-rose-400 font-black" : "text-gray-400 font-black"}>{violations.length}</strong></span>
                   <span className="text-gray-600">|</span>
                   <span>Available: <strong className="text-sky-400 font-black">{availableCount}</strong></span>
                 </span>
@@ -2556,9 +2891,9 @@ export default function SlotCameraMonitorModal({
             )}
 
             {/* Unified Cyber Surveillance Toolbar */}
-            <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#121622] border-b border-white/10 select-none">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#121622] border-b border-white/10 select-none">
               {/* Status Segmented Control */}
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setActiveStatusFilter('ALL')}
@@ -2700,7 +3035,7 @@ export default function SlotCameraMonitorModal({
                     disabled={isScanning || !monitorSource.ready}
                     className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
-                    <Zap size={14} className={isScanning ? 'animate-spin' : ''} />
+                    <Zap size={14} />
                     <span>{isScanning ? 'Analyzing...' : '⚡ Scan Parking Lot Now'}</span>
                   </button>
                 </div>
@@ -2712,91 +3047,114 @@ export default function SlotCameraMonitorModal({
                 sortedAndFilteredSlots.map((slot) => {
                   const originalIndex = slotRois.findIndex((s) => s.slotCode === slot.slotCode);
                   const result = resolveSlotStatus(slot.slotCode);
-                  const vtCard = result?.violationType || result?.status;
-                  const isDoubleParking = vtCard === 'DOUBLE_PARKING_VIOLATION' || Boolean(result?.occupiedByOverlap);
-                  const isWrongSlot = vtCard === 'WRONG_SLOT_VIOLATION';
-                  const isUnauthorized = vtCard === 'UNAUTHORIZED_PARKING';
-                  const isOverdueTransit = vtCard === 'OVERDUE_TRANSIT';
-                  const isOverdueExit = vtCard === 'OVERDUE_EXIT';
-                  const isMisplacedHeld = vtCard === 'MISPLACED_HELD';
-                  const isPendingPark = vtCard === 'CHECKED_IN_PENDING_PARK';
-                  const isExiting = vtCard === 'EXITING_TO_GATE';
-                  const isTransit = isPendingPark || isExiting || isMisplacedHeld;
-                  const isViolation = isDoubleParking || isWrongSlot || isUnauthorized || isOverdueTransit || isOverdueExit || (Boolean(result?.isViolation) && !isTransit);
-                  const isOccupied = !isOverdueTransit && !isOverdueExit && !isMisplacedHeld && (result?.occupied || result?.status === 'OCCUPIED_VALID' || isViolation);
+                  const stCard = surveillanceSlotState(result);
+                  const isDoubleParking = stCard.isDoubleParking;
+                  const isBookingConflict = stCard.isBookingConflict;
+                  const isWrongSlot = stCard.isWrongSlot;
+                  const isUnauthorized = stCard.isUnauthorized;
+                  const isOverdueTransit = stCard.isOverdueTransit;
+                  const isOverdueExit = stCard.isOverdueExit;
+                  const isMisplacedHeld = stCard.isMisplacedHeld;
+                  const isPendingPark = stCard.isPendingPark;
+                  const isExiting = stCard.isExiting;
+                  const isHeldSlot = stCard.isHeldSlot;
+                  const isBookedSlot = stCard.isBookedSlot;
+                  const isOccupied = stCard.isOccupied;
                   const isSelected = originalIndex === selectedSlotIndex;
-                  const cardPlate = result?.plate || result?.detectedPlate || result?.expectedPlate || result?.session?.licensePlate;
+                  const conflictTag = formatConflictSummary(result?.slotConflict);
+                  const cardPlate = isUnauthorized
+                    ? (result?.plate || result?.detectedPlate || null)
+                    : (result?.plate || result?.detectedPlate || result?.expectedPlate || result?.session?.licensePlate);
 
                   return (
                     <div
                       key={slot.slotCode}
                       onClick={() => setSelectedSlotIndex(originalIndex !== -1 ? originalIndex : 0)}
                       className={`p-3 rounded-xl border transition cursor-pointer flex flex-col gap-2 ${isDoubleParking
-                          ? 'bg-orange-950/35 border-orange-500/55 hover:bg-orange-950/50 shadow-[0_0_12px_rgba(249,115,22,0.14)]'
-                          : isWrongSlot
-                            ? 'bg-rose-950/30 border-rose-500/50 hover:bg-rose-950/45 shadow-[0_0_12px_rgba(244,63,94,0.12)]'
-                            : (isUnauthorized || isOverdueTransit || isOverdueExit)
-                              ? 'bg-amber-950/30 border-amber-500/50 hover:bg-amber-950/45'
-                              : isMisplacedHeld
-                                ? 'bg-slate-800/60 border-slate-500/40 hover:bg-slate-800/80'
-                                : isPendingPark
-                                  ? 'bg-purple-950/30 border-purple-500/50 hover:bg-purple-950/45'
-                                  : isExiting
-                                    ? 'bg-cyan-950/30 border-cyan-500/50 hover:bg-cyan-950/45'
-                                    : isOccupied
-                                      ? 'bg-emerald-950/20 border-emerald-500/35 hover:bg-emerald-950/35'
-                                      : isSelected
-                                        ? 'bg-amber-400/10 border-amber-400/50'
-                                        : 'bg-white/5 border-white/5 hover:bg-white/10'
+                        ? 'bg-orange-950/35 border-orange-500/55 hover:bg-orange-950/50 shadow-[0_0_12px_rgba(249,115,22,0.14)]'
+                        : isWrongSlot
+                          ? 'bg-rose-950/30 border-rose-500/50 hover:bg-rose-950/45 shadow-[0_0_12px_rgba(244,63,94,0.12)]'
+                          : (isUnauthorized || isOverdueTransit || isOverdueExit)
+                            ? 'bg-amber-950/30 border-amber-500/50 hover:bg-amber-950/45'
+                            : isMisplacedHeld
+                              ? 'bg-slate-800/60 border-slate-500/40 hover:bg-slate-800/80'
+                              : isPendingPark
+                                ? 'bg-purple-950/30 border-purple-500/50 hover:bg-purple-950/45'
+                                : isExiting
+                                  ? 'bg-cyan-950/30 border-cyan-500/50 hover:bg-cyan-950/45'
+                                  : isOccupied
+                                    ? 'bg-emerald-950/20 border-emerald-500/35 hover:bg-emerald-950/35'
+                                    : isHeldSlot
+                                      ? 'bg-orange-950/25 border-orange-500/40 hover:bg-orange-950/35'
+                                      : isBookedSlot
+                                        ? 'bg-amber-950/20 border-amber-500/35 hover:bg-amber-950/30'
+                                        : isSelected
+                                          ? 'bg-amber-400/10 border-amber-400/50'
+                                          : 'bg-white/5 border-white/5 hover:bg-white/10'
                         }`}
                     >
                       {/* Card Header */}
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-mono text-sm font-black text-white">{slot.slotCode}</span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${isDoubleParking
-                                ? 'bg-orange-500 text-white shadow-sm'
-                                : isWrongSlot
-                                  ? 'bg-rose-500 text-white shadow-sm'
-                                  : (isUnauthorized || isOverdueTransit || isOverdueExit)
-                                    ? 'bg-amber-500 text-black font-black'
-                                    : isMisplacedHeld
-                                      ? 'bg-slate-600 text-slate-100 font-bold'
-                                      : isPendingPark
-                                        ? 'bg-purple-500 text-white font-black animate-pulse'
-                                        : isExiting
-                                          ? 'bg-cyan-500 text-black font-black animate-pulse'
-                                          : isOccupied
-                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold'
-                                            : 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold'
+                              ? 'bg-orange-500 text-white shadow-sm'
+                              : isWrongSlot
+                                ? 'bg-rose-500 text-white shadow-sm'
+                                : (isUnauthorized || isOverdueTransit || isOverdueExit)
+                                  ? 'bg-amber-500 text-black font-black'
+                                  : isMisplacedHeld
+                                    ? 'bg-slate-600 text-slate-100 font-bold'
+                                    : isPendingPark
+                                      ? 'bg-purple-500 text-white font-black'
+                                      : isExiting
+                                        ? 'bg-cyan-500 text-black font-black'
+                                        : isOccupied
+                                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold'
+                                          : isHeldSlot
+                                            ? 'bg-orange-500/20 text-orange-300 border border-orange-500/35 font-bold'
+                                            : isBookedSlot
+                                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/35 font-bold'
+                                              : 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold'
                               }`}
                           >
                             {isDoubleParking
                               ? 'Double Parked'
-                              : isWrongSlot
-                                ? 'Wrong Slot'
-                                : isUnauthorized
-                                  ? 'Unregistered'
-                                  : isOverdueTransit
-                                    ? 'Overdue Transit'
-                                    : isOverdueExit
-                                      ? 'Overdue Exit'
-                                      : isMisplacedHeld
-                                        ? 'Held (Parked Elsewhere)'
-                                        : isPendingPark
-                                          ? 'In Transit'
-                                          : isExiting
-                                            ? 'Exiting Gate'
-                                            : isOccupied
-                                              ? 'Parked'
-                                              : 'Available'}
+                              : isBookingConflict
+                                ? 'Booking Conflict'
+                                : isWrongSlot
+                                  ? 'Wrong Slot'
+                                  : isUnauthorized
+                                    ? 'Unregistered'
+                                    : isOverdueTransit
+                                      ? 'Overdue Transit'
+                                      : isOverdueExit
+                                        ? 'Overdue Exit'
+                                        : isMisplacedHeld
+                                          ? 'Held (Parked Elsewhere)'
+                                          : isPendingPark
+                                            ? 'In Transit'
+                                            : isExiting
+                                              ? 'Exiting Gate'
+                                              : isOccupied
+                                                ? 'Parked'
+                                                : isHeldSlot
+                                                  ? 'Held'
+                                                  : isBookedSlot
+                                                    ? 'Booked'
+                                                    : 'Available'}
                           </span>
+                          {conflictTag && (
+                            <span className="px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                              ⚠️ {conflictTag}
+                            </span>
+                          )}
                         </div>
 
                         {cardPlate && (
                           <span
-                            className={`font-mono font-black text-xs px-2 py-0.5 rounded border ${isPendingPark
+                            className={`font-mono font-black text-xs px-2 py-0.5 rounded border shrink-0 ${isPendingPark
                               ? 'bg-purple-950/60 border-purple-400/40 text-purple-200'
                               : isExiting
                                 ? 'bg-cyan-950/60 border-cyan-400/40 text-cyan-200'
@@ -2804,9 +3162,11 @@ export default function SlotCameraMonitorModal({
                                   ? 'bg-orange-950/60 border-orange-400/40 text-orange-200'
                                   : isWrongSlot
                                     ? 'bg-rose-950/60 border-rose-400/40 text-rose-200'
-                                    : isUnauthorized
+                                    : (isUnauthorized || isBookedSlot)
                                       ? 'bg-amber-950/60 border-amber-400/40 text-amber-200'
-                                      : 'bg-black/60 border-white/20 text-white'
+                                      : isHeldSlot
+                                        ? 'bg-orange-950/60 border-orange-400/40 text-orange-200'
+                                        : 'bg-black/60 border-white/20 text-white'
                               }`}
                           >
                             {formatLicensePlateDisplay(cardPlate)}
@@ -2843,15 +3203,15 @@ export default function SlotCameraMonitorModal({
                       ) : isWrongSlot ? (
                         <div className="mt-1 pt-1.5 border-t border-rose-500/20 space-y-2">
                           <div className="text-[11px] font-bold text-rose-300 flex items-start gap-1.5 leading-snug">
-                            <ShieldAlert size={13} className="text-rose-400 shrink-0 mt-0.5 animate-pulse" />
+                            <ShieldAlert size={13} className="text-rose-400 shrink-0 mt-0.5" />
                             <span>{formatViolationEnglish(result, slot.slotCode)}</span>
                           </div>
-                          {(result?.session || result?.expectedSession) && (
+                          {!isBookingConflict && (result?.session || result?.expectedSession) && (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleQuickReassignSlot(result.session || result.expectedSession, slot.slotCode);
+                                handleQuickReassignSlot(result.session || result.expectedSession, slot.slotCode, result?.slotConflict);
                               }}
                               disabled={reassigningSlot === slot.slotCode}
                               className="w-full py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5 shadow-md active:scale-95 disabled:opacity-50 cursor-pointer"
@@ -2868,14 +3228,14 @@ export default function SlotCameraMonitorModal({
                       ) : isUnauthorized ? (
                         <div className="mt-1 pt-1.5 border-t border-amber-500/20">
                           <div className="text-[11px] font-bold text-amber-300 flex items-start gap-1.5 leading-snug">
-                            <AlertTriangle size={13} className="text-amber-400 shrink-0 mt-0.5 animate-pulse" />
+                            <AlertTriangle size={13} className="text-amber-400 shrink-0 mt-0.5" />
                             <span>{formatViolationEnglish(result, slot.slotCode)}</span>
                           </div>
                         </div>
                       ) : (isOverdueTransit || isOverdueExit) ? (
                         <div className="mt-1 pt-1.5 border-t border-amber-500/25">
                           <div className="text-[11px] font-bold text-amber-300 flex items-start gap-1.5 leading-snug">
-                            <Clock size={13} className="text-amber-400 shrink-0 mt-0.5 animate-pulse" />
+                            <Clock size={13} className="text-amber-400 shrink-0 mt-0.5" />
                             <span>{formatViolationEnglish(result, slot.slotCode)}</span>
                           </div>
                         </div>
@@ -2889,14 +3249,14 @@ export default function SlotCameraMonitorModal({
                       ) : isPendingPark ? (
                         <div className="mt-1 pt-1.5 border-t border-purple-500/30">
                           <div className="text-[11px] font-bold text-purple-300 flex items-start gap-1.5 leading-snug">
-                            <Clock size={13} className="text-purple-400 shrink-0 mt-0.5 animate-pulse" />
+                            <Clock size={13} className="text-purple-400 shrink-0 mt-0.5" />
                             <span>{formatViolationEnglish(result, slot.slotCode)}</span>
                           </div>
                         </div>
                       ) : isExiting ? (
                         <div className="mt-1 pt-1.5 border-t border-cyan-500/30 space-y-2">
                           <div className="text-[11px] font-bold text-cyan-300 flex items-start gap-1.5 leading-snug">
-                            <ArrowRight size={13} className="text-cyan-400 shrink-0 mt-0.5 animate-pulse" />
+                            <ArrowRight size={13} className="text-cyan-400 shrink-0 mt-0.5" />
                             <span>{formatViolationEnglish(result, slot.slotCode)}</span>
                           </div>
                           {result?.session && onCheckoutSlot && (
@@ -2925,6 +3285,18 @@ export default function SlotCameraMonitorModal({
                           <LogOut size={13} className="text-amber-400" />
                           <span>Process Check-out</span>
                         </button>
+                      ) : isHeldSlot ? (
+                        <div className="mt-1 pt-1.5 border-t border-orange-500/20 text-[11px] text-orange-200/90">
+                          {result?.holdInfo?.expiresAt
+                            ? `Temporary hold active until ${new Date(result.holdInfo.expiresAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}.`
+                            : 'Slot is temporarily held for a pending booking.'}
+                        </div>
+                      ) : isBookedSlot ? (
+                        <div className="mt-1 pt-1.5 border-t border-amber-500/20 text-[11px] text-amber-200/90">
+                          {result?.bookingInfo?.scheduledStart && result?.bookingInfo?.scheduledEnd
+                            ? `Reserved ${new Date(result.bookingInfo.scheduledStart).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })} – ${new Date(result.bookingInfo.scheduledEnd).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}.`
+                            : 'Booked / reserved slot awaiting customer arrival.'}
+                        </div>
                       ) : null}
                     </div>
                   );

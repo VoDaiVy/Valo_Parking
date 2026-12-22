@@ -2,9 +2,12 @@ import { MEMBERSHIP_SERVICES_ENABLED } from '../config/features.js';
 import NotificationDropdownItem from '../components/notifications/NotificationDropdownItem';
 import NotificationDetailModal from '../components/notifications/NotificationDetailModal';
 import { useNotificationDetails } from '../hooks/useNotificationDetails';
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { Outlet, NavLink, useNavigate } from "react-router-dom";
 import { apiFetch } from "../services/api";
+import { getActiveSessions } from "../services/sessionService";
+import { getActiveMapBookings, getActiveHolds } from "../services/bookingService";
+import { getFloorSlots } from "../services/parkingFloorService";
 import { logoutUser } from "../services/authService";
 import { clearAuthSession, getStoredUser, notifyAuthChange, setStoredUser } from "../services/authStorage";
 import logoImg from "../assets/images/logo.png";
@@ -20,7 +23,7 @@ import { getSafeCustomerNotificationLink } from "../utils/notificationLinks";
 import RealtimeGateSpotlightModal from '../components/staff/RealtimeGateSpotlightModal';
 import RealtimeLotAlertModal from '../components/staff/RealtimeLotAlertModal';
 import SlotCameraMonitorModal from '../pages/Staff/components/SlotCameraMonitorModal';
-import { StaffCameraProvider, useStaffCamera } from '../contexts/StaffCameraContext';
+import { StaffCameraProvider, useStaffCamera, useStaffLotState } from '../contexts/StaffCameraContext';
 import { scopeAdminTypography } from './adminTypography';
 import '../styles/adminTypography.css';
 import '../styles/adminScrolling.css';
@@ -56,6 +59,7 @@ import {
   ArrowLeftRight,
   // Common
   Bell,
+  Camera,
   Video,
   VideoOff,
   LogOut,
@@ -262,26 +266,6 @@ function DashboardLayoutInner() {
   const copilotContentRef = useRef(null);
   const navigate = useNavigate();
   const [user, setUser] = useState(() => getStoredUser() || {});
-
-  // Ensure Parking Lot Surveillance has floor list available even before visiting LiveGridMonitor
-  useEffect(() => {
-    const userRole = String(user?.role || '').toLowerCase();
-    if (userRole !== 'staff' && userRole !== 'admin') return;
-    if ((staffCamera?.lotFloors?.length || 0) > 0) return;
-    let cancelled = false;
-    apiFetch('/parking-floors')
-      .then((res) => {
-        if (cancelled) return;
-        const list = res?.data?.data || res?.data || [];
-        if (Array.isArray(list) && list.length > 0) {
-          staffCamera?.setLotContextData?.({ floors: list });
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.role, staffCamera]);
   const [collapsed, setCollapsed] = useState(() => window.innerWidth < 768);
   const [staffDrawerOpen, setStaffDrawerOpen] = useState(false);
   const staffDrawerRef = useRef(null);
@@ -609,28 +593,32 @@ function DashboardLayoutInner() {
 
             {role === 'staff' && <LanguageSwitch variant="dark" size="sm" className="staff-shell-control staff-topbar-language" showChevron />}
 
-            {/* Gate Camera Toggle Button (Staff only) */}
+            {/* Gate & Parking Lot Camera Switches (Staff only) */}
             {role === 'staff' && (
-              <button
-                type="button"
-                onClick={() => staffCamera?.toggleGateCameras?.()}
-                className={`staff-shell-control staff-topbar-camera flex items-center gap-2 px-3 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
-                  staffCamera?.hasLiveCameras
-                    ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/25'
-                    : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
-                }`}
-                title={staffCamera?.hasLiveCameras ? "Gate Camera is Live (Click to turn off & lock Kiosk)" : "Gate Camera is Off (Click to turn on & unlock Kiosk)"}
-                aria-label="Toggle Gate Camera"
-                role="switch"
-                aria-checked={Boolean(staffCamera?.hasLiveCameras)}
-              >
-                {staffCamera?.hasLiveCameras ? <Video size={16} aria-hidden="true" /> : <VideoOff size={16} aria-hidden="true" />}
-                <span>Camera</span>
-                <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${staffCamera?.hasLiveCameras ? 'bg-emerald-500' : 'bg-zinc-600'}`}>
-                  <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform duration-200 ${staffCamera?.hasLiveCameras ? 'translate-x-4' : 'translate-x-0'}`} />
-                </span>
-                <span className="w-6 text-left">{staffCamera?.hasLiveCameras ? 'ON' : 'OFF'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => staffCamera?.toggleGateCameras?.()}
+                  className={`staff-shell-control staff-topbar-camera flex items-center gap-1.5 px-2.5 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
+                    staffCamera?.hasLiveCameras
+                      ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/25'
+                      : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
+                  }`}
+                  title={staffCamera?.hasLiveCameras ? "Gate Camera is Live (Auto-Scan active • Click to turn off)" : "Gate Camera is Off (Click to turn on with Auto-Scan)"}
+                  aria-label="Toggle Gate Camera"
+                  role="switch"
+                  aria-checked={Boolean(staffCamera?.hasLiveCameras)}
+                >
+                  {staffCamera?.hasLiveCameras ? <Video size={15} aria-hidden="true" /> : <VideoOff size={15} aria-hidden="true" />}
+                  <span>Gate</span>
+                  <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${staffCamera?.hasLiveCameras ? 'bg-emerald-500' : 'bg-zinc-600'}`}>
+                    <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform duration-200 ${staffCamera?.hasLiveCameras ? 'translate-x-4' : 'translate-x-0'}`} />
+                  </span>
+                  <span className="w-6 text-left">{staffCamera?.hasLiveCameras ? 'ON' : 'OFF'}</span>
+                </button>
+
+                <TopbarLotCameraButton />
+              </>
             )}
 
             {/* Report Issue (Staff only) */}
@@ -882,35 +870,157 @@ function DashboardLayoutInner() {
 
       {/* Realtime Gate Spotlight Live Modal (Staff only) */}
       {role === 'staff' && <RealtimeGateSpotlightModal />}
+    </div>
+  );
+}
 
-      {/* Realtime Parking Lot Background Alert Popup (Staff/Admin when Auto-Scan 8s finds violations on another tab) */}
-      {(role === 'staff' || role === 'admin') && <RealtimeLotAlertModal />}
+// Isolated topbar toggle so lot scan updates never re-render DashboardLayoutInner
+function TopbarLotCameraButton() {
+  const staffCamera = useStaffCamera();
+  const lotState = useStaffLotState();
+  const isOn = Boolean(lotState?.lotAutoScanEnabled);
 
-      {/* Global Parking Lot AI Surveillance Camera (persists 8s Auto-Scan across all Staff/Admin tabs) */}
-      {(role === 'staff' || role === 'admin') && (staffCamera?.lotModalOpen || staffCamera?.lotAutoScanEnabled) && (
+  return (
+    <button
+      type="button"
+      onClick={() => staffCamera?.toggleLotCamera?.()}
+      className={`staff-shell-control staff-topbar-lot-camera flex items-center gap-1.5 px-2.5 py-1.5 h-9 rounded-xl border transition-all font-semibold text-xs ${
+        isOn
+          ? 'bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border-cyan-500/30'
+          : 'bg-gray-500/10 hover:bg-gray-500/20 text-gray-400 border-gray-500/25'
+      }`}
+      title={isOn ? "Parking Lot Camera is Live (8s Auto-Scan active • Click to turn off)" : "Parking Lot Camera is Off (Click to turn on with 8s Auto-Scan)"}
+      aria-label="Toggle Parking Lot Camera"
+      role="switch"
+      aria-checked={isOn}
+    >
+      <Camera size={15} aria-hidden="true" />
+      <span>Lot</span>
+      <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${isOn ? 'bg-cyan-500' : 'bg-zinc-600'}`}>
+        <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform duration-200 ${isOn ? 'translate-x-4' : 'translate-x-0'}`} />
+      </span>
+      <span className="w-6 text-left">{isOn ? 'ON' : 'OFF'}</span>
+    </button>
+  );
+}
+
+// Isolated host component so lot camera state changes NEVER re-render DashboardLayoutInner (Sidebar/Header/Copilot)
+function GlobalLotSurveillanceHost() {
+  const staffCamera = useStaffCamera();
+  const lotState = useStaffLotState();
+  const navigate = useNavigate();
+  const storedUser = getStoredUser();
+  const role = String(storedUser?.role || '').toLowerCase();
+  const fetchedFloorsOnceRef = useRef(false);
+
+  useEffect(() => {
+    if (role !== 'staff' && role !== 'admin') return;
+    if (fetchedFloorsOnceRef.current || (lotState?.lotFloors?.length || 0) > 0) return;
+    fetchedFloorsOnceRef.current = true;
+    apiFetch('/parking-floors')
+      .then((res) => {
+        const list = res?.data?.data || res?.data || [];
+        if (Array.isArray(list) && list.length > 0) {
+          staffCamera?.setLotContextData?.({ floors: list });
+        }
+      })
+      .catch(() => {});
+  }, [role, lotState?.lotFloors?.length, staffCamera]);
+
+  // Keep live lot context (sessions, bookings, holds, slots) hydrated when Lot Camera runs in background outside LiveGridMonitor
+  const lotBgHydrateActive = Boolean(lotState?.lotAutoScanEnabled || lotState?.lotModalOpen);
+  const lotFloorsRef = useRef(lotState?.lotFloors || []);
+  useEffect(() => {
+    lotFloorsRef.current = lotState?.lotFloors || [];
+  }, [lotState?.lotFloors]);
+
+  useEffect(() => {
+    if ((role !== 'staff' && role !== 'admin') || !lotBgHydrateActive) return undefined;
+    let cancelled = false;
+
+    const hydrateLotTelemetry = async () => {
+      try {
+        let floorsList = lotFloorsRef.current;
+        if (!Array.isArray(floorsList) || floorsList.length === 0) {
+          const floorsRes = await apiFetch('/parking-floors');
+          floorsList = floorsRes?.data?.data || floorsRes?.data || [];
+        }
+        const [sessionsRes, bookingsRes, holdsRes, ...slotResList] = await Promise.all([
+          getActiveSessions().catch(() => null),
+          getActiveMapBookings().catch(() => null),
+          getActiveHolds().catch(() => null),
+          ...(Array.isArray(floorsList) ? floorsList.map((f) => getFloorSlots(f._id).catch(() => null)) : []),
+        ]);
+        if (cancelled) return;
+        const dbSlotsAll = slotResList.flatMap((r) => (r?.ok ? (r.data?.data || []) : []));
+        staffCamera?.setLotContextData?.({
+          ...(Array.isArray(floorsList) && floorsList.length > 0 ? { floors: floorsList } : {}),
+          ...(sessionsRes?.ok ? { activeSessions: sessionsRes.data?.data || [] } : {}),
+          ...(bookingsRes?.ok ? { activeBookings: bookingsRes.data?.data || [] } : {}),
+          ...(holdsRes?.ok ? { activeHolds: holdsRes.data?.data || [] } : {}),
+          ...(dbSlotsAll.length > 0 ? { dbSlots: dbSlotsAll } : {}),
+        });
+      } catch {
+        // ignore background telemetry refresh errors
+      }
+    };
+
+    hydrateLotTelemetry();
+    const timer = setInterval(hydrateLotTelemetry, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [role, lotBgHydrateActive, staffCamera]);
+
+  const handleLotAutoScanChange = useCallback((enabled) => {
+    staffCamera?.setLotAutoScanEnabled?.(enabled);
+  }, [staffCamera]);
+
+  const handleLotSlotStatusUpdate = useCallback((results, floorId) => {
+    staffCamera?.updateLotScanResults?.(results, floorId);
+  }, [staffCamera]);
+
+  const handleLotBackgroundViolation = useCallback((alertPayload) => {
+    staffCamera?.setLotBackgroundAlert?.(alertPayload);
+  }, [staffCamera]);
+
+  const handleLotCheckoutSlot = useCallback((sessionOrSlot) => {
+    staffCamera?.setLotCheckoutRequest?.(sessionOrSlot);
+    staffCamera?.closeLotCameraModal?.();
+    navigate('/staff/live-grid');
+  }, [staffCamera, navigate]);
+
+  const handleCloseLotModal = useCallback(() => {
+    staffCamera?.closeLotCameraModal?.();
+  }, [staffCamera]);
+
+  if (role !== 'staff' && role !== 'admin') return null;
+
+  return (
+    <>
+      <RealtimeLotAlertModal />
+      {(lotState?.lotModalOpen || lotState?.lotAutoScanEnabled) && (
         <SlotCameraMonitorModal
-          isOpen={Boolean(staffCamera?.lotModalOpen)}
-          onClose={() => staffCamera?.closeLotCameraModal?.()}
-          floors={staffCamera?.lotFloors || []}
-          currentFloorId={staffCamera?.lotFloorId || staffCamera?.lotFloors?.[0]?._id || null}
-          activeSessions={staffCamera?.lotActiveSessions || []}
+          isOpen={Boolean(lotState?.lotModalOpen)}
+          onClose={handleCloseLotModal}
+          floors={lotState?.lotFloors || []}
+          currentFloorId={lotState?.lotFloorId || lotState?.lotFloors?.[0]?._id || null}
+          activeSessions={lotState?.lotActiveSessions || []}
+          dbSlots={lotState?.lotDbSlots || []}
+          activeBookings={lotState?.lotActiveBookings || []}
+          activeHolds={lotState?.lotActiveHolds || []}
           keepAliveInBackground={true}
-          onAutoScanChange={(enabled) => staffCamera?.setLotAutoScanEnabled?.(enabled)}
+          externalAutoScan={Boolean(lotState?.lotAutoScanEnabled)}
+          onAutoScanChange={handleLotAutoScanChange}
+          onFloorCalibrationSaved={staffCamera?.updateLotFloorCalibration}
           captureSnapshotRef={staffCamera?.lotCaptureSnapshotRef}
-          onSlotStatusUpdate={(results, floorId) => {
-            staffCamera?.updateLotScanResults?.(results, floorId);
-          }}
-          onBackgroundViolation={(alertPayload) => {
-            staffCamera?.setLotBackgroundAlert?.(alertPayload);
-          }}
-          onCheckoutSlot={(sessionOrSlot) => {
-            staffCamera?.setLotCheckoutRequest?.(sessionOrSlot);
-            staffCamera?.closeLotCameraModal?.();
-            navigate('/staff/live-grid');
-          }}
+          onSlotStatusUpdate={handleLotSlotStatusUpdate}
+          onBackgroundViolation={handleLotBackgroundViolation}
+          onCheckoutSlot={handleLotCheckoutSlot}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -918,6 +1028,7 @@ export default function DashboardLayout() {
   return (
     <StaffCameraProvider>
       <DashboardLayoutInner />
+      <GlobalLotSurveillanceHost />
     </StaffCameraProvider>
   );
 }

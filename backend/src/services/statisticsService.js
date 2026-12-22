@@ -465,7 +465,10 @@ const getAdminPlatformRevenueStatistics = async (filters = {}) => {
     [SubscriptionRenewal, { status: 'paid' }, { $ifNull: ['$paidAt', '$createdAt'] }],
     [MembershipEntitlementRenewal, { status: 'paid' }, { $ifNull: ['$paidAt', '$createdAt'] }],
     [WalletTransaction, { type: 'TRANSFER_FEE', status: 'COMPLETED' }, '$createdAt'],
-    [Revenue, { type: 'VIOLATION', sourceModel: 'Violation' }, '$createdAt'],
+    [Revenue, { $or: [
+      { type: 'PARKING', sourceModel: 'Session' },
+      { type: 'VIOLATION', sourceModel: 'Violation' },
+    ] }, '$createdAt'],
   ].map(([Model, match, date]) => Model.aggregate([
     { $match: match }, { $group: { _id: null, earliest: { $min: date } } },
   ])));
@@ -618,6 +621,8 @@ const getAdminPlatformRevenueStatisticsLegacy = async (filters = {}) => {
     subscriptionRenewals,
     entitlementRenewals,
     membershipTransferFees,
+    parkingRevenueSummary,
+    violationRevenueSummary,
   ] = await Promise.all([
     Booking.find({ status: 'COMPLETED', ...bookingDateMatch })
       .select(
@@ -641,16 +646,17 @@ const getAdminPlatformRevenueStatisticsLegacy = async (filters = {}) => {
       status: 'COMPLETED',
       ...buildCreatedAtMatch(period),
     }),
+    aggregatePaidAmount(Revenue, {
+      type: 'PARKING',
+      sourceModel: 'Session',
+      ...buildCreatedAtMatch(period),
+    }),
+    aggregatePaidAmount(Revenue, {
+      type: 'VIOLATION',
+      sourceModel: 'Violation',
+      ...buildCreatedAtMatch(period),
+    }),
   ]);
-
-  const parkingRevenueSummary = await aggregatePaidAmount(Revenue, {
-    type: 'PARKING',
-    sourceModel: 'Session',
-    ...buildCreatedAtMatch(period),
-  });
-  const violationRevenueSummary = await aggregatePaidAmount(Revenue, {
-    type: 'VIOLATION', sourceModel: 'Violation', ...buildCreatedAtMatch(period),
-  });
 
   const bookingIds = completedBookings.map((booking) => booking._id);
   const [financialSummaries, completedServiceRows] = await Promise.all([

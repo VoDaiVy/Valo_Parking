@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import { apiFetch } from '../services/api';
 import { useSocket } from '../hooks/useSocket';
@@ -18,6 +18,7 @@ const isLikelyVietnamesePlate = (plate = '') => {
 };
 
 const StaffCameraContext = createContext(null);
+const StaffLotStateContext = createContext(null);
 
 export function StaffCameraProvider({ children }) {
   const socket = useSocket();
@@ -29,6 +30,9 @@ export function StaffCameraProvider({ children }) {
   const [lotFloorId, setLotFloorId] = useState(null);
   const [lotFloors, setLotFloors] = useState([]);
   const [lotActiveSessions, setLotActiveSessions] = useState([]);
+  const [lotDbSlots, setLotDbSlots] = useState([]);
+  const [lotActiveBookings, setLotActiveBookings] = useState([]);
+  const [lotActiveHolds, setLotActiveHolds] = useState([]);
   const [lotFloorAiStatusesMap, setLotFloorAiStatusesMap] = useState({});
   const [lotCheckoutRequest, setLotCheckoutRequest] = useState(null);
   const [lotBackgroundAlert, setLotBackgroundAlert] = useState(null);
@@ -44,16 +48,79 @@ export function StaffCameraProvider({ children }) {
   const openLotCameraModal = useCallback((floorId) => {
     if (floorId !== undefined) setLotFloorId(floorId);
     setLotModalOpen(true);
+    setLotAutoScanEnabled((prev) => {
+      if (!prev) {
+        try {
+          localStorage.setItem('valo_parking_lot_auto_scan', 'true');
+        } catch {
+          // ignore storage error
+        }
+      }
+      return true;
+    });
   }, []);
 
   const closeLotCameraModal = useCallback(() => {
     setLotModalOpen(false);
   }, []);
 
-  const setLotContextData = useCallback(({ floors, activeSessions, currentFloorId } = {}) => {
-    if (Array.isArray(floors)) setLotFloors(floors);
-    if (Array.isArray(activeSessions)) setLotActiveSessions(activeSessions);
-    if (currentFloorId !== undefined) setLotFloorId(currentFloorId);
+  const updateLotAutoScan = useCallback((enabled) => {
+    const next = Boolean(enabled);
+    setLotAutoScanEnabled(next);
+    try {
+      localStorage.setItem('valo_parking_lot_auto_scan', String(next));
+    } catch {
+      // ignore storage error
+    }
+    if (!next) {
+      setLotBackgroundAlert(null);
+    }
+  }, []);
+
+  const toggleLotCamera = useCallback(() => {
+    setLotAutoScanEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('valo_parking_lot_auto_scan', String(next));
+      } catch {
+        // ignore storage error
+      }
+      if (next) {
+        toast.success('Parking Lot Camera ON • Smart Auto-Scan (8s) enabled', { id: 'lot-cam-toggle' });
+      } else {
+        setLotBackgroundAlert(null);
+        toast('Parking Lot Camera OFF', { id: 'lot-cam-toggle' });
+      }
+      return next;
+    });
+  }, []);
+
+  const setLotContextData = useCallback(({ floors, activeSessions, currentFloorId, dbSlots, activeBookings, activeHolds } = {}) => {
+    if (Array.isArray(floors)) {
+      setLotFloors((prev) => (prev === floors || (prev.length === 0 && floors.length === 0) ? prev : floors));
+    }
+    if (Array.isArray(activeSessions)) {
+      setLotActiveSessions((prev) => (prev === activeSessions || (prev.length === 0 && activeSessions.length === 0) ? prev : activeSessions));
+    }
+    if (Array.isArray(dbSlots)) {
+      setLotDbSlots((prev) => (prev === dbSlots || (prev.length === 0 && dbSlots.length === 0) ? prev : dbSlots));
+    }
+    if (Array.isArray(activeBookings)) {
+      setLotActiveBookings((prev) => (prev === activeBookings || (prev.length === 0 && activeBookings.length === 0) ? prev : activeBookings));
+    }
+    if (Array.isArray(activeHolds)) {
+      setLotActiveHolds((prev) => (prev === activeHolds || (prev.length === 0 && activeHolds.length === 0) ? prev : activeHolds));
+    }
+    if (currentFloorId !== undefined) {
+      setLotFloorId((prev) => (prev === currentFloorId ? prev : currentFloorId));
+    }
+  }, []);
+
+  const updateLotFloorCalibration = useCallback((updatedFloor) => {
+    if (!updatedFloor?._id) return;
+    setLotFloors((prev) =>
+      prev.map((f) => (String(f._id) === String(updatedFloor._id) ? updatedFloor : f))
+    );
   }, []);
 
   const updateLotScanResults = useCallback((results, floorId) => {
@@ -193,13 +260,13 @@ export function StaffCameraProvider({ children }) {
       if (bgEntryVideoRef.current.srcObject !== entry) {
         bgEntryVideoRef.current.srcObject = entry;
       }
-      bgEntryVideoRef.current.play().catch(() => {});
+      bgEntryVideoRef.current.play?.()?.catch?.(() => {});
     }
     if (bgExitVideoRef.current && exit) {
       if (bgExitVideoRef.current.srcObject !== exit) {
         bgExitVideoRef.current.srcObject = exit;
       }
-      bgExitVideoRef.current.play().catch(() => {});
+      bgExitVideoRef.current.play?.()?.catch?.(() => {});
     }
     return undefined;
   }, [isBackgroundStreaming]);
@@ -221,12 +288,10 @@ export function StaffCameraProvider({ children }) {
     }
   }, [emitHeartbeat]);
 
-  const stopAllCameras = useCallback(() => {
+  const stopGateCameras = useCallback(() => {
     bgActiveRef.current = false;
     setIsBackgroundStreaming(false);
     setHasLiveCameras(false);
-    setLotModalOpen(false);
-    setLotAutoScanEnabled(false);
     const { entry, exit } = streamsRef.current;
     [entry, exit].forEach((s) => {
       s?.getTracks?.().forEach((t) => t.stop());
@@ -237,11 +302,69 @@ export function StaffCameraProvider({ children }) {
     }
   }, [socket]);
 
+  const stopAllCameras = useCallback(() => {
+    stopGateCameras();
+    setLotModalOpen(false);
+    setLotAutoScanEnabled(false);
+    setLotBackgroundAlert(null);
+  }, [stopGateCameras]);
+
+  const enableGateSmartAutoScan = useCallback(() => {
+    try {
+      localStorage.setItem('valo_auto_scan', 'true');
+    } catch {
+      // ignore storage error
+    }
+    if (socket) {
+      socket.emit('gate:auto_scan_changed', { enabled: true });
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const ch = new BroadcastChannel('valo_gate_channel');
+        ch.postMessage({ type: 'AUTO_SCAN_CHANGED', payload: { enabled: true } });
+        ch.close();
+      } catch {
+        // ignore channel error
+      }
+    }
+    window.dispatchEvent(new CustomEvent('valo:gate_auto_scan_changed', { detail: { enabled: true } }));
+  }, [socket]);
+
   const startBackgroundCameras = useCallback(async () => {
+    enableGateSmartAutoScan();
     if (foregroundToggleRef.current) {
       await foregroundToggleRef.current(true);
+      toast.success('Gate Camera ON • Smart Auto-Scan enabled', { id: 'gate-cam-toggle' });
       return;
     }
+
+    // Hydrate saved device selection & config if GateControl hasn't mounted yet in this session
+    let savedEntryId = devicesRef.current.entryDeviceId || '';
+    let savedExitId = devicesRef.current.exitDeviceId || '';
+    let savedConfig = configRef.current;
+    try {
+      if (!savedEntryId) savedEntryId = localStorage.getItem('valo_entry_cam') || '';
+      if (!savedExitId) savedExitId = localStorage.getItem('valo_exit_cam') || '';
+      if (!savedConfig) {
+        const rawCfg = localStorage.getItem('valo_gate_camera_config');
+        if (rawCfg) savedConfig = JSON.parse(rawCfg);
+      }
+      if (!savedEntryId && navigator.mediaDevices?.enumerateDevices) {
+        const allDevs = await navigator.mediaDevices.enumerateDevices();
+        const videoDevs = allDevs.filter((d) => d.kind === 'videoinput');
+        const savedLotId = localStorage.getItem('valo_parking_lot_camera_id') || '';
+        const nonLotExternal = videoDevs.find(
+          (d) =>
+            d.deviceId !== savedLotId &&
+            !/facetime|built-in|integrated|continuity|iphone|ipad|obs|virtual/i.test(d.label || '')
+        );
+        const fallbackDev = nonLotExternal || videoDevs.find((d) => d.deviceId !== savedLotId) || videoDevs[0];
+        if (fallbackDev?.deviceId) savedEntryId = fallbackDev.deviceId;
+      }
+    } catch {
+      // ignore device enumeration error
+    }
+
     const acquireStream = async (deviceId) => {
       const target = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } };
       try {
@@ -251,34 +374,36 @@ export function StaffCameraProvider({ children }) {
       }
     };
     try {
-      const { entryDeviceId, exitDeviceId } = devicesRef.current;
-      const entryStream = await acquireStream(entryDeviceId);
-      const exitStream = (exitDeviceId && exitDeviceId !== entryDeviceId)
-        ? await acquireStream(exitDeviceId).catch(() => entryStream)
+      const entryStream = await acquireStream(savedEntryId);
+      const exitStream = (savedExitId && savedExitId !== savedEntryId)
+        ? await acquireStream(savedExitId).catch(() => entryStream)
         : entryStream;
       handoffToBackground({
         entryStream,
         exitStream,
-        cameraConfig: configRef.current,
+        cameraConfig: savedConfig,
         leftRole: rolesRef.current.leftRole,
         rightRole: rolesRef.current.rightRole,
       });
+      toast.success('Gate Camera ON • Smart Auto-Scan enabled', { id: 'gate-cam-toggle' });
     } catch (err) {
       console.warn('Unable to restart gate cameras from header toggle:', err);
+      toast.error('Unable to start Gate Camera. Check browser camera permissions.', { id: 'gate-cam-toggle' });
     }
-  }, [handoffToBackground]);
+  }, [handoffToBackground, enableGateSmartAutoScan]);
 
   const toggleGateCameras = useCallback(async () => {
     if (hasLiveCameras) {
       if (foregroundToggleRef.current) {
         await foregroundToggleRef.current(false);
       } else {
-        stopAllCameras();
+        stopGateCameras();
       }
+      toast('Gate Camera OFF', { id: 'gate-cam-toggle' });
     } else {
       await startBackgroundCameras();
     }
-  }, [hasLiveCameras, stopAllCameras, startBackgroundCameras]);
+  }, [hasLiveCameras, stopGateCameras, startBackgroundCameras]);
 
   const captureBothGateFrames = useCallback(() => {
     if (foregroundCaptureRef.current) {
@@ -737,44 +862,89 @@ export function StaffCameraProvider({ children }) {
     return () => clearInterval(autoTimer);
   }, [socket, isBackgroundStreaming]);
 
+  const contextValue = useMemo(() => ({
+    isBackgroundStreaming,
+    hasLiveCameras,
+    registerGateMeta,
+    handoffToBackground,
+    claimFromBackground,
+    markForegroundActive,
+    stopGateCameras,
+    stopAllCameras,
+    toggleGateCameras,
+    toggleLotCamera,
+    emitHeartbeat,
+    saveGateLaneState,
+    getGateLaneState,
+    clearGateLaneState,
+    isGateBusyAtKiosk,
+    setLotAutoScanEnabled: updateLotAutoScan,
+    lotCaptureSnapshotRef,
+    setLotCheckoutRequest,
+    setLotBackgroundAlert,
+    openLotCameraModal,
+    closeLotCameraModal,
+    setLotContextData,
+    updateLotFloorCalibration,
+    updateLotScanResults,
+    clearLotScanSlot,
+    resetLotScanResults,
+  }), [
+    isBackgroundStreaming,
+    hasLiveCameras,
+    registerGateMeta,
+    handoffToBackground,
+    claimFromBackground,
+    markForegroundActive,
+    stopGateCameras,
+    stopAllCameras,
+    toggleGateCameras,
+    toggleLotCamera,
+    updateLotAutoScan,
+    emitHeartbeat,
+    saveGateLaneState,
+    getGateLaneState,
+    clearGateLaneState,
+    isGateBusyAtKiosk,
+    openLotCameraModal,
+    closeLotCameraModal,
+    setLotContextData,
+    updateLotFloorCalibration,
+    updateLotScanResults,
+    clearLotScanSlot,
+    resetLotScanResults,
+  ]);
+
+  const lotStateValue = useMemo(() => ({
+    lotModalOpen,
+    lotFloorId,
+    lotFloors,
+    lotActiveSessions,
+    lotDbSlots,
+    lotActiveBookings,
+    lotActiveHolds,
+    lotFloorAiStatusesMap,
+    lotAutoScanEnabled,
+    lotCheckoutRequest,
+    lotBackgroundAlert,
+  }), [
+    lotModalOpen,
+    lotFloorId,
+    lotFloors,
+    lotActiveSessions,
+    lotDbSlots,
+    lotActiveBookings,
+    lotActiveHolds,
+    lotFloorAiStatusesMap,
+    lotAutoScanEnabled,
+    lotCheckoutRequest,
+    lotBackgroundAlert,
+  ]);
+
   return (
-    <StaffCameraContext.Provider
-      value={{
-        isBackgroundStreaming,
-        hasLiveCameras,
-        registerGateMeta,
-        handoffToBackground,
-        claimFromBackground,
-        markForegroundActive,
-        stopAllCameras,
-        toggleGateCameras,
-        emitHeartbeat,
-        saveGateLaneState,
-        getGateLaneState,
-        clearGateLaneState,
-        isGateBusyAtKiosk,
-        // Global Parking Lot Surveillance Camera & 8s Auto-Scan
-        lotModalOpen,
-        lotFloorId,
-        lotFloors,
-        lotActiveSessions,
-        lotFloorAiStatusesMap,
-        lotAutoScanEnabled,
-        setLotAutoScanEnabled,
-        lotCaptureSnapshotRef,
-        lotCheckoutRequest,
-        setLotCheckoutRequest,
-        lotBackgroundAlert,
-        setLotBackgroundAlert,
-        openLotCameraModal,
-        closeLotCameraModal,
-        setLotContextData,
-        updateLotScanResults,
-        clearLotScanSlot,
-        resetLotScanResults,
-      }}
-    >
-      {children}
+    <StaffCameraContext.Provider value={contextValue}>
+      <StaffLotStateContext.Provider value={lotStateValue}>
+        {children}
       {isBackgroundStreaming && (
         <div
           aria-hidden="true"
@@ -786,10 +956,15 @@ export function StaffCameraProvider({ children }) {
           <canvas ref={bgExitCanvasRef} />
         </div>
       )}
+      </StaffLotStateContext.Provider>
     </StaffCameraContext.Provider>
   );
 }
 
 export function useStaffCamera() {
   return useContext(StaffCameraContext);
+}
+
+export function useStaffLotState() {
+  return useContext(StaffLotStateContext);
 }
