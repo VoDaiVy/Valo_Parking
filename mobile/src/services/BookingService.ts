@@ -67,6 +67,31 @@ export interface AdditionalServicesQrStatus {
   data?: { status?: string };
 }
 
+export interface ServiceRequest {
+  _id: string;
+  status: 'pending' | 'in_progress' | 'done' | 'rejected' | 'cancelled' | string;
+  bookingId?: string | {
+    _id?: string;
+    licensePlate?: string;
+    parkingSlot?: string;
+    slotCode?: string;
+    scheduledStart?: string;
+    scheduledEnd?: string;
+    status?: string;
+    userId?: string | { username?: string; email?: string };
+  };
+  serviceId?: string | { _id?: string; name?: string; price?: number; timeCost?: number };
+  serviceName?: string;
+  price?: number;
+  timeCost?: number;
+  requestedAt?: string;
+  startedAt?: string;
+  completedAt?: string;
+  estimatedCompletionAt?: string;
+  preServicePhoto?: unknown;
+  afterServicePhoto?: unknown;
+}
+
 const asRecord = (value: unknown): UnknownRecord | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as UnknownRecord)
@@ -225,6 +250,15 @@ class BookingService {
 
   getAdditionalServicesQrStatus(orderCode: string | number) {
     return apiClient.get<APIResponse<AdditionalServicesQrStatus>>(`/bookings/service-payments/status/${encodeURIComponent(String(orderCode))}`);
+  }
+
+  getServiceRequests(params?: { status?: string }) {
+    const query = params?.status ? `?status=${encodeURIComponent(params.status)}` : '';
+    return apiClient.get<APIResponse<ServiceRequest[]>>(`/bookings/service-requests${query}`);
+  }
+
+  updateServiceRequest(id: string, payload: FormData | { action: string; reason?: string }) {
+    return apiClient.patch<APIResponse<ServiceRequest>>(`/bookings/service-requests/${id}`, payload);
   }
 
   getCancellationQuote(bookingId: string) {
