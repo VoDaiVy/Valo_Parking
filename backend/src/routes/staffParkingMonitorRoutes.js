@@ -136,6 +136,7 @@ router.post(
         floorId: await floor(req.body.floorId),
         ownerId: req.user._id,
         ownerRole: req.user.role,
+        ownerName: req.user.fullName || req.user.username || req.user.email || "",
       },
       req.app.get("io"),
     ),
@@ -163,8 +164,7 @@ router.get(
     return {
       floorId,
       ...camera.health(source),
-      ownerRole: source?.ownerRole || null,
-      lastPreviewAt: source?.previewUpdatedAt || source?.lastScanAt || null,
+      isSelf: Boolean(source && String(source.ownerId) === String(req.user._id)),
       image: source?.latestImage || null,
     };
   }),
