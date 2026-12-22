@@ -780,6 +780,8 @@ export default function SlotCameraMonitorModal({
     }
   }, [isOpen, keepAliveInBackground, autoScanEnabled, selectedCameraId, availableCameras.length, activeFloor?.cameraCalibration?.cameraDeviceId, activeFloor?.cameraCalibration?.cameraLabel]);
 
+  const monitorSyncFnRef = useRef(null);
+
   // Start Camera Stream
   const startCamera = useCallback(async () => {
     try {
@@ -811,6 +813,7 @@ export default function SlotCameraMonitorModal({
             console.debug('Video play was interrupted or aborted:', e.message);
           });
         }
+        monitorSyncFnRef.current?.();
       }
     } catch (err) {
       console.error('Camera stream error:', err);
@@ -1073,12 +1076,31 @@ export default function SlotCameraMonitorModal({
   const monitorSource = useParkingMonitorSource({ floorId: activeFloor?._id, active: cameraActive,
     streamRef, mode, autoScan: autoScanEnabled, busyRef: scanBusyRef,
     onCommand: command => remoteScanRef.current?.(command) });
+  const monitorSourceReadyRef = useRef(false);
+  useEffect(() => {
+    monitorSyncFnRef.current = monitorSource.syncStream;
+    monitorSourceReadyRef.current = Boolean(monitorSource.ready);
+  }, [monitorSource.syncStream, monitorSource.ready]);
 
   // Capture and scan slots
   const captureAndScanSlots = useCallback(async (customSlots = null, forceDeep = false, options = {}) => {
     const { isAutoScanCall = false, monitorRequest = null } = options;
     const slotsToScan = Array.isArray(customSlots) && customSlots.length > 0 ? customSlots : slotRois;
-    if (!videoRef.current || !videoRef.current.videoWidth || !monitorSource.ready || (!monitorSource.disabled && !monitorSource.owns()) || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
+    if (!videoRef.current || !videoRef.current.videoWidth || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
+
+    let effectiveSourceId = monitorSource.sourceId;
+    let isMonitorDisabled = monitorSource.disabled;
+    if (!isMonitorDisabled && (!monitorSource.ready || !monitorSource.owns())) {
+      if (isAutoScanCall) return;
+      const claimed = await monitorSource.takeOver?.();
+      isMonitorDisabled = Boolean(claimed?.disabled);
+      if (!isMonitorDisabled && !claimed?.ok) {
+        toast.error('Another active camera scan is currently in progress on this floor.', { id: 'cam-lease-conflict' });
+        return;
+      }
+      effectiveSourceId = claimed?.sourceId || effectiveSourceId;
+    }
+
     if (scanBusyRef.current) {
       if (!isAutoScanCall && !monitorRequest) {
         pendingManualScanRef.current = { customSlots, forceDeep };
@@ -1164,7 +1186,7 @@ export default function SlotCameraMonitorModal({
         headers,
         body: JSON.stringify({
           image: base64Image,
-          ...(!monitorSource.disabled ? { monitorSourceId: monitorSource.sourceId, monitorScanId: crypto.randomUUID(),
+          ...(!isMonitorDisabled && effectiveSourceId ? { monitorSourceId: effectiveSourceId, monitorScanId: crypto.randomUUID(),
             monitorRequestId: monitorRequest?.requestId,
             monitorFrame: (() => { const thumbnail = document.createElement('canvas'); thumbnail.width = Math.min(offscreen.width, 800); thumbnail.height = Math.round(offscreen.height * thumbnail.width / offscreen.width); thumbnail.getContext('2d').drawImage(offscreen, 0, 0, thumbnail.width, thumbnail.height); return thumbnail.toDataURL('image/jpeg', 0.6); })() } : {}),
           slots: slotsToScan,
@@ -1592,8 +1614,8 @@ export default function SlotCameraMonitorModal({
       timer = setTimeout(async () => {
         if (cancelled) return;
         const videoReady = Boolean(videoRef.current && videoRef.current.videoWidth > 0);
-        if (!videoReady) {
-          scheduleNext(500);
+        if (!videoReady || !monitorSourceReadyRef.current) {
+          scheduleNext(600);
           return;
         }
         const scanT0 = Date.now();
@@ -2696,15 +2718,15 @@ export default function SlotCameraMonitorModal({
                   )}
                 </div>
 
-                {/* Main Action Button (always clickable to override an in-flight Auto-Scan) */}
+                {/* Main Action Button (always clickable when camera stream is live, even with Auto-Scan OFF) */}
                 <button
                   type="button"
                   onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                  disabled={isManualScanning || !monitorSource.ready}
+                  disabled={isManualScanning}
                   className="min-w-[162px] justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
                   title="Scan parking floor and verify vehicle states"
                 >
-                  <RefreshCw size={14} />
+                  <RefreshCw size={14} className={isManualScanning ? 'animate-spin' : ''} />
                   <span>{isManualScanning ? 'Analyzing...' : '⚡ Scan Parking Lot'}</span>
                 </button>
                 </div>
@@ -2728,6 +2750,7 @@ export default function SlotCameraMonitorModal({
               ref={videoRef}
               playsInline
               muted
+              onLoadedData={() => monitorSource.syncStream?.()}
               style={videoStyle}
             />
             <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-10" />
@@ -2777,9 +2800,32 @@ export default function SlotCameraMonitorModal({
               )}
             </div>
 
-            {/* Camera Misalignment Warning HUD Banner */}
-          {cameraActive && !monitorSource.ready && !monitorSource.error && <p role="status" className="p-3 text-sm text-amber-300">Connecting parking camera to the shared monitor...</p>}
-          {monitorSource.error && <p role="alert" className="p-3 text-sm text-red-300">{monitorSource.error}</p>}
+            {/* Camera Lease / Connection Status HUD Banner */}
+            {cameraActive && monitorSource.error && (
+              <div role="alert" className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between gap-3 bg-rose-950/95 px-4 py-2.5 rounded-xl border border-rose-500/60 text-xs shadow-2xl">
+                <div className="flex items-center gap-2 text-rose-200">
+                  <AlertTriangle size={16} className="text-rose-400 shrink-0" />
+                  <span>{monitorSource.error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await monitorSource.takeOver?.();
+                    if (res?.ok) {
+                      toast.success('Camera control claimed for this floor.', { id: 'cam-lease-claimed' });
+                    }
+                  }}
+                  className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-[11px] shrink-0 transition cursor-pointer"
+                >
+                  Take Over Camera
+                </button>
+              </div>
+            )}
+            {cameraActive && !monitorSource.ready && !monitorSource.error && mode === 'monitor' && (
+              <div role="status" className="absolute top-14 left-3 z-20 px-3 py-1.5 rounded-lg bg-black/85 border border-amber-400/30 text-xs text-amber-300 shadow-lg">
+                Syncing shared monitor lease...
+              </div>
+            )}
             {cameraMisalignedWarning && (
               <div className="absolute top-14 left-3 right-3 z-30 flex items-center justify-between bg-rose-950/95 px-4 py-3 rounded-xl border border-rose-500/60 text-xs shadow-2xl">
                 <div className="flex items-center gap-2.5 text-rose-200">
@@ -2990,7 +3036,7 @@ export default function SlotCameraMonitorModal({
                         setFloorMismatch(null);
                         captureAndScanSlots(null, aiMode === 'gemini');
                       }}
-                      disabled={isScanning || !monitorSource.ready}
+                      disabled={isScanning}
                       className="w-full px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 font-bold text-xs transition flex items-center justify-center gap-1.5 border border-white/10 cursor-pointer"
                     >
                       <RefreshCw size={12} className={isScanning ? 'animate-spin' : ''} />
@@ -3013,7 +3059,7 @@ export default function SlotCameraMonitorModal({
                   <button
                     type="button"
                     onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                    disabled={isScanning || !monitorSource.ready}
+                    disabled={isScanning}
                     className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
                     <RefreshCw size={14} className={isScanning ? 'animate-spin' : ''} />
@@ -3032,7 +3078,7 @@ export default function SlotCameraMonitorModal({
                   <button
                     type="button"
                     onClick={() => captureAndScanSlots(null, aiMode === 'gemini')}
-                    disabled={isScanning || !monitorSource.ready}
+                    disabled={isScanning}
                     className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
                     <Zap size={14} />

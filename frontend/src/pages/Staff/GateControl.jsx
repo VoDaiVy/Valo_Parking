@@ -1235,7 +1235,14 @@ export default function GateControl() {
         targetCtrl.verifyPlate(detectedPlate, payload.entryImageBase64 || null, false, payload.phone || null);
       } else {
         targetCtrl.setPlate(formattedPlate);
-        if (payload.invoiceData) {
+        const isNoSession = payload.hasSession === false || String(payload.sessionType || '').toUpperCase() === 'NO_SESSION' || Boolean(payload.errorMessage);
+        if (isNoSession) {
+          const missingMsg = payload.errorMessage || `No active check-in session found at Kiosk/Gate for ${formattedPlate}.`;
+          if (typeof targetCtrl.applyMissingExitSession === 'function') {
+            targetCtrl.applyMissingExitSession(detectedPlate, missingMsg, payload.exitImageBase64 || null);
+          }
+          toast.error(`[${targetGate} • Check-out] ${formattedPlate} — ${missingMsg}`, { id: `gate-event-${targetGate}`, duration: 4500 });
+        } else if (payload.invoiceData) {
           targetCtrl.applySyncedExit(payload.invoiceData, detectedPlate, payload.exitImageBase64 || null);
         } else if (payload.sessionType) {
           targetCtrl.applySyncedExit({
@@ -1249,10 +1256,8 @@ export default function GateControl() {
             totalPrice: payload.totalPrice ?? payload.amountToPay ?? 0,
             parkingDuration: payload.parkingDuration || '1 hrs',
           }, detectedPlate, payload.exitImageBase64 || null);
-        } else if (payload.hasSession !== false) {
-          targetCtrl.lookupSession(detectedPlate, payload.exitImageBase64 || null, true);
         } else {
-          toast.error(`[${targetGate} • Check-out] ${formattedPlate} — ${payload.errorMessage || 'No active session found.'}`, { id: `gate-event-${targetGate}`, duration: 4500 });
+          targetCtrl.lookupSession(detectedPlate, payload.exitImageBase64 || null, true);
         }
       }
     };

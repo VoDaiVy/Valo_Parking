@@ -767,37 +767,60 @@ export function useExitLaneController({
     setDepositChangeToWallet(false);
   }, [gate, setSnapshot]);
 
+  const applyMissingExitSession = useCallback((plateStr, errorMessage = '', imageBase64 = null) => {
+    const cleanPlate = normalizeLicensePlate(plateStr || plate);
+    if (!cleanPlate) return;
+    isAutoSettingPlateRef.current = true;
+    lastScannedPlateRef.current = cleanPlate;
+    const formatted = formatLicensePlateDisplay(cleanPlate);
+    setPlate(formatted);
+    if (imageBase64) setSnapshot(imageBase64);
+    setInvoiceData(null);
+    setCashReceivedAmount('');
+    setDepositChangeToWallet(false);
+    setStatusInfo({
+      found: false,
+      licensePlate: cleanPlate,
+      code: 'NOT_FOUND',
+      message: errorMessage || `Vehicle ${formatted} has no active check-in session at Kiosk/Gate.`,
+    });
+  }, [plate, setSnapshot]);
+
   const applySyncedExit = useCallback((invoice, plateStr, imageBase64 = null) => {
     const cleanPlate = normalizeLicensePlate(plateStr || invoice?.session?.licensePlate || plate);
     if (!cleanPlate) return;
+    const resolvedType = String(invoice?.session?.type || invoice?.sessionType || '').toUpperCase();
+    const hasValidSession = Boolean(invoice?.session?._id || invoice?.session?.checkInTime);
+    if (!invoice || invoice.hasSession === false || resolvedType === 'NO_SESSION' || !hasValidSession) {
+      applyMissingExitSession(cleanPlate, invoice?.errorMessage, imageBase64);
+      return;
+    }
     isAutoSettingPlateRef.current = true;
     lastScannedPlateRef.current = cleanPlate;
     setPlate(formatLicensePlateDisplay(cleanPlate));
     if (imageBase64) setSnapshot(imageBase64);
-    if (invoice) {
-      setInvoiceData({
-        ...invoice,
-        cashPreparationId: invoice.cashPreparation?.ownedByStaff ? invoice.cashPreparation.cashPreparationId : null,
-        cashKeepPaused: invoice.cashPreparation?.keepPaused === true,
-        checkoutToken: invoice.checkoutToken || null,
-        totalAmount: Number(invoice.amountToPay || 0),
-        violationAmount: Number(invoice.violationAmount || 0),
-        violationCharges: invoice.violationCharges || [],
-        parkingAmountToPay: invoice.parkingAmountToPay,
-        parkingFee: Number(invoice.totalPrice || invoice.amountToPay || 0),
-      });
-      setStatusInfo({
-        found: true,
-        licensePlate: cleanPlate,
-        sessionType: invoice.session?.type || invoice.sessionType || 'WALK_IN',
-        bookingId: invoice.session?.bookingId || invoice.bookingId || null,
-        parkingSlot: invoice.session?.parkingSlot || invoice.parkingSlot || null,
-        violationDetails: invoice.violationDetails || null,
-        violations: invoice.violations || null,
-      });
-      setCashReceivedAmount(String(Number(invoice.amountToPay || 0)));
-    }
-  }, [plate, setSnapshot]);
+    setInvoiceData({
+      ...invoice,
+      cashPreparationId: invoice.cashPreparation?.ownedByStaff ? invoice.cashPreparation.cashPreparationId : null,
+      cashKeepPaused: invoice.cashPreparation?.keepPaused === true,
+      checkoutToken: invoice.checkoutToken || null,
+      totalAmount: Number(invoice.amountToPay || 0),
+      violationAmount: Number(invoice.violationAmount || 0),
+      violationCharges: invoice.violationCharges || [],
+      parkingAmountToPay: invoice.parkingAmountToPay,
+      parkingFee: Number(invoice.totalPrice || invoice.amountToPay || 0),
+    });
+    setStatusInfo({
+      found: true,
+      licensePlate: cleanPlate,
+      sessionType: invoice.session?.type || invoice.sessionType || 'WALK_IN',
+      bookingId: invoice.session?.bookingId || invoice.bookingId || null,
+      parkingSlot: invoice.session?.parkingSlot || invoice.parkingSlot || null,
+      violationDetails: invoice.violationDetails || null,
+      violations: invoice.violations || null,
+    });
+    setCashReceivedAmount(String(Number(invoice.amountToPay || 0)));
+  }, [plate, setSnapshot, applyMissingExitSession]);
 
   const lookupSession = useCallback(async (plateToLookup, imageOverride = null, isAuto = false) => {
     const cleanPlate = normalizeLicensePlate(plateToLookup || plate);
@@ -1161,6 +1184,7 @@ export function useExitLaneController({
     setDepositChangeToWallet,
     scanLockRef,
     justCompletedPlateRef,
+    applyMissingExitSession,
     applySyncedExit,
     lookupSession,
     scanPlate,

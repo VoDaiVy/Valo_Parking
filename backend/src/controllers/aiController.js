@@ -871,14 +871,22 @@ If isParkingLotScene is false:
               };
             }
             if (gSlot && gSlot.occupied && gSlot.plate) {
-              return {
-                ...def,
-                polygon: slotPoly,
-                occupied: true,
-                plate: gSlot.plate,
-                confidence: gSlot.confidence || 0.99,
-                engine: 'gemini_vision',
-              };
+              const physicallyEmptyVerified = Boolean(
+                lSlot &&
+                lSlot.occupied === false &&
+                typeof lSlot.coreCoverage === 'number' &&
+                lSlot.coreCoverage < 0.25
+              );
+              if (!physicallyEmptyVerified) {
+                return {
+                  ...def,
+                  polygon: slotPoly,
+                  occupied: true,
+                  plate: gSlot.plate,
+                  confidence: gSlot.confidence || 0.99,
+                  engine: 'gemini_vision',
+                };
+              }
             }
             // Nếu Gemini đã kiểm tra toàn ảnh và thấy ô này TRỐNG, không giữ cờ ocrFailed giả do chói đèn / remote
             return {
