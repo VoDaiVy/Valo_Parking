@@ -485,7 +485,9 @@ export default function ParkingMapGrid({
           isHeld = Boolean(holdInfo);
         }
 
-        const isReserved = monitorSlot ? monitorSlot.operationalStatus === 'reserved' : !!dbSlot?.subscriptionType;
+        const isReserved = monitorSlot
+          ? (monitorSlot.operationalStatus === 'reserved' && monitorSlot.availabilityReason === 'dedicated')
+          : Boolean(dbSlot?.subscriptionType || dbSlot?.reservedFor);
         const aiStatus = aiSlotMap[`${floorId}-${normalizedSlotName}`] || aiSlotMap[normalizedSlotName];
         const aiResolved = aiStatus ? surveillanceSlotState(aiStatus) : null;
 
@@ -497,15 +499,17 @@ export default function ParkingMapGrid({
               Boolean(dbSlot?.aiObservation?.sessionId) ||
               ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(dbSlot?.aiObservation?.violationType)
             );
-        // If a slot is booked but a car hasn't physically checked in (no session), it's unavailable.
-        // We render it as 'Held' (Orange) to distinguish from 'Occupied' (Red).
-        let booking = null;
+        // If a slot is booked/held (not VIP) and a car hasn't physically checked in, render it as Held/Booked (Orange) instead of VIP Yellow.
+        let booking = monitorSlot?.booking || null;
         if (hasName && availableSlotMap && !isAvailable && !session && !isMaintenance && !isReserved && !isPhysicallyOccupied) {
           isHeld = true;
-          if (activeBookings) {
-            booking = activeBookings.find(b => String(b.floorId) === String(floorId) && String(b.parkingSlot).toUpperCase() === String(el.name).toUpperCase());
+          if (!booking && activeBookings) {
+            booking = activeBookings.find(b => String(b.floorId) === String(floorId) && String(b.parkingSlot).toUpperCase() === String(el.name).toUpperCase()) || null;
           }
         }
+        const resolvedIsHeld = monitorSlot
+          ? (monitorSlot.operationalStatus === 'held' || (monitorSlot.operationalStatus === 'reserved' && !isReserved))
+          : isHeld;
 
         return (
           <SlotElement
@@ -517,7 +521,7 @@ export default function ParkingMapGrid({
             session={session}
             isMaintenance={isMaintenance}
             isReserved={isReserved}
-            isHeld={monitorSlot ? monitorSlot.operationalStatus === 'held' : isHeld}
+            isHeld={resolvedIsHeld}
             aiStatus={aiStatus}
             dbSlot={dbSlot}
             canViewLicensePlate={canViewLicensePlate}
