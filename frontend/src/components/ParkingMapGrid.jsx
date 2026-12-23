@@ -451,7 +451,9 @@ export default function ParkingMapGrid({
           isHeld = isHeld || Boolean(holdInfo);
         }
 
-        const isReserved = monitorSlot ? monitorSlot.operationalStatus === 'reserved' : !!dbSlot?.subscriptionType;
+        const isReserved = monitorSlot
+          ? (monitorSlot.operationalStatus === 'reserved' && monitorSlot.availabilityReason === 'dedicated')
+          : Boolean(dbSlot?.subscriptionType || dbSlot?.reservedFor);
         const aiStatus = aiSlotMap[parkingSlotKey(floorId, normalizedSlotName)];
         const aiResolved = aiStatus ? surveillanceSlotState(aiStatus) : null;
 
@@ -463,15 +465,17 @@ export default function ParkingMapGrid({
               Boolean(dbSlot?.aiObservation?.sessionId) ||
               ['CHECKED_IN_PENDING_PARK', 'EXITING_TO_GATE'].includes(dbSlot?.aiObservation?.violationType)
             );
-        // Only an actual booking/hold can reserve a slot. An older availability
-        // response may not include slots generated on a new floor yet.
-        let booking = null;
+        // Only actual bookings/holds reserve a slot; availability may lag new floors.
+        let booking = monitorSlot?.booking || null;
         if (hasName && !session && !isMaintenance && !isReserved && !isPhysicallyOccupied) {
-          if (activeBookings) {
-            booking = activeBookings.find(b => parkingId(b.floorId) === parkingId(floorId) && normalizeSlotCode(b.parkingSlot) === normalizeSlotCode(el.name));
+          if (!booking && activeBookings) {
+            booking = activeBookings.find(b => parkingId(b.floorId) === parkingId(floorId) && normalizeSlotCode(b.parkingSlot) === normalizeSlotCode(el.name)) || null;
           }
           isHeld = isHeld || Boolean(booking);
         }
+        const resolvedIsHeld = monitorSlot
+          ? (monitorSlot.operationalStatus === 'held' || (monitorSlot.operationalStatus === 'reserved' && !isReserved))
+          : isHeld;
 
         return (
           <SlotElement
@@ -483,7 +487,7 @@ export default function ParkingMapGrid({
             session={session}
             isMaintenance={isMaintenance}
             isReserved={isReserved}
-            isHeld={monitorSlot ? monitorSlot.operationalStatus === 'held' : isHeld}
+            isHeld={resolvedIsHeld}
             aiStatus={aiStatus}
             dbSlot={dbSlot}
             canViewLicensePlate={canViewLicensePlate}

@@ -927,8 +927,12 @@ function GlobalLotSurveillanceHost() {
       .catch(() => {});
   }, [role, lotState?.lotFloors?.length, staffCamera]);
 
-  // Keep live lot context (sessions, bookings, holds, slots) hydrated when Lot Camera runs in background outside LiveGridMonitor
-  const lotBgHydrateActive = Boolean(lotState?.lotAutoScanEnabled || lotState?.lotModalOpen);
+  // Keep live lot context (sessions, bookings, holds, slots) hydrated when Lot Camera runs in background (Staff workstation) or Admin modal is open
+  const lotBgHydrateActive = Boolean(
+    role === 'staff'
+      ? (lotState?.lotAutoScanEnabled || lotState?.lotModalOpen)
+      : lotState?.lotModalOpen
+  );
   const lotFloorsRef = useRef(lotState?.lotFloors || []);
   useEffect(() => {
     lotFloorsRef.current = lotState?.lotFloors || [];
@@ -999,8 +1003,8 @@ function GlobalLotSurveillanceHost() {
 
   return (
     <>
-      <RealtimeLotAlertModal />
-      {(lotState?.lotModalOpen || lotState?.lotAutoScanEnabled) && (
+      {role === 'staff' && <RealtimeLotAlertModal />}
+      {(role === 'staff' ? (lotState?.lotModalOpen || lotState?.lotAutoScanEnabled) : Boolean(lotState?.lotModalOpen)) && (
         <SlotCameraMonitorModal
           isOpen={Boolean(lotState?.lotModalOpen)}
           onClose={handleCloseLotModal}
@@ -1010,8 +1014,9 @@ function GlobalLotSurveillanceHost() {
           dbSlots={lotState?.lotDbSlots || []}
           activeBookings={lotState?.lotActiveBookings || []}
           activeHolds={lotState?.lotActiveHolds || []}
-          keepAliveInBackground={true}
-          externalAutoScan={Boolean(lotState?.lotAutoScanEnabled)}
+          preferRemoteCamera={role === 'admin'}
+          keepAliveInBackground={role === 'staff'}
+          externalAutoScan={role === 'staff' ? Boolean(lotState?.lotAutoScanEnabled) : false}
           onAutoScanChange={handleLotAutoScanChange}
           onFloorCalibrationSaved={staffCamera?.updateLotFloorCalibration}
           captureSnapshotRef={staffCamera?.lotCaptureSnapshotRef}

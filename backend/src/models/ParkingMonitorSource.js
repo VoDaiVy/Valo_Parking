@@ -13,6 +13,13 @@ const schema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+    ownerRole: {
+      type: String,
+      enum: ["staff", "admin"],
+      default: "staff",
+    },
+    ownerName: { type: String, default: "" },
+    cameraLabel: { type: String, default: "" },
     leaseUntil: { type: Date, required: true },
     cameraStatus: {
       type: String,
@@ -24,6 +31,7 @@ const schema = new mongoose.Schema(
     lockUntil: { type: Date, default: null },
     scanId: String,
     lastScanAt: Date,
+    previewUpdatedAt: Date,
     latestImage: { type: String, select: false },
     lastError: { type: String, maxlength: 300, default: "" },
   },

@@ -46,6 +46,11 @@ const EMPTY_REMOTE_FEED = {
   image: null,
   status: 'offline',
   cameraStatus: 'stopped',
+  ownerRole: null,
+  ownerName: '',
+  cameraLabel: '',
+  isSelf: false,
+  lastPreviewAt: null,
   lastScanAt: null,
   canRequestScan: false,
   loading: false,
@@ -532,6 +537,7 @@ export default function SlotCameraMonitorModal({
   });
 
   const videoRef = useRef(null);
+  const remoteImgRef = useRef(null);
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const modalRootRef = useRef(null);
@@ -740,58 +746,91 @@ export default function SlotCameraMonitorModal({
     toast.success(`Camera rotated to ${nextRotation}°`, { id: 'cam-rotate-toast', duration: 1500 });
   }, [cameraRotation, activeFloor, generateFloorLayoutGrid, isLayoutLocked, persistCalibrationToServer, DEFAULT_BOARD_CORNERS]);
 
-  // Load cameras with persistent dedicated Parking Lot memory (separated from Gate Control cameras)
+  const isBuiltInWebcamLabel = (label = '') =>
+    /facetime|built-in|integrated|chicony|continuity|virtual|obs/i.test(String(label || ''));
+
+  const userOverrodeRemoteRef = useRef(false);
+  const selectedCameraIdRef = useRef(selectedCameraId);
   useEffect(() => {
-    async function loadCameras() {
-      try {
-        if (!navigator.mediaDevices?.enumerateDevices) return;
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        const videoDevices = devices.filter((d) => d.kind === 'videoinput');
-        setAvailableCameras(videoDevices);
-        if (videoDevices.length > 0) {
-          const dbCalId = activeFloor?.cameraCalibration?.cameraDeviceId || '';
-          const dbCalLabel = (activeFloor?.cameraCalibration?.cameraLabel || '').trim().toLowerCase();
-          const savedLotCamId =
-            localStorage.getItem('valo_parking_lot_camera_id') ||
-            localStorage.getItem('valo_selected_camera_id');
-          const matchedDbCam =
-            (dbCalId && videoDevices.find((d) => d.deviceId === dbCalId)) ||
-            (dbCalLabel && videoDevices.find((d) => (d.label || '').trim().toLowerCase() === dbCalLabel)) ||
-            null;
-          const matchedSaved = matchedDbCam || videoDevices.find((d) => d.deviceId === savedLotCamId);
-          if (matchedSaved) {
-            setSelectedCameraId(matchedSaved.deviceId);
-          } else if (!selectedCameraId) {
-            // Avoid Gate Control's saved cameras when 2 separate webcams are present
-            const gateCamIds = new Set();
-            try {
-              const entryCamId = localStorage.getItem('valo_entry_cam');
-              const exitCamId = localStorage.getItem('valo_exit_cam');
-              if (entryCamId) gateCamIds.add(entryCamId);
-              if (exitCamId) gateCamIds.add(exitCamId);
-            } catch {
-              /* ignore localStorage read errors */
-            }
-            const externalCam =
-              videoDevices.find(
-                (d) =>
-                  !gateCamIds.has(d.deviceId) &&
-                  !d.label.toLowerCase().includes('facetime') &&
-                  !d.label.toLowerCase().includes('built-in')
-              ) ||
-              videoDevices.find((d) => !gateCamIds.has(d.deviceId)) ||
-              videoDevices[0];
-            setSelectedCameraId(externalCam.deviceId);
+    selectedCameraIdRef.current = selectedCameraId;
+  }, [selectedCameraId]);
+
+  const loadCameras = useCallback(async ({ announceNewMatch = false } = {}) => {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) return [];
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoDevices = devices.filter((d) => d.kind === 'videoinput');
+      setAvailableCameras(videoDevices);
+      if (videoDevices.length > 0) {
+        const dbCalId = activeFloor?.cameraCalibration?.cameraDeviceId || '';
+        const dbCalLabel = (activeFloor?.cameraCalibration?.cameraLabel || '').trim().toLowerCase();
+        const savedLotCamId =
+          localStorage.getItem('valo_parking_lot_camera_id') ||
+          localStorage.getItem('valo_selected_camera_id');
+        const matchedDbCam =
+          (dbCalId && videoDevices.find((d) => d.deviceId === dbCalId)) ||
+          (dbCalLabel && videoDevices.find((d) => (d.label || '').trim().toLowerCase() === dbCalLabel)) ||
+          null;
+        const matchedSaved = matchedDbCam || videoDevices.find((d) => d.deviceId === savedLotCamId);
+        const curCam = videoDevices.find((d) => d.deviceId === selectedCameraIdRef.current);
+
+        // Auto-select saved floor USB camera immediately when detected (including after hot-plug)
+        if (matchedDbCam && matchedDbCam.deviceId !== selectedCameraIdRef.current) {
+          setSelectedCameraId(matchedDbCam.deviceId);
+          if (announceNewMatch) {
+            toast.success(`Detected floor camera: ${matchedDbCam.label || 'USB Camera'}`, { id: 'lot-usb-found', duration: 2500 });
           }
+        } else if (matchedSaved && !curCam) {
+          setSelectedCameraId(matchedSaved.deviceId);
+        } else if (!curCam) {
+          // Avoid Gate Control's saved cameras when 2 separate webcams are present
+          const gateCamIds = new Set();
+          try {
+            const entryCamId = localStorage.getItem('valo_entry_cam');
+            const exitCamId = localStorage.getItem('valo_exit_cam');
+            if (entryCamId) gateCamIds.add(entryCamId);
+            if (exitCamId) gateCamIds.add(exitCamId);
+          } catch {
+            /* ignore localStorage read errors */
+          }
+          const externalCam =
+            videoDevices.find(
+              (d) => !gateCamIds.has(d.deviceId) && !isBuiltInWebcamLabel(d.label)
+            ) ||
+            videoDevices.find((d) => !gateCamIds.has(d.deviceId)) ||
+            videoDevices[0];
+          setSelectedCameraId(externalCam.deviceId);
         }
-      } catch (err) {
-        console.error('Failed to enumerate cameras:', err);
       }
+      return videoDevices;
+    } catch (err) {
+      console.error('Failed to enumerate cameras:', err);
+      return [];
     }
-    if ((isOpen || (keepAliveInBackground && autoScanEnabled)) && availableCameras.length === 0) {
-      loadCameras();
+  }, [activeFloor?.cameraCalibration?.cameraDeviceId, activeFloor?.cameraCalibration?.cameraLabel]);
+
+  // Refresh cameras whenever modal opens, background starts, or USB devices are plugged/unplugged
+  useEffect(() => {
+    if (!(isOpen || (keepAliveInBackground && autoScanEnabled))) return undefined;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void loadCameras();
+    });
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.addEventListener) {
+      return () => {
+        active = false;
+      };
     }
-  }, [isOpen, keepAliveInBackground, autoScanEnabled, selectedCameraId, availableCameras.length, activeFloor?.cameraCalibration?.cameraDeviceId, activeFloor?.cameraCalibration?.cameraLabel]);
+    const handleDeviceChange = () => {
+      void loadCameras({ announceNewMatch: true });
+    };
+    mediaDevices.addEventListener('devicechange', handleDeviceChange);
+    return () => {
+      active = false;
+      mediaDevices.removeEventListener('devicechange', handleDeviceChange);
+    };
+  }, [isOpen, keepAliveInBackground, autoScanEnabled, loadCameras]);
 
   const monitorSyncFnRef = useRef(null);
 
@@ -833,7 +872,7 @@ export default function SlotCameraMonitorModal({
     }
   }, [selectedCameraId]);
 
-  // Remote Staff Camera Feed (lets Admin on another PC view & trigger Staff's USB camera when deployed)
+  // Bidirectional Remote Camera Feed (whichever station — Staff or Admin — plugged in the USB cam streams; the other views & triggers scans)
   const [remoteViewMode, setRemoteViewMode] = useState(() => Boolean(preferRemoteCamera));
   const [remoteFeedState, setRemoteFeed] = useState({ ...EMPTY_REMOTE_FEED, floorId: null });
   const remoteFeed = remoteFeedState.floorId === activeFloor?._id ? remoteFeedState : EMPTY_REMOTE_FEED;
@@ -850,6 +889,18 @@ export default function SlotCameraMonitorModal({
     return () => { remoteFeedScopeRef.current = null; };
   }, [activeFloor?._id, remoteViewMode, isOpen]);
 
+  const switchToRemoteView = useCallback((manual = true) => {
+    if (manual) userOverrodeRemoteRef.current = true;
+    setMode('monitor');
+    setRemoteViewMode(true);
+  }, []);
+
+  const switchToLocalView = useCallback((manual = true) => {
+    if (manual) userOverrodeRemoteRef.current = true;
+    setRemoteViewMode(false);
+    void loadCameras();
+  }, [loadCameras]);
+
   useEffect(() => {
     if (cameraActive) {
       startCamera();
@@ -865,45 +916,108 @@ export default function SlotCameraMonitorModal({
     };
   }, [cameraActive, startCamera]);
 
+  const activeFloorId = activeFloor?._id || '';
+
   const fetchRemoteCameraFeed = useCallback(async () => {
-    const floorId = activeFloor?._id;
+    const floorId = activeFloorId;
     const scope = remoteFeedScopeRef.current;
-    if (!floorId || scope?.floorId !== floorId) return;
+    if (!floorId || scope?.floorId !== floorId) return null;
     const request = ++remoteFeedRequestRef.current;
     const isCurrent = () => remoteFeedScopeRef.current === scope && remoteFeedRequestRef.current === request;
     setRemoteFeed((prev) => ({ ...(prev.floorId === floorId ? prev : EMPTY_REMOTE_FEED), floorId, loading: true }));
     try {
       const data = await parkingMonitorRequest(`/camera/${floorId}`);
-      if (!isCurrent()) return;
-      setRemoteFeed((prev) => ({
-        ...prev,
-        image: data?.image || prev.image || null,
+      if (!isCurrent()) return null;
+      const next = {
+        image: data?.image || null,
         status: data?.status || 'offline',
         cameraStatus: data?.cameraStatus || 'stopped',
+        ownerRole: data?.ownerRole || null,
+        ownerName: data?.ownerName || '',
+        cameraLabel: data?.cameraLabel || '',
+        isSelf: Boolean(data?.isSelf),
         lastScanAt: data?.lastScanAt || null,
+        lastPreviewAt: data?.lastPreviewAt || data?.lastScanAt || null,
         canRequestScan: Boolean(data?.canRequestScan),
         loading: false,
+      };
+      setRemoteFeed((prev) => ({
+        ...prev,
+        ...next,
+        image: next.image || prev.image || null,
       }));
+      return next;
     } catch {
       if (isCurrent()) setRemoteFeed((prev) => ({ ...prev, loading: false }));
+      return null;
     }
-  }, [activeFloor?._id]);
+  }, [activeFloorId]);
+
+  // Smart Auto-Routing: if this computer does NOT have the calibrated floor USB camera attached,
+  // but another operator (Staff or Admin) is already streaming online, auto-connect to Remote View instead of firing FaceTime/Chicony.
+  useEffect(() => {
+    userOverrodeRemoteRef.current = false;
+  }, [isOpen, activeFloor?._id]);
 
   useEffect(() => {
-    if (!isOpen || !remoteViewMode || !activeFloor?._id) return undefined;
-    void fetchRemoteCameraFeed();
+    if (!isOpen || !activeFloor?._id) return undefined;
+    let cancelled = false;
+    const probeAndRoute = async () => {
+      const [devices, remoteInfo] = await Promise.all([
+        loadCameras(),
+        fetchRemoteCameraFeed(),
+      ]);
+      if (cancelled || userOverrodeRemoteRef.current) return;
+
+      const calId = activeFloor?.cameraCalibration?.cameraDeviceId || '';
+      const calLabel = (activeFloor?.cameraCalibration?.cameraLabel || '').trim().toLowerCase();
+      const hasSavedCam = Boolean(
+        devices.find((d) => (calId && d.deviceId === calId) || (calLabel && (d.label || '').trim().toLowerCase() === calLabel))
+      );
+
+      if (hasSavedCam) {
+        setRemoteViewMode(false);
+        return;
+      }
+
+      if (remoteInfo && !remoteInfo.isSelf && remoteInfo.status !== 'offline') {
+        setMode('monitor');
+        setRemoteViewMode(true);
+        return;
+      }
+
+      if (preferRemoteCamera) {
+        setMode('monitor');
+        setRemoteViewMode(true);
+      }
+    };
+    void probeAndRoute();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeFloor?._id, activeFloor?.cameraCalibration?.cameraDeviceId, activeFloor?.cameraCalibration?.cameraLabel, preferRemoteCamera, loadCameras, fetchRemoteCameraFeed]);
+
+  useEffect(() => {
+    if (!isOpen || !remoteViewMode || !activeFloorId) return undefined;
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void fetchRemoteCameraFeed();
+    });
     const timer = setInterval(() => void fetchRemoteCameraFeed(), 4000);
     const onUpdated = (evt) => {
-      if (!evt?.floorId || String(evt.floorId) === String(activeFloor._id)) {
+      if (!evt?.floorId || String(evt.floorId) === String(activeFloorId)) {
         void fetchRemoteCameraFeed();
       }
     };
     monitorSocket?.on('parking-monitor:updated', onUpdated);
     return () => {
+      active = false;
       clearInterval(timer);
       monitorSocket?.off('parking-monitor:updated', onUpdated);
     };
-  }, [isOpen, remoteViewMode, activeFloor?._id, fetchRemoteCameraFeed, monitorSocket]);
+  }, [isOpen, remoteViewMode, activeFloorId, fetchRemoteCameraFeed, monitorSocket]);
+
+  const remotePublisherRoleLabel = remoteFeed.ownerRole === 'admin' ? 'Admin' : 'Staff';
 
   const handleTriggerRemoteScan = useCallback(async () => {
     const floorId = activeFloor?._id;
@@ -916,16 +1030,16 @@ export default function SlotCameraMonitorModal({
         requestId: crypto.randomUUID(),
       });
       if (remoteFeedScopeRef.current !== scope) return;
-      toast.success('Scan command sent to Staff camera! Refreshing frame...', { id: 'remote-scan-req' });
+      toast.success(`Scan command sent to ${remotePublisherRoleLabel} camera! Refreshing frame...`, { id: 'remote-scan-req' });
       setTimeout(() => {
         if (remoteFeedScopeRef.current === scope) void fetchRemoteCameraFeed();
       }, 1800);
     } catch (err) {
-      if (remoteFeedScopeRef.current === scope) toast.error(err?.message || 'Staff camera is offline or not in monitor mode.', { id: 'remote-scan-req' });
+      if (remoteFeedScopeRef.current === scope) toast.error(err?.message || 'Remote camera is offline or calibrating.', { id: 'remote-scan-req' });
     } finally {
       if (remoteFeedScopeRef.current === scope) setRemoteFeed((prev) => ({ ...prev, requesting: false }));
     }
-  }, [activeFloor?._id, fetchRemoteCameraFeed]);
+  }, [activeFloorId, remotePublisherRoleLabel, fetchRemoteCameraFeed]);
 
   // Nudge / Move All Slots
   const handleGlobalMove = (dx, dy) => {
@@ -1162,9 +1276,59 @@ export default function SlotCameraMonitorModal({
     unauthPendingCountRef.current.clear();
     pendingManualScanRef.current = null;
   }, [activeFloor?._id]);
+  const capturePreviewFrame = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return null;
+    try {
+      const MAX_W = 640;
+      const MAX_H = 360;
+      const swapDims = cameraRotation === 90 || cameraRotation === 270;
+      const srcW = swapDims ? video.videoHeight : video.videoWidth;
+      const srcH = swapDims ? video.videoWidth : video.videoHeight;
+      const scale = Math.min(1, MAX_W / srcW, MAX_H / srcH);
+      const outW = Math.max(1, Math.round(video.videoWidth * scale));
+      const outH = Math.max(1, Math.round(video.videoHeight * scale));
+      const offscreen = document.createElement('canvas');
+      renderOrientedCanvas(
+        offscreen,
+        video,
+        { sx: 0, sy: 0, sw: video.videoWidth, sh: video.videoHeight },
+        outW,
+        outH,
+        cameraRotation
+      );
+      return offscreen.toDataURL('image/jpeg', 0.55);
+    } catch {
+      return null;
+    }
+  }, [cameraRotation]);
+
+  const activeCamObj = useMemo(
+    () => availableCameras.find((c) => c.deviceId === selectedCameraId) || null,
+    [availableCameras, selectedCameraId]
+  );
+  const savedFloorCamLabel = activeFloor?.cameraCalibration?.cameraLabel || '';
+  const isCamMismatch = Boolean(
+    !remoteViewMode &&
+    isLayoutLocked &&
+    savedFloorCamLabel &&
+    activeCamObj?.label &&
+    activeCamObj.label.trim().toLowerCase() !== savedFloorCamLabel.trim().toLowerCase()
+  );
+  // Safety guard: never let a laptop's built-in webcam (FaceTime/Chicony/Integrated) run unattended 8s Auto-Scan when an external camera is saved on this floor
+  const autoScanPausedForWrongCam = Boolean(
+    isCamMismatch &&
+    activeCamObj?.label &&
+    isBuiltInWebcamLabel(activeCamObj.label) &&
+    !isBuiltInWebcamLabel(savedFloorCamLabel)
+  );
+
   const remoteScanRef = useRef(null);
-  const monitorSource = useParkingMonitorSource({ floorId: activeFloor?._id, active: cameraActive,
-    streamRef, mode, autoScan: autoScanEnabled, busyRef: scanBusyRef,
+  const monitorSource = useParkingMonitorSource({ floorId: activeFloor?._id, active: cameraActive && !remoteViewMode && !autoScanPausedForWrongCam,
+    streamRef, mode, autoScan: autoScanEnabled && !autoScanPausedForWrongCam, busyRef: scanBusyRef,
+    cameraLabel: activeCamObj?.label || '',
+    socket: monitorSocket,
+    capturePreview: capturePreviewFrame,
     onCommand: command => remoteScanRef.current?.(command) });
   const monitorSourceReadyRef = useRef(false);
   useEffect(() => {
@@ -1692,7 +1856,7 @@ export default function SlotCameraMonitorModal({
 
   // Wait after each completed scan without restarting when parent polling renders.
   useEffect(() => {
-    if (!((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor' && !remoteViewMode)) return;
+    if (!((isOpen || keepAliveInBackground) && autoScanEnabled && mode === 'monitor' && !remoteViewMode && !autoScanPausedForWrongCam)) return;
     let cancelled = false;
     let timer;
     const scheduleNext = (delayMs) => {
@@ -1721,7 +1885,7 @@ export default function SlotCameraMonitorModal({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [autoScanEnabled, mode, isOpen, keepAliveInBackground, remoteViewMode]);
+  }, [autoScanEnabled, mode, isOpen, keepAliveInBackground, remoteViewMode, autoScanPausedForWrongCam]);
 
   const remoteDbScanResults = useMemo(() => {
     if (!remoteViewMode || !activeFloor?._id) return [];
@@ -1921,20 +2085,31 @@ export default function SlotCameraMonitorModal({
       });
   }, [slotRois, activeZoneFilter, activeStatusFilter, resolveSlotStatus]);
 
-  // Precise Video Render Rect to eliminate letterboxing distortions
+  // Precise Video Render Rect to eliminate letterboxing distortions (supports both local video and remote Staff snapshot)
   const getVideoRenderRect = useCallback(() => {
-    const video = videoRef.current;
     const container = containerRef.current;
-    if (!video || !video.videoWidth || !video.videoHeight || !container) {
-      const w = container ? container.clientWidth : 1;
-      const h = container ? container.clientHeight : 1;
-      return { x: 0, y: 0, width: w, height: h };
-    }
+    if (!container) return { x: 0, y: 0, width: 1, height: 1 };
     const cw = container.clientWidth;
     const ch = container.clientHeight;
-    const swapDims = cameraRotation === 90 || cameraRotation === 270;
-    const vw = swapDims ? video.videoHeight : video.videoWidth;
-    const vh = swapDims ? video.videoWidth : video.videoHeight;
+    let vw = 0;
+    let vh = 0;
+    if (remoteViewMode) {
+      const img = remoteImgRef.current;
+      if (img && img.naturalWidth && img.naturalHeight) {
+        vw = img.naturalWidth;
+        vh = img.naturalHeight;
+      }
+    } else {
+      const video = videoRef.current;
+      if (video && video.videoWidth && video.videoHeight) {
+        const swapDims = cameraRotation === 90 || cameraRotation === 270;
+        vw = swapDims ? video.videoHeight : video.videoWidth;
+        vh = swapDims ? video.videoWidth : video.videoHeight;
+      }
+    }
+    if (!vw || !vh) {
+      return { x: 0, y: 0, width: cw || 1, height: ch || 1 };
+    }
     const videoRatio = vw / vh;
     const containerRatio = cw / ch;
 
@@ -1951,7 +2126,7 @@ export default function SlotCameraMonitorModal({
       offsetY = (ch - renderH) / 2;
     }
     return { x: offsetX, y: offsetY, width: renderW, height: renderH };
-  }, [cameraRotation]);
+  }, [cameraRotation, remoteViewMode]);
 
   const videoStyle = useMemo(() => {
     const vr = getVideoRenderRect();
@@ -2354,7 +2529,7 @@ export default function SlotCameraMonitorModal({
       if (ro) ro.disconnect();
       if (animId) cancelAnimationFrame(animId);
     };
-  }, [isOpen, mode, activeCornerIndex, activeHandleIndex, drawOverlay]);
+  }, [isOpen, mode, activeCornerIndex, activeHandleIndex, drawOverlay, remoteViewMode, remoteFeed.image]);
 
   // Interactive Dragging on Calibrate & Selecting Slots
   const handleMouseDown = (e) => {
@@ -2503,15 +2678,17 @@ export default function SlotCameraMonitorModal({
                 <Sparkles size={13} />
                 <span>Live Monitor</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setMode('calibrate')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition flex items-center gap-1.5 ${mode === 'calibrate' ? 'bg-amber-400 text-black shadow-md' : 'text-gray-400 hover:text-white'
-                  }`}
-              >
-                <Sliders size={13} />
-                <span>Calibrate Floor</span>
-              </button>
+              {!remoteViewMode && (
+                <button
+                  type="button"
+                  onClick={() => setMode('calibrate')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition flex items-center gap-1.5 ${mode === 'calibrate' ? 'bg-amber-400 text-black shadow-md' : 'text-gray-400 hover:text-white'
+                    }`}
+                >
+                  <Sliders size={13} />
+                  <span>Calibrate Floor</span>
+                </button>
+              )}
             </div>
 
             <button
@@ -2550,60 +2727,75 @@ export default function SlotCameraMonitorModal({
               <span className="text-gray-400 text-[11px]">Cam:</span>
               {remoteViewMode ? (
                 <div className="flex items-center gap-2">
-                  <span className="text-cyan-300 font-bold text-xs">📡 Remote Staff Camera</span>
+                  <span className="text-cyan-300 font-bold text-xs">
+                    📡 Remote {remotePublisherRoleLabel} Camera{remoteFeed.ownerName ? ` (${remoteFeed.ownerName})` : ''}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setRemoteViewMode(false)}
+                    onClick={() => switchToLocalView(true)}
                     className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-gray-200 text-[10px] font-bold transition cursor-pointer"
                   >
                     Use Local Cam
                   </button>
                 </div>
               ) : (
-                <select
-                  value={selectedCameraId}
-                  onChange={(e) => {
-                    if (e.target.value === '__REMOTE_STAFF__') {
-                      setRemoteViewMode(true);
-                      return;
-                    }
-                    setSelectedCameraId(e.target.value);
-                    try {
-                      localStorage.setItem('valo_parking_lot_camera_id', e.target.value);
-                      localStorage.setItem('valo_selected_camera_id', e.target.value);
-                    } catch {
-                      /* ignore localStorage write errors */
-                    }
-                  }}
-                  className="w-[190px] truncate bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
-                >
-                  {availableCameras.map((cam, i) => (
-                    <option key={cam.deviceId || i} value={cam.deviceId} className="bg-[#151922] text-white">
-                      {cam.label || `Camera ${i + 1}`}
+                <>
+                  <select
+                    value={selectedCameraId}
+                    onChange={(e) => {
+                      if (e.target.value === '__REMOTE_CAM__') {
+                        switchToRemoteView(true);
+                        return;
+                      }
+                      setSelectedCameraId(e.target.value);
+                      try {
+                        localStorage.setItem('valo_parking_lot_camera_id', e.target.value);
+                        localStorage.setItem('valo_selected_camera_id', e.target.value);
+                      } catch {
+                        /* ignore localStorage write errors */
+                      }
+                    }}
+                    className="w-[190px] truncate bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
+                  >
+                    {availableCameras.map((cam, i) => (
+                      <option key={cam.deviceId || i} value={cam.deviceId} className="bg-[#151922] text-white">
+                        {cam.label || `Camera ${i + 1}`}
+                      </option>
+                    ))}
+                    <option value="__REMOTE_CAM__" className="bg-[#151922] text-cyan-300">
+                      📡 View Remote Camera{remoteFeed.status !== 'offline' && !remoteFeed.isSelf ? ` (${remotePublisherRoleLabel}: ${remoteFeed.ownerName || 'Live'})` : ''}
                     </option>
-                  ))}
-                  <option value="__REMOTE_STAFF__" className="bg-[#151922] text-cyan-300">
-                    📡 View Staff Remote Camera
-                  </option>
-                </select>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void loadCameras({ announceNewMatch: true })}
+                    className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition cursor-pointer"
+                    title="Refresh connected USB cameras"
+                    aria-label="Refresh connected USB cameras"
+                  >
+                    <RefreshCw size={11} />
+                  </button>
+                </>
               )}
             </div>
 
-            {/* Single Rotate Button (0° → 90° → 180° → 270°) */}
-            <button
-              type="button"
-              onClick={() => handleRotateCamera(90)}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer shrink-0 ${cameraRotation !== 0
-                ? 'bg-amber-400/20 border-amber-400/50 text-amber-300'
-                : 'bg-black/40 border-white/10 text-gray-300 hover:text-white hover:border-white/20'
-                }`}
-              title="Rotate Camera 90° clockwise (0° → 90° → 180° → 270°)"
-            >
-              <RotateCw size={13} className="text-amber-400" />
-              <span>{cameraRotation}°</span>
-            </button>
+            {/* Single Rotate Button (0° → 90° → 180° → 270°) — hidden in Remote View (publisher already orients frame) */}
+            {!remoteViewMode && (
+              <button
+                type="button"
+                onClick={() => handleRotateCamera(90)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer shrink-0 ${cameraRotation !== 0
+                  ? 'bg-amber-400/20 border-amber-400/50 text-amber-300'
+                  : 'bg-black/40 border-white/10 text-gray-300 hover:text-white hover:border-white/20'
+                  }`}
+                title="Rotate Camera 90° clockwise (0° → 90° → 180° → 270°)"
+              >
+                <RotateCw size={13} className="text-amber-400" />
+                <span>{cameraRotation}°</span>
+              </button>
+            )}
 
-            {/* Unified Auto-Scan (8s) Toggle or Remote Staff Camera Status Pill */}
+            {/* Unified Auto-Scan (8s) Toggle or Remote Camera Status Pill */}
             {remoteViewMode ? (
               <div
                 className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 shrink-0 ${
@@ -2613,7 +2805,7 @@ export default function SlotCameraMonitorModal({
                       ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
                       : 'bg-black/40 border-white/10 text-gray-400'
                 }`}
-                title="Status of the physical camera connected to the Staff workstation"
+                title={`Status of the physical camera connected to ${remotePublisherRoleLabel}`}
               >
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
@@ -2625,7 +2817,7 @@ export default function SlotCameraMonitorModal({
                   }`}
                 />
                 <span>
-                  Staff Cam: {remoteFeed.status === 'online' ? 'ONLINE' : remoteFeed.status === 'stale' ? 'IDLE' : 'OFFLINE'}
+                  {remotePublisherRoleLabel} Cam: {remoteFeed.status === 'online' ? 'ONLINE' : remoteFeed.status === 'stale' ? 'IDLE' : 'OFFLINE'}
                 </span>
               </div>
             ) : (
@@ -2633,24 +2825,34 @@ export default function SlotCameraMonitorModal({
                 type="button"
                 onClick={() => setAutoScanEnabled(!autoScanEnabled)}
                 role="switch"
-                aria-checked={autoScanEnabled}
-                className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${isScanning
+                aria-checked={autoScanEnabled && !autoScanPausedForWrongCam}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${autoScanPausedForWrongCam
                   ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
-                  : autoScanEnabled
-                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25'
-                    : 'bg-black/40 border-white/10 text-gray-400 hover:text-white hover:border-white/20'
+                  : isScanning
+                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                    : autoScanEnabled
+                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'bg-black/40 border-white/10 text-gray-400 hover:text-white hover:border-white/20'
                   }`}
-                title={autoScanEnabled ? 'Auto-Scan (8s) is ON — click to pause' : 'Auto-Scan (8s) is OFF — click to enable'}
+                title={
+                  autoScanPausedForWrongCam
+                    ? `Auto-Scan paused because built-in webcam is active instead of ${savedFloorCamLabel}`
+                    : autoScanEnabled
+                      ? 'Auto-Scan (8s) is ON — click to pause'
+                      : 'Auto-Scan (8s) is OFF — click to enable'
+                }
               >
                 <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${isScanning ? 'bg-amber-400 animate-ping' : autoScanEnabled ? 'bg-emerald-400' : 'bg-gray-500'}`}
+                  className={`w-2 h-2 rounded-full shrink-0 ${autoScanPausedForWrongCam ? 'bg-amber-400' : isScanning ? 'bg-amber-400 animate-ping' : autoScanEnabled ? 'bg-emerald-400' : 'bg-gray-500'}`}
                 />
                 <span>
-                  {isScanning
-                    ? 'Scanning...'
-                    : autoScanEnabled
-                      ? 'Auto-Scan (8s): ON'
-                      : 'Auto-Scan: OFF'}
+                  {autoScanPausedForWrongCam
+                    ? 'Auto-Scan: PAUSED (Wrong Cam)'
+                    : isScanning
+                      ? 'Scanning...'
+                      : autoScanEnabled
+                        ? 'Auto-Scan (8s): ON'
+                        : 'Auto-Scan: OFF'}
                 </span>
               </button>
             )}
@@ -2808,30 +3010,20 @@ export default function SlotCameraMonitorModal({
                     {isLayoutLocked ? <Lock size={13} /> : <Unlock size={13} />}
                     <span>{isLayoutLocked ? 'Layout Locked' : 'Auto-Align Active'}</span>
                   </button>
-                  {(() => {
-                    if (remoteViewMode) return null;
-                    const savedLabel = activeFloor?.cameraCalibration?.cameraLabel || '';
-                    const activeCamObj = availableCameras.find((c) => c.deviceId === selectedCameraId);
-                    const isCamMismatch = Boolean(
-                      isLayoutLocked &&
-                      savedLabel &&
-                      activeCamObj?.label &&
-                      activeCamObj.label.trim().toLowerCase() !== savedLabel.trim().toLowerCase()
-                    );
-                    if (!isCamMismatch) return null;
-                    return (
-                      <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-semibold">
-                        <span>⚠️ Saved cam: {savedLabel}</span>
+                  {isCamMismatch && (
+                    <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-semibold">
+                      <span>⚠️ Saved cam: {savedFloorCamLabel}</span>
+                      {remoteFeed.status !== 'offline' && !remoteFeed.isSelf && (
                         <button
                           type="button"
-                          onClick={() => setRemoteViewMode(true)}
+                          onClick={() => switchToRemoteView(true)}
                           className="px-1.5 py-0.5 rounded bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-200 border border-cyan-400/40 text-[10px] font-bold transition cursor-pointer"
                         >
-                          Use Staff Remote
+                          View {remotePublisherRoleLabel} Remote Cam
                         </button>
-                      </span>
-                    );
-                  })()}
+                      )}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2.5 ml-auto">
@@ -2918,12 +3110,12 @@ export default function SlotCameraMonitorModal({
                   onClick={() => (remoteViewMode ? handleTriggerRemoteScan() : captureAndScanSlots(null, aiMode === 'gemini'))}
                   disabled={remoteViewMode ? remoteFeed.requesting : isManualScanning}
                   className="min-w-[162px] justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black text-xs transition flex items-center gap-2 shadow-lg shadow-amber-400/20 active:scale-95 disabled:opacity-50 cursor-pointer"
-                  title={remoteViewMode ? 'Trigger Staff camera to capture & scan remotely' : 'Scan parking floor and verify vehicle states'}
+                  title={remoteViewMode ? `Trigger ${remotePublisherRoleLabel} camera to capture & scan remotely` : 'Scan parking floor and verify vehicle states'}
                 >
                   <RefreshCw size={14} className={(remoteViewMode ? remoteFeed.requesting : isManualScanning) ? 'animate-spin' : ''} />
                   <span>
                     {remoteViewMode
-                      ? (remoteFeed.requesting ? 'Requesting...' : '⚡ Trigger Staff Scan')
+                      ? (remoteFeed.requesting ? 'Requesting...' : `⚡ Trigger ${remotePublisherRoleLabel} Scan`)
                       : (isManualScanning ? 'Analyzing...' : '⚡ Scan Parking Lot')}
                   </span>
                 </button>
@@ -2947,22 +3139,30 @@ export default function SlotCameraMonitorModal({
             {remoteViewMode ? (
               <div className="relative w-full h-full flex items-center justify-center bg-[#0a0c12]">
                 {remoteFeed.image ? (
-                  <img
-                    src={remoteFeed.image}
-                    alt="Staff Remote Camera Feed"
-                    className="w-full h-full object-contain"
-                  />
+                  <>
+                    <img
+                      ref={remoteImgRef}
+                      src={remoteFeed.image}
+                      alt="Staff Remote Camera Feed"
+                      onLoad={() => drawOverlay()}
+                      className="w-full h-full object-contain"
+                    />
+                    <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-10" />
+                  </>
                 ) : (
                   <div className="text-center p-6 space-y-2 max-w-sm">
                     <Camera size={32} className="mx-auto text-cyan-400/70" />
-                    <p className="text-sm font-bold text-white">No Remote Snapshot Yet</p>
+                    <p className="text-sm font-bold text-white">Waiting for {remotePublisherRoleLabel} Camera Feed</p>
                     <p className="text-xs text-gray-400">
-                      Staff computer has camera status <strong className="text-cyan-300">{remoteFeed.status}</strong>. Click <strong>Trigger Staff Scan</strong> to capture and scan from the Staff workstation camera.
+                      Remote camera status is <strong className="text-cyan-300 uppercase">{remoteFeed.status}</strong>. Connect a physical USB camera on either Staff or Admin workstation, or click <strong>Trigger {remotePublisherRoleLabel} Scan</strong>.
                     </p>
                   </div>
                 )}
                 <div className="absolute bottom-3 right-3 z-20 flex items-center gap-2 bg-black/85 px-3 py-1.5 rounded-xl border border-cyan-500/30 text-[11px] text-cyan-200">
-                  <span>Staff Cam: <strong className="uppercase">{remoteFeed.status}</strong></span>
+                  <span>{remotePublisherRoleLabel} Cam: <strong className="uppercase">{remoteFeed.status}</strong></span>
+                  {(remoteFeed.cameraLabel || activeFloor?.cameraCalibration?.cameraLabel) && (
+                    <span className="text-gray-300 font-mono truncate max-w-[160px]">• {remoteFeed.cameraLabel || activeFloor.cameraCalibration.cameraLabel}</span>
+                  )}
                   {remoteFeed.lastScanAt && (
                     <span className="text-gray-400 font-mono">• {new Date(remoteFeed.lastScanAt).toLocaleTimeString()}</span>
                   )}
@@ -3036,10 +3236,10 @@ export default function SlotCameraMonitorModal({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setRemoteViewMode(true)}
+                    onClick={() => switchToRemoteView(true)}
                     className="px-3 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-extrabold text-[11px] transition cursor-pointer"
                   >
-                    📡 View Staff Camera (Remote)
+                    📡 View {remotePublisherRoleLabel} Camera (Remote)
                   </button>
                   <button
                     type="button"
@@ -3056,7 +3256,7 @@ export default function SlotCameraMonitorModal({
                 </div>
               </div>
             )}
-            {cameraActive && !monitorSource.ready && !monitorSource.error && mode === 'monitor' && (
+            {cameraActive && !monitorSource.ready && !monitorSource.error && mode === 'monitor' && !autoScanPausedForWrongCam && (
               <div role="status" className="absolute top-14 left-3 z-20 px-3 py-1.5 rounded-lg bg-black/85 border border-amber-400/30 text-xs text-amber-300 shadow-lg">
                 Syncing shared monitor lease...
               </div>
@@ -3319,7 +3519,7 @@ export default function SlotCameraMonitorModal({
                     <Zap size={14} />
                     <span>
                       {remoteViewMode
-                        ? (remoteFeed.requesting ? 'Requesting...' : '⚡ Trigger Staff Scan Now')
+                        ? (remoteFeed.requesting ? 'Requesting...' : `⚡ Trigger ${remotePublisherRoleLabel} Scan Now`)
                         : (isScanning ? 'Analyzing...' : '⚡ Scan Parking Lot Now')}
                     </span>
                   </button>

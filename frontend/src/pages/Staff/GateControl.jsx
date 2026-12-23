@@ -2,10 +2,10 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Camera, Car, LogIn, LogOut, ShieldCheck, RefreshCw,
-  AlertTriangle, Siren, Lock, Unlock,
+  AlertTriangle, Lock, Unlock,
   Pause, Radio,
   Upload, AlertCircle, Loader2, Maximize2,
-  RotateCw, ArrowLeftRight, ScanLine, SlidersHorizontal, AlignHorizontalJustifyCenter, ChevronDown, ChevronUp, ZoomIn, ZoomOut, X
+  RotateCw, ArrowLeftRight, ScanLine, ZoomIn, ZoomOut, X
 } from 'lucide-react';
 import toast, { Toaster, ToastBar } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
@@ -51,7 +51,6 @@ export default function GateControl() {
   const [isSwitchingLaneMode, setIsSwitchingLaneMode] = useState(false);
   const [isEspOnline, setIsEspOnline] = useState(false);
   const [isBridgeRunning, setIsBridgeRunning] = useState(false);
-  const [showCameraSetup, setShowCameraSetup] = useState(false);
   const [expandedCamera, setExpandedCamera] = useState(null); // 'entry' | 'exit' | null
   const [previewPhotoModal, setPreviewPhotoModal] = useState(null); // { title, image, time, plate, type }
   const [modalZoom, setModalZoom] = useState(1);
@@ -1382,7 +1381,7 @@ export default function GateControl() {
             </p>
           </div>
 
-          {/* Right Status Group: Hardware Status & Emergency Trigger */}
+          {/* Right Status Group: Hardware Status */}
           <div className="flex max-w-full flex-wrap items-center gap-x-4 gap-y-3">
             {/* ESP32 Bridge Status */}
             <div
@@ -1419,22 +1418,6 @@ export default function GateControl() {
                 </p>
               </div>
             </div>
-
-            {/* Emergency Open Button */}
-            <button
-              type="button"
-              onClick={() => {
-                triggerBarrier('open', 'ENTRY_1', 'EMERGENCY_OPEN');
-                triggerBarrier('open', 'EXIT_1', 'EMERGENCY_OPEN');
-                toast.success(t('gateControlUi.emergencySent'));
-              }}
-              className="group inline-flex h-11 w-[220px] shrink-0 cursor-pointer items-center gap-3 rounded-[12px] border border-[#713039] bg-[#151216] p-1 text-xs font-bold text-white shadow-[inset_0_1px_0_rgb(255_255_255_/_0.04)] transition-[background-color,border-color] duration-200 hover:border-red-500/80 hover:bg-red-500/10 active:border-red-500 active:bg-red-950 disabled:cursor-not-allowed motion-reduce:transition-none"
-            >
-              <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[8px] bg-[#B42332] text-white transition-[background-color] duration-200 group-hover:bg-red-500 group-active:bg-red-600 motion-reduce:transition-none">
-                <Siren size={18} aria-hidden="true" />
-              </span>
-              <span className="flex-1 pr-2 text-center leading-4">{t('gateControlUi.emergencyOpen')}</span>
-            </button>
           </div>
         </div>
 
@@ -1559,17 +1542,22 @@ export default function GateControl() {
 
             <button
               type="button"
-              onClick={() => setShowCameraSetup(prev => !prev)}
-              aria-expanded={showCameraSetup}
-              className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-xs font-bold text-sky-400 transition-colors duration-200 ${showCameraSetup
-                ? 'bg-sky-500/15 hover:bg-sky-500/20'
-                : 'hover:text-sky-300'
-                }`}
-              title={t('gateControlUi.cameraSetupTitle')}
+              onClick={async () => {
+                const next = !cameraConfig.splitMode;
+                await updateCameraConfig({ splitMode: next });
+                toast(next
+                  ? 'Split 1 Camera ON: Dividing 1 camera frame into Entry & Exit halves.'
+                  : 'Split 1 Camera OFF: Each station uses its full camera frame.');
+              }}
+              role="switch"
+              aria-checked={dualLaneSplitMode}
+              className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-xs font-bold transition-colors duration-200 hover:bg-white/5 ${dualLaneSplitMode ? 'text-sky-300' : 'text-white/60'}`}
+              title="ON = split 1 shared camera into left/right halves for Entry & Exit; OFF = full frame per station"
             >
-              <SlidersHorizontal size={13} />
-              <span>{t('gateControlUi.cameraSetup')}</span>
-              {showCameraSetup ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+              <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${dualLaneSplitMode ? 'bg-sky-500' : 'bg-zinc-600'}`}>
+                <span className={`absolute left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${dualLaneSplitMode ? 'translate-x-4' : 'translate-x-0'}`} />
+              </span>
+              <span>{t('gateControlUi.splitCamera', { state: dualLaneSplitMode ? t('gateControlUi.on') : t('gateControlUi.off') })}</span>
             </button>
 
             <div aria-hidden="true" className="mx-1 h-5 w-px bg-white/10" />
@@ -1590,154 +1578,6 @@ export default function GateControl() {
             </button>
           </div>
         </div>
-
-        {/* Collapsible Camera Calibration Drawer (Synced across Gate Control & Kiosks) */}
-        {showCameraSetup && (
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl bg-white/[0.025] px-3 py-3">
-            <div className="shrink-0 space-y-0.5">
-              <p className="text-xs font-semibold leading-5 text-white/80">
-                {t('gateControlUi.cameraCalibration').split(' (')[0]}
-              </p>
-              <p className="text-[11px] leading-4 text-white/40">
-                {t('gateControlUi.cameraCalibration').split(' (')[1]?.replace(/\)$/, '')}
-              </p>
-            </div>
-
-            <div className="flex min-w-0 flex-wrap items-center gap-2 [&>button]:h-9 [&>button]:whitespace-nowrap [&>button]:transition-colors [&>button]:duration-200 [&>button]:focus-visible:outline [&>button]:focus-visible:outline-2 [&>button]:focus-visible:outline-offset-2 [&>button]:focus-visible:outline-sky-400 [&>button]:disabled:cursor-not-allowed [&>button]:disabled:opacity-50">
-              <button
-                type="button"
-                onClick={async () => {
-                  const next = !cameraConfig.splitMode;
-                  await updateCameraConfig({ splitMode: next });
-                  toast(next
-                    ? 'Split 1 Camera ON: Dividing 1 camera frame into Entry & Exit halves.'
-                    : 'Split 1 Camera OFF: Each station uses its full camera frame.');
-                }}
-                role="switch"
-                aria-checked={dualLaneSplitMode}
-                className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-2 text-xs font-semibold hover:bg-white/5 ${dualLaneSplitMode
-                  ? 'text-sky-300'
-                  : 'text-white/60'
-                  }`}
-                title="ON = split 1 shared camera into left/right halves for Entry & Exit; OFF = full frame per station"
-              >
-                <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${dualLaneSplitMode ? 'bg-sky-500' : 'bg-zinc-600'}`}>
-                  <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform duration-200 ${dualLaneSplitMode ? 'translate-x-4' : 'translate-x-0'}`} />
-                </span>
-                <span>{t('gateControlUi.splitCamera', { state: dualLaneSplitMode ? t('gateControlUi.on') : t('gateControlUi.off') })}</span>
-              </button>
-
-              <span aria-hidden="true" className="mx-1 h-5 w-px bg-white/10" />
-
-              <button
-                type="button"
-                onClick={async () => {
-                  if (dualLaneSplitMode) {
-                    const updated = await updateCameraConfig((c) => ({
-                      swapLanes: !c.swapLanes,
-                      entryRotation: c.exitRotation,
-                      exitRotation: c.entryRotation,
-                      entryRotate180: Number(c.exitRotation) === 180,
-                      exitRotate180: Number(c.entryRotation) === 180,
-                    }));
-                    toast.success(
-                      updated.swapLanes
-                        ? `Swapped feeds & angles: Entry Left (${updated.entryRotation}°), Exit Right (${updated.exitRotation}°).`
-                        : `Swapped feeds & angles: Entry Right (${updated.entryRotation}°), Exit Left (${updated.exitRotation}°).`
-                    );
-                  } else {
-                    const prevEntry = entryDeviceId;
-                    const prevExit = exitDeviceId;
-                    if (prevEntry !== prevExit) {
-                      const prevEntryLabel = localStorage.getItem('valo_entry_cam_label') || '';
-                      const prevExitLabel = localStorage.getItem('valo_exit_cam_label') || '';
-                      setEntryDeviceId(prevExit);
-                      setExitDeviceId(prevEntry);
-                      localStorage.setItem('valo_entry_cam', prevExit);
-                      localStorage.setItem('valo_exit_cam', prevEntry);
-                      localStorage.setItem('valo_entry_cam_label', prevExitLabel);
-                      localStorage.setItem('valo_exit_cam_label', prevEntryLabel);
-                    }
-                    const updated = await updateCameraConfig((c) => ({
-                      entryRotation: c.exitRotation,
-                      exitRotation: c.entryRotation,
-                      entryRotate180: Number(c.exitRotation) === 180,
-                      exitRotate180: Number(c.entryRotation) === 180,
-                    }));
-                    toast.success(
-                      prevEntry !== prevExit
-                        ? `Swapped cameras & angles (Entry ${updated.entryRotation}°, Exit ${updated.exitRotation}°).`
-                        : `Swapped lane rotation angles (Entry ${updated.entryRotation}°, Exit ${updated.exitRotation}°).`
-                    );
-                  }
-                }}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 text-xs font-semibold text-white/70 hover:border-white/30 hover:bg-white/5 hover:text-white"
-                title="Swap camera feeds and rotation angles between Entry and Exit stations"
-              >
-                <ArrowLeftRight size={13} />
-                <span>{t('gateControlUi.swapCamera')}</span>
-              </button>
-
-              {dualLaneSplitMode && (
-                <>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const steps = [0, 0.08, 0.15];
-                      const cur = Number(cameraConfig.laneOverlap ?? 0.08);
-                      const idx = steps.findIndex((s) => Math.abs(s - cur) < 0.02);
-                      const nextOverlap = steps[(idx + 1) % steps.length];
-                      await updateCameraConfig({ laneOverlap: nextOverlap });
-                      toast.success(`Lane crop width: ${Math.round((0.5 + nextOverlap) * 100)}% of frame.`);
-                    }}
-                    className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/15 px-3 text-xs font-semibold text-sky-300 hover:border-sky-400/50 hover:bg-sky-500/25"
-                    title="Expand each lane sideways toward the center (50% = exact half, 65% = wider angle)"
-                  >
-                    <Maximize2 size={13} />
-                    <span>Lane Width: {Math.round((0.5 + Number(cameraConfig.laneOverlap ?? 0.08)) * 100)}%</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const ratios = [0.45, 0.5, 0.55];
-                      const cur = Number(cameraConfig.splitRatio ?? 0.5);
-                      const idx = ratios.findIndex((r) => Math.abs(r - cur) < 0.02);
-                      const nextRatio = ratios[(idx + 1) % ratios.length];
-                      await updateCameraConfig({ splitRatio: nextRatio });
-                      toast.success(`Split boundary: ${Math.round(nextRatio * 100)}% / ${Math.round((1 - nextRatio) * 100)}%.`);
-                    }}
-                    className="inline-flex items-center gap-2 rounded-lg px-3 text-xs font-semibold text-white/60 hover:bg-white/5 hover:text-white"
-                    title="Shift the left/right dividing line when the webcam is placed slightly off-center"
-                  >
-                    <AlignHorizontalJustifyCenter size={14} aria-hidden="true" />
-                    <span>Center Split: {Math.round(Number(cameraConfig.splitRatio ?? 0.5) * 100)}/{Math.round((1 - Number(cameraConfig.splitRatio ?? 0.5)) * 100)}</span>
-                  </button>
-                </>
-              )}
-
-              <span aria-hidden="true" className="mx-1 h-5 w-px bg-white/10" />
-
-              <button
-                type="button"
-                onClick={async () => {
-                  await updateCameraConfig((c) => ({
-                    swapLanes: c.splitMode ? !c.swapLanes : c.swapLanes,
-                    splitRatio: c.splitMode ? Math.round((1 - Number(c.splitRatio ?? 0.5)) * 100) / 100 : c.splitRatio,
-                    entryRotation: (Number(c.entryRotation || 0) + 180) % 360,
-                    exitRotation: (Number(c.exitRotation || 0) + 180) % 360,
-                  }));
-                  toast.success('Flipped all cameras 180° and synced to Kiosks.');
-                }}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 text-xs font-semibold text-white/70 hover:border-white/30 hover:bg-white/5 hover:text-white"
-                title="Invert all cameras 180° when mounted upside down"
-              >
-                <RotateCw size={13} />
-                <span>{t('gateControlUi.flipAll')}</span>
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* ═══════════════════════════════════════════════════════════════════════

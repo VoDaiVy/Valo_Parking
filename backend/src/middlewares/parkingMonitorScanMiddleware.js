@@ -6,7 +6,10 @@ module.exports = async function parkingMonitorScanMiddleware(req, res, next) {
     const json = res.json.bind(res);
     res.json = async (data) => {
       const persisted = Boolean(
-        req.monitorPersisted && data.success && !data.isFloorMismatch,
+        req.monitorPersisted &&
+        data.success &&
+        !data.isFloorMismatch &&
+        !data.isCameraMisaligned,
       );
       try {
         await camera.finishScan(
