@@ -59,8 +59,8 @@ class AuthService {
     return apiClient.post<APIResponse>('/auth/reset-password', data);
   }
 
-  updatePushToken(expoPushToken: string) {
-    return apiClient.post<APIResponse>('/auth/update-push-token', { expoPushToken });
+  updatePushToken(expoPushToken: string, serviceProgress = false) {
+    return apiClient.post<APIResponse>('/auth/update-push-token', { expoPushToken, serviceProgress });
   }
 }
 

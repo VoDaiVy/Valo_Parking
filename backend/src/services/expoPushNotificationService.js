@@ -16,21 +16,44 @@ function normalizeData(data = {}) {
   );
 }
 
-function buildMessages(tokens, notification) {
-  return tokens.map((to) => ({
-    to,
-    title: notification.title,
-    body: notification.content,
-    sound: 'default',
-    priority: 'high',
-    channelId: 'valo-notifications',
-    data: normalizeData({
-      id: notification._id,
-      type: notification.type,
-      priority: notification.priority,
-      ...(notification.metadata || {}),
-    }),
-  }));
+function buildMessages(tokens, notification, progressTokens = []) {
+  const metadata = notification.metadata || {};
+  const serviceProgress = ['SERVICE_STARTED', 'SERVICE_COMPLETED'].includes(metadata.eventType)
+    && /^[a-f\d]{24}$/i.test(String(metadata.bookingId || ''))
+    && /^[a-f\d]{24}$/i.test(String(metadata.serviceRequestId || ''))
+    && /^[a-f\d]{24}$/i.test(String(metadata.customerId || ''));
+  const capable = new Set(progressTokens);
+  return tokens.map((to) => {
+    // Data-only messages let the APK update a native notification while JS is asleep.
+    // Older Android builds and iOS must keep receiving ordinary visible pushes.
+    if (serviceProgress && capable.has(to)) return {
+      to,
+      priority: 'high',
+      ttl: 3600,
+      data: normalizeData({
+        ...metadata,
+        kind: 'valo_service_progress',
+        id: notification._id,
+        type: 'BOOKING',
+        title: notification.title,
+        content: notification.content,
+      }),
+    };
+    return {
+      to,
+      title: notification.title,
+      body: notification.content,
+      sound: 'default',
+      priority: 'high',
+      channelId: 'valo-notifications',
+      data: normalizeData({
+        id: notification._id,
+        type: notification.type,
+        priority: notification.priority,
+        ...(notification.metadata || {}),
+      }),
+    };
+  });
 }
 
 async function postBatch(messages) {
@@ -50,7 +73,7 @@ async function postBatch(messages) {
 async function sendPushNotification(userId, notification) {
   if (process.env.EXPO_PUSH_ENABLED === 'false') return { sent: 0, skipped: true };
 
-  const user = await User.findById(userId).select('_id expoPushTokens').lean();
+  const user = await User.findById(userId).select('_id role expoPushTokens +serviceProgressPushTokens').lean();
   const tokens = [...new Set((user?.expoPushTokens || []).filter(isExpoPushToken))];
   if (!tokens.length) return { sent: 0, skipped: true };
 
@@ -58,7 +81,8 @@ async function sendPushNotification(userId, notification) {
   const invalidTokens = [];
   for (let index = 0; index < tokens.length; index += BATCH_SIZE) {
     const batch = tokens.slice(index, index + BATCH_SIZE);
-    const result = await postBatch(buildMessages(batch, notification));
+    const result = await postBatch(buildMessages(batch, notification,
+      user.role === 'customer' ? user.serviceProgressPushTokens : []));
     const tickets = Array.isArray(result?.data) ? result.data : [];
     tickets.forEach((ticket, ticketIndex) => {
       if (ticket?.status === 'ok') sent += 1;
@@ -67,7 +91,9 @@ async function sendPushNotification(userId, notification) {
   }
 
   if (invalidTokens.length) {
-    await User.findByIdAndUpdate(userId, { $pull: { expoPushTokens: { $in: invalidTokens } } });
+    await User.findByIdAndUpdate(userId, { $pull: {
+      expoPushTokens: { $in: invalidTokens }, serviceProgressPushTokens: { $in: invalidTokens },
+    } });
   }
   return { sent, invalidTokens: invalidTokens.length };
 }

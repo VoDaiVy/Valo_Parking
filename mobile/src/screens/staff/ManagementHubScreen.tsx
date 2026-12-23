@@ -46,6 +46,7 @@ const TOOLS: Array<{
   { screen: 'TicketPackages', icon: 'ticket-outline', titleKey: 'Ticket packages', descriptionKey: 'Review package duration, vehicle eligibility and parking services.', metaKey: 'Catalog', tone: 'info' },
   { screen: 'Subscriptions', icon: 'ribbon-outline', titleKey: 'Membership subscriptions', descriptionKey: 'Review purchased memberships and payment status.', metaKey: 'Support', tone: 'info' },
   { screen: 'MembershipServices', icon: 'construct-outline', titleKey: 'Membership services', descriptionKey: 'Approve service requests and manage work for parked vehicles.', metaKey: 'operations', tone: 'success' },
+  { screen: 'ServiceRequests', icon: 'hammer-outline', titleKey: 'Service requests', descriptionKey: 'Review and complete customer add-on services.', metaKey: 'operations', tone: 'success' },
   { screen: 'Customers', icon: 'people-outline', titleKey: 'staffCustomers', descriptionKey: 'staffCustomersDesc', metaKey: 'support', tone: 'info' },
   { screen: 'ParkingOperations', icon: 'construct-outline', titleKey: 'staffParkingOps', descriptionKey: 'staffParkingOpsDesc', metaKey: 'parking', tone: 'warning' },
   { screen: 'StaffNotifications', icon: 'megaphone-outline', titleKey: 'Customer notices', descriptionKey: 'Compose notifications and review delivery history', metaKey: 'notifications', tone: 'brand' },

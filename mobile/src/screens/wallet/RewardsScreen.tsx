@@ -1,5 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import { useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { LayoutChangeEvent, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -7,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { EmptyState, ErrorState, ScreenHeader } from '@/components/common';
 import { WorkflowButton, WorkflowChip, workflowStyles as s } from '@/components/common/WorkflowUI';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
-import { loyaltyService } from '@/services/api/loyalty';
+import { useRewards } from '@/hooks/useRewards';
 import type { WalletStackParamList } from '@/navigation/types';
 import type { SpendingProgress, UserVoucher, VoucherStatus } from '@/types/loyalty.types';
 import { formatCurrency } from '@/utils/formatters';
@@ -53,10 +52,11 @@ function RewardsSkeleton() { return <><View style={styles.skeletonCard}><View st
 export function RewardsScreen({ navigation }: NativeStackScreenProps<WalletStackParamList, 'Rewards'>) {
   const { t: translateUi } = useLanguage();
   const { language, t } = useLanguage();
-  const [vouchers, setVouchers] = useState<UserVoucher[]>([]); const [progress, setProgress] = useState<SpendingProgress | null>(null); const [filter, setFilter] = useState<VoucherStatus | 'all'>('all'); const [loading, setLoading] = useState(true); const [hasData, setHasData] = useState(false); const [error, setError] = useState('');
-  const load = useCallback(async () => { setLoading(true); setError(''); try { const [owned, spending] = await Promise.all([loyaltyService.getVouchers(), loyaltyService.getSpending()]); setVouchers(owned.data || []); setProgress(spending.data || null); setHasData(true); } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load rewards.'); } finally { setLoading(false); } }, []);
-  useFocusEffect(useCallback(() => { void load(); }, [load])); const visible = useMemo(() => vouchers.filter((voucher) => filter === 'all' || voucher.status === filter), [filter, vouchers]); const useVoucher = (voucherId: string) => navigation.getParent()?.navigate('Bookings', { screen: 'CreateBooking', params: { selectedVoucherId: voucherId } });
-  return <SafeAreaView edges={['top']} style={s.safe}><ScreenHeader title={t('rewards')} subtitle={language === 'vi' ? 'Ưu đãi tự động theo chi tiêu của bạn' : 'Automatic benefits based on your spending'} onBack={() => navigation.goBack()} /><ScrollView contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={loading && hasData} onRefresh={load} tintColor={COLORS.gold} colors={[COLORS.gold]} />}>{error ? <ErrorState message={translateUi(error)} onRetry={load} /> : null}{loading && !hasData ? <RewardsSkeleton /> : null}{!loading && progress ? <SpendingProgressCard progress={progress} /> : null}{hasData ? <View style={styles.filterSection}><Text style={styles.sectionLabel}>{language === 'vi' ? 'Voucher của bạn' : 'Your vouchers'}</Text><View style={s.row}>{(['all', ...Object.keys(STATUS)] as Array<VoucherStatus | 'all'>).map((value) => <WorkflowChip key={value} selected={filter === value} onPress={() => setFilter(value)}>{value === 'all' ? t('all') : STATUS[value]}</WorkflowChip>)}</View></View> : null}{visible.map((voucher) => <VoucherCard key={voucher._id} voucher={voucher} onUseInBooking={useVoucher} />)}{!loading && !error && hasData && !visible.length ? <EmptyState icon="gift-outline" title={translateUi("No vouchers yet")} message={filter === 'all' ? 'VALO benefits will appear here.' : 'No vouchers in this status.'} /> : null}</ScrollView></SafeAreaView>;
+  const { vouchers, progress, loading, refreshing, hasData, error, refresh: load } = useRewards();
+  const [filter, setFilter] = useState<VoucherStatus | 'all'>('all');
+  const visible = useMemo(() => vouchers.filter((voucher) => filter === 'all' || voucher.status === filter), [filter, vouchers]);
+  const useVoucher = (voucherId: string) => navigation.getParent()?.navigate('Bookings', { screen: 'CreateBooking', params: { selectedVoucherId: voucherId } });
+  return <SafeAreaView edges={['top']} style={s.safe}><ScreenHeader title={t('rewards')} subtitle={language === 'vi' ? 'Ưu đãi tự động theo chi tiêu của bạn' : 'Automatic benefits based on your spending'} onBack={() => navigation.goBack()} /><ScrollView contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={COLORS.gold} colors={[COLORS.gold]} />}>{error ? hasData ? <View><Text accessibilityLiveRegion="polite" style={styles.footnote}>{translateUi('Unable to refresh rewards. Showing previously loaded data.')}</Text><WorkflowButton title={translateUi('Retry')} onPress={load} /></View> : <ErrorState message={translateUi(error)} onRetry={load} /> : null}{loading && !hasData ? <RewardsSkeleton /> : null}{progress ? <SpendingProgressCard progress={progress} /> : null}{hasData ? <View style={styles.filterSection}><Text style={styles.sectionLabel}>{language === 'vi' ? 'Voucher của bạn' : 'Your vouchers'}</Text><View style={s.row}>{(['all', ...Object.keys(STATUS)] as Array<VoucherStatus | 'all'>).map((value) => <WorkflowChip key={value} selected={filter === value} onPress={() => setFilter(value)}>{value === 'all' ? t('all') : STATUS[value]}</WorkflowChip>)}</View></View> : null}{visible.map((voucher) => <VoucherCard key={voucher._id} voucher={voucher} onUseInBooking={useVoucher} />)}{!loading && !error && hasData && !visible.length ? <EmptyState icon="gift-outline" title={translateUi("No vouchers yet")} message={filter === 'all' ? 'VALO benefits will appear here.' : 'No vouchers in this status.'} /> : null}</ScrollView></SafeAreaView>;
 }
 
 const styles = StyleSheet.create({

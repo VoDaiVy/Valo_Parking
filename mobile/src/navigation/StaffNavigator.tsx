@@ -29,6 +29,7 @@ import { SessionDetailScreen } from '../screens/staff/SessionDetailScreen';
 import { SessionListScreen } from '../screens/staff/SessionListScreen';
 import { EditProfileScreen } from '../screens/profile/EditProfileScreen';
 import { ChangePasswordScreen } from '../screens/profile/ChangePasswordScreen';
+import { ServiceRequestsScreen } from '@/screens/staff/ServiceRequestsScreen';
 import type { StaffSessionStackParamList } from '../screens/staff/SessionListScreen';
 import { openStaffManagementHome } from './staffManagementNavigation';
 
@@ -39,6 +40,7 @@ export type StaffManagementStackParamList = {
   TicketPackages: undefined;
   Subscriptions: undefined;
   MembershipServices: { sessionId?: string; requestId?: string } | undefined;
+  ServiceRequests: undefined;
   Customers: undefined;
   Bookings: undefined;
   BookingScanner: undefined;
@@ -78,6 +80,7 @@ function ManagementStackNavigator() {
       <ManagementStack.Screen name="TicketPackages" component={StaffTicketPackagesScreen} />
       <ManagementStack.Screen name="Subscriptions" component={StaffSubscriptionManagementScreen} />
       {MEMBERSHIP_SERVICES_ENABLED && <ManagementStack.Screen name="MembershipServices" component={MembershipServicesScreen} />}
+      <ManagementStack.Screen name="ServiceRequests" component={ServiceRequestsScreen} />
       <ManagementStack.Screen name="Customers" component={CustomerManagementScreen} />
       <ManagementStack.Screen name="Bookings" component={StaffBookingManagementScreen} />
       <ManagementStack.Screen name="BookingScanner" component={StaffBookingQrScreen} />

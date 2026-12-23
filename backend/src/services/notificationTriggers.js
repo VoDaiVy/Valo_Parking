@@ -560,6 +560,9 @@ async function notifyServiceStatus(app, userId, details = {}, config = {}) {
     if (!userId || !details.serviceRequestId) return;
     if (!(await shouldTriggerRule(config.eventKey, userId, config.eventType))) return;
     const templateData = {
+      serviceRequestId: String(details.serviceRequestId),
+      customerId: String(userId),
+      estimatedCompletionAt: details.estimatedCompletionAt ? new Date(details.estimatedCompletionAt).toISOString() : '',
       serviceName: details.serviceName || 'Parking service',
       slotInfo: details.slotInfo || 'your parking slot',
       licensePlate: details.licensePlate || '',
@@ -581,7 +584,8 @@ async function notifyServiceStatus(app, userId, details = {}, config = {}) {
     );
     if (!notification) return;
     const io = getIO(app);
-    if (io) await emitNotification(io, userId, notification);
+    if (io) await emitNotification(io, userId, notification, { notifyAdmins: false });
+    else await require('./expoPushNotificationService').sendPushNotification(userId, notification);
     queueNotificationEmail(userId, config.eventKey, templateData);
     await updateRuleLastTriggered(config.eventKey);
   } catch (err) {

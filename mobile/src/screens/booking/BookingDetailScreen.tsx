@@ -24,17 +24,16 @@ import {
   BookingActionModal,
   type BookingModalVariant,
 } from '@/components/booking/BookingActionModal';
-import { QRCodeDisplay } from '@/components/booking/QRCodeDisplay';
 import { AddServiceSheet } from '@/components/booking/AddServiceSheet';
+import { QRCodeDisplay } from '@/components/booking/QRCodeDisplay';
 import { BookingFeedbackSection } from '@/components/booking/BookingFeedbackSection';
 import { BookingLocationSection } from '@/components/booking/BookingLocationSection';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { useBooking } from '@/hooks/useBooking';
-import { bookingService } from '@/services/BookingService';
+import { bookingService, type AdditionalServicesQrData } from '@/services/BookingService';
 import type { BookingStackParamList } from '@/navigation/BookingStackNavigator';
 import { vehiclesService } from '@/services/api/vehicles';
 import type { BookingStatus, PaymentStatus, Service } from '@/types/booking.types';
-import type { AdditionalServicesQrData } from '@/services/BookingService';
 import type { BookingExtensionQuote } from '@/types/api.types';
 import type { Vehicle } from '@/types/models';
 import { canExtendBookingBy, getBookingActionAvailability } from '@/utils/bookingActions';
@@ -724,17 +723,17 @@ export const BookingDetailScreen = ({ navigation, route }: Props) => {
                 </TouchableOpacity>
               ) : null}
               {canAddService ? (
-              <TouchableOpacity
-                activeOpacity={0.8}
-                disabled={actionLoading || serviceSubmitting}
-                style={[styles.managementBtn, styles.addServiceBtn]}
-                onPress={() => void openAddService()}
-              >
-                <Ionicons name="add-circle-outline" size={19} color={COLORS.success} />
-                <Text style={styles.addServiceText}>{translateUi('Add service')}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  disabled={actionLoading || serviceSubmitting}
+                  style={[styles.managementBtn, styles.addServiceBtn]}
+                  onPress={() => void openAddService()}
+                >
+                  <Ionicons name="construct-outline" size={19} color={COLORS.success} />
+                  <Text style={styles.addServiceText}>{translateUi('Add service')}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           ) : null}
 
           {canCheckIn || canCheckOut ? (
