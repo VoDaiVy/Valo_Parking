@@ -62,7 +62,7 @@ export default function ViolationResolutionModal({
     setNotificationTarget(null);
     if (isOpen && (plate || currentActualSlot)) {
       setLoadingContact(true);
-      getDriverContactInfoApi(plate, currentActualSlot)
+      getDriverContactInfoApi(plate, currentActualSlot, violation?.floorId)
         .then((res) => {
           if (res?.success) {
             setContactData(res);
@@ -81,7 +81,7 @@ export default function ViolationResolutionModal({
     return () => {
       stopAnnouncement();
     };
-  }, [isOpen, plate, currentActualSlot]);
+  }, [isOpen, plate, currentActualSlot, violation?.floorId]);
 
   if (!isOpen || !violation) return null;
 

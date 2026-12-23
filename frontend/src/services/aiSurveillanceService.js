@@ -115,8 +115,9 @@ export const resolveOverdueExitApi = async (payload) => {
   return res.json().catch(() => ({ success: false, message: `HTTP ${res.status}` }));
 };
 
-export const getDriverContactInfoApi = async (plate, slotCode) => {
+export const getDriverContactInfoApi = async (plate, slotCode, floorId) => {
   const query = new URLSearchParams();
+  if (floorId) query.append('floorId', floorId?._id || floorId);
   if (plate) query.append('plate', plate);
   if (slotCode) query.append('slotCode', slotCode);
   const res = await fetch(`${API_BASE}/ai/driver-contact?${query.toString()}`, {

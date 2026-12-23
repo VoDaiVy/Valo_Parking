@@ -4321,6 +4321,12 @@ exports.reassignSlot = async (req, res, next) => {
     const oldSlot = session.parkingSlot;
     const oldFloorId = session.floorId;
     const targetNewSlot = String(newSlotCode).trim().toUpperCase();
+    const targetFloorId = floorId || oldFloorId;
+    if (!targetFloorId || !oldFloorId) {
+      return res.status(400).json({ success: false, message: 'Source and destination floor IDs are required.' });
+    }
+    const newDoc = await Slot.findOne({ floorID: targetFloorId, slotNumber: targetNewSlot });
+    if (!newDoc) return res.status(404).json({ success: false, message: 'Parking slot not found on this floor.' });
     session.parkingSlot = targetNewSlot;
     if (floorId) {
       session.floorId = floorId;
@@ -4329,11 +4335,8 @@ exports.reassignSlot = async (req, res, next) => {
 
     try {
       const SlotAuditLog = require('../models/SlotAuditLog');
-      if (oldSlot && oldSlot.toUpperCase() !== targetNewSlot) {
-        const oldSlotFilter = oldFloorId
-          ? { floorID: oldFloorId, slotNumber: oldSlot.toUpperCase() }
-          : { slotNumber: oldSlot.toUpperCase() };
-        const oldDoc = await Slot.findOne(oldSlotFilter);
+      if (oldSlot && (oldSlot.toUpperCase() !== targetNewSlot || String(oldFloorId) !== String(targetFloorId))) {
+        const oldDoc = await Slot.findOne({ floorID: oldFloorId, slotNumber: oldSlot.toUpperCase() });
         if (oldDoc && oldDoc.status !== 'maintenance') {
           const isOldOcc = Boolean(oldDoc.aiObservation?.occupied);
           await Slot.updateOne(
@@ -4367,10 +4370,6 @@ exports.reassignSlot = async (req, res, next) => {
         }
       }
 
-      const newSlotFilter = session.floorId
-        ? { floorID: session.floorId, slotNumber: targetNewSlot }
-        : { slotNumber: targetNewSlot };
-      const newDoc = await Slot.findOne(newSlotFilter);
       if (newDoc && newDoc.status !== 'maintenance') {
         const isNewOcc = Boolean(newDoc.aiObservation?.occupied);
         await Slot.updateOne(

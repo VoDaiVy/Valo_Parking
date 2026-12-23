@@ -42,6 +42,21 @@ import toast from 'react-hot-toast';
 import { formatLicensePlateDisplay } from '../../../utils/licensePlate';
 import { renderOrientedCanvas } from '../../../utils/cameraLaneCapture';
 
+const EMPTY_REMOTE_FEED = {
+  image: null,
+  status: 'offline',
+  cameraStatus: 'stopped',
+  ownerRole: null,
+  ownerName: '',
+  cameraLabel: '',
+  isSelf: false,
+  lastPreviewAt: null,
+  lastScanAt: null,
+  canRequestScan: false,
+  loading: false,
+  requesting: false,
+};
+
 const ROBOFLOW_CALIBRATED_SLOTS = [
   { slotCode: 'A1', polygon: [[0.0313, 0.0947], [0.1197, 0.0944], [0.1203, 0.3034], [0.0318, 0.3036]] },
   { slotCode: 'A2', polygon: [[0.1322, 0.106], [0.2163, 0.1062], [0.2157, 0.3083], [0.1316, 0.308]] },
@@ -859,21 +874,20 @@ export default function SlotCameraMonitorModal({
 
   // Bidirectional Remote Camera Feed (whichever station — Staff or Admin — plugged in the USB cam streams; the other views & triggers scans)
   const [remoteViewMode, setRemoteViewMode] = useState(() => Boolean(preferRemoteCamera));
-  const [remoteFeed, setRemoteFeed] = useState({
-    image: null,
-    status: 'offline',
-    cameraStatus: 'stopped',
-    ownerRole: null,
-    ownerName: '',
-    cameraLabel: '',
-    isSelf: false,
-    lastScanAt: null,
-    lastPreviewAt: null,
-    canRequestScan: false,
-    loading: false,
-    requesting: false,
-  });
+  const [remoteFeedState, setRemoteFeed] = useState({ ...EMPTY_REMOTE_FEED, floorId: null });
+  const remoteFeed = remoteFeedState.floorId === activeFloor?._id ? remoteFeedState : EMPTY_REMOTE_FEED;
+  const remoteFeedScopeRef = useRef(null);
+  const remoteFeedRequestRef = useRef(0);
   const monitorSocket = useSocket();
+
+  const cameraActive = !remoteViewMode && (isOpen || (keepAliveInBackground && autoScanEnabled));
+
+  // A remote frame and its permissions belong only to the selected floor.
+  useEffect(() => {
+    const scope = { floorId: activeFloor?._id };
+    remoteFeedScopeRef.current = scope;
+    return () => { remoteFeedScopeRef.current = null; };
+  }, [activeFloor?._id, remoteViewMode, isOpen]);
 
   const switchToRemoteView = useCallback((manual = true) => {
     if (manual) userOverrodeRemoteRef.current = true;
@@ -886,8 +900,6 @@ export default function SlotCameraMonitorModal({
     setRemoteViewMode(false);
     void loadCameras();
   }, [loadCameras]);
-
-  const cameraActive = (isOpen && !remoteViewMode) || (keepAliveInBackground && autoScanEnabled);
 
   useEffect(() => {
     if (cameraActive) {
@@ -907,10 +919,15 @@ export default function SlotCameraMonitorModal({
   const activeFloorId = activeFloor?._id || '';
 
   const fetchRemoteCameraFeed = useCallback(async () => {
-    if (!activeFloorId) return null;
-    setRemoteFeed((prev) => ({ ...prev, loading: true }));
+    const floorId = activeFloorId;
+    const scope = remoteFeedScopeRef.current;
+    if (!floorId || scope?.floorId !== floorId) return null;
+    const request = ++remoteFeedRequestRef.current;
+    const isCurrent = () => remoteFeedScopeRef.current === scope && remoteFeedRequestRef.current === request;
+    setRemoteFeed((prev) => ({ ...(prev.floorId === floorId ? prev : EMPTY_REMOTE_FEED), floorId, loading: true }));
     try {
-      const data = await parkingMonitorRequest(`/camera/${activeFloorId}`);
+      const data = await parkingMonitorRequest(`/camera/${floorId}`);
+      if (!isCurrent()) return null;
       const next = {
         image: data?.image || null,
         status: data?.status || 'offline',
@@ -931,7 +948,7 @@ export default function SlotCameraMonitorModal({
       }));
       return next;
     } catch {
-      setRemoteFeed((prev) => ({ ...prev, loading: false }));
+      if (isCurrent()) setRemoteFeed((prev) => ({ ...prev, loading: false }));
       return null;
     }
   }, [activeFloorId]);
@@ -1003,19 +1020,24 @@ export default function SlotCameraMonitorModal({
   const remotePublisherRoleLabel = remoteFeed.ownerRole === 'admin' ? 'Admin' : 'Staff';
 
   const handleTriggerRemoteScan = useCallback(async () => {
-    if (!activeFloorId) return;
-    setRemoteFeed((prev) => ({ ...prev, requesting: true }));
+    const floorId = activeFloor?._id;
+    const scope = remoteFeedScopeRef.current;
+    if (!floorId || scope?.floorId !== floorId) return;
+    setRemoteFeed((prev) => ({ ...(prev.floorId === floorId ? prev : EMPTY_REMOTE_FEED), floorId, requesting: true }));
     try {
       await parkingMonitorRequest('/scan-requests', {
-        floorId: activeFloorId,
+        floorId,
         requestId: crypto.randomUUID(),
       });
-      toast.success(`Scan command sent to ${remotePublisherRoleLabel} camera!`, { id: 'remote-scan-req' });
-      setTimeout(() => void fetchRemoteCameraFeed(), 1200);
+      if (remoteFeedScopeRef.current !== scope) return;
+      toast.success(`Scan command sent to ${remotePublisherRoleLabel} camera! Refreshing frame...`, { id: 'remote-scan-req' });
+      setTimeout(() => {
+        if (remoteFeedScopeRef.current === scope) void fetchRemoteCameraFeed();
+      }, 1800);
     } catch (err) {
-      toast.error(err?.message || 'Remote camera is offline or calibrating.', { id: 'remote-scan-req' });
+      if (remoteFeedScopeRef.current === scope) toast.error(err?.message || 'Remote camera is offline or calibrating.', { id: 'remote-scan-req' });
     } finally {
-      setRemoteFeed((prev) => ({ ...prev, requesting: false }));
+      if (remoteFeedScopeRef.current === scope) setRemoteFeed((prev) => ({ ...prev, requesting: false }));
     }
   }, [activeFloorId, remotePublisherRoleLabel, fetchRemoteCameraFeed]);
 
@@ -1314,9 +1336,22 @@ export default function SlotCameraMonitorModal({
     monitorSourceReadyRef.current = Boolean(monitorSource.ready);
   }, [monitorSource.syncStream, monitorSource.ready]);
 
+  const captureAndScanSlotsRef = useRef(null);
+  const activeScanFloorRef = useRef(null);
+  const scanGenerationRef = useRef(0);
+  useEffect(() => {
+    scanGenerationRef.current += 1;
+    activeScanFloorRef.current = activeFloor?._id;
+    return () => { activeScanFloorRef.current = null; scanGenerationRef.current += 1; };
+  }, [activeFloor?._id]);
+
   // Capture and scan slots
   const captureAndScanSlots = useCallback(async (customSlots = null, forceDeep = false, options = {}) => {
     const { isAutoScanCall = false, monitorRequest = null } = options;
+    const scanFloorId = activeFloor?._id;
+    const scanGeneration = scanGenerationRef.current;
+    const isCurrentScan = () => activeScanFloorRef.current === scanFloorId && scanGenerationRef.current === scanGeneration;
+    if (!scanFloorId || activeScanFloorRef.current !== scanFloorId) return;
     const slotsToScan = Array.isArray(customSlots) && customSlots.length > 0 ? customSlots : slotRois;
     if (!videoRef.current || !videoRef.current.videoWidth || !Array.isArray(slotsToScan) || slotsToScan.length === 0) return;
 
@@ -1333,9 +1368,12 @@ export default function SlotCameraMonitorModal({
       effectiveSourceId = claimed?.sourceId || effectiveSourceId;
     }
 
+    // Taking over a publisher lease can finish after the user changes floors.
+    if (!isCurrentScan()) return;
+
     if (scanBusyRef.current) {
       if (!isAutoScanCall && !monitorRequest) {
-        pendingManualScanRef.current = { customSlots, forceDeep };
+        pendingManualScanRef.current = { customSlots, forceDeep, floorId: scanFloorId, generation: scanGeneration };
         setIsManualScanning(true);
       }
       return;
@@ -1435,6 +1473,7 @@ export default function SlotCameraMonitorModal({
       });
 
       const data = await response.json();
+      if (!isCurrentScan()) return;
       setLastScanDuration(((Date.now() - scanStartTime) / 1000).toFixed(1));
       if (data.model) {
         setActiveAiEngine(data.model);
@@ -1482,7 +1521,7 @@ export default function SlotCameraMonitorModal({
 
       if (data.success && Array.isArray(data.slots)) {
         const currentFloorKey = activeFloor?._id || activeFloor?.name || 'default';
-        const freshSlots = data.slots;
+        const freshSlots = data.slots.map(row => ({ ...row, floorId: scanFloorId }));
 
         // Only update slot boundaries from scan when layout is NOT manually locked
         if (!isLayoutLocked) {
@@ -1498,18 +1537,6 @@ export default function SlotCameraMonitorModal({
           }
         }
 
-        // Build map of freshly confirmed plates -> list of slotCodes (prevents ghost green card when vehicle moves/re-aligns)
-        const freshPlateSlots = new Map();
-        freshSlots.forEach((r) => {
-          if (r.occupied && (r.plate || r.detectedPlate)) {
-            const np = (r.plate || r.detectedPlate).replace(/[^A-Z0-9]/gi, '').toUpperCase();
-            if (np) {
-              if (!freshPlateSlots.has(np)) freshPlateSlots.set(np, []);
-              freshPlateSlots.get(np).push(r.slotCode?.toUpperCase());
-            }
-          }
-        });
-
         // Temporal Stabilization for Auto-Scan (8s):
         // 1. Plate Lock: if a slot already had a confirmed plate and stays occupied with unreadable OCR, hold the locked plate up to 2 scans
         // 2. 2-Scan Debounce: suppress single-frame unreadable UNAUTHORIZED_PARKING glitches
@@ -1521,8 +1548,8 @@ export default function SlotCameraMonitorModal({
         // Shared monitoring publishes the server result to mobile. Client-only plate
         // smoothing is reserved for legacy mode so both devices see the same vehicle.
         const smoothedSlots = freshSlots.map((slotRes) => {
-          if (!monitorSource.disabled) return slotRes;
-          const sc = String(slotRes.slotCode || '').toUpperCase();
+          if (!isMonitorDisabled) return slotRes;
+          const sc = `${currentFloorKey}:${String(slotRes.slotCode || '').toUpperCase()}`;
           const prevLock = stableSlotLockRef.current.get(sc);
           const hasPlate = Boolean(slotRes.plate || slotRes.detectedPlate);
 
@@ -1580,18 +1607,7 @@ export default function SlotCameraMonitorModal({
         });
 
         setScanResults(smoothedSlots);
-        setFloorScanResultsMap((prev) => {
-          const updated = {};
-          Object.entries(prev).forEach(([fId, fSlots]) => {
-            if (fId === currentFloorKey) return;
-            updated[fId] = fSlots.filter((s) => {
-              const p = (s.plate || s.detectedPlate || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-              return !p || !freshPlateSlots.has(p);
-            });
-          });
-          updated[currentFloorKey] = smoothedSlots;
-          return updated;
-        });
+        setFloorScanResultsMap(prev => ({ ...prev, [currentFloorKey]: smoothedSlots }));
 
         if (onSlotStatusUpdate) {
           onSlotStatusUpdate(smoothedSlots, currentFloorKey);
@@ -1602,21 +1618,21 @@ export default function SlotCameraMonitorModal({
           const vt = s.violationType || s.status;
           const isViol = ['WRONG_SLOT_VIOLATION', 'BOOKING_SLOT_CONFLICT', 'UNAUTHORIZED_PARKING', 'DOUBLE_PARKING_VIOLATION', 'OVERDUE_TRANSIT', 'OVERDUE_EXIT'].includes(vt);
           if (!isViol) {
-            unauthPendingCountRef.current.delete(String(s.slotCode || '').toUpperCase());
+            unauthPendingCountRef.current.delete(`${currentFloorKey}:${String(s.slotCode || '').toUpperCase()}`);
             return false;
           }
           // 2-Scan Debounce for unreadable UNAUTHORIZED_PARKING during Auto-Scan (8s)
           const hasPlate = Boolean(s.plate || s.detectedPlate || s.expectedPlate);
           if (isAutoScanCall && vt === 'UNAUTHORIZED_PARKING' && !hasPlate) {
-            const scKey = String(s.slotCode || '').toUpperCase();
+            const scKey = `${currentFloorKey}:${String(s.slotCode || '').toUpperCase()}`;
             const hits = (unauthPendingCountRef.current.get(scKey) || 0) + 1;
             unauthPendingCountRef.current.set(scKey, hits);
             return hits >= 2;
           }
-          unauthPendingCountRef.current.delete(String(s.slotCode || '').toUpperCase());
+          unauthPendingCountRef.current.delete(`${currentFloorKey}:${String(s.slotCode || '').toUpperCase()}`);
           return true;
         });
-        const vKey = activeViolations.map((v) => `${v.slotCode}:${v.plate || v.detectedPlate || v.expectedPlate || ''}:${v.violationType || v.status}`).sort().join('|');
+        const vKey = activeViolations.map((v) => `${currentFloorKey}:${v.slotCode}:${v.plate || v.detectedPlate || v.expectedPlate || ''}:${v.violationType || v.status}`).sort().join('|');
         if (activeViolations.length > 0 && vKey !== lastAlertedViolationsRef.current) {
           lastAlertedViolationsRef.current = vKey;
           playAlertSound('violation');
@@ -1650,7 +1666,9 @@ export default function SlotCameraMonitorModal({
         const pending = pendingManualScanRef.current;
         pendingManualScanRef.current = null;
         setTimeout(() => {
-          captureAndScanSlotsRef.current?.(pending.customSlots, pending.forceDeep);
+          if (activeScanFloorRef.current === pending.floorId && scanGenerationRef.current === pending.generation) {
+            captureAndScanSlotsRef.current?.(pending.customSlots, pending.forceDeep);
+          }
         }, 50);
       }
     }
@@ -1665,6 +1683,10 @@ export default function SlotCameraMonitorModal({
     };
     return () => { remoteScanRef.current = null; };
   }, [activeFloor, slotRois, monitorSource.ready, captureAndScanSlots]);
+
+  useEffect(() => {
+    captureAndScanSlotsRef.current = captureAndScanSlots;
+  }, [captureAndScanSlots]);
 
   // Auto-switch floor when AI detects camera is pointing at another floor
   const handleAutoSwitchFloor = useCallback((targetFloorNumber, targetFloorName) => {
@@ -1687,12 +1709,12 @@ export default function SlotCameraMonitorModal({
       setScanResults([]);
       toast.success(`Switched to ${targetFloor.name}. Re-scanning...`);
       setTimeout(() => {
-        captureAndScanSlots(null, aiMode === 'gemini');
+        if (activeScanFloorRef.current === targetFloor._id) captureAndScanSlotsRef.current?.(null, aiMode === 'gemini');
       }, 450);
     } else {
       toast.error(`Target floor not found in facility.`);
     }
-  }, [floors, captureAndScanSlots, aiMode]);
+  }, [floors, aiMode]);
 
   // 1-Click Fast Reassign to resolve wrong-slot violations
   const handleQuickReassignSlot = useCallback(async (session, targetSlotCode, slotConflict = null) => {
@@ -1831,11 +1853,6 @@ export default function SlotCameraMonitorModal({
       if (captureSnapshotRef) captureSnapshotRef.current = null;
     };
   }, [captureSnapshotRef, captureSingleSlotEvidence]);
-
-  const captureAndScanSlotsRef = useRef(captureAndScanSlots);
-  useEffect(() => {
-    captureAndScanSlotsRef.current = captureAndScanSlots;
-  }, [captureAndScanSlots]);
 
   // Wait after each completed scan without restarting when parent polling renders.
   useEffect(() => {
@@ -3452,7 +3469,7 @@ export default function SlotCameraMonitorModal({
                       type="button"
                       onClick={() => {
                         setFloorMismatch(null);
-                        captureAndScanSlots(null, aiMode === 'gemini');
+                        captureAndScanSlotsRef.current?.(null, aiMode === 'gemini');
                       }}
                       disabled={isScanning}
                       className="w-full px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 font-bold text-xs transition flex items-center justify-center gap-1.5 border border-white/10 cursor-pointer"

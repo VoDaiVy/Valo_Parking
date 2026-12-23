@@ -1,3 +1,4 @@
+const { parkingId, requireFloorScope } = require('./parkingSlotIdentity');
 const { normalizeLicensePlate } = require('./licensePlateUtils');
 const { observationIdentity } = require('./violationObservationIdentity');
 
@@ -155,6 +156,7 @@ function buildSlotReservationConflict({
  * 2. Empty slot (`occupied = false`) -> resolves operational/DB state cleanly (MAINTENANCE > Session Transit/Exit > HELD > BOOKED > VIP_RESERVED > AVAILABLE).
  */
 function resolveScannedSlotStatuses({
+  floorId,
   normalizedScannedSlots = [],
   activeSessions = [],
   allVehicles = [],
@@ -171,6 +173,14 @@ function resolveScannedSlotStatuses({
   SessionModel = null,
   SlotModel = null,
 }) {
+  const scopedFloorId = requireFloorScope(floorId);
+  const onFloor = row => parkingId(row.floorId || row.floorID) === scopedFloorId;
+  activeSessions = activeSessions.filter(onFloor);
+  allBookings = allBookings.filter(onFloor);
+  activeHolds = activeHolds.filter(onFloor);
+  activeVipEntitlements = activeVipEntitlements.filter(onFloor);
+  existingSlots = existingSlots.filter(onFloor);
+
   const nowMs = now instanceof Date ? now.getTime() : Number(now) || Date.now();
 
   const existingSlotMap = new Map(existingSlots.map((s) => [normalizeSlotCode(s.slotNumber), s]));
@@ -668,6 +678,7 @@ function resolveScannedSlotStatuses({
 
     return {
       ...slot,
+      floorId: scopedFloorId,
       status,
       isViolation,
       violationType,
