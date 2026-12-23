@@ -1042,6 +1042,8 @@ async function executeOne(intent, parsed, userId, now) {
 }
 
 async function executeAssistantRequest(parsed, userId, now = new Date()) {
+  const intents = parsed.intents.filter((item) => QUERY_INTENTS.has(item));
+  const results = await Promise.all(intents.map((intent) => executeOne(intent, parsed, userId, now)));
   const outputs = [];
   let mergedContext = {};
   let pendingAction = null;
@@ -1049,8 +1051,7 @@ async function executeAssistantRequest(parsed, userId, now = new Date()) {
   let transition = null;
   let showVipModal = false;
   let voucherOptions;
-  for (const intent of parsed.intents.filter((item) => QUERY_INTENTS.has(item))) {
-    const result = await executeOne(intent, parsed, userId, now);
+  for (const result of results) {
     if (result.message && !outputs.includes(result.message)) outputs.push(result.message);
     mergedContext = { ...mergedContext, ...(result.context || {}) };
     pendingAction = result.pendingAction || pendingAction;
