@@ -3,6 +3,7 @@ import { createContext, ReactNode, useCallback, useEffect, useMemo, useState } f
 import { apiClient } from '@/services/api/client';
 import { authService } from '@/services/api/auth';
 import { tokenStorage } from '@/services/storage/tokenStorage';
+import { setServiceProgressCustomer } from '@/services/serviceProgress';
 import type { GoogleLoginRequest, LoginRequest, RegisterRequest } from '@/types/api';
 import type { User } from '@/types/models';
 
@@ -27,8 +28,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isLoading, setIsLoading] = useState(true);
 
   const clearAuthState = useCallback(() => {
+    setServiceProgressCustomer(null);
     setUser(null);
   }, []);
+
+  useEffect(() => {
+    if (!isLoading) setServiceProgressCustomer(user?.role === 'customer' ? String(user._id || user.id) : null);
+  }, [isLoading, user]);
 
   const refreshUser = useCallback(async () => {
     const response = await authService.getMe();

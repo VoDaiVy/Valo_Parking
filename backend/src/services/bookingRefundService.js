@@ -185,6 +185,7 @@ const settleBookingEvent = async ({
   settleExtraWithWallet = true,
   walletNetAmount,
   session: existingSession,
+  app,
 }) => {
   const mongoSession = existingSession || await mongoose.startSession();
   if (!existingSession) mongoSession.startTransaction();
@@ -277,7 +278,10 @@ const settleBookingEvent = async ({
     };
     booking.refundSettlements.push(settlement);
     await booking.save({ session: mongoSession });
-    if (!existingSession) await mongoSession.commitTransaction();
+    if (!existingSession) {
+      await mongoSession.commitTransaction();
+      require('./spendRewardService').queueSpendingSource('Booking', booking._id, app);
+    }
 
     return { booking, settlement, alreadyProcessed: false };
   } catch (error) {

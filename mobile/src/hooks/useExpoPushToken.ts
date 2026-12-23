@@ -5,6 +5,7 @@ import { ensureNotificationChannels } from './useNotificationPermissions';
 
 import { authService } from '@/services/api/auth';
 import { isExpoGo } from '@/utils/notificationRuntime';
+import { supportsServiceProgress } from '@/services/serviceProgress';
 
 export const useExpoPushToken = (enabled: boolean) => {
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
@@ -21,7 +22,7 @@ export const useExpoPushToken = (enabled: boolean) => {
       const projectId = Constants.expoConfig?.extra?.eas?.projectId || Constants.easConfig?.projectId;
       if (!projectId) throw new Error('Missing EAS project ID for push notifications.');
       const token = await Notifications.getExpoPushTokenAsync({ projectId });
-      await authService.updatePushToken(token.data);
+      await authService.updatePushToken(token.data, supportsServiceProgress);
       setExpoPushToken(token.data);
     } catch (registerError) {
       console.warn('[Notifications] Push registration failed:', registerError);

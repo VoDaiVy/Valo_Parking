@@ -35,6 +35,9 @@ env/
 # Local mobile environment
 /mobile/.env
 
+# Gradle caches in Android projects and local native modules
+**/.gradle/
+
 # Generated outputs, test evidence, and temporary tools
 /outputs/
 

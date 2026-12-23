@@ -1,0 +1,17 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.valoparking.progress'
+version = '1.0.0'
+
+android {
+  namespace 'com.valoparking.progress'
+}
+
+dependencies {
+  implementation project(':expo-notifications')
+  implementation 'androidx.core:core:1.17.0'
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+}

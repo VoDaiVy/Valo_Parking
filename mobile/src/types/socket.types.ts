@@ -4,6 +4,8 @@ export interface BookingChangedEvent {
   bookingId: string;
   status: BookingStatus;
   booking?: unknown;
+  serviceRequestId?: string;
+  serviceStatus?: string;
 }
 
 export interface SlotStatusChangedEvent {

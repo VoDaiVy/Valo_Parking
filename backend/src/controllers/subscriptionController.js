@@ -434,6 +434,7 @@ exports.verifyPayment = async (req, res, next) => {
       }
 
 
+      require('../services/spendRewardService').queueSpendingSource('Subscription', subscription._id, req.app);
       return res.status(200).json({ success: true, message: isRenewal ? 'Subscription renewed successfully!' : 'Subscription activated successfully!' });
     } else {
       const payosInfo = await payos.paymentRequests.get(parseInt(orderCode)).catch(() => null);
@@ -531,6 +532,7 @@ exports.paySubscriptionWithWallet = async (req, res, next) => {
       notifySubscriptionActivatedSafely(subscription, ticketPackage, req.app);
     }
 
+    require('../services/spendRewardService').queueSpendingSource('Subscription', subscription._id, req.app);
     return res.status(200).json({ success: true, message: 'Subscription activated successfully via Valo Wallet!' });
   } catch (error) {
     next(error);
@@ -906,6 +908,7 @@ exports.renewSubscription = async (req, res, next) => {
             await current.save({ session: renewalSession });
             await activateSubscriptionEntitlements(current, { session: renewalSession, renewal: true });
           });
+          require('../services/spendRewardService').queueSpendingSource('Subscription', subscription._id, req.app);
           return res.status(200).json({ success: true, message: 'Renewed successfully via Valo Wallet.' });
         } finally { await renewalSession.endSession(); }
       }
@@ -937,6 +940,7 @@ exports.renewSubscription = async (req, res, next) => {
         }
 
         await subscription.save();
+        require('../services/spendRewardService').queueSpendingSource('Subscription', subscription._id, req.app);
         return res.status(200).json({ success: true, message: 'Renewed successfully via Valo Wallet.', data: subscription });
       } catch (err) {
         return res.status(400).json({ success: false, message: err.message || 'Insufficient wallet balance.' });

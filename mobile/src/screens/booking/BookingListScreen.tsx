@@ -5,6 +5,7 @@ import { format, isValid, parseISO } from 'date-fns';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Animated,
   Easing,
   FlatList,
@@ -22,8 +23,10 @@ import { AnimatedPressable, StaggeredView } from '@/components/profile/ProfileUI
 import { EmptyState, ErrorState } from '@/components/common';
 import { AppSheet } from '@/components/common/AppSheet';
 import { CustomerAmbientBackground } from '@/components/customer/CustomerAmbientBackground';
+import { BookingServiceProgress } from '@/components/customer/BookingServiceProgress';
 import { COLORS, FONT_SIZES, RADIUS, SPACING } from '@/constants/theme';
 import { useBooking } from '@/hooks/useBooking';
+import { useSocket } from '@/hooks/useSocket';
 import { useBookingCart } from '@/contexts/BookingCartContext';
 import { useFocusEffect } from '@react-navigation/native';
 import type { CustomerTabParamList } from '@/navigation/CustomerNavigator';
@@ -297,6 +300,7 @@ function BookingRow({
             </View>
           </Animated.View>
         </View>
+        {booking.services?.length ? <BookingServiceProgress services={booking.services} /> : null}
       </AnimatedPressable>
       <View style={styles.rowDivider} />
     </Animated.View>
@@ -307,6 +311,7 @@ export const BookingListScreen = ({ navigation }: Props) => {
   const { t: translateUi } = useLanguage();
   const cart = useBookingCart();
   const { bookings, isLoading, error, fetchBookings } = useBooking();
+  const socket = useSocket();
   const { t } = useLanguage();
   const [filter, setFilter] = useState<FilterType>('all');
   const [page, setPage] = useState(1);
@@ -322,7 +327,16 @@ export const BookingListScreen = ({ navigation }: Props) => {
   useFocusEffect(
     useCallback(() => {
       void fetchBookings();
-    }, [fetchBookings]),
+      const refresh = () => { void fetchBookings(); };
+      socket.on('connect', refresh);
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') refresh();
+      });
+      return () => {
+        socket.off('connect', refresh);
+        subscription.remove();
+      };
+    }, [fetchBookings, socket]),
   );
 
   const matchingBookings = useMemo(() => {

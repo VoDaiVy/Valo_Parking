@@ -205,6 +205,7 @@ async function checkBookings(app) {
       try {
         const refundBreakdown = await bookingRefundService.quoteNoShow(candidate);
         const result = await bookingRefundService.settleBookingEvent({
+          app,
           bookingId: candidate._id,
           eventKey: `booking:${candidate._id}:no-show`,
           eventType: 'no_show',
@@ -303,6 +304,7 @@ async function checkBookings(app) {
           now
         );
         const result = await bookingRefundService.settleBookingEvent({
+          app,
           bookingId: candidate._id,
           eventKey: `booking:${candidate._id}:early-checkout`,
           eventType: 'paused_completion',

@@ -65,6 +65,11 @@ const userSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    serviceProgressPushTokens: {
+      type: [String],
+      default: [],
+      select: false,
+    },
   },
   {
     timestamps: true,

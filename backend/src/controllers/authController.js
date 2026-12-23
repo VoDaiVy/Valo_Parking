@@ -335,8 +335,14 @@ const updatePushToken = async (req, res, next) => {
       });
     }
 
+    const supportsProgress = req.body.serviceProgress === true && req.user.role === 'customer';
+    // One installation can change accounts. Never keep sending a previous owner's data to it.
+    await User.updateMany({ _id: { $ne: req.user._id }, expoPushTokens: expoPushToken }, {
+      $pull: { expoPushTokens: expoPushToken, serviceProgressPushTokens: expoPushToken },
+    });
     await User.findByIdAndUpdate(req.user._id, {
-      $addToSet: { expoPushTokens: expoPushToken },
+      $addToSet: { expoPushTokens: expoPushToken, ...(supportsProgress ? { serviceProgressPushTokens: expoPushToken } : {}) },
+      ...(!supportsProgress ? { $pull: { serviceProgressPushTokens: expoPushToken } } : {}),
     });
 
     res.status(200).json({

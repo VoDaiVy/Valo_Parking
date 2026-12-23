@@ -87,6 +87,11 @@ export interface BookingServiceItem {
   price: number;
   timeCost?: number;
   durationMinutes?: number;
+  status?: string;
+  startedAt?: string;
+  processedAt?: string;
+  estimatedCompletionAt?: string;
+  completedAt?: string;
 }
 
 export interface Session {

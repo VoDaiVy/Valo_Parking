@@ -82,5 +82,12 @@
   "overrides": {
     "ws": "^8.18.0"
   },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": ["expo-notifications"]
+      }
+    }
+  },
   "private": true
 }

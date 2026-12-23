@@ -13,6 +13,7 @@ import { LoadingSpinner } from '@/components/common';
 import { useAppLifecycle } from '@/hooks/useAppLifecycle';
 import { useAuth } from '@/hooks/useAuth';
 import { NAVIGATION_STATE_KEY } from '@/utils/constants';
+import { parseServiceProgressLink } from '@/services/serviceProgress';
 
 import { AuthNavigator } from './AuthNavigator';
 import CustomerNavigator from './CustomerNavigator';
@@ -26,6 +27,17 @@ import { navigationRef, flushPendingNotification } from './notificationNavigatio
 type AppRoutes = AuthStackParamList & CustomerTabParamList & StaffTabParamList;
 const customerLinking: LinkingOptions<AppRoutes> = {
   prefixes: ['valo://'],
+  // Native progress taps are buffered by NotificationHandler until auth is restored.
+  getInitialURL: async () => {
+    const url = await Linking.getInitialURL();
+    return url && parseServiceProgressLink(url) ? null : url;
+  },
+  subscribe: (listener) => {
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      if (!parseServiceProgressLink(url)) listener(url);
+    });
+    return () => subscription.remove();
+  },
   config: {
     screens: {
       Login: 'login',
@@ -84,7 +96,7 @@ export const AppNavigator = () => {
       initialState={initialState}
       linking={isStaff ? { prefixes: ['valo://'], config: { screens: {
         Dashboard: 'staff', LiveGrid: 'staff/parking', Sessions: 'staff/sessions',
-        Manage: { path: 'staff/manage', screens: { ManagementHome: '', Bookings: 'bookings', BookingScanner: 'scan', Inbox: 'inbox', ParkingOperations: 'operations', ...(MEMBERSHIP_SERVICES_ENABLED ? { MembershipServices: 'membership-services' } : {}), StaffAssistant: 'assistant' } },
+        Manage: { path: 'staff/manage', screens: { ManagementHome: '', Bookings: 'bookings', BookingScanner: 'scan', Inbox: 'inbox', ParkingOperations: 'operations', ServiceRequests: 'services', ...(MEMBERSHIP_SERVICES_ENABLED ? { MembershipServices: 'membership-services' } : {}), StaffAssistant: 'assistant' } },
       } } } : customerLinking}
       onStateChange={(state) => {
         if (state) {

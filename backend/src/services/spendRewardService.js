@@ -12,6 +12,27 @@ const UserNotification = require('../models/UserNotification');
 const { WEEK_MS, monthOf, validateProgram, selectTier, bookingSpend, money } = require('./spendRewardRules');
 
 const getProgram = () => Program.findOneAndUpdate({ _id: 'monthly' }, { $setOnInsert: { _id: 'monthly' } }, { upsert: true, new: true });
+const bookingEvent = (booking) => booking?.userId && (booking.paidAt || booking.completedAt) ? {
+  sourceKey: `booking:${booking._id}`, userId: booking.userId,
+  occurredAt: booking.paidAt || booking.completedAt, sourceUpdatedAt: booking.updatedAt,
+  amount: bookingSpend(booking),
+} : null;
+const parkingEvent = (parking) => parking?.userId && parking.checkOutTime && !parking.bookingId ? {
+  sourceKey: `parking:${parking._id}`, userId: parking.userId,
+  occurredAt: parking.checkOutTime, sourceUpdatedAt: parking.updatedAt,
+  amount: parking.status === 'completed' && parking.paymentStatus === 'paid'
+    ? money(parking.settledPaidAmount ?? (parking.type === 'SUBSCRIPTION' ? 0 : parking.totalPrice)) : 0,
+} : null;
+const subscriptionEvents = (subscription) => (subscription?.rewardPayments || []).map((payment) => ({
+  sourceKey: `subscription:${subscription._id}:${payment.paymentKey || payment.orderCode}`,
+  userId: payment.userId, occurredAt: payment.paidAt, sourceUpdatedAt: subscription.updatedAt,
+  amount: subscription.paymentStatus === 'paid' && ['active', 'expired'].includes(subscription.status) ? money(payment.amount) : 0,
+}));
+const renewalEvent = (modelName, renewal) => renewal?.userId && renewal.paidAt ? {
+  sourceKey: `${modelName}:${renewal._id}`, userId: renewal.userId,
+  occurredAt: renewal.paidAt, sourceUpdatedAt: renewal.updatedAt,
+  amount: renewal.status === 'paid' ? money(renewal.amount) : 0,
+} : null;
 async function saveProgram(input, now = new Date()) {
   const normalized = validateProgram(input);
   const current = await getProgram();
@@ -43,9 +64,11 @@ async function applySpend(event, now = new Date(), app) {
     try {
       let result = null;
       let issuedNotification = null;
+      let changed = false;
       await session.withTransaction(async () => {
         result = null;
         issuedNotification = null;
+        changed = false;
         const program = await Program.findById('monthly').session(session);
         if (!program?.startsAt || new Date(event.occurredAt) < program.startsAt) return;
         // Serialize with account deletion so an in-flight replay cannot restore cleared totals.
@@ -65,6 +88,7 @@ async function applySpend(event, now = new Date(), app) {
           $inc: { total: delta },
         }, { session, upsert: true, new: true });
         await Ledger.updateOne({ sourceKey: event.sourceKey }, { $set: { ...event, month } }, { session, upsert: true, runValidators: true });
+        changed = true;
         // A refund never awards another voucher or restores an already consumed milestone.
         await UserVoucher.updateMany({ userId: event.userId, rewardMonth: month, source: 'spending', status: 'available', bookingId: null, rewardThreshold: { $gt: state.total } }, {
           $set: { status: 'revoked' },
@@ -108,6 +132,14 @@ async function applySpend(event, now = new Date(), app) {
         result = voucher;
         issuedNotification = notification;
       });
+      if (changed) {
+        try {
+          const io = app?.get?.('io');
+          if (io) require('../sockets/notificationSocket').emitToUser(io, event.userId, 'rewards:updated', {
+            userId: String(event.userId), month, changedAt: new Date().toISOString(),
+          });
+        } catch (error) { console.error('[SpendRewards] Live refresh failed:', error.message); }
+      }
       if (issuedNotification) require('./rewardNotificationDelivery').publishNotifications(app, [issuedNotification]);
       return result;
     } catch (error) {
@@ -130,31 +162,23 @@ async function reconcileSpending(now = new Date(), app) {
     { paidAt: { $gte: program.startsAt } },
     { paidAt: null, completedAt: { $gte: program.startsAt } },
   ] }).lean().cursor()) {
-    events.push({ sourceKey: `booking:${booking._id}`, userId: booking.userId,
-      occurredAt: booking.paidAt || booking.completedAt, sourceUpdatedAt: booking.updatedAt,
-      amount: bookingSpend(booking) });
+    events.push(bookingEvent(booking));
   }
   for await (const parking of ParkingSession.find({ checkOutTime: { $gte: program.startsAt }, bookingId: null, userId: { $ne: null } }).lean().cursor()) {
-    events.push({ sourceKey: `parking:${parking._id}`, userId: parking.userId, occurredAt: parking.checkOutTime, sourceUpdatedAt: parking.updatedAt,
-      amount: parking.status === 'completed' && parking.paymentStatus === 'paid'
-        ? money(parking.settledPaidAmount ?? (parking.type === 'SUBSCRIPTION' ? 0 : parking.totalPrice)) : 0 });
+    events.push(parkingEvent(parking));
   }
   for await (const subscription of Subscription.find({ 'rewardPayments.paidAt': { $gte: program.startsAt } }).lean().cursor()) {
-    for (const payment of subscription.rewardPayments || []) {
-      if (payment.paidAt < program.startsAt) continue;
-      events.push({ sourceKey: `subscription:${subscription._id}:${payment.paymentKey || payment.orderCode}`, userId: payment.userId,
-        occurredAt: payment.paidAt, sourceUpdatedAt: subscription.updatedAt, amount: subscription.paymentStatus === 'paid' && ['active', 'expired'].includes(subscription.status) ? money(payment.amount) : 0 });
-    }
+    events.push(...subscriptionEvents(subscription).filter((event) => new Date(event.occurredAt) >= program.startsAt));
   }
   for (const modelName of ['SubscriptionRenewal', 'MembershipEntitlementRenewal']) {
     const Renewal = require(`../models/${modelName}`);
     for await (const renewal of Renewal.find({ paidAt: { $gte: program.startsAt } }).lean().cursor()) {
-      events.push({ sourceKey: `${modelName}:${renewal._id}`, userId: renewal.userId, occurredAt: renewal.paidAt,
-        sourceUpdatedAt: renewal.updatedAt, amount: renewal.status === 'paid' ? money(renewal.amount) : 0 });
+      events.push(renewalEvent(modelName, renewal));
     }
   }
-  events.sort((a, b) => new Date(a.occurredAt) - new Date(b.occurredAt) || a.sourceKey.localeCompare(b.sourceKey));
-  for (const event of events) {
+  const validEvents = events.filter(Boolean);
+  validEvents.sort((a, b) => new Date(a.occurredAt) - new Date(b.occurredAt) || a.sourceKey.localeCompare(b.sourceKey));
+  for (const event of validEvents) {
     try { await applySpend(event, now, app); }
     catch (error) { console.error(`[SpendRewards] ${event.sourceKey}:`, error.message); }
   }
@@ -193,15 +217,55 @@ async function processPaidBooking(bookingId, app, { now = new Date(), send, deli
   const Booking = require('../models/Booking');
   const booking = await Booking.findById(bookingId).lean();
   if (!booking?.paidAt) return null;
-  const voucher = await applySpend({
-    sourceKey: `booking:${booking._id}`,
-    userId: booking.userId,
-    occurredAt: booking.paidAt,
-    sourceUpdatedAt: booking.updatedAt,
-    amount: bookingSpend(booking),
-  }, now, app);
+  const voucher = await applySpend(bookingEvent(booking), now, app);
   if (voucher && deliverEmail) await deliverEmails({ now, voucherId: voucher._id, ...(send ? { send } : {}) });
   return voucher;
+}
+
+// Target only the committed source; the scheduler uses the same event builders.
+async function processSpendingSource(modelName, id, app, now = new Date()) {
+  const allowed = ['Booking', 'Session', 'Subscription', 'SubscriptionRenewal', 'MembershipEntitlementRenewal'];
+  if (!allowed.includes(modelName)) throw new Error('Invalid spending source model');
+  const row = await require(`../models/${modelName}`).findById(id).lean();
+  if (!row) return;
+  const events = modelName === 'Booking' ? [bookingEvent(row)]
+    : modelName === 'Session' ? [parkingEvent(row)]
+      : modelName === 'Subscription' ? subscriptionEvents(row) : [renewalEvent(modelName, row)];
+  if (modelName === 'Subscription' && row.user) {
+    // Package activation can refund old bookings in the same transaction. Apply
+    // those reversals before the purchase so gross spending cannot award a tier.
+    const refundedBookings = await require('../models/Booking').find({ userId: row.user,
+      'refundSettlements.eventKey': /:vip-upgrade(?:-full-refund)?$/ }).lean();
+    events.push(...refundedBookings.map(bookingEvent));
+  }
+  const validEvents = events.filter(Boolean).sort((a, b) =>
+    new Date(a.occurredAt) - new Date(b.occurredAt) || a.sourceKey.localeCompare(b.sourceKey));
+  for (const event of validEvents) {
+    const voucher = await applySpend(event, now, app);
+    if (voucher) {
+      // Email delivery must not hold up subsequent source updates.
+      void deliverEmails({ voucherId: voucher._id }).catch((error) => console.error('[SpendRewards] Email delivery:', error.message));
+    }
+  }
+}
+
+const pendingSources = new Map();
+function queueSpendingSource(modelName, id, app) {
+  if (!id) return;
+  const key = `${modelName}:${id}`;
+  const existing = pendingSources.get(key);
+  if (existing) { existing.dirty = true; existing.app = app || existing.app; return; }
+  const pending = { dirty: true, app };
+  pendingSources.set(key, pending);
+  setImmediate(async () => {
+    try {
+      while (pending.dirty) {
+        pending.dirty = false;
+        try { await processSpendingSource(modelName, id, pending.app); }
+        catch (error) { console.error(`[SpendRewards] ${key}:`, error.message); }
+      }
+    } finally { pendingSources.delete(key); }
+  });
 }
 
 function queuePaidBookingRewards(bookingIds, app) {
@@ -229,4 +293,4 @@ async function tick(app) {
   try { try { await reconcileSpending(new Date(), app); } finally { await deliverEmails(); } }
   finally { running = false; }
 }
-module.exports = { getProgram, saveProgram, invalidateUserSpending, applySpend, reconcileSpending, deliverEmails, processPaidBooking, queuePaidBookingRewards, tick };
+module.exports = { getProgram, saveProgram, invalidateUserSpending, applySpend, reconcileSpending, deliverEmails, processPaidBooking, queuePaidBookingRewards, processSpendingSource, queueSpendingSource, tick };
