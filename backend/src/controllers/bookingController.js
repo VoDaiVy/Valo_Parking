@@ -1117,10 +1117,8 @@ exports.createBooking = async (req, res, next) => {
     const selectedIds = normalizeServiceIds(req.body.services || req.body.serviceIds || []);
     const selectedServices = await require('../models/Service').find({ _id: { $in: selectedIds }, isActive: true }).lean();
     if (selectedServices.length !== selectedIds.length) throw Object.assign(new Error('Selected service is unavailable'), { statusCode: 400 });
-    const selectedLines = selectedServices.map(service => ({
-      serviceId: service._id,
-      serviceName: service.name, price: service.price, timeCost: service.timeCost || 30
-    }));
+    const selectedLines = selectedServices.map(service => ({ serviceId: service._id,
+      serviceName: service.name, price: service.price, timeCost: service.timeCost || 30 }));
     prepaidAmount += selectedLines.reduce((sum, line) => sum + line.price, 0);
     const baseTotal = prepaidAmount;
     const persistServices = async (session) => {
@@ -1658,7 +1656,7 @@ exports.extendBooking = async (req, res, next) => {
     const replay = booking.extensionHistory?.find((item) => item.idempotencyKey === idempotencyKey);
     if (replay) {
       if ((req.body?.expectedPreviousStart !== undefined && replay.previousStart
-        && +new Date(replay.previousStart) !== +new Date(req.body.expectedPreviousStart))
+          && +new Date(replay.previousStart) !== +new Date(req.body.expectedPreviousStart))
         || (req.body?.newStart !== undefined && replay.newStart
           && +new Date(replay.newStart) !== +new Date(req.body.newStart))
         || +new Date(replay.previousEnd) !== +new Date(req.body?.expectedPreviousEnd)
@@ -2813,7 +2811,7 @@ exports.checkInBooking = async (req, res, next) => {
         licensePlate: cleanPlate,
         reason: `Xe ${cleanPlate} cố tình check-in khi đang có phiên đỗ hoạt động trong bãi!`,
         app: req.app,
-      }).catch(() => { });
+      }).catch(() => {});
       return res.status(400).json({ success: false, message: 'This vehicle currently has an active parking session' });
     }
 
@@ -2832,7 +2830,7 @@ exports.checkInBooking = async (req, res, next) => {
         slotCode: booking.parkingSlot,
         reason: `Xe ${cleanPlate} check-in vào ô ${booking.parkingSlot} đang bị chiếm bởi xe khác!`,
         app: req.app,
-      }).catch(() => { });
+      }).catch(() => {});
       return res.status(400).json({ success: false, message: 'This slot is currently occupied by another vehicle. Vui lòng liên hệ nhân viên để đổi ô.' });
     }
 
